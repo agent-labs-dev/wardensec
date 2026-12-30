@@ -68,6 +68,58 @@ describe("answers", () => {
     });
   });
 
+  it("a complete list decides nothing where the feed does not publish the host's release", () => {
+    const at = (distro: string) => res("i-1", { packages: [deb("curl", "8.5.0-2ubuntu10", distro)] });
+    const unknown = { answer: "could_not_tell", reason: "ecosystem_not_listed" };
+    expect(ask("USN-6900-1", at("debian-12.5"), ssmHost(), [rec(U, usn())])).toEqual({
+      answer: "not_affected",
+      by: "absence",
+    });
+    for (const distro of ["debian-11", "debian-11.9", "debian-14", "ubuntu-27.04"]) {
+      expect(ask("USN-6900-1", at(distro), ssmHost(), [rec(U, usn())]), distro).toEqual(unknown);
+    }
+    const unnamed = res("i-1", {
+      packages: [
+        {
+          kind: "package",
+          purl: { ecosystem: "deb", name: "curl", version: "8.5.0-2ubuntu10" },
+          source: "ssm",
+          reported_by: "instance",
+        },
+      ],
+    });
+    expect(ask("USN-6900-1", unnamed, ssmHost(), [rec(U, usn())])).toEqual(unknown);
+  });
+
+  it("Red Hat's advisory never clears a rebuild of its distro", () => {
+    const purl = "pkg:rpm/redhat/openssh?distro=rhel-9";
+    const rhsa = advisory({
+      id: "RHSA-2024:4312",
+      source: "redhat",
+      first_in_feed: "2026-03-01T00:00:00Z",
+      affects: [affect({ purl }, [{ introduced: "0", fixed: "8.7p1-38.el9_4.1" }])],
+    });
+    const reads = ssmHost({ ssm: { read: "complete", ecosystem: "rpm", captured_at: "2026-03-05T00:00:00Z" } });
+    const on = (distro: string) =>
+      ask(
+        "RHSA-2024:4312",
+        res("i-1", {
+          packages: [
+            {
+              kind: "package",
+              purl: { ecosystem: "rpm", distro, name: "openssh", version: "8.7p1-38.el9_4.1" },
+              source: "ssm",
+              reported_by: "instance",
+            },
+          ],
+        }),
+        reads,
+        [rec(`purl:${purl}`, rhsa)],
+      );
+    expect(on("rhel-9.4")).toEqual({ answer: "not_affected", by: "version" });
+    expect(on("rocky-9.4")).toEqual({ answer: "could_not_tell", reason: "ecosystem_not_listed" });
+  });
+
   it("an unfinished read or a self-report that was not complete decides nothing", () => {
     const inv = res("i-1", { packages: [deb("curl", "8.5.0-2ubuntu10")] });
     const reads = ssmHost({ ssm: { read: "unfinished", ecosystem: "deb" } });

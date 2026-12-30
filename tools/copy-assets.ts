@@ -40,6 +40,8 @@ export const ROOT_ASSETS: readonly string[] = [
   "techniques.json",
   // the release narrative lexicon the narrative gate reads (src/agent/narrative-gate.ts loadNarrativeLexicon).
   "data/narrative-lexicon.txt",
+  // the source package each Debian, Ubuntu and Alpine package is built from (src/vulns/match/source-names.ts).
+  "data/os-source-names.txt.gz",
 ];
 
 // Root files the image carries when the tree holds them (W07).

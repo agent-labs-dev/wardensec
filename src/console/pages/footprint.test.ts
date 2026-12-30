@@ -116,7 +116,7 @@ describe("the Footprint sections", () => {
     expect(html).toContain(escHtml(whySentence("hub/StateBucket")));
     expect(html).toContain(escHtml(whySentence("k8s/ServiceAccount/wardensec")));
     expect(html).toContain("$1.00");
-    expect(html).toContain("kept with the ledger");
+    expect(html).toContain("kept with the signed record");
     expect(html).toContain("<code>HubRole</code>");
   });
 

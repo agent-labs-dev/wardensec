@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { alertDelivery } from "../../notify/alert-delivery.js";
 import { unchip } from "../__fixtures__/names.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { CONSOLE_CSS } from "../css.js";
 import { NOW_CSS } from "../css-now.js";
 import { type Case, estate, type LiveSnapshot, say } from "../model/cases.js";
+import { verdictOf } from "../model/verdict.js";
 import { NOW_ATTACK_WORDS, originKeyEnd } from "../words/contain.js";
 import { caseContained, containedOfWords } from "./case-words.js";
 import { liveSections } from "./now.js";
@@ -42,15 +42,15 @@ const lineageOf = (c: Case) => c.actors.filter((a) => a.role_in_case !== "infras
 const containPlan = (s: LiveSnapshot, c: Case) => s.plans.find((p) => p.plan_id === c.response.contain_plan_id);
 
 describe("Now's banner under attack", () => {
-  it("leads with the eyebrow, a short headline, the duration chip, and the case's sentence under it", async () => {
+  it("leads with how long it lasts and a short headline that says it is an attack", async () => {
     const { c, body } = await at(40);
     const b = banner(body);
     expect(b).toMatch(
-      /<p class="band-eyebrow"><span class="band-word">Attack in progress<\/span><span class="chip-live">since \d\d:\d\d UTC, for <b class="tick" data-for="[^"]+">/,
+      /<p class="band-eyebrow"><span class="chip-live">Since \d\d:\d\d UTC, for <b class="tick" data-for="[^"]+">/,
     );
     const h1 = /<h1>([^<]*)<\/h1>/.exec(b)?.[1] ?? "";
     // Which key: its last four characters, as Needs you and the case name it.
-    expect(h1).toBe("A leaked key ending V2KD is breaking in.");
+    expect(h1).toBe("Under attack: a leaked key ending V2KD is breaking in.");
     expect(h1.split(/\s+/).length).toBeLessThanOrEqual(10);
     // Opened as an attack: no earlier opening to name.
     expect(b).not.toContain("as suspected");
@@ -76,7 +76,7 @@ describe("Now's banner under attack", () => {
     expect(b.indexOf("data-primary")).toBeLessThan(b.indexOf('<dl class="band-grid">'));
     const grid = b.slice(b.indexOf('<dl class="band-grid">'), b.indexOf("</dl>", b.indexOf('<dl class="band-grid">')));
     expect(grid.match(/<div><dt>/g)).toHaveLength(3);
-    expect(grid).toContain('<dt>Response</dt><dd><span class="sev sev-critical">Critical</span>');
+    expect(grid).toContain('<dt>Severity</dt><dd><span class="sev sev-critical">Critical</span>');
     // No other control on the banner looks like a primary.
     expect(b.match(/class="button sign"/g)).toHaveLength(1);
   });
@@ -142,22 +142,18 @@ describe("Now's banner under attack", () => {
     }
   });
 
-  it("keeps one primary signing action and lists its destination on Home and Needs", async () => {
+  it("keeps one primary signing action on Home, lists it on Needs you, and counts the same in the menu", async () => {
     const { s, c, body, h } = await at(40);
     const plan = containPlan(s, c);
     if (plan === undefined) throw new Error("no plan");
-    const needs = body.slice(
-      body.indexOf('data-sect="needs"'),
-      body.indexOf("</section>", body.indexOf('data-sect="needs"')),
-    );
     const href = `href="${planSignPath(plan.plan_id)}"`;
-    expect(needs).toContain(href);
     expect(body.match(/>Review and sign</g)).toHaveLength(1);
-    const all = (await h.get(ALICE, "/needs")).body;
-    const count = (s: string) => /data-count="needs_you">(\d+)/.exec(s)?.[1];
-    expect(count(needs)).toEqual(count(all));
     expect(banner(body).split(href)).toHaveLength(2);
-    expect((await h.get(ALICE, "/needs")).body).toContain(`<a class="act" ${href}>Review and sign</a>`);
+    const all = (await h.get(ALICE, "/needs")).body;
+    expect(all).toContain(`<a class="act" data-approver ${href}>Review and sign</a>`);
+    const menu = (page: string) => /Needs you<span class="count">(\d+)<\/span>/.exec(page)?.[1];
+    expect(menu(body)).toBe(/data-count="needs_you">(\d+)/.exec(all)?.[1]);
+    expect(menu(all)).toBe(menu(body));
   });
 
   it("keep two attack actions and their manual work above the rest after a stopped read", async () => {
@@ -196,7 +192,8 @@ describe("Now's banner under attack", () => {
       watch: { at: end, tickMs: 60 * 60_000, lastCompleteAt: new Date(end - 3 * 60 * 60_000).toISOString() },
     });
     const lead = banner(html);
-    expect(lead.indexOf("Attack in progress")).toBeLessThan(lead.indexOf("Not watching"));
+    expect(lead.indexOf("Under attack:")).toBeGreaterThan(-1);
+    expect(lead.indexOf("Under attack:")).toBeLessThan(lead.indexOf("Not watching"));
     expect(lead.match(/Last read at/g)).toHaveLength(1);
     expect(lead).not.toContain("Nothing has read changes");
     const cards = lead.match(/<article class="band"[\s\S]*?<\/article>/g) ?? [];
@@ -210,9 +207,8 @@ describe("Now's banner under attack", () => {
     }
   });
 
-  it("puts the attack and the case link ahead of an unconfirmed Pager when Defend is absent", async () => {
+  it("puts the attack and the case link ahead of an unconfirmed alert address when Defend is absent", async () => {
     const { s, c } = await at(40);
-    const delivery = alertDelivery({ scan: { pager: "pending", at: s.at }, defendWaiting: true });
     const snapshot: LiveSnapshot = {
       ...s,
       plans: [],
@@ -229,17 +225,16 @@ describe("Now's banner under attack", () => {
       ],
       needs_you: s.needs_you.filter((row) => row.kind !== "sign_plan"),
     };
-    const nextScan = "11 Sep 2026, 06:00 UTC";
     const home = liveSections({
       page: "now",
       snapshot,
       board: null,
       boardNotice: "",
       now: new Date(s.at),
-      delivery: { ...delivery, nextScan },
+      verdict: verdictOf({ nowMs: Date.parse(s.at), firstScanDone: true, alerts: "nobody" }),
     });
     const lead = banner(home);
-    expect(lead).toContain("Attack in progress");
+    expect(lead).toContain("Under attack:");
     expect(lead).toContain(`data-primary href="/c/${c.case_id}">Open the case</a>`);
     expect(lead).not.toContain("Review and sign");
     const card = lead.split('<article class="band"')[1]?.split("</summary>")[0] ?? "";
@@ -250,14 +245,12 @@ describe("Now's banner under attack", () => {
     expect(visible).toContain("No case-wide response available.");
     expect(visible).toContain("Confirmed reach");
     expect(visible.split(/\s+/).length).toBeLessThanOrEqual(25);
-    expect(home.indexOf("Attack in progress")).toBeLessThan(home.indexOf("Confirmation pending"));
-    expect(home).toContain(`Pager reading from the last full scan: <time datetime="${s.at}">`);
-    expect(home).toContain(`Next scheduled scan starts ${nextScan}.`);
+    expect(home.indexOf("Open the case</a>")).toBeLessThan(home.indexOf('data-warden-state="alerts-reach-nobody"'));
   });
 
-  it("draws a hidden coach line beside the action, for the client to show after a quiet spell", async () => {
+  it("says under the action what it does, once a plan waits for a signature", async () => {
     const { body } = await at(40);
-    expect(banner(body)).toContain(`<p class="coach" data-coach hidden>${NOW_ATTACK_WORDS.coach}</p>`);
+    expect(banner(body)).toContain(`<p class="coach" data-coach>${NOW_ATTACK_WORDS.coach}</p>`);
     const { body: early } = await at(5);
     expect(banner(early)).not.toContain("data-coach");
   });
@@ -279,22 +272,23 @@ describe("Now's banner under attack", () => {
 });
 
 describe("Now's page under attack", () => {
-  it("puts Needs you and top risks after the attack lead", async () => {
+  it("puts the problems of the last scan after the attack, and says what the card says once", async () => {
     const { body } = await at(40);
     expect(
       [...(body.split("</main>")[0]?.matchAll(/<section[^>]*data-sect="([^"]+)"/g) ?? [])].map((m) => m[1]),
-    ).toEqual(["state", "needs", "proactive"]);
+    ).toEqual(["state", "fix-first"]);
     expect(body).not.toMatch(/What Warden costs|Make Warden better|class="chat chat-dock/);
   });
 
-  it("uses the same Needs you and top risk order on quiet Home", async () => {
+  it("puts what to fix before what else needs a person on a quiet Home", async () => {
     let wall = START;
     const sc = new DemoScenario("quiet", { wall: () => wall });
     wall = sc.clock.start + 30_000;
     const h = await consoleHarness();
     h.deps.live = sc;
     const body = (await h.get(ALICE, "/")).body;
-    expect(body.indexOf('data-sect="needs"')).toBeLessThan(body.indexOf('data-sect="proactive"'));
+    expect(body.indexOf('data-sect="fix-first"')).toBeGreaterThan(-1);
+    expect(body.indexOf('data-sect="fix-first"')).toBeLessThan(body.indexOf('data-sect="needs"'));
   });
 });
 
@@ -324,7 +318,10 @@ describe("the banner's styles", () => {
     expect(rule(NOW_CSS, ".now-ember .band-grid")).toContain("repeat(3,minmax(0,1fr))");
   });
 
-  it("moves the coach only when motion is welcome", () => {
-    expect(NOW_CSS).toMatch(/@media \(prefers-reduced-motion:no-preference\)\{[^}]*\.coach/);
+  it("keeps no empty room in the card, and moves nothing when the ring shows", () => {
+    expect(NOW_CSS).not.toContain("visibility:hidden");
+    expect(rule(NOW_CSS, ".now-ember .button.sign[data-coached]")).toBe(
+      "outline:2px solid var(--wd-focus);outline-offset:3px",
+    );
   });
 });

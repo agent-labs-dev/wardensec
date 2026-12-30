@@ -18,18 +18,39 @@ once and paused.
 
 ## `DEFEND_REVERT_STUCK`
 
-An action's item was not put back within an hour of its expiry. The verifier stops trying; the remaining inverse is yours.
+An undo can stall for an hour after expiry or for minutes after a failed plan step. One case needs immediate review.
+If the network or metadata still differs after 30 seconds of checks, Defend stops the undo and keeps the instance in Standby.
+Restore the recorded instance settings before signing a new undo or returning the instance to service manually.
+
+The mail tells you what happened.
+
+- **The undo failed.** The verifier stopped trying; the remaining inverse is yours.
+- **The undo is late.** The verifier could not start it, or could not check that it is safe to run, and is still trying. If
+  the check is what fails, it stops after ten more minutes and a second mail says the undo failed.
+- **An interface is left.** The host is gone, but a network interface it had is still in the isolation group, or could not
+  be read. The verifier does not change it, because it may have a new owner. Delete it, or give it the groups it needs and
+  remove its `wardensec:isolated` tag; the verifier then closes the item by itself.
 
 1. `warden defend undo --print` prints the exact inverse for the action ([`defend-undo`](defend-undo.md)). Run it with your own session.
 2. Find out why the verifier could not: a failing call in its log group, a target it cannot read, a throttled trail.
 
 ## `DEFEND_HOLD_UNDONE`
 
-Someone outside the identities Defend never fights undid a live containment. The verifier put it back.
+A live containment was undone. The mail says whether the verifier put it back:
+
+- **UNDONE.** Someone outside the identities Defend never fights undid it, and the verifier put it back.
+- **ALERT.** Part of it is not back, and it needs you. For an isolated host: an interface was attached after the isolation, the
+  security group that isolates it was opened or replaced, or a step was undone that the verifier may not write again. The
+  verifier changes only what an approver signed. It puts each item back three times, then stops writing to it and pages for
+  each part it finds undone after that.
+- **ALERT, not checked.** The verifier could not read the hold for ten minutes. Find what it cannot read in its log group: a
+  throttled call or a denied one. It pages again only after a full read succeeds and a new stretch begins.
 
 1. Read CloudTrail for the target around the time in the finding: who undid it, and from where.
 2. If it was a colleague who meant it, end the action with a signed undo instead of fighting it. If nobody did, treat it as
    the attacker the containment was for.
+3. For an attached interface, detach it or give it only the `wardensec-isolation` group. For an opened group, remove every
+   rule from it. Every host isolated in that VPC sits in it, so check them all.
 
 ## `DEFEND_FENCE_MISMATCH`
 
@@ -82,7 +103,46 @@ The verifier writes nothing over a change it did not make.
 Defend is paused, by an approver, after a deviation, or after tamper. It takes no new act until an approver resumes it.
 
 1. The pause says who paused it. A pause after a deviation or tamper: read that code's section first.
-2. Resume with a signed record when you are satisfied.
+2. When you are satisfied, open [Settings, Defend](/settings#s-defend) and sign **Resume**. After the verifier's own pause
+   it takes effect at once with two approvers, and with one approver after the wait the page names (4 hours by default).
+3. If the page says a new wrong write was found, that finding voided the Resume you signed. Read it, then sign Resume
+   again.
+
+While Defend is paused:
+
+- An approved action that has made no change yet makes none. If the pause outlasts its ten-minute start window it ends
+  unchanged, and a mail says to sign it again. If its first call went out and no answer came back, the verifier checks
+  whether that call changed anything, does not send it again while the pause stands, and undoes it when the window ends.
+- An action that has already changed something finishes its remaining steps, and every undo still runs. A block already
+  in force is put back when someone else removes it, until it expires or its order is cancelled.
+- No standing order judges an event, whoever paused Defend. An event an order watches for is recorded as discarded, and
+  a `DEFEND_PAUSED` page says how many. After you resume, read what those orders watch for the time of the pause: no
+  order acts on it later, even if AWS delivers it again.
+
+## A Defend upgrade that has not finished
+
+When upgrading from v0.1.0 to v0.1.1 with live holds, finish the Defend stack update promptly. After you sign the
+adoption, the v0.1.0 verifier stops confirming, renewing and undoing holds. A hold can stay in place past its expiry
+until the new verifier runs.
+
+From v0.1.1 onward, the running verifier confirms, renews and undoes live holds between adoption and the end of the
+upgrade. It starts nothing new.
+
+- A hold someone else undoes in that time is put back only when the upgrade finishes. The verifier pages once for each
+  one. Finish the upgrade, or contain the target yourself.
+- Standing orders judge nothing in that time, and their queue keeps an event for one hour. An event older than that is
+  lost and never fires its order. The verifier pages once when 45 minutes have passed with an order in force.
+
+1. Finish the upgrade: run the command the upgrade session printed.
+2. Read what the standing orders watch since the release was adopted, and contain by hand what they would have.
+
+## `defend.fence.outside`
+
+A log line, not a page: someone other than the fence writer attached or detached a Warden fence policy on a target Defend
+fences. Defend does not pause for it, because anyone with that permission could then pause Defend.
+
+1. Read the target's `AttachRolePolicy`, `AttachUserPolicy`, `DetachRolePolicy` and `DetachUserPolicy` events in CloudTrail
+   and find who made them.
 
 ## `DEFEND_CONFIRM_FAILED`
 

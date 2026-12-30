@@ -5,7 +5,7 @@ export const CENSUS_DEADLINE = "wardensec-census-deadline";
 import { z } from "zod";
 import { isStoredPhysicalId } from "../awslite/svc/physical-id.js";
 import { DetailFailure } from "../state/optional-details.js";
-import { TEMPLATE_NAMES, type TemplateName, type WhyId, whyIds } from "./why.js";
+import { TEMPLATE_NAMES, type TemplateName, WHY_SINCE_V010, type WhyId, whyIds } from "./why.js";
 
 export type AwsPlace = { readonly account: string; readonly region: string };
 export type ClusterPlace = { readonly cluster: string; readonly namespace: string | null };
@@ -185,10 +185,25 @@ const InventoryReadSchema = InventorySchema.extend({
   inventory_listing_gap: z.string().max(120).optional(),
 });
 
+type Reasoned = { readonly part: Part; readonly name: string; readonly why: WhyId | null };
+const laterId = (r: Reasoned) => WHY_SINCE_V010.find((id) => id === `${r.part}/${r.name}`);
+
+/**
+ * An inventory as it is saved. v0.1.0 refuses the whole document for one reason id it does not know, and a customer can
+ * return to v0.1.0, so a later id is saved as null. The row itself says which id that was: `parseInventory` restores it.
+ */
+export function savedInventory<T extends Pick<InstallInventory, "rows" | "drift">>(inv: T): T {
+  const save = <R extends Reasoned>(r: R): R => (r.why !== null && r.why === laterId(r) ? { ...r, why: null } : r);
+  return { ...inv, rows: inv.rows.map(save), drift: { ...inv.drift, missing: inv.drift.missing.map(save) } };
+}
+
 /** A stored inventory, re-validated; null when it is anything but exactly the shape. */
 export function parseInventory(value: unknown): InstallInventory | null {
   const r = InventoryReadSchema.safeParse(value);
-  return r.success ? (r.data as InstallInventory) : null;
+  if (!r.success) return null;
+  const inv = r.data as InstallInventory;
+  const restore = <R extends Reasoned>(row: R): R => (row.why === null ? { ...row, why: laterId(row) ?? null } : row);
+  return { ...inv, rows: inv.rows.map(restore), drift: { ...inv.drift, missing: inv.drift.missing.map(restore) } };
 }
 
 /** Where a run's inventory is stored. */

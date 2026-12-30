@@ -17,6 +17,7 @@ const existing = {
   "src/rules/__fixtures__/V-045.ts": "G6akn4SvxRdjEXf9j7gY2LQgyaBE_53yr_2uFXR303Q",
   "src/rules/clauses/__fixtures__/trail.ts": "lhA0UZxE6dFv1GV9a-sYQ3I5Lwf2ct3FPahi-uTELpM",
   "src/setup/bootstrap/__fixtures__/approved-estate.ts": "qv1OyIz5LJmuH37LGdPbBFPD8e0OzgfaDnOFXwlqeu0",
+  "src/setup/bootstrap/__fixtures__/serial-install.ts": "MVU3WQvZQUu8d2g0rybaZD56IZfiYdtXg6vE-gyKplc",
   "src/trial/__fixtures__/wire.ts": "yVFuRTAa8TlX_Dx1H0M2zZQuHz3DgYYnMIMCUtx-DK0",
   "src/verifier/standing/__fixtures__/template-cases.ts": "vAISpmDlCyMpzCjJWuxITpuIa8rWyllDmE8LFQFf3n4",
   "src/verifier/standing/__fixtures__/templates.ts": "kD33KLq7ZNmapsgqFjr1uSLBbXS1MiiR0ihJusVAlog",

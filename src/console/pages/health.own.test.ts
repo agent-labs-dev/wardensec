@@ -6,6 +6,7 @@ import { V025 } from "../../rules/core/V-025.js";
 import { consoleHarness, VIEWER } from "../__fixtures__/signing.js";
 import { codeOfTitle, floodSaid, ownLooks, ownNotes, resolvedSelfCodes } from "../model/own-health.js";
 import type { ConsoleHealthRead } from "../types.js";
+import { OVERVIEW_WORDS } from "../words/overview.js";
 import { needRows, needsPerson, selfCodeWords, validHealth } from "./health.js";
 
 // Warden's own self codes below high leave the estate's Findings; Install's Needs a person names each under its list,
@@ -238,9 +239,8 @@ it("Overview merges later checks and excludes the settled full-scan check", asyn
   h.deps.store.hourly = () => Promise.resolve({ history: null, board: later });
   h.deps.health = () => Promise.resolve({ ...read(), settled: ["AUTHORITY_GENESIS", "AUTHORITY_REFUSED"] });
   const html = (await h.get(VIEWER, "/overview")).body;
-  const line = html.match(/<p class="own-checks">.*?<\/p>/)?.[0];
-  expect(line).toContain("2 open · 1 Cannot tell");
-  expect(line).toContain("1 Look");
+  // Warden's own checks are not among the problems of the accounts: Overview has one link to them.
+  expect(html.match(/<p class="own-checks">.*?<\/p>/)?.[0]).toContain(`>${OVERVIEW_WORDS.checks_link}</a>`);
   const scan = html.split("<summary>Scan findings by severity</summary>")[1]?.split("</details>")[0];
   expect(scan).toContain("1 row open (1 high)");
 });

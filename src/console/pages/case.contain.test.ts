@@ -142,10 +142,11 @@ describe("the strip on the case page", () => {
     );
     expect(plain(strip)).not.toContain("1 min 39 s");
     const page = caseParts(s, c, undefined, strip);
-    // The headline and the response lead; the state bar and this strip follow them, in sight.
-    expect(page.indexOf('id="contain"')).toBeGreaterThan(page.indexOf('data-part="bar"'));
-    expect(page.indexOf('data-part="bar"')).toBeGreaterThan(page.indexOf('data-part="response"'));
-    expect(page.indexOf('id="contain"')).toBeLessThan(page.indexOf('data-part="lineage"'));
+    // The headline leads; the state bar and this strip stand under it, in sight, above the response.
+    const at = ['data-part="headline"', 'data-part="bar"', 'data-part="contain"', 'data-part="response"'];
+    const places = at.map((x) => page.indexOf(x));
+    expect(places[0]).toBeGreaterThanOrEqual(0);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
     expect(page).not.toContain('id="case-status-details"');
     for (const m of strip.matchAll(/href="#([a-z]+)"/g)) expect(page, m[1]).toContain(`id="${m[1]}"`);
   });

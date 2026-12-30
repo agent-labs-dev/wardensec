@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLAN_NAMES, planNameHtml } from "./plans.js";
+import { PLAN_NAMES, planName, planNameHtml } from "./plans.js";
 
 // The console's fixed plan display table (section 10). The plan id is free text inside a signed licence: it is shown,
 // never read for a decision, and an id the table does not know is shown escaped.
@@ -21,6 +21,8 @@ describe("the plan display table", () => {
     expect(planNameHtml("pro")).toBe("pro");
     expect(planNameHtml(`<img src=x onerror="a">`)).toBe("&lt;img src=x onerror=&quot;a&quot;&gt;");
     expect(planNameHtml("a‮b&c")).toBe("ab&amp;c");
+    // Plain text for a line that is escaped where it is drawn.
+    expect([planName("defend-early"), planName("R&D")]).toEqual(["Defend", "R&D"]);
   });
 
   it("does not match an id by prefix, case or inherited name", () => {

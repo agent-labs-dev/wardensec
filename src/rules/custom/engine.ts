@@ -1,8 +1,10 @@
 import { type AdmittedText, admitValue } from "../../fieldpolicy/finding-value.js";
-import type { AccountId, IsoDateTime, Sev } from "../../model/index.js";
+import type { AccountId, EvidenceKind, EvidenceRecord, IsoDateTime, Sev } from "../../model/index.js";
 import { sha256Hex } from "../../model/index.js";
 import type { ReadCalls } from "../../model/read-calls.js";
+import type { Cidr } from "../../normalise/ipclass.js";
 import { collectorForNeed } from "../ctx.js";
+import { factScopes } from "../facts/scope.js";
 import type { CoverageView, NeedStatus, RuleNeed, ScopeRef, SelfSignal, Snapshot } from "../types.js";
 import {
   estimateRuleCost,
@@ -64,6 +66,8 @@ export interface CustomStepInput {
   readonly hub_account: AccountId;
   // The install's keyed hasher: literals compared with keyed values are keyed with it, never stored.
   readonly keyed: KeyedHasher;
+  // The network behind a stored keyed hash, when this run read it.
+  readonly networkOf?: (h: string) => Cidr | undefined;
   readonly pack: readonly CustomEntry[];
   readonly custom: readonly CustomEntry[];
   // Fingerprints already on the board: a finding of one of these is not new and does not count toward the cap.
@@ -161,6 +165,15 @@ function needsCoverage(
     }
   }
   return { missing, unobserved };
+}
+
+// The scope a joined kind is read in for one record: the account for a kind read account-wide, else the record's Region.
+// A bucket is listed from one Region and names its own.
+function joinScope(rec: EvidenceRecord, to: EvidenceKind): ScopeRef {
+  const account = rec.source.account;
+  if ((factScopes as Partial<Record<EvidenceKind, string>>)[to] === "account") return { account };
+  const at = rec.kind === "s3.bucket" ? rec.material.Location : undefined;
+  return { account, region: typeof at === "string" && at !== "" ? at : rec.source.region } as ScopeRef;
 }
 
 function fieldsRead(p: P, scope: readonly FieldDef[], out: Map<string, FieldDef>): void {
@@ -321,13 +334,46 @@ export function runCustomRules(input: CustomStepInput): CustomStepResult {
       // A kind with no usable read is UNOBSERVED, never false: the rule does not run and says so.
       if (cov.missing) continue;
 
-      const compiled = compileRule(rule, table, { keyed: input.keyed, aliases }) as CompiledAssetRule;
+      const compiled = compileRule(rule, table, {
+        keyed: input.keyed,
+        aliases,
+        ...(input.networkOf === undefined ? {} : { networkOf: input.networkOf }),
+      }) as CompiledAssetRule;
       const index = compiled.join === undefined ? undefined : joins.get(compiled.join.via);
       const counter: Counter = { visits: 0 };
       const facts = new Map<string, FieldDef>();
       fieldsRead(rule.match.where, table.kinds[compiled.kind] ?? [], facts);
       const matched: CustomFinding[] = [];
       const title = customTitle(rule, input.keyed);
+      // "None of the joined records" is a claim of absence: it holds only where every one of them was read.
+      const absent = compiled.join?.mode === "none" ? compiled.join.to : undefined;
+      const joined = new Map<string, NeedStatus>();
+      const held = new Set<string>();
+      const joinRead = (rec: EvidenceRecord, to: EvidenceKind): boolean => {
+        const at = joinScope(rec, to);
+        const key = `${at.account}|${at.region ?? ""}`;
+        let status = joined.get(key);
+        if (status === undefined) {
+          const read = input.coverage.needStatus(to, at);
+          status = read === "OK" && input.coverage.declaredUnread(to, at) ? "PARTIAL" : read;
+          joined.set(key, status);
+        }
+        if (status === "OK") return true;
+        holdAt(rec, to, status);
+        return false;
+      };
+      // Named at the record's own scope, where its row stands on the board, so the row is held and never resolved.
+      const holdAt = (rec: EvidenceRecord, need: EvidenceKind, status: NeedStatus): void => {
+        const own = { account: rec.source.account, region: rec.source.region } as ScopeRef;
+        const place = `${own.account}|${own.region}`;
+        if (!held.has(place)) {
+          held.add(place);
+          const named = cov.unobserved.some(
+            (u) => u.need === need && u.scope?.account === own.account && u.scope.region === own.region,
+          );
+          if (!named) unobserved.push({ rule_id: rule.id, provenance, need, scope: own, status });
+        }
+      };
       // The estimate bounds the count; the clock is the backstop.
       let abandoned = false;
       for (const rec of input.snapshot.byKind(compiled.kind)) {
@@ -335,7 +381,17 @@ export function runCustomRules(input: CustomStepInput): CustomStepResult {
           abandoned = true;
           break;
         }
-        if (!evalAssetRecord(compiled, rec, input.now, index, counter)) continue;
+        const unplaced = counter.unplaced ?? 0;
+        if (!evalAssetRecord(compiled, rec, input.now, index, counter)) {
+          // It may hold: a network it turns on is known here only by its hash.
+          if (
+            (counter.unplaced ?? 0) > unplaced &&
+            evalAssetRecord(compiled, rec, input.now, index, { visits: 0 }, true)
+          )
+            holdAt(rec, rec.kind, "PARTIAL");
+          continue;
+        }
+        if (absent !== undefined && !joinRead(rec, absent)) continue;
         const view = recordView(rec, input.now);
         const f: Record<string, CustomFactValue[]> = {};
         for (const fd of facts.values()) {

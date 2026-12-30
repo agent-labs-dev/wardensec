@@ -254,6 +254,15 @@ const privileged = (d: Awaited<ReturnType<typeof day>>) =>
     .filter((f) => f.rule_id === "V-043")
     .map((f) => `${String(f.facts.check)}:${f.severity.floor}`);
 
+// The act role is one principal across its sessions: its unproven calls are one High row, which cites every one of them.
+const expectOneHighCitingAll = (d: Awaited<ReturnType<typeof day>>): void => {
+  expect(privileged(d)).toEqual(["FIRST_PRIVILEGED_USE:high"]);
+  const row = citing(d.run.artifacts.findings, d.calls).find((f) => f.rule_id === "V-043");
+  expect(row?.evidence.map((c) => c.ref as string).sort()).toEqual(
+    d.calls.map((e) => tidFor(e.eventID) as string).sort(),
+  );
+};
+
 describe("a containment the owner signed and its undo, then the hourly check", () => {
   it(
     "files no privileged use row and opens no case on the act role; the run reads the act as signed and undone",
@@ -279,7 +288,7 @@ describe("a containment the owner signed and its undo, then the hourly check", (
     "names the same calls at full severity and opens the case when the ledger holds no signed record of them",
     async () => {
       const d = await day("unrecorded");
-      expect(privileged(d)).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+      expectOneHighCitingAll(d);
       const own = new Set(stores.at(-1)?.deployment ?? []);
       expect(d.calls.some((e) => own.has(tidFor(e.eventID)))).toBe(false);
       expect(casesOf(d).length).toBeGreaterThan(0);
@@ -291,7 +300,7 @@ describe("a containment the owner signed and its undo, then the hourly check", (
     "names the act's keys on another target than the act names, and opens the case",
     async () => {
       const d = await day("other_target");
-      expect(privileged(d)).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+      expectOneHighCitingAll(d);
       expect(casesOf(d).length).toBeGreaterThan(0);
     },
     TIMEOUT,
@@ -301,7 +310,7 @@ describe("a containment the owner signed and its undo, then the hourly check", (
     "names the act's keys an hour after its sessions ended, and opens the case",
     async () => {
       const d = await day("hour_after");
-      expect(privileged(d)).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+      expectOneHighCitingAll(d);
       expect(casesOf(d).length).toBeGreaterThan(0);
     },
     TIMEOUT,
@@ -312,7 +321,7 @@ describe("a containment the owner signed and its undo, then the hourly check", (
     async () => {
       const d = await day("not_a_keeper");
       expect(splits(d)).toEqual(["signature"]);
-      expect(privileged(d)).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+      expectOneHighCitingAll(d);
       const own = new Set(stores.at(-1)?.deployment ?? []);
       expect(d.calls.some((e) => own.has(tidFor(e.eventID)))).toBe(false);
       expect(casesOf(d).length).toBeGreaterThan(0);
@@ -336,7 +345,7 @@ describe("a containment the owner signed and its undo, then the hourly check", (
     "names the plan's keys on another role than the plan names, and opens the case",
     async () => {
       const d = await day("plan_other_target");
-      expect(privileged(d)).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+      expectOneHighCitingAll(d);
       expect(casesOf(d).length).toBeGreaterThan(0);
     },
     TIMEOUT,

@@ -3,15 +3,17 @@
 // The gate's prefix of the release bucket is write-once (wardensec-base.yaml NeverOverwrite: every PutObject carries
 // If-None-Match) and the head never deletes, so the lease is not one key written and deleted but a numbered series of
 // write-once keys. Run k holds `gate/lease/<k>.json`, taken with `IfNoneMatch: "*"`; writing its journal
-// `gate/reconcile/<k>.json` releases it; a lease whose journal never came is free 15 minutes after it was taken, which
-// is the head's whole timeout, so its holder is gone. Keys carry k inverted (10^10 - 1 - k, ten digits), so a listing
-// of one key, ascending, is the newest: nobody walks the history.
+// `gate/reconcile/<k>.json` releases it; a lease whose journal never came is free 16 minutes after it was taken: the
+// head's whole timeout and a minute for clock skew, so its holder is gone. Keys carry k inverted (10^10 - 1 - k, ten
+// digits), so a listing of one key, ascending, is the newest: nobody walks the history.
 //
 // A caller that finds lease k held writes `gate/queued/<k>.json` (`IfNoneMatch` again: a second ring is the same ring)
 // and answers GATE_BELL_QUEUED. Before it gives up its run, the holder looks for that key and runs once more under
 // lease k+1. A ring that lands after the holder looked and before its journal is written is caught by the ringer: it
 // looks for journal k after queueing and, finding it, takes the lease itself. The installer's `refresh` and the hourly
 // `sweep` take the same lease when they are wired (log: open items).
+//
+// Writer lease runs first: one ring waits via `waitForWriter`; the 15-minute schedule covers timeouts.
 
 /** The gate prefix of the release bucket, as the head reaches it. Write-once, never deleted. */
 export interface GateStore {
@@ -22,8 +24,9 @@ export interface GateStore {
   putIfAbsent(key: string, bytes: Uint8Array): Promise<"put" | "exists">;
 }
 
-/** How long a lease is held without its journal: the head's own timeout (900 s). */
-export const LEASE_MS = 15 * 60_000;
+const HEAD_TIMEOUT_MS = 15 * 60_000;
+/** How long a lease is held without its journal: the head's own timeout (900 s) plus a clock-skew margin (60 s). */
+export const LEASE_MS = HEAD_TIMEOUT_MS + 60_000;
 export const LEASE_PREFIX = "gate/lease/";
 export const QUEUED_PREFIX = "gate/queued/";
 export const JOURNAL_PREFIX = "gate/reconcile/";
@@ -88,7 +91,7 @@ export type Take =
   | { readonly held: true; readonly k: number }
   | { readonly held: false; readonly k: number; readonly queued: "put" | "exists" };
 
-/** Whether run k is over: its journal is written, or its lease was taken more than LEASE_MS ago. */
+/** Whether run k is over: its journal is written, or its lease was taken LEASE_MS ago or earlier. */
 async function free(store: GateStore, k: number, modified: number | null, now: number): Promise<boolean> {
   if ((await store.get(journalKey(k))) !== null) return true;
   const at = takenAt(await store.get(leaseKey(k)), k, modified);
@@ -124,7 +127,7 @@ export async function takeLease(store: GateStore, now: () => number): Promise<Ta
 // A head can start an Invoke just before its own timeout. Lambda can accept it during the Invoke deadline
 // and then run the executor for its full configured 300 seconds, even after the head has gone.
 export const HANDS_INVOKE_DEADLINE_MS = 330_000;
-const BOOTSTRAP_LEASE_MS = LEASE_MS + HANDS_INVOKE_DEADLINE_MS + 300_000;
+const BOOTSTRAP_LEASE_MS = HEAD_TIMEOUT_MS + HANDS_INVOKE_DEADLINE_MS + 300_000;
 /** Serialize chart apply and bootstrap close, including a hands invocation that can outlive the head. */
 export function takeBootstrapLease(store: GateStore, now: () => number) {
   return takeMutationLease(store, now, "bootstrap", BOOTSTRAP_LEASE_MS);
@@ -135,12 +138,17 @@ export function takeWriterLease(store: GateStore, now: () => number) {
   return takeMutationLease(store, now, "writer", BOOTSTRAP_LEASE_MS);
 }
 
+/** Registers the one ring that waits for writer lease `k`; false when another ring already does. */
+export async function waitForWriter(store: GateStore, k: number, now: () => number): Promise<boolean> {
+  return (await store.putIfAbsent(sequenceKey("gate/writer/queued/", k), enc({ v: 1, k, at_ms: now() }))) === "put";
+}
+
 async function takeMutationLease(
   store: GateStore,
   now: () => number,
   scope: "bootstrap" | "writer",
   ttl: number,
-): Promise<{ release: (() => Promise<void>) | null; until: number | null }> {
+): Promise<{ release: (() => Promise<void>) | null; until: number | null; k: number }> {
   const prefix = `gate/${scope}/lease/`;
   const lease = (k: number) => `${prefix}${inverted(k)}.json`;
   const released = (k: number) => `gate/${scope}/released/${inverted(k)}.json`;
@@ -148,14 +156,15 @@ async function takeMutationLease(
   if (top !== null && (await store.get(released(top.k))) === null) {
     const at = takenAt(await store.get(lease(top.k)), top.k, top.modified_ms);
     const until = at === null ? null : at + ttl;
-    if (until === null || now() < until) return { release: null, until };
+    if (until === null || now() < until) return { release: null, until, k: top.k };
   }
   const k = (top?.k ?? 0) + 1;
   const body: LeaseBody = { v: 1, k, taken_ms: now() };
-  if ((await store.putIfAbsent(lease(k), enc(body))) !== "put") return { release: null, until: null };
+  if ((await store.putIfAbsent(lease(k), enc(body))) !== "put") return { release: null, until: null, k };
   const written = await newest(store, prefix);
   const at = Math.max(body.taken_ms, written?.k === k ? (written.modified_ms ?? body.taken_ms) : body.taken_ms);
   return {
+    k,
     until: at + ttl,
     release: async () => {
       await store.putIfAbsent(released(k), enc({ v: 1, k }));

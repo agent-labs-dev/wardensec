@@ -1,11 +1,11 @@
+import type { ClientRequest } from "node:http";
 import { Agent, type RequestOptions } from "node:https";
 import { isIP, connect as tcpConnect } from "node:net";
-import { connect as tlsConnect } from "node:tls";
+import { type TLSSocket, connect as tlsConnect } from "node:tls";
 
 // The proxy environment as the product reads it, for every outbound path: the scanner's SDK handler (src/net/http.ts)
-// and the awslite transport (http.ts here) share this one resolver, and the awslite transport tunnels with the agent
-// below (an http or https proxy; user:pass becomes Basic proxy credentials). Node builtins only: this file is in the closure of the Lambda zips (the notary, the gate), which reach no
-// third-party code.
+// and the awslite transport (http.ts here) share this resolver, and that transport tunnels with the agent below. Node
+// builtins only: the Lambda zips (the notary, the gate) hold this file and reach no third-party code.
 
 export type ProxyEnv = Readonly<Record<string, string | undefined>>;
 
@@ -67,6 +67,41 @@ export function awsProxyFor(url: string | URL, env: ProxyEnv): string | null {
   return fallback === "" ? null : fallback;
 }
 
+/**
+ * A proxy address as the environment writes it: `host:port` alone means http, as curl reads it. Throws without the
+ * value, which may hold a password.
+ */
+export function parseProxyUrl(value: string): URL {
+  const text = value.trim();
+  const url = URL.parse(text.includes("://") ? text : `http://${text}`);
+  if (url === null) throw new TypeError("the proxy address is not a URL");
+  return url;
+}
+
+export function checkProxyScheme(proxy: URL): void {
+  if (proxy.protocol !== "http:" && proxy.protocol !== "https:") {
+    throw new TypeError("the egress proxy is reached over http or https");
+  }
+}
+
+// Decodes what is percent-encoded and keeps any other "%" as written.
+function decodeUserinfo(text: string): string {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/** The Proxy-Authorization value for the credentials in a proxy URL, or null when it has none. */
+export function proxyAuthorization(proxy: URL): string | null {
+  if (proxy.username === "" && proxy.password === "") return null;
+  const pair = `${decodeUserinfo(proxy.username)}:${decodeUserinfo(proxy.password)}`;
+  return `Basic ${Buffer.from(pair).toString("base64")}`;
+}
+
 const MAX_CONNECT_REPLY_BYTES = 16 * 1024;
 const REFUSAL_CODE = /^EGRESS_[A-Z_]{1,40}$/;
 
@@ -86,31 +121,31 @@ export class TunnelRefused extends Error {
 }
 
 type Duplex = NonNullable<ReturnType<Agent["createConnection"]>>;
+/** `wanted`: the request is not settled. */
+export type TunnelOptions = RequestOptions & { readonly wanted?: () => boolean };
 const SAFE_CAUSE = /^[A-Z][A-Z0-9_]{1,31}$/;
 
 // A TLS agent whose sockets are CONNECT tunnels through an HTTP proxy. TLS is the request's own, end to end with the
-// target: the proxy sees the host and port and nothing more. The tunnel opens within `connectTimeoutMs`.
+// target: the proxy sees only the host and port. The request gets its socket once the target's TLS handshake ends,
+// within `connectTimeoutMs`.
 export class ConnectTunnelAgent extends Agent {
   private readonly proxy: URL;
+  readonly opening = new Set<() => void>();
   constructor(
     proxyUrl: string,
     private readonly connectTimeoutMs: number,
     opts: { readonly keepAlive: boolean; readonly maxSockets: number; readonly timeout?: number },
   ) {
     super(opts);
-    this.proxy = new URL(proxyUrl);
-    if (this.proxy.protocol !== "http:" && this.proxy.protocol !== "https:") {
-      throw new TypeError("the egress proxy is reached over http or https");
-    }
-    this.proxyAuth =
-      this.proxy.username === "" && this.proxy.password === ""
-        ? ""
-        : `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(this.proxy.username)}:${decodeURIComponent(this.proxy.password)}`).toString("base64")}\r\n`;
+    this.proxy = parseProxyUrl(proxyUrl);
+    checkProxyScheme(this.proxy);
+    const authorization = proxyAuthorization(this.proxy);
+    this.proxyAuth = authorization === null ? "" : `Proxy-Authorization: ${authorization}\r\n`;
   }
   private readonly proxyAuth: string;
 
-  // Node calls this with the request's connection options and a callback (the asynchronous form of createConnection).
-  override createConnection(options: RequestOptions, cb?: (err: Error | null, stream: Duplex) => void): undefined {
+  // Node calls this with the request's options and a callback (the asynchronous form of createConnection).
+  override createConnection(options: TunnelOptions, cb?: (err: Error | null, stream: Duplex) => void): undefined {
     const host = String(options.host ?? options.hostname ?? "");
     const port = Number(options.port ?? 443);
     const target = `${isIP(host) === 6 ? `[${host}]` : host}:${port}`;
@@ -126,47 +161,51 @@ export class ConnectTunnelAgent extends Agent {
           minVersion: "TLSv1.2",
         })
       : tcpConnect({ host: proxyHost, port: proxyPort });
-    const chunks: Buffer[] = [];
-    let size = 0;
+    let buffered: Buffer = Buffer.alloc(0);
     let settled = false;
+    let handshake: TLSSocket | undefined;
     const cleanup = (): void => {
       settled = true;
       clearTimeout(timer);
+      this.opening.delete(recheck);
+      release();
+    };
+    const release = (): void => {
       socket.removeListener("error", onError);
       socket.removeListener("end", onEnd);
       socket.removeListener("data", onData);
     };
-    const fail = (e: TunnelRefused): void => {
-      if (settled) return;
+    const drop = (): void => {
       cleanup();
+      handshake?.destroy();
       socket.destroy();
+    };
+    const fail = (e: Error): void => {
+      if (settled) return;
+      drop();
       done(e);
     };
-    const timer = setTimeout(
-      () => fail(new TunnelRefused(target, undefined, undefined, "ETIMEDOUT")),
-      this.connectTimeoutMs,
-    );
-    const onError = (e: NodeJS.ErrnoException): void => {
-      const code = typeof e.code === "string" && SAFE_CAUSE.test(e.code) ? e.code : undefined;
-      fail(new TunnelRefused(target, undefined, undefined, code));
+    const refuse = (cause?: string, status?: number, refusal?: string): void =>
+      fail(new TunnelRefused(target, status, refusal, cause));
+    const name = this.getName(options);
+    // Node opens a queued request's tunnel with an earlier request's options.
+    const recheck = (): void => {
+      if (options.wanted?.() === false && this.requests[name] === undefined) drop();
     };
-    const onEnd = (): void => fail(new TunnelRefused(target, undefined, undefined, "ECONNRESET"));
-    const onData = (chunk: Buffer): void => {
+    this.opening.add(recheck);
+    const timer = setTimeout(() => refuse("ETIMEDOUT"), this.connectTimeoutMs);
+    const onError = (e: NodeJS.ErrnoException): void => {
+      refuse(typeof e.code === "string" && SAFE_CAUSE.test(e.code) ? e.code : undefined);
+    };
+    const onEnd = (): void => refuse("ECONNRESET");
+    const onData = (chunk: Buffer) => {
       if (settled) return;
-      chunks.push(chunk);
-      size += chunk.length;
-      const buffered = Buffer.concat(chunks, size);
+      buffered = Buffer.concat([buffered, chunk]);
       const end = buffered.indexOf("\r\n\r\n");
-      if (end === -1) {
-        if (size > MAX_CONNECT_REPLY_BYTES) fail(new TunnelRefused(target, undefined, undefined, "BAD_REPLY"));
-        return;
-      }
+      if (end === -1) return buffered.length > MAX_CONNECT_REPLY_BYTES ? refuse("BAD_REPLY") : undefined;
       const head = buffered.subarray(0, end).toString("latin1");
       const m = /^HTTP\/1\.[01] (\d{3})/.exec(head);
-      if (m === null) {
-        fail(new TunnelRefused(target, undefined, undefined, "BAD_REPLY"));
-        return;
-      }
+      if (m === null) return refuse("BAD_REPLY");
       const status = Number(m[1]);
       if (status !== 200) {
         const values = head
@@ -175,15 +214,11 @@ export class ConnectTunnelAgent extends Agent {
           .filter((l) => l.toLowerCase().startsWith("x-wardensec-egress:"))
           .map((l) => l.slice("x-wardensec-egress:".length).trim());
         const refusal = values.length === 1 && REFUSAL_CODE.test(values[0] ?? "") ? values[0] : undefined;
-        fail(new TunnelRefused(target, status, refusal, undefined));
-        return;
+        return refuse(undefined, status, refusal);
       }
       // Whatever followed the reply belongs to the target's TLS; a proxy sends nothing before the client hello.
-      if (buffered.length > end + 4) {
-        fail(new TunnelRefused(target, undefined, undefined, "BAD_REPLY"));
-        return;
-      }
-      cleanup();
+      if (buffered.length > end + 4) return refuse("BAD_REPLY");
+      release();
       // The request's TLS options minus the tcp ones.
       const { port: _p, path: _path, ...tls } = options as Record<string, unknown>;
       const secure = tlsConnect({
@@ -191,7 +226,14 @@ export class ConnectTunnelAgent extends Agent {
         socket,
         servername: (tls.servername as string | undefined) ?? (isIP(host) === 0 ? host : undefined),
       });
-      done(null, secure);
+      handshake = secure;
+      secure.once("error", fail);
+      secure.once("secureConnect", () => {
+        if (settled) return;
+        cleanup();
+        secure.removeListener("error", fail);
+        done(null, secure);
+      });
     };
     socket.on("error", onError);
     socket.on("end", onEnd);
@@ -201,4 +243,14 @@ export class ConnectTunnelAgent extends Agent {
     });
     return undefined;
   }
+}
+
+/** Takes a settled request out of its agent's queue and drops each opening tunnel nobody needs. */
+export function retire(agent: Agent, request: ClientRequest): void {
+  const queues = agent.requests as Record<string, ClientRequest[]>;
+  for (const [name, queue] of Object.entries(queues)) {
+    if (queue.includes(request)) queue.splice(queue.indexOf(request), 1);
+    if (queue.length === 0) delete queues[name];
+  }
+  if (agent instanceof ConnectTunnelAgent) for (const recheck of agent.opening) recheck();
 }

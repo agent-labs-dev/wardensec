@@ -23,7 +23,12 @@ export type TagState =
   | { readonly is: "gone" | "stands" }
   | { readonly is: "record"; readonly state: string; readonly until?: number }
   /** `read`: the AWS CLI command that reads its state, for a person to run. */
-  | { readonly is: "unread"; readonly read: string };
+  | {
+      readonly is: "unread";
+      readonly read: string;
+      /** AWS refused the read for want of permission: not a server error, throttling or a lost connection. */
+      readonly denied?: true;
+    };
 
 export interface StateReaders {
   /** The administrator's SDK caller, held to the uninstall's door. */
@@ -254,6 +259,8 @@ function judge(items: readonly Item[], key: string, id: string, k: Pick<Ec2Kind,
   return k.records?.includes(state.toLowerCase()) ? { is: "record", state } : STANDS;
 }
 
+const refusedPermission = (e: unknown): boolean =>
+  e instanceof AwsCallError && e.httpStatus === 403 && /^AccessDenied(Exception)?$/.test(e.code);
 const codeOf = (e: unknown): string | null => (e instanceof AwsCallError || e instanceof AwsError ? e.code : null);
 
 interface Reader {
@@ -527,6 +534,7 @@ export async function tagState(
           : {
               is: "unread",
               read: `aws s3api get-bucket-tagging --region ${place.region} --bucket ${bucket[2]} --expected-bucket-owner ${place.account}`,
+              ...(refusedPermission(error) ? { denied: true } : {}),
             };
     }
   }

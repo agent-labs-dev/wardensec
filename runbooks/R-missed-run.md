@@ -1,7 +1,7 @@
 # R-missed-run — the run did not happen, or the run failed
 
 The `wardensec-deadman` alarm pages after 25 hours with no finished full scan on the default daily schedule.
-CloudWatch measures complete hourly periods. On a new install, only periods starting at or after the hub was created count. Check Now for the first full scan's
+CloudWatch measures complete hourly periods. On a new install, only periods starting at or after the hub was created count. Check Home for the first full scan's
 deadline and Runs for what happened. A failed digest also leads here.
 
 The dead-man counts runs, not notifications: it fires the same way whether a Slack channel or mail is configured or the
@@ -118,23 +118,30 @@ Read whether the `wardensec-scanner` schedule is enabled in Amazon EventBridge S
 `backoffLimit: 0`, so a failed run is one pod and one exit code, and that code is the diagnosis (the install guide on
 wardensec.ai, Exit codes). [Runs](/runs) shows the run's failed step; the pod's log line `run.summary` names
 `failed_step`.
+<!-- /hosting:eks -->
+<!-- hosting:ecs -->
+In Amazon ECS, read the stopped scanner task's stop reason and container exit code, then open its log stream in CloudWatch Logs `/wardensec/ecs/scanner`. If the log has a `run.summary` line, the run started: that line and [Runs](/runs) name the failed step. If it has none, the run may never have started: look first for the startup error, a line that begins `warden: ECS`. Two startup failures share an exit code with the table below:
+
+- **Exit 65, `warden: ECS start refused: a task secret is missing, malformed or assigned to the wrong workload`.** Two secrets can cause this refusal, and this line does not say which one failed: either was not injected, or its value could not be used. The config is not the cause. Check both, even if the first looks right: that the `wardensec-scanner` task definition still names the scanner secret and the staged push secret (`WARDEN_PUSH_STAGED`, from `wardensec/<install id>/push-staged`). In the default scanner secret only `fingerprint_hmac_key` is required (see [`SELF-revoke`](SELF-revoke.md), "What Warden holds", for the full key list); the staged push secret must hold `notify_address` and `webhook_signing_key` and nothing else. Any other `ECS start refused` line also exits 65 and names its own cause.
+- **Exit 1, `warden: ECS scanner: the run lease could not be read or taken, so this run does not start`.** The run never started, so there is no `run.summary` and no failed step. Check that the scanner's task role can read and write the state bucket and that the task can reach Amazon S3. The next scheduled task tries the lease again.
+<!-- /hosting:ecs -->
 
 | Exit | Name | Where to look |
 |---|---|---|
 | 64 | `USAGE` | a required secret or credential file was missing, before any network call: [`SELF-revoke`](SELF-revoke.md), "What Warden holds", lists each one and who puts it there |
-| 65 | `CONFIG_INVALID` | config did not validate, wrong partition, `namespace` differs from the pod's namespace or the ECS cluster name, or config.yaml still carries a `slack` block or a `slack` push destination (delete it, then add Slack as an incoming-webhook channel in [Settings, Alerts](/settings#alerts)). The config is rendered by the install service from the release and the signed settings, so the usual cause is a release that was just adopted: [Install, Version](/install#version) |
-| 1 | `FAILED` | the run started and died. The log's `run.summary` line names `failed_step`; an unreadable endpoint or a denied read shows there first. A stalled process exits 1 with `process.loop.drained` in the log |
-| 2 / 3 | `PARTIAL` / `DEGRADED` | only from a run started by hand with the scanner's `run` command: the run **did** finish and said so. The scheduled pod (the bare entry) exits 0 for these, so its Job is not Failed; the outcome is on [Runs](/runs) and Health. If a target received nothing, the problem is the delivery, not the run: [`R-obs-notify`](R-obs-notify.md) |
+| 65 | `CONFIG_INVALID` | config did not validate, wrong partition, `namespace` does not match where the scanner runs, or config.yaml still carries a `slack` block or a `slack` push destination (delete it, then add Slack as an incoming-webhook channel in [Settings, Alerts](/settings#alerts)). The config is rendered by the install service from the release and the signed settings, so the usual cause is a release that was just adopted: [Install, Version](/install#version) |
+| 1 | `FAILED` | with a `run.summary` line in the log, the run started and died: the line names `failed_step`, and an unreadable endpoint or a denied read shows there first. Without one, the process may have stopped before the run started: read the startup error. A stalled process exits 1 with `process.loop.drained` in the log |
+| 2 / 3 | `PARTIAL` / `DEGRADED` | only from a run started by hand with the scanner's `run` command: the run **did** finish and said so. A scheduled scan exits 0 for these; the outcome is on [Runs](/runs) and Health. If a target received nothing, the problem is the delivery, not the run: [`R-obs-notify`](R-obs-notify.md) |
 
 Exit 70 (`SELF_DRIFT`) means one thing: a run that finished (COMPLETE, PARTIAL or DEGRADED) carrying an unsuppressed
-`SELF_DRIFT` finding, whatever was delivered. The self-check raises it for two subjects: the scan CronJob's declared
-image against the image the run is executing (an image set by hand, on any deploy tool), and `egress_direct_reachable`,
-a connection that left the cluster without going through Warden's proxy. It is a finding about Warden, not
-about the environment: read `SELF_DRIFT` on the board. Every run that still carries the drift exits 70 until it is fixed.
+`SELF_DRIFT` finding, whatever was delivered. The self-check raises it for `egress_direct_reachable`, a connection from
+the scanner that did not go through Warden's proxy. It is a finding about Warden, not about the environment: read
+`SELF_DRIFT` on the board. Every run that still carries the drift exits 70 until it is fixed.
+
+<!-- hosting:eks -->
+On EKS the self-check also raises it when the scan CronJob's declared image is not the image the run is executing, or
+is declared without a digest (an image set by hand, on any deploy tool).
 <!-- /hosting:eks -->
-<!-- hosting:ecs -->
-[Runs](/runs) names the failed step. In Amazon ECS, read the stopped scanner task's stop reason and container exit code, then read `run.summary` in CloudWatch Logs `/wardensec/ecs/scanner` for the last stage the scanner recorded.
-<!-- /hosting:ecs -->
 
 
 A run that dies before it finishes writes no finished run to the ledger. The alarm counts hours with no finished run

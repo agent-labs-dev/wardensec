@@ -637,9 +637,10 @@ it.each(["ecs", "eks"] as const)(
         expect(w.text()).toContain("Defend activation is pending for wardensec-hub.");
         expect(w.text()).toContain("CloudFormation reports that the stack update is in progress.");
       } else {
-        expect(w.errors()).toContain(
-          "Could not verify Defend deployment now. If the deployment evidence is permanently lost, an administrator can choose signed removal in the console.",
-        );
+        expect(w.errors()).toContain("Warden could not confirm the Defend deployment yet.");
+        expect(w.errors()).toContain("warden setup window-status");
+        expect(w.errors()).toContain("warden defend on");
+        expect(w.errors()).not.toMatch(/evidence is permanently lost|signed removal/i);
       }
       expect(w.text() + w.errors()).not.toMatch(/Defend is active|expired|uninstall|sign again/i);
       expect(calls).toEqual(["defend.plan"]);
@@ -797,7 +798,7 @@ describe("plan after the first signature, with Defend in effect", () => {
     expect(await w.cmd("plan"), w.errors()).toBe(0);
     const text = w.text() + w.errors();
     const hub = text.split("\n").find((l) => /^ {2}A06 +/.test(l));
-    expect(hub, text).toContain("NOW");
+    expect(hub, text).toContain("running");
     expect(w.calls).toContainEqual({
       service: "cloudformation",
       action: "DescribeStacks",

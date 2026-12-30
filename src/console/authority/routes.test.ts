@@ -2,12 +2,20 @@ import type { DestinationStream } from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { AUTHORITY_KINDS, KIND_CLASSES } from "../../authority/kernel/body.js";
 import { canon } from "../../authority/kernel/canon.js";
+import { pauseStands } from "../../authority/kernel/defend-on.js";
 import { enrolChallenge } from "../../authority/kernel/enrol.js";
 import { fold } from "../../authority/kernel/fold.js";
+import { readParamsManifest } from "../../authority/kernel/kinds/install-params.js";
+import { manifestJson } from "../../authority/kernel/kinds/release-adopt.js";
+import type { Json } from "../../authority/kernel/strictjson.js";
 import { emailHmac } from "../../authority/people-hmac.js";
 import { AwsError, ProxyRefusedError, TransportError } from "../../awslite/http.js";
 import { emberPrincipalHash } from "../../embers/controls.js";
+import { inventory } from "../../footprint/__fixtures__/uninstall.js";
+import { PROTECTED_LIST_REMEDY } from "../../gate/defend-deployment.js";
+import { omittedProtectionWords } from "../../install/defend-plan-request.js";
 import { createObsLogger } from "../../log.js";
+import { statePrefix } from "../../model/manifest.js";
 import { Clock, notaryDeps } from "../../notary/__fixtures__/notary.js";
 import { NOTARY_OWN_REFUSALS, NOTARY_REFUSALS } from "../../notary/admit.js";
 import { createNotary } from "../../notary/handler.js";
@@ -24,6 +32,7 @@ import {
   ceremonyFor,
   claimOf,
   DAY,
+  hex,
   iso,
   type Key,
   keeperId,
@@ -32,23 +41,29 @@ import {
   newKey,
   RP_ID,
 } from "../../testing/authority-ledger.js";
-import { estate, foldNow } from "../../testing/defend-authority.js";
+import { estate, foldNow, offAfterSettings, PROTECTED, SIGNED_LATER } from "../../testing/defend-authority.js";
 import { defendTestLicense, testLicense } from "../../testing/license-keys.js";
 import { signPolicy } from "../../testing/policy-change.js";
 import { ordersInForce } from "../../verifier/authority.js";
+import { HEAD_KEY, ledgerKey } from "../../verifier/store.js";
 import { ALICE, BOB, consoleHarness } from "../__fixtures__/signing.js";
 import { doorSealer } from "../door-seal.js";
 import { defendSection } from "../pages/settings/defend.js";
 import { renderRehearsalReport } from "../pages/settings/defend-rehearsal.js";
 import { renderTemplatePage } from "../pages/settings/defend-templates.js";
-import type { AuthorityConsoleDeps } from "../types.js";
+import { returnOffer, type StockedRead, type StockedRelease, stockedOffer } from "../stocked-releases.js";
+import type { AuthorityConsoleDeps, RequestContext } from "../types.js";
+import { DEFEND_OFF_WORDS } from "../words/defend-off.js";
 import { NOT_IN_RELEASE_KINDS } from "../words/not-in-release.js";
 import { attackViolations, claimViolations, plainViolations, witnessViolations } from "../words/plain.js";
 import { DEFEND_FORM_WORDS, EFFECT_REFUSAL_WORDS } from "../words/settings.js";
+import { VERSION_WORDS } from "../words/version.js";
 import { KIND_CLASS_LABELS, type NotaryInvoke, SIGN_OUTCOMES, SignOutcomes } from "./decide.js";
 import { AUTHORITY_DRAFT_FORM } from "./draft.js";
 import { emberControlsHtml } from "./ember-forms.js";
 import { bundledTemplate } from "./managed-order-form.js";
+import { PARAMS_FORM_FIELD } from "./params-form.js";
+import { returnGuard } from "./return-guard.js";
 import {
   DRAFT_ROUTE_KINDS,
   type DraftRouteClass,
@@ -268,7 +283,7 @@ describe("the console's authority routes", () => {
     const t = await setup({ invoke: () => Promise.resolve(refused) });
     const out = await decide(t, linkOf((await draft(t)).body));
     expect(out.status).toBe(503);
-    expect(out.body).toContain("The ledger&#39;s storage refused the write (AccessDenied). Nothing of it was written.");
+    expect(out.body).toContain("was not recorded: ledger storage refused the write (AccessDenied).");
     for (const odd of [
       { ...refused, store_put: "<b>Access Denied</b>" },
       { ...refused, reason: "degraded" },
@@ -585,16 +600,31 @@ describe("Settings decoy controls", () => {
 // class is the kernel's; a form the console will not draft is refused in one plain sentence.
 describe("a Settings › Defend form through the draft route", () => {
   it.each(DEFEND_DRAFT_CASES)("$kind/$variant drafts, renders, signs and folds", async (row) => {
-    const t = await (row.kind === "defend.enable"
-      ? setup({ defendLicence: true, realPasskey: true })
-      : setup({ estate: estate(true), realPasskey: true }));
+    const again = row.variant === "turn on again" ? offAfterSettings() : null;
+    const t = await (again !== null
+      ? setup({ estate: again, realPasskey: true })
+      : row.kind === "defend.enable"
+        ? setup({ defendLicence: true, realPasskey: true })
+        : setup({ estate: estate(row.variant !== "pause again"), realPasskey: true }));
     const authority = t.h.deps.authority;
     if (!authority) throw new Error("missing authority fixture");
+    if (again !== null) authority.body = again.body;
     if ("member" in row) authority.reviewMemberDeployment = async () => row.member;
     if ("local" in row) authority.reviewDefendStandDown = async () => row.local;
     const note = "Review this Defend change.";
     if (row.kind === "defend.resume") {
       t.L.put("defend.pause", K1, { reason: note }, { key: t.a, link: "anchor" });
+    }
+    // Turn off is offered only while Defend is paused and holds nothing.
+    if (row.kind === "defend.disable") {
+      t.L.put("defend.pause", K1, { reason: note }, { key: t.a, link: "anchor" });
+      t.L.wait(5 * MIN);
+    }
+    // One of two approvers' pauses ends after an hour. Late in it, Settings offers Pause again in place of Turn off.
+    if (row.variant === "pause again") {
+      t.L.put("defend.pause", K1, { reason: note }, { key: t.a, link: "anchor", lm: t.L.t });
+      t.L.wait(46 * MIN);
+      expect(defendSection(foldNow(t.L), t.L.t, controls())).toContain(DEFEND_OFF_WORDS.pause_again);
     }
     function controls() {
       t.h.clock.now = new Date(t.L.t);
@@ -633,6 +663,8 @@ describe("a Settings › Defend form through the draft route", () => {
         intent: controls().access.intent,
         regions: "us-east-1",
       });
+    } else if (again !== null) {
+      html = (await t.h.get(ALICE, "/settings?tab=defend")).body;
     } else {
       html = defendSection(foldNow(t.L), t.L.t, controls());
     }
@@ -640,6 +672,8 @@ describe("a Settings › Defend form through the draft route", () => {
     const values = Object.fromEntries(Object.entries(row.values).filter(([name]) => name !== "order_template"));
     const body = await checkDraft(t, row.kind, fillDraftForm(html, row.kind, { ...values, note }));
     if ("field" in row) expect(body).toHaveProperty(row.field);
+    // Everything signed since the first signature is carried, but for the identity ticked to stop protecting.
+    if (again !== null) expect(body.settings).toEqual(SIGNED_LATER);
     expect(body.member_deployment).toEqual("member" in row ? row.member : undefined);
     expect(body.local_deployment).toEqual("local" in row ? row.local : undefined);
     if (row.kind === "defend.order") expect(body.subtype).toBe(row.variant === "managed" ? "managed" : "night_watch");
@@ -656,6 +690,190 @@ describe("a Settings › Defend form through the draft route", () => {
     expect(res.status, res.body).toBe(200);
     const body = JSON.parse(linkOf(res.body).body);
     expect(body).toMatchObject({ kind: "defend.enable", classes: ["identity"], scope: { clusters: [] } });
+  });
+
+  it("drafts Turn on after Turn off with the settings signed since the first signature, or not at all", async () => {
+    const e = offAfterSettings();
+    const t = await setup({ estate: e });
+    const post = (body: AuthorityConsoleDeps["body"]) => {
+      t.h.deps.authority = { ...(t.h.deps.authority as AuthorityConsoleDeps), body };
+      return t.h.post(
+        ALICE,
+        "/authority/defend.enable/draft",
+        { defend_form: "1", defend_class: "identity", note: "Back on." },
+        AUTHORITY_DRAFT_FORM,
+      );
+    };
+    const res = await post(e.body);
+    expect(res.status, res.body).toBe(200);
+    expect(JSON.parse(linkOf(res.body).body)).toMatchObject({
+      kind: "defend.enable",
+      settings: { ...SIGNED_LATER, protected_add: [...PROTECTED, ...SIGNED_LATER.protected_add] },
+    });
+    const unread = await post(async () => null);
+    expect(unread.status).toBe(422);
+    expect(unread.body).toContain(escHtml(DEFEND_FORM_WORDS.prior_unread as string));
+  });
+
+  it("keeps the deploy roles signed last when Defend is turned on again inside an earlier preparation's week", async () => {
+    const e = offAfterSettings();
+    const t = await setup({ estate: e });
+    const auth = t.h.deps.authority as AuthorityConsoleDeps;
+    const state = await auth.fold();
+    const release = state.trust.adopted?.release_sha256 as string;
+    const enabled = state.decisions.findIndex((d) => d.kind === "defend.settings");
+    const row = state.decisions[enabled];
+    if (row === undefined) throw new Error("no signed settings");
+    const expires = t.L.t + DAY;
+    // The preparation of the deployment that was activated and then turned off: its window is still open.
+    const over = {
+      ...row,
+      kind: "defend.enable" as const,
+      body_sha256: "7".repeat(64),
+      defend_preparation_expires_ms: expires,
+    };
+    const decisions = [...state.decisions.slice(0, enabled), over, ...state.decisions.slice(enabled)];
+    let draft: string | null = null;
+    t.h.deps.config.installedScanner = true;
+    t.h.deps.authority = {
+      ...auth,
+      fold: async () => ({ ...state, decisions }) as typeof state,
+      body: e.body,
+      retainedDefendDraft: async () => draft,
+    };
+    const signedRole = SIGNED_LATER.deploy_assumers[0];
+    const shown = `${signedRole?.arn} ${signedRole?.unique_id}`;
+    // Turn on is offered once the install service publishes the next review, and starts from what is signed.
+    expect((await t.h.get(ALICE, "/settings?tab=defend")).body).not.toContain(
+      'action="/authority/defend.enable/draft"',
+    );
+    const published = (extra: Record<string, Json>) =>
+      canon({
+        classes: ["contain"],
+        scope: { accounts: ["111122223333"], clusters: [] },
+        hold: [{ account_id: "111122223333", mode: "account" }],
+        release_keyset_sha256: "f".repeat(64),
+        settings: SIGNED_LATER,
+        defend_deployment: {
+          v: 1,
+          stage: "prepare",
+          plan_id: "1".repeat(64),
+          release_sha256: release,
+          deployment_intents_sha256: "2".repeat(64),
+          expires: iso(t.L.t + 6 * DAY),
+          retained_stack_id: "arn:aws:cloudformation:eu-west-1:123456789012:stack/wardensec-defend/abc",
+        },
+        ...extra,
+      });
+    // An install service from before it published its reading of the account: say what is missing and when it comes.
+    draft = published({});
+    const early = await t.h.get(ALICE, "/settings?tab=defend");
+    const values = fillDraftForm(early.body, "defend.enable", { note: "Back on." });
+    const refused = await t.h.post(ALICE, "/authority/defend.enable/draft", values);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain(escHtml(DEFEND_FORM_WORDS.review_unpublished as string));
+    const named = [...SIGNED_LATER.breakglass, ...SIGNED_LATER.deploy_assumers];
+    const held = Object.fromEntries(named.map((x) => [x.unique_id, x.arn]));
+    draft = published({ principals: held });
+    const page = await t.h.get(ALICE, "/settings?tab=defend");
+    expect(page.body).toContain(shown);
+    // Nobody in that reading holds these identities, so the page and the review name what the cutoff leaves out.
+    const left = [...PROTECTED, ...SIGNED_LATER.protected_add];
+    expect(page.body).toContain(escHtml(omittedProtectionWords(SIGNED_LATER.protected_add)));
+    const res = await t.h.post(ALICE, "/authority/defend.enable/draft", values);
+    expect(res.status, res.body).toBe(200);
+    expect(JSON.parse(linkOf(res.body).body)).toMatchObject({
+      kind: "defend.enable",
+      settings: { ...SIGNED_LATER, protected_add: [...PROTECTED, ...SIGNED_LATER.protected_add] },
+      defend_deployment: { stage: "prepare" },
+    });
+    expect(res.body).toContain(escHtml(omittedProtectionWords(left)));
+
+    // What the install service would refuse to activate is refused before anyone signs it, and says why, with or
+    // without member accounts to review.
+    const role = (name: string) => `arn:aws:iam::${t.L.account}:role/${name}`;
+    const review = vi.fn<NonNullable<AuthorityConsoleDeps["reviewMemberDeployment"]>>().mockResolvedValue(null);
+    for (const reviewMemberDeployment of [undefined, review]) {
+      const { reviewMemberDeployment: _, ...rest } = t.h.deps.authority as AuthorityConsoleDeps;
+      t.h.deps.authority = { ...rest, ...(reviewMemberDeployment ? { reviewMemberDeployment } : {}) };
+      const refusedWith = async (principals: Record<string, string>, words: string[]) => {
+        draft = published({ principals });
+        const r = await t.h.post(ALICE, "/authority/defend.enable/draft", values);
+        expect(r.status, r.body).toBe(422);
+        for (const w of words) expect(r.body).toContain(escHtml(w));
+      };
+      // Every signed role is gone from the account: naming it in the form does not make it exist.
+      await refusedWith({}, [...left, ...named.map((x) => x.arn)]);
+      await refusedWith({ ...held, [left[0] as string]: role("not a role") }, [
+        `protected identity ${left[0]} is in this account, but the session cutoff writer cannot take its ARN`,
+      ]);
+      const long = role("p".repeat(4_000));
+      await refusedWith({ ...held, [left[1] as string]: long }, [`These do not fit: ${left[1]}.`]);
+    }
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it.each(["confirmed", "unread"] as const)(
+    "lets an approver shorten a protected list too long to deploy, from Settings, while its stacks read %s",
+    async (stacks) => {
+      const e = estate(true);
+      const ids = Array.from({ length: 70 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+      const notices: { record_hash: string; sent_at: string }[] = [];
+      const sign = (fields: Record<string, unknown>) => {
+        const p = e.L.put("defend.settings", K1, fields as never, { key: e.a });
+        notices.push({ record_hash: p.hash, sent_at: iso(p.lm + MIN) });
+        e.L.signCheckpoint({ account_id: e.L.account, notices });
+        e.L.wait(4 * DAY);
+      };
+      sign({ protected_add: ids });
+      const t = await setup({ estate: e });
+      const read = async () => {
+        t.h.clock.now = new Date(e.L.t);
+        const state = foldNow(e.L);
+        const long = (state.defend.on?.protected.length ?? 0) > 64;
+        t.h.deps.defendDeployment = async () => ({
+          at_ms: e.L.t,
+          record: state.install?.genesis_hash ?? null,
+          stacks: long ? stacks : "confirmed",
+          since_ms: e.L.t,
+          ...(long
+            ? {
+                issue: {
+                  code: "GATE_TEMPLATE_SHAPE" as const,
+                  detail: `The list is too long. ${PROTECTED_LIST_REMEDY}`,
+                },
+              }
+            : {}),
+        });
+        return (await t.h.get(ALICE, "/settings?tab=defend")).body;
+      };
+      const page = await read();
+      expect(page).toContain("Settings, Defend, Limits");
+      expect(page).toContain('id="defend-limits"');
+      // Nothing else that needs a running Defend is offered.
+      expect(page).not.toContain('action="/authority/defend.order/draft"');
+      const values = fillDraftForm(page, "defend.settings", { protect_remove: ids.slice(10), note: "Shorten it." });
+      const res = await t.h.post(ALICE, "/authority/defend.settings/draft", values);
+      expect(res.status, res.body).toBe(200);
+      const body = JSON.parse(linkOf(res.body).body);
+      expect(body).toMatchObject({ kind: "defend.settings", protected_remove: ids.slice(10) });
+      sign({ protected_remove: body.protected_remove });
+      expect(foldNow(e.L).defend.on?.protected).toEqual([...PROTECTED, ...ids.slice(0, 10)]);
+      expect(await read()).not.toContain("The list is too long.");
+    },
+  );
+
+  it("names the identities a protected list has no room for", async () => {
+    const t = await setup({ estate: estate(true) });
+    const ids = Array.from({ length: 65 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+    const res = await t.h.post(
+      ALICE,
+      "/authority/defend.settings/draft",
+      { defend_form: "1", protect_add: ids.join("\n"), note: "Protect them." },
+      AUTHORITY_DRAFT_FORM,
+    );
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(`${ids[63]}, ${ids[64]}.`);
   });
 
   it("binds the staged same-release member review into the passkey warrant and refuses an unread review", async () => {
@@ -702,6 +920,240 @@ describe("a Settings › Defend form through the draft route", () => {
     );
     expect(res.status).toBe(422);
     expect(res.body).toContain("Defend is off, so there is nothing of it to pause, turn off or limit.");
+  });
+});
+
+// Defend's response role undoes what Defend holds. Turned off with a hold standing, nothing could release it.
+describe("Turn off waits until Defend is paused and holds nothing", () => {
+  const K2 = keeperId(2);
+  type Fixture = Awaited<ReturnType<typeof setup>>;
+
+  async function holds(t: Fixture, n: number | "unreadable" | "behind"): Promise<void> {
+    const key = (rel: string) => `${statePrefix(t.h.state.scope)}/${rel}`;
+    const write = (rel: string, text: string) =>
+      t.h.state.putBytes(key(rel), Buffer.from(text, "utf8"), "application/json");
+    const active = Array.from({ length: typeof n === "number" ? n : 0 }, (_, i) => ({
+      act12: `${i}`.repeat(12),
+      item: 0,
+      action: "aws.iam.role.quarantine",
+      target_sha256: "1".repeat(64),
+      class: "critical",
+      expires_at: iso(t.L.t + DAY),
+    }));
+    const head = { v: 1, seq: 3, hash: "1".repeat(64), active, paused: null, decided_index_sha256: "2".repeat(64) };
+    await write(HEAD_KEY, n === "unreadable" ? "{" : canon(head));
+    if (n === "behind") await write(ledgerKey(4), "{}");
+  }
+
+  async function on(solo = true, invoke?: NotaryInvoke) {
+    const e = estate(solo);
+    const t = await setup({ estate: e, ...(invoke === undefined ? {} : { invoke }) });
+    return { ...t, b: e.b };
+  }
+
+  function wait(t: Fixture, ms: number) {
+    t.L.wait(ms);
+    t.h.clock.now = new Date(t.L.t);
+  }
+
+  function pause(t: Fixture, waited = 5 * MIN, cosig?: Key) {
+    const reason = "Before turning it off.";
+    const by = { key: t.a, link: "anchor", lm: t.L.t, ...(cosig === undefined ? {} : { cosig }) } as const;
+    const signedPause = t.L.put("defend.pause", K1, { reason }, by);
+    wait(t, waited);
+    return signedPause;
+  }
+
+  const post = (t: Fixture, kind: string, fields: Record<string, string>) =>
+    t.h.post(ALICE, `/authority/${kind}/draft`, { note: "Off.", ...fields }, AUTHORITY_DRAFT_FORM);
+  const off = (t: Fixture) => post(t, "defend.disable", { defend_form: "1" });
+
+  it("refuses the draft while anything is held, naming Undo all, and allows it once nothing is", async () => {
+    const t = await on();
+    pause(t);
+    await holds(t, 3);
+    const refused = await off(t);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain(
+      "Defend still holds 3 items. Undo them before turning Defend off, because Warden needs its response role to release them.",
+    );
+    expect(refused.body).toContain("Undo all");
+    expect(refused.body).toContain('href="/settings#s-defend"');
+    await holds(t, 0);
+    expect((await off(t)).status).toBe(200);
+  });
+
+  it("refuses when what Defend holds could not be read, or its ledger runs past its head", async () => {
+    const t = await on();
+    pause(t);
+    for (const state of ["unreadable", "behind"] as const) {
+      await holds(t, state);
+      const res = await off(t);
+      expect(res.status, state).toBe(503);
+      expect(res.body, state).toContain(DEFEND_OFF_WORDS.unread);
+    }
+  });
+
+  it("refuses without a pause, and until a check begun before the pause must have ended", async () => {
+    const t = await on();
+    await holds(t, 0);
+    expect((await off(t)).body).toContain(DEFEND_OFF_WORDS.not_paused);
+    pause(t, MIN);
+    const early = await off(t);
+    expect(early.status).toBe(409);
+    expect(early.body).toContain(DEFEND_OFF_WORDS.settling);
+    t.L.wait(2 * MIN);
+    t.h.clock.now = new Date(t.L.t);
+    expect((await off(t)).status).toBe(200);
+  });
+
+  it("refuses the signature when a hold appeared after the draft, and writes nothing", async () => {
+    const invoke = vi.fn<NotaryInvoke>();
+    const t = await on(true, invoke);
+    pause(t);
+    await holds(t, 0);
+    const link = linkOf((await off(t)).body);
+    await holds(t, 1);
+    const res = await decide(t, link);
+    expect(res.status).toBe(409);
+    expect(res.body).toContain("Not recorded");
+    expect(res.body).toContain("Defend still holds 1 item. Undo it before");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("records the signature once nothing is held", async () => {
+    const t = await on();
+    pause(t);
+    await holds(t, 0);
+    const res = await decide(t, linkOf((await off(t)).body));
+    expect(res.status, res.body).toBe(200);
+    expect(res.body).toContain("The ledger writer wrote this decision");
+  });
+
+  it("holds a second approver's approval of it to the same test, at the draft and at the signature", async () => {
+    const invoke = vi.fn<NotaryInvoke>();
+    const t = await on(false, invoke);
+    pause(t);
+    const waiting = t.L.put("defend.disable", K1, {}, { key: t.a, lm: t.L.t });
+    t.L.wait(MIN);
+    t.h.clock.now = new Date(t.L.t);
+    expect(foldNow(t.L).decisions.at(-1)).toMatchObject({ kind: "defend.disable", status: "pending" });
+    t.h.deps.authority = { ...(t.h.deps.authority as AuthorityConsoleDeps), keeperOf: () => K2 };
+    const approve = () => post(t, "approve", { class: "defend", fields: JSON.stringify(Ledger.ref(waiting)) });
+    await holds(t, 2);
+    const refused = await approve();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain("Defend still holds 2 items.");
+
+    await holds(t, 0);
+    const drafted = await approve();
+    expect(drafted.status, drafted.body).toBe(200);
+    const link = linkOf(drafted.body);
+    await holds(t, 1);
+    const { record } = signed(link.body, t.b as Key);
+    const res = await t.h.post(ALICE, link.return, { intent: link.intent, record });
+    expect(res.status).toBe(409);
+    expect(res.body).toContain("Defend still holds 1 item.");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("lets nothing end the pause while a signed Turn off waits out its lock", async () => {
+    const t = await on();
+    const resume = () => post(t, "defend.resume", { defend_form: "1" });
+    const stood = pause(t);
+    await holds(t, 0);
+    expect((await resume()).status).toBe(200);
+    t.L.put("defend.disable", K1, {}, { key: t.a, lm: t.L.t });
+    t.L.wait(MIN);
+    t.h.clock.now = new Date(t.L.t);
+    expect(foldNow(t.L).decisions.at(-1)).toMatchObject({ kind: "defend.disable", status: "locked" });
+    const res = await resume();
+    expect(res.status).toBe(409);
+    expect(res.body).toContain(DEFEND_OFF_WORDS.turning_off);
+    const withdraw = await post(t, "withdraw", { class: "restraint", fields: JSON.stringify(Ledger.ref(stood)) });
+    expect(withdraw.status).toBe(409);
+    expect(withdraw.body).toContain(DEFEND_OFF_WORDS.turning_off);
+  });
+
+  it("refuses a resume or a withdrawal of the pause drafted before Turn off was signed and returned after it", async () => {
+    const invoke = vi.fn<NotaryInvoke>();
+    const t = await on(true, invoke);
+    const stood = pause(t);
+    await holds(t, 0);
+    const drafts = {
+      resume: await post(t, "defend.resume", { defend_form: "1" }),
+      withdraw: await post(t, "withdraw", { class: "restraint", fields: JSON.stringify(Ledger.ref(stood)) }),
+    };
+    t.L.put("defend.disable", K1, {}, { key: t.a, lm: t.L.t });
+    wait(t, MIN);
+    expect(foldNow(t.L).decisions.at(-1)).toMatchObject({ kind: "defend.disable", status: "locked" });
+    for (const [name, drafted] of Object.entries(drafts)) {
+      expect(drafted.status, name).toBe(200);
+      const res = await decide(t, linkOf(drafted.body));
+      expect(res.status, name).toBe(409);
+      expect(res.body, name).toContain("Not recorded");
+      expect(res.body, name).toContain(DEFEND_OFF_WORDS.turning_off);
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pause one of two approvers signed once it could end before Turn off takes effect", async () => {
+    const invoke = vi.fn<NotaryInvoke>();
+    const t = await on(false, invoke);
+    pause(t, 40 * MIN);
+    await holds(t, 0);
+    const inTime = await off(t);
+    expect(inTime.status, inTime.body).toBe(200);
+    wait(t, 6 * MIN);
+    // The pause still stands, for less than the wait and its margin: the draft and the signature are both refused.
+    expect(pauseStands(foldNow(t.L), t.L.now())).toBe(true);
+    const late = await off(t);
+    expect(late.status).toBe(409);
+    expect(late.body).toContain(DEFEND_OFF_WORDS.lapsing);
+    const returned = await decide(t, linkOf(inTime.body));
+    expect(returned.status).toBe(409);
+    expect(returned.body).toContain("Not recorded");
+    expect(returned.body).toContain(DEFEND_OFF_WORDS.lapsing);
+    expect(invoke).not.toHaveBeenCalled();
+    // Pausing again carries the pause on without a gap, so Turn off is offered at once.
+    const again = await post(t, "defend.pause", { defend_form: "1" });
+    expect(again.status, again.body).toBe(200);
+    pause(t, 0);
+    expect((await off(t)).status).toBe(200);
+  });
+
+  it("refuses the approval that would put Turn off into effect as the pause runs out", async () => {
+    const invoke = vi.fn<NotaryInvoke>();
+    const t = await on(false, invoke);
+    pause(t, 30 * MIN);
+    await holds(t, 0);
+    const waiting = t.L.put("defend.disable", K1, {}, { key: t.a, lm: t.L.t });
+    wait(t, 10 * MIN);
+    t.h.deps.authority = { ...(t.h.deps.authority as AuthorityConsoleDeps), keeperOf: () => K2 };
+    const approve = () => post(t, "approve", { class: "defend", fields: JSON.stringify(Ledger.ref(waiting)) });
+    const drafted = await approve();
+    expect(drafted.status, drafted.body).toBe(200);
+    wait(t, 15 * MIN);
+    const late = await approve();
+    expect(late.status).toBe(409);
+    expect(late.body).toContain(DEFEND_OFF_WORDS.lapsing);
+    const link = linkOf(drafted.body);
+    const { record } = signed(link.body, t.b as Key);
+    const res = await t.h.post(ALICE, link.return, { intent: link.intent, record });
+    expect(res.status).toBe(409);
+    expect(res.body).toContain(DEFEND_OFF_WORDS.lapsing);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("allows Turn off late in the hour, and past it, on a pause two approvers signed or a sole approver's", async () => {
+    for (const solo of [false, true]) {
+      const t = await on(solo);
+      pause(t, 55 * MIN, solo ? undefined : (t.b as Key));
+      await holds(t, 0);
+      expect((await off(t)).status, `solo ${solo}`).toBe(200);
+      wait(t, 30 * MIN);
+      expect((await off(t)).status, `solo ${solo}`).toBe(200);
+    }
   });
 });
 
@@ -859,7 +1311,7 @@ describe("the draft route drafts only from a kind's own form", () => {
     expect(removal.body).not.toContain(escHtml(FORM_REQUIRED));
     // release.adopt is only a form Install › Version offers; a console that knows no release offers none, so it
     // refuses even a well-formed authority form (stocked-releases.test.ts drafts the offered one).
-    const adopt = { version: "1.0.0", release_sha256: "c".repeat(64), kernel_sha256: "d".repeat(64), trust: {} };
+    const adopt = { version: "1.0.1", release_sha256: "c".repeat(64), kernel_sha256: "d".repeat(64), trust: {} };
     refusedWith(await raw(t, "release.adopt", canon({ ...adopt, from: { seq: 1 } })), FORM_REQUIRED);
     refusedWith(await raw(t, "release.adopt", canon({ version: "1.0.0" })), FORM_REQUIRED);
     refusedWith(await raw(t, "release.adopt", canon(adopt)), FORM_REQUIRED);
@@ -911,6 +1363,10 @@ describe("the Recorded page's way back", () => {
       label: "Back to Install › Parameters",
     });
     expect(recordedBack("suppress").href).toBe("/settings#exceptions");
+    expect(recordedBack("suppress", { findingId: "f/7Hx2abcdEF" })).toEqual({
+      href: "/f/7Hx2abcdEF",
+      label: "Back to finding",
+    });
     expect(recordedBack("release.adopt").href).toBe("/release");
     expect(recordedBack("install.decommission").href).toBe("/uninstall");
     for (const kind of ["trust.restrict", "recovery.set"]) expect(recordedBack(kind).href).toBe("/settings#people");
@@ -1004,5 +1460,422 @@ describe("pre-draft checks on Settings › People authority routes", () => {
     expect(floor.status).toBe(422);
     expect(floor.body).not.toContain("/warrant#");
     expect(floor.body).toContain("At least 1 approver must hold a hardware key before raising this minimum key type.");
+  });
+});
+
+describe("a return to an older release and the settings it could not read", () => {
+  const SETTINGS = new TextEncoder().encode(
+    JSON.stringify({
+      v: 1,
+      widening: [],
+      time_boxed: [],
+      never_replace: {},
+      templates: {
+        "wardensec-hub.yaml": {
+          PagerEndpoint: { class: "keeper", effect: "narrows", because: "a reason", public: true },
+        },
+      },
+    }),
+  );
+  const stores = (n: number) => ({ authority: n, config: n, ledger: n, state: n });
+  const loaded = (seq: number, mark: string): StockedRelease => ({
+    version: `1.0.${seq}`,
+    release_sha256: mark.repeat(64),
+    kernel_sha256: "b".repeat(64),
+    seq,
+    channel: "stable",
+    files: new Map(),
+    schema: stores(4),
+    reads_min: stores(3),
+    rollback_floor: 1,
+  });
+  // Genesis adopts the first, at sequence 1.
+  const OLDER = loaded(1, "a");
+  const ADOPTED = loaded(2, "d");
+  const NEWEST = loaded(3, "e");
+  const READ: StockedRead = {
+    running: ADOPTED,
+    releases: [NEWEST, ADOPTED, OLDER],
+    refused: [],
+    index_minimum: 1,
+    index_expires: "2100-01-01T00:00:00Z",
+  };
+
+  /** A second approver joins, and a release then takes both of their signatures. */
+  function secondApprover(L: Ledger, a: Key): Key {
+    const id = keeperId(2);
+    const expires = new Date(L.t + 6 * DAY).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const person = { keeper_id: id, email_hmac: "b".repeat(64), display: "CD" };
+    const invited = L.put("keeper.invite", K1, { person, expires }, { key: a });
+    L.wait(DAY + 10 * MIN);
+    const b = newKey(id);
+    const accepted = L.enrolling("keeper.accept", id, Ledger.ref(invited), [b]);
+    const spki_sha256 = [hex(Buffer.from(b.spki, "base64url"))];
+    L.put("keeper.confirm", K1, { ...Ledger.ref(accepted), spki_sha256 }, { key: a });
+    L.wait(3 * DAY + 10 * MIN);
+    L.put("quorum.set", K1, { quorum: { quiet: 1, access: 1, root: 2, defend: 2 } }, { key: a });
+    L.wait(3 * DAY + 10 * MIN);
+    return b;
+  }
+
+  async function upgraded() {
+    const L = new Ledger();
+    const a = newKey(K1);
+    L.genesis([a], undefined, {}, [
+      { stack: "hub", name: "PagerEndpoint", value_sha256: hex("ops@example.com"), shown: "ops@example.com" },
+    ]);
+    const t = await setup({ estate: { L, a } as never });
+    const authority = t.h.deps.authority as AuthorityConsoleDeps;
+    const { version, release_sha256, kernel_sha256 } = ADOPTED;
+    const state = () =>
+      fold(
+        L.input({
+          trust: {
+            models: [],
+            release: { release_sha256, kernel_sha256, params_sha256: hex(Buffer.from(SETTINGS)) },
+            manifests: new Map([[hex(Buffer.from(SETTINGS)), SETTINGS]]),
+          },
+        }),
+        L.now(),
+      );
+    const trust = { ...state().trust.own } as Record<string, Json>;
+    const adopt = (r: StockedRelease) =>
+      L.put(
+        "release.adopt",
+        K1,
+        { version: r.version, release_sha256: r.release_sha256, kernel_sha256: r.kernel_sha256, trust },
+        { key: a },
+      );
+    L.put("release.adopt", K1, { version, release_sha256, kernel_sha256, trust }, { key: a });
+    L.wait(4 * DAY);
+    t.h.deps.footprint = async () => inventory({ members: false });
+    const bodies = { read: true };
+    Object.assign(authority, {
+      fold: () => Promise.resolve(state()),
+      stocked: () => Promise.resolve(READ),
+      paramsManifest: () => Promise.resolve(readParamsManifest(manifestJson(SETTINGS))),
+      body: (sha: string) =>
+        Promise.resolve(
+          bodies.read
+            ? (L.hub
+                .map((o) => JSON.parse(Buffer.from(o.bytes as Uint8Array).toString("utf8")).body_c14n as string)
+                .find((text) => hex(text) === sha) ?? null)
+            : null,
+        ),
+    } satisfies Partial<AuthorityConsoleDeps>);
+    const at = () => {
+      t.h.clock.now = new Date(L.t);
+    };
+    const setting = () => {
+      at();
+      return t.h.post(
+        ALICE,
+        "/authority/install.params/draft",
+        {
+          [PARAMS_FORM_FIELD]: "1",
+          stack: "hub",
+          name: "PagerEndpoint",
+          value: "pager@example.com",
+          before: hex("ops@example.com"),
+          note: "Pages go to the pager team.",
+        },
+        AUTHORITY_DRAFT_FORM,
+      );
+    };
+    const goBack = (fields: string) => {
+      at();
+      return t.h.post(
+        ALICE,
+        "/authority/release.adopt/draft",
+        { class: "root", fields, note: "Go back." },
+        AUTHORITY_DRAFT_FORM,
+      );
+    };
+    return { ...t, authority, adopt, bodies, goBack, setting, state };
+  }
+
+  it("drafts a return only under its published plan, and only with the offered fields", async () => {
+    const t = await upgraded();
+    const fields = returnOffer(t.state(), READ, "usable")?.fields;
+    if (typeof fields !== "string") throw new Error("no return offered");
+    let review: { commitment: string; intents: [] } | null = null;
+    t.authority.reviewReleaseDeployment = (sha) => Promise.resolve(sha === OLDER.release_sha256 ? review : null);
+    const unplanned = await t.goBack(fields);
+    expect(unplanned.status).toBe(409);
+    expect(unplanned.body).toContain("No deployment plan matches this release and request.");
+    review = { commitment: "3".repeat(64), intents: [] };
+    const planned = await t.goBack(fields);
+    expect(planned.status).toBe(200);
+    expect(JSON.parse(linkOf(planned.body).body)).toMatchObject({
+      release_sha256: OLDER.release_sha256,
+      deployment_intents_sha256: review.commitment,
+    });
+    for (const over of [{ kernel_sha256: "f".repeat(64) }, { version: "1.0.9" }])
+      expect((await t.goBack(canon({ ...JSON.parse(fields), ...over }))).status).toBe(422);
+  });
+
+  it("refuses the same fields, posted by hand, once a setting is signed on the newer release", async () => {
+    const t = await upgraded();
+    const fields = returnOffer(t.state(), READ, "usable")?.fields;
+    if (typeof fields !== "string") throw new Error("no return offered");
+    expect((await t.goBack(fields)).status).toBe(200);
+    const drafted = await t.setting();
+    expect(drafted.status).toBe(200);
+    const { release_sha256, changes, expires } = JSON.parse(linkOf(drafted.body).body);
+    t.L.put("install.params", K1, { release_sha256, changes, expires }, { key: t.a });
+    expect(returnOffer(t.state(), READ, "usable")?.blocked).toBe("settings");
+    const refused = await t.goBack(fields);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain(VERSION_WORDS.return_blocked.settings);
+    expect(refused.body).not.toContain("/warrant#");
+  });
+
+  const stackReports = (t: Awaited<ReturnType<typeof upgraded>>, runtime: string | null, age_ms = 0) => {
+    t.h.deps.config = { ...t.h.deps.config, hosting: "ecs" };
+    t.h.deps.installStackObservation = async () =>
+      runtime === null ? null : { at_ms: t.h.clock.now.getTime() - age_ms, states: { runtime } };
+  };
+  const returnFields = (t: Awaited<ReturnType<typeof upgraded>>) => {
+    const fields = returnOffer(t.state(), READ, "usable")?.fields;
+    if (typeof fields !== "string") throw new Error("no return offered");
+    return fields;
+  };
+
+  it("refuses the same fields, posted by hand, once the console stack rolled back", async () => {
+    const t = await upgraded();
+    const fields = returnFields(t);
+    for (const [status, why] of [
+      ["UPDATE_ROLLBACK_COMPLETE", "console_rolled_back"],
+      ["UPDATE_ROLLBACK_IN_PROGRESS", "console_rolled_back"],
+      ["UPDATE_ROLLBACK_FAILED", "console_failed"],
+      ["UPDATE_IN_PROGRESS", "console_updating"],
+      ["UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "console_updating"],
+    ] as const) {
+      stackReports(t, status);
+      const refused = await t.goBack(fields);
+      expect(refused.status, status).toBe(409);
+      expect(refused.body, status).toContain(VERSION_WORDS.return_blocked[why]);
+      expect(refused.body, status).not.toContain("/warrant#");
+    }
+    stackReports(t, null);
+    const unread = await t.goBack(fields);
+    expect(unread.status).toBe(503);
+    expect(unread.body).toContain(escHtml(VERSION_WORDS.return_blocked.console_unread));
+    for (const status of ["CREATE_COMPLETE", "UPDATE_COMPLETE"]) {
+      stackReports(t, status);
+      expect((await t.goBack(fields)).status, status).toBe(200);
+    }
+  });
+
+  it("still drafts the way forward while the console stack is rolled back", async () => {
+    const t = await upgraded();
+    stackReports(t, "UPDATE_ROLLBACK_COMPLETE");
+    const next = stockedOffer(t.state(), READ).offer?.fields;
+    if (next === undefined) throw new Error("no newer release offered");
+    expect((await t.goBack(next)).status).toBe(200);
+  });
+
+  it("records no return that was drafted before the console stack rolled back and signed after it", async () => {
+    const t = await upgraded();
+    stackReports(t, "UPDATE_COMPLETE");
+    const drafted = await t.goBack(returnFields(t));
+    expect(drafted.status).toBe(200);
+    const link = linkOf(drafted.body);
+    const before = t.L.hub.length;
+    stackReports(t, "UPDATE_ROLLBACK_COMPLETE");
+    const answer = await decide(t, link);
+    expect(answer.status).toBe(409);
+    expect(answer.body).toContain(VERSION_WORDS.return_blocked.console_rolled_back);
+    expect(t.L.hub).toHaveLength(before);
+    stackReports(t, "UPDATE_COMPLETE");
+    expect((await decide(t, link)).body).not.toContain(VERSION_WORDS.return_blocked.console_rolled_back);
+  });
+
+  it("records no return while the console stack is still updating, or is no longer reported", async () => {
+    const t = await upgraded();
+    stackReports(t, "UPDATE_COMPLETE");
+    const link = linkOf((await t.goBack(returnFields(t))).body);
+    const before = t.L.hub.length;
+    stackReports(t, "UPDATE_IN_PROGRESS");
+    const updating = await decide(t, link);
+    expect(updating.status).toBe(409);
+    expect(updating.body).toContain(VERSION_WORDS.return_blocked.console_updating);
+    // One missed run of the install service: the stack may have rolled back since this report.
+    stackReports(t, "UPDATE_COMPLETE", 21 * MIN);
+    const old = await decide(t, link);
+    expect(old.status).toBe(503);
+    expect(old.body).toContain(escHtml(VERSION_WORDS.return_blocked.console_unread));
+    expect(t.L.hub).toHaveLength(before);
+    stackReports(t, "UPDATE_COMPLETE", 19 * MIN);
+    expect((await decide(t, link)).body).not.toContain("console stack");
+  });
+
+  it("judges the releases again when the signature of a return comes back", async () => {
+    const t = await upgraded();
+    const link = linkOf((await t.goBack(returnFields(t))).body);
+    const before = t.L.hub.length;
+    const stocked = (read: StockedRead | null) => {
+      t.authority.stocked = () => Promise.resolve(read);
+    };
+    stocked({ ...READ, index_minimum: 2 });
+    const raised = await decide(t, link);
+    expect(raised.status).toBe(409);
+    expect(raised.body).toContain(VERSION_WORDS.return_blocked.floor);
+    stocked({ ...READ, releases: [NEWEST, ADOPTED] });
+    const gone = await decide(t, link);
+    expect(gone.status).toBe(503);
+    stocked(null);
+    const unread = await decide(t, link);
+    expect(unread.status).toBe(503);
+    expect(unread.body).toContain(escHtml(VERSION_WORDS.return_blocked.unread));
+    expect(t.L.hub).toHaveLength(before);
+  });
+
+  it("records no return once the signed index ended after the draft, and asks for a new read of the releases", async () => {
+    const t = await upgraded();
+    const asked: ("fresh" | undefined)[] = [];
+    const index = { expires: READ.index_expires };
+    t.authority.stocked = (_adopted, use) => {
+      asked.push(use);
+      return Promise.resolve({ ...READ, index_expires: index.expires as string });
+    };
+    const link = linkOf((await t.goBack(returnFields(t))).body);
+    expect(asked).toEqual(["fresh"]);
+    const before = t.L.hub.length;
+    index.expires = new Date(t.h.clock.now.getTime()).toISOString();
+    const ended = await decide(t, link);
+    expect(ended.status).toBe(409);
+    expect(ended.body).toContain("so no release can be adopted now");
+    expect(t.L.hub).toHaveLength(before);
+    // What a waiting adoption means for a setting is judged from a new read too.
+    t.adopt(OLDER);
+    expect((await t.setting()).body).toContain(VERSION_WORDS.return_waiting);
+    expect(asked).toEqual(["fresh", "fresh", "fresh"]);
+  });
+
+  it("holds a second approver's approval of a return, posted signed, to the same judgment", async () => {
+    const t = await upgraded();
+    const b = secondApprover(t.L, t.a);
+    const back = t.adopt(OLDER);
+    t.L.wait(MIN);
+    expect(t.state().decisions.at(-1)).toMatchObject({ kind: "release.adopt", status: "pending" });
+    t.h.clock.now = new Date(t.L.t);
+    Object.assign(t.authority, { keeperOf: () => keeperId(2) });
+    const approve = () =>
+      t.h.post(
+        ALICE,
+        "/authority/approve/draft",
+        { class: "root", fields: JSON.stringify(Ledger.ref(back)), note: "Go back." },
+        AUTHORITY_DRAFT_FORM,
+      );
+    stackReports(t, "UPDATE_COMPLETE");
+    const drafted = await approve();
+    expect(drafted.status, drafted.body).toBe(200);
+    const link = linkOf(drafted.body);
+    const post = () => {
+      const { record } = signed(link.body, b);
+      return t.h.post(ALICE, link.return, { intent: link.intent, record });
+    };
+    const before = t.L.hub.length;
+    for (const [status, why] of [
+      ["UPDATE_ROLLBACK_COMPLETE", "console_rolled_back"],
+      ["UPDATE_IN_PROGRESS", "console_updating"],
+    ] as const) {
+      stackReports(t, status);
+      expect((await approve()).status, status).toBe(409);
+      const answer = await post();
+      expect(answer.status, status).toBe(409);
+      expect(answer.body, status).toContain(VERSION_WORDS.return_blocked[why]);
+    }
+    expect(t.L.hub).toHaveLength(before);
+  });
+
+  it("judges only the approval of a return, and never its withdrawal", async () => {
+    const t = await upgraded();
+    stackReports(t, "UPDATE_ROLLBACK_COMPLETE");
+    const ctx = { deps: t.h.deps, now: t.h.clock.now } as unknown as RequestContext;
+    const guard = (kind: "approve" | "withdraw", target: Record<string, unknown>) =>
+      returnGuard(ctx, t.authority, async () => t.state(), kind, { ref_body_c14n: canon(target as never) });
+    const back = { kind: "release.adopt", release_sha256: OLDER.release_sha256 };
+    expect(await guard("approve", back)).toMatchObject({ status: 409 });
+    expect(await guard("approve", { ...back, release_sha256: NEWEST.release_sha256 })).toBeNull();
+    expect(await guard("approve", { kind: "suppress" })).toBeNull();
+    expect(await guard("withdraw", back)).toBeNull();
+    stackReports(t, "UPDATE_COMPLETE");
+    expect(await guard("approve", back)).toBeNull();
+    // Off a revoked release the return is offered, so its approval is too.
+    const { releases } = READ;
+    const revoked = { release: ADOPTED, code: "GATE_RELEASE_REVOKED" as const };
+    t.authority.stocked = async () => ({
+      ...READ,
+      releases: releases.filter((r) => r !== ADOPTED),
+      adoptedRefused: revoked,
+    });
+    expect(await guard("approve", back)).toBeNull();
+  });
+
+  it("approves no older release this install never adopted, whether the releases are read or not", async () => {
+    const t = await upgraded();
+    stackReports(t, "UPDATE_COMPLETE");
+    const ctx = { deps: t.h.deps, now: t.h.clock.now } as unknown as RequestContext;
+    const guard = (version: string) =>
+      returnGuard(ctx, t.authority, async () => t.state(), "approve", {
+        ref_body_c14n: canon({ kind: "release.adopt", version, release_sha256: "9".repeat(64) }),
+      });
+    const unread = { status: 503, words: VERSION_WORDS.return_blocked.unread };
+    for (const read of [null, READ]) {
+      t.authority.stocked = () => Promise.resolve(read);
+      expect(await guard("0.9.0")).toEqual(unread);
+      expect(await guard("1.0.9")).toBeNull();
+    }
+    const never = { ...OLDER, release_sha256: "9".repeat(64), version: "0.9.0", seq: 0 };
+    t.authority.stocked = async () => ({ ...READ, releases: [...READ.releases, never] });
+    expect(await guard("0.9.0")).toEqual({ status: 409, words: VERSION_WORDS.return_not_offered });
+  });
+
+  it("says that the releases are unread, and not that a return waits, when it cannot tell", async () => {
+    const t = await upgraded();
+    // Back to the first release, and now a new adoption of the second: forward, but adopted before.
+    t.adopt(OLDER);
+    t.L.wait(4 * DAY);
+    t.adopt(ADOPTED);
+    t.authority.stocked = () => Promise.resolve(null);
+    const held = await t.setting();
+    expect(held.status).toBe(503);
+    expect(held.body).toContain(escHtml(VERSION_WORDS.return_waiting_unread));
+    expect(held.body).not.toContain(VERSION_WORDS.return_waiting);
+  });
+
+  it("drafts no setting while a return waits, and drafts one while an upgrade does", async () => {
+    const t = await upgraded();
+    t.adopt(OLDER);
+    const held = await t.setting();
+    expect(held.status).toBe(409);
+    expect(held.body).toContain(VERSION_WORDS.return_waiting);
+    expect(held.body).not.toContain("/warrant#");
+
+    const up = await upgraded();
+    up.adopt(NEWEST);
+    expect((await up.setting()).status).toBe(200);
+    // An adoption nobody can read may be a return.
+    up.bodies.read = false;
+    expect((await up.setting()).status).toBe(409);
+  });
+
+  it("records no setting that was drafted before a return and signed after it", async () => {
+    const t = await upgraded();
+    const drafted = await t.setting();
+    expect(drafted.status).toBe(200);
+    const link = linkOf(drafted.body);
+    // Narrowing settings keep their place when another record lands first, so the writer would take this one.
+    expect(JSON.parse(link.body).link).toHaveProperty("anchor");
+    t.adopt(OLDER);
+    const before = t.L.hub.length;
+    const answer = await decide(t, link);
+    expect(answer.status).toBe(409);
+    expect(answer.body).toContain(VERSION_WORDS.return_waiting);
+    expect(t.L.hub).toHaveLength(before);
+    t.authority.fold = () => Promise.reject(new Error("unreadable"));
+    expect((await decide(t, link)).status).toBe(503);
   });
 });

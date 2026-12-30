@@ -999,6 +999,9 @@ describe("recorded live event outcomes", () => {
             expect(statement.parent.getText(tree)).toContain("await finishEvent(store, outcome)");
           } else if (firstArg === "d.msg") {
             expect(node.parent.parent.getText(tree)).toContain("seen.has(d.event.account, d.event.eventId)");
+          } else if (firstArg === "m") {
+            // A data event is the one message deleted with no outcome record: writing one would make the next.
+            expect(node.parent.parent.parent.getText(tree)).toMatch(/^if \(isDataEvent\(m\.body\)\)/);
           } else {
             expect(firstArg).toContain("!outputRejects.has(k.msg)");
           }
@@ -1107,5 +1110,88 @@ describe("recorded live event outcomes", () => {
     const out = await runCycle(s.input);
     expect(out.faults.persist).toBe(1);
     expect(s.sqs.deleted).toEqual([]);
+  });
+});
+
+describe("data events never enter the lane", () => {
+  // A put into Warden's state bucket, as a trail with S3 data events records it.
+  const put = (n: number, category = "Data", bucket = "wardensec-state-111122223333") =>
+    body(
+      n,
+      {
+        eventName: "PutObject",
+        eventSource: "s3.amazonaws.com",
+        readOnly: false,
+        managementEvent: category === "Management",
+        eventCategory: category,
+        requestParameters: { bucketName: bucket, key: `wardensec/abcdefgh/events/${n}.ndjson.gz` },
+      },
+      { source: "aws.s3" },
+    );
+  const stored = (s: ReturnType<typeof setup>) =>
+    [...s.store.objects.keys()].filter((k) => !/^lane\/receipts\//.test(k));
+
+  it("deletes them, Warden's own state writes included, and stores nothing for them", async () => {
+    const s = setup();
+    const sent = Array.from({ length: 10 }, (_, i) =>
+      s.sqs.push(LANE, put(i + 1, i === 9 ? "NetworkActivity" : "Data", i < 5 ? undefined : "customer-uploads")),
+    );
+    const out = await runCycle(s.input);
+    expect(stored(s)).toEqual([]);
+    expect([...s.sqs.deleted].sort()).toEqual([...sent].sort());
+    expect(s.ruleSaw).toEqual([]);
+    expect(out.dataEvents).toBe(10);
+    expect(out.receipt).toMatchObject({ received: 10, persisted: 0, rejected: 0, deleted: 10 });
+  });
+
+  it("drops one the parser would refuse, because a stored reject is a state write too", async () => {
+    const s = setup();
+    s.sqs.push(LANE, put(1).replace('"account":"111122223333"', '"account":"444455556666"'));
+    const out = await runCycle(s.input);
+    expect(stored(s)).toEqual([]);
+    expect(out.receipt.rejected).toBe(0);
+    expect(s.sqs.deleted).toHaveLength(1);
+  });
+
+  it("keeps the management write beside them, on the state bucket too, and a sign-in with or without a category", async () => {
+    const s = setup();
+    const signIn = { eventName: "ConsoleLogin", eventSource: "signin.amazonaws.com" };
+    const env = { source: "aws.signin", "detail-type": "AWS Console Sign In via CloudTrail" };
+    s.sqs.push(LANE, put(1));
+    s.sqs.push(
+      LANE,
+      body(
+        2,
+        {
+          eventName: "PutBucketPolicy",
+          eventSource: "s3.amazonaws.com",
+          eventCategory: "Management",
+          requestParameters: { bucketName: "wardensec-state-111122223333" },
+        },
+        { source: "aws.s3" },
+      ),
+    );
+    s.sqs.push(LANE, body(3, { ...signIn, eventCategory: "Management" }, env));
+    s.sqs.push(LANE, body(4, signIn, env));
+    // Text that only mentions a category is no category.
+    s.sqs.push(LANE, body(5, { eventCategory: "Management", requestParameters: { eventCategory: "Data" } }));
+    const out = await runCycle(s.input);
+    expect(out.dataEvents).toBe(1);
+    expect(s.ruleSaw.sort()).toEqual([2, 3, 4, 5].map(uuid));
+    expect(s.sqs.deleted).toHaveLength(5);
+  });
+
+  it("does not feed itself: each state write sent back as a data event leaves the store as it was", async () => {
+    const s = setup();
+    s.sqs.push(LANE, body(1, { eventName: "CreateBucket", eventSource: "s3.amazonaws.com" }, { source: "aws.s3" }));
+    await runCycle(s.input);
+    const first = stored(s).length;
+    expect(first).toBeGreaterThan(0);
+    let n = 100;
+    for (let round = 1; round <= 3; round++) {
+      for (const _ of s.store.objects.keys()) s.sqs.push(LANE, put(n++));
+      await runCycle({ ...s.input, cycleId: `20261020T08050${round}Z-0a1b2c3d` });
+      expect(stored(s)).toHaveLength(first);
+    }
   });
 });

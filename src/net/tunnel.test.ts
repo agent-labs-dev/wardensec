@@ -1,7 +1,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { GetPublicAccessBlockCommand, S3ControlClient } from "@aws-sdk/client-s3-control";
 import { afterEach, describe, expect, it } from "vitest";
-import { createRequestHandler } from "./http.js";
+import { createAgents, createRequestHandler, request } from "./http.js";
 
 // A CONNECT the egress proxy denies must not be able to hang a collector past its step deadline.
 // Squid answers a blocked CONNECT with a 403 whose headers and body arrive in
@@ -19,7 +19,8 @@ type Variant =
   | "deny-open" // headers + body in one write, socket left open
   | "deny-split-open" // headers, then the body 20 ms later, socket left open (what squid does)
   | "deny-truncated-close" // Content-Length promises more than the body carries
-  | "half-open"; // the proxy accepts the connection and never answers
+  | "half-open" // the proxy accepts the connection and never answers
+  | "tunnel-silent"; // the tunnel opens and nothing answers the TLS handshake
 
 const servers: Server[] = [];
 const sockets: Socket[] = [];
@@ -37,6 +38,11 @@ function fakeProxy(variant: Variant): Promise<string> {
       buf += c.toString("latin1");
       if (!buf.includes("\r\n\r\n")) return;
       if (variant === "half-open") return;
+      if (variant === "tunnel-silent") {
+        socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        buf = "";
+        return;
+      }
       const head =
         "HTTP/1.1 403 Forbidden\r\nServer: squid/6.10\r\nX-Squid-Error: ERR_ACCESS_DENIED 0\r\n" +
         `Content-Type: text/html\r\nContent-Length: ${DENIAL_BODY.length}\r\n\r\n`;
@@ -126,6 +132,20 @@ describe("proxy tunnel failures are bounded", () => {
     // Whichever clock wins — the handler's connection timeout or the tunnel's own — the wait ends. Both are
     // bounded failures the collector turns into a receipt; the defect was that neither fired.
     expect(`${r.error?.name}${r.error?.message}`).toMatch(/TunnelFailed|did not establish a connection/);
+  });
+
+  it("a TLS handshake that stalls behind the tunnel fails at the connection timeout", async () => {
+    const agents = createAgents({ HTTPS_PROXY: await fakeProxy("tunnel-silent") }, { connectTimeoutMs: 100 });
+    const started = Date.now();
+    const e = await request(
+      "https://sts.us-east-1.amazonaws.com/",
+      { agents, timeoutMs: 3_000 },
+      {
+        HTTPS_PROXY: "http://127.0.0.1",
+      },
+    ).catch((error: unknown) => error);
+    expect(e).toMatchObject({ code: "Network", cause: { name: "TunnelFailed" } });
+    expect(Date.now() - started).toBeLessThan(SETTLE_BUDGET_MS);
   });
 
   it("an abort tears down a tunnel that is still waiting for the proxy", async () => {

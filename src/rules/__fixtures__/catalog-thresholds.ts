@@ -116,6 +116,7 @@ export const thresholdExamples: Record<string, Example> = {
           keyRecord("old", { user: "erin", created: daysAgo(n * 3) }),
           keyRecord("new", { user: "erin", created: daysAgo(n + 1) }),
         ],
+        events: [mintEvent({ by: "erin", time: daysAgo(n + 1), key: "new" })],
       }),
   ],
   "V-020a.thresholds.list_min@WBtzVks4uDrtdxzJ": ["calls", "POOL_LISTED", "medium", (n) => cognito("ListUsers", n)],

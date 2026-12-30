@@ -28,7 +28,7 @@ export const NOTHING_CHANGED = "No finding opened or closed and no ranked risk c
 export const CHANGED_LEDE_HEAD = "Counted over the week from ";
 
 const RISK_ORDER =
-  "Risks ranks fixes by severity, internet exposure, access by an outside principal, active attack cases and age (oldest first).";
+  "Risks ranks fixes by severity, internet exposure, access by an outside principal, active attack cases and age (oldest first). In one severity, alerts from GuardDuty come after Warden's own findings.";
 
 export const RANK_WORDS = {
   head: "Your biggest risks",
@@ -36,9 +36,7 @@ export const RANK_WORDS = {
   basis: `Ranked from open findings for supported checks with a fix. A finding qualifies only when all its cited records match the evidence saved by this scan. ${RISK_ORDER} Finding IDs break ties in ascending order.`,
   no_reach: "Reach into protected resources was not measured for this ranking.",
   scan: (started: string) => `Full scan of ${isoDateTimeWords(started)}.`,
-  withheld: "withheld",
-  preview_gaps: "Risks lists the limits on this ranking.",
-  preview: RISK_ORDER,
+  hidden: "One finding. Its words look like a secret, so Warden hides them.",
   open: "Open Risks",
   gaps: "What this ranking could not consider",
   missing_evidence: (n: number) =>
@@ -49,22 +47,22 @@ export const RANK_WORDS = {
     `Excluded ${n} ${n === 1 ? "finding" : "findings"} about activity from before Watch began. ${n === 1 ? "It remains" : "They remain"} on Findings.`,
   empty: "No findings qualified for ranking in the evidence this scan collected.",
   every_finding: "Every open finding, ranked or not, is on Findings",
-  home_ranked:
-    "Ranked fixes, worst first. One fix can close several findings, so this list is not a count of the open findings.",
-  home_board:
-    "The worst open problems, one line per open problem by resource and scope, from the full scan and the change checks since.",
-  home_rank: (rank: number) => `rank ${rank}`,
   shown: (shown: number, count: number) => `Showing the first ${shown} of ${count} ranked fixes.`,
   remaining: "More ranked fixes",
+  remaining_lede: "Each line is one fix, shown by the worst finding it closes.",
   remaining_unread: failureCopy`No additional ranks are available on this page.`,
+  remaining_board_unread: failureCopy`The findings did not load, so this page cannot name them. Reload it in a few minutes.`,
+  not_on_board: "This finding is not on the current list. It may be fixed already.",
   remaining_capped: "The list reached its limit. Find the rest of the scan's findings in the run bundle.",
   next: "Next ranks",
   last: "Last ranks",
   fix: "Fix",
-  finding: "Finding, evidence and full fix",
+  finding: "Open the finding",
   applies: (n: number) => ` This fix applies to ${n} recorded resources.`,
   group_findings: (shown: number, total: number) =>
-    shown === total ? "See findings" : `See the first ${shown} findings`,
+    shown === total ? `See the ${total} findings` : `See the first ${shown} of ${total} findings`,
+  first_seen: (when: string) => `first seen ${when}`,
+  unconfirmed: (provider: string) => `From ${provider}, not confirmed by Warden`,
   agents: "Optional AI checks",
   ai_unavailable: failureCopy`The installed scanner cannot reach the model endpoint in this release.`,
 } as const;
@@ -117,16 +115,22 @@ export const PQ_WORDS = {
 const gradeFactor = (grade: string) => `${/^[aeiou]/.test(grade) ? "an" : "a"} ${grade} grade`;
 const OPEN_ONLY = " is open";
 const RANKS_BECAUSE = " ranks here because it records ";
+/** The factor of an alert that another service raised. Snapshots of an older release say it in the second form. */
+const unconfirmed = (provider: string) => `from ${provider}, not confirmed by Warden`;
+const UNCONFIRMED =
+  /\b(?:from (\w+), not confirmed by Warden|an alert from (\w+) that Warden has not confirmed)(?:, )?/;
 
 /** Recover the separate parts written by rankEvidenceWords, including older snapshots without a grade.
  * Estate text is never interpreted as a factor, a date or an affected count. */
 export function rankDetails(why: Sentence) {
   const parts = why.filter((part): part is string => typeof part === "string");
-  const factors = parts.find((part) => part.startsWith(RANKS_BECAUSE))?.slice(RANKS_BECAUSE.length);
+  const factors = parts.find((part) => part.startsWith(RANKS_BECAUSE))?.slice(RANKS_BECAUSE.length) ?? "";
+  const alert = UNCONFIRMED.exec(factors);
   const seen = parts.find((part) => part.startsWith(", first seen "));
   const count = parts.find((part) => part.startsWith(" This fix applies to "));
   return {
-    factors: factors?.replace(/^an? (?:critical|high|medium|low|info) grade(?:, )?/, ""),
+    factors: factors.replace(/^an? (?:critical|high|medium|low|info) grade(?:, )?/, "").replace(UNCONFIRMED, ""),
+    provider: alert?.[1] ?? alert?.[2],
     firstSeen: seen?.slice(", first seen ".length).replace(/(?: \(older ranks first\))?\.$/, ""),
     region: parts.find((part) => part.startsWith(" in "))?.slice(4),
     resources: Number(count?.match(/^ This fix applies to (\d+) recorded resources\.$/)?.[1] ?? 0),
@@ -143,7 +147,7 @@ export function rankEvidenceWords(
 ): Sentence {
   const factors = [
     ...(grade === undefined ? [] : [gradeFactor(grade)]),
-    ...(provider === undefined ? [] : [`an alert from ${provider} that Warden has not confirmed`]),
+    ...(provider === undefined ? [] : [unconfirmed(provider)]),
     ...(rank.jewels > 0 ? [`reach to ${rank.jewels} sensitive ${rank.jewels === 1 ? "resource" : "resources"}`] : []),
     ...(rank.internet ? ["internet exposure"] : []),
     ...(rank.external_principal ? ["access from outside the account"] : []),

@@ -10,10 +10,10 @@ export const STATUS_WORDS = Object.freeze({
   not_receiving: "Not yet receiving",
   unavailable: "Unavailable" as FailureCopy,
   whole: "Read in full",
-  partly: "Partly read",
+  partly: "Not all read",
   look: "Look",
   failing: "Failing",
-  unknown: "Cannot tell",
+  unknown: "Not checked",
   running: "Running",
   not_due: "Not due yet",
   no_list: "No current list",
@@ -29,6 +29,12 @@ export const ACCOUNT_STATUS_WORDS = Object.freeze({
   blinded: "Blinded",
   not_watching: "Not watching",
 } as const satisfies Record<NowState, string>);
+
+/** The red line above Warden's own state at the foot of the menu, while an attack is open. */
+export const activeAttackWords = (cases: number): string => {
+  const n = Number.isSafeInteger(cases) && cases > 0 ? cases : 1;
+  return `Active attack: ${n} ${n === 1 ? "case" : "cases"}`;
+};
 
 /** Case status labels. Blinded is an overlay selected by the caller. */
 export const CASE_STATUS_WORDS = Object.freeze({

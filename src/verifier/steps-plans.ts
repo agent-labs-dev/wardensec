@@ -121,6 +121,8 @@ export const PLAN_ASK_REFUSALS = Object.freeze([
   "creation_foreign",
   "creation_unread",
   "creation_changed",
+  "isolate_pod_yourself",
+  ...Object.values(refs.POD_REFUSALS),
 ] as const);
 export type PlanAskRefusal = (typeof PLAN_ASK_REFUSALS)[number];
 
@@ -178,6 +180,7 @@ export interface PlanAsk {
   readonly resource?: CaseResourceAsk;
 }
 
+const ISOLATE = "aws.ec2.instance.isolate";
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const idOf = (key: string): string | null => {
@@ -296,6 +299,13 @@ function unreadItem(e: unknown): null {
   return null;
 }
 
+/** The closed code of a hand's answer that a pod's isolation is unproven. Any other error stays one. */
+function podRefusal(e: unknown): refs.PodRefusal {
+  if (e instanceof Answer && Object.hasOwn(refs.POD_REFUSALS, e.outcome))
+    return refs.POD_REFUSALS[e.outcome as keyof typeof refs.POD_REFUSALS];
+  throw e;
+}
+
 /** The ULID's instant, in milliseconds. */
 function ulidMs(id: string): number {
   let ms = 0;
@@ -304,7 +314,12 @@ function ulidMs(id: string): number {
 }
 
 /** The step's ports for one sweep: sessions are kept for the sweep, the event index read at most once. */
-export function sweepReads(p: PlanStepPorts, config: NonNullable<SweepFacts["config"]>, timeLeft: () => boolean) {
+export function sweepReads(
+  p: PlanStepPorts,
+  config: NonNullable<SweepFacts["config"]>,
+  timeLeft: () => boolean,
+  authority: SweepFacts["authority"],
+) {
   const { clusters } = config.scope;
   const inScope = new Set(config.scope.accounts);
   const estate = { accounts: new Set([...inScope, p.hub_account_id]), organization_id: p.organization?.() ?? null };
@@ -498,7 +513,7 @@ export function sweepReads(p: PlanStepPorts, config: NonNullable<SweepFacts["con
       (http !== "enabled" && http !== "disabled")
     )
       return null;
-    assertIsolatable(host.tags, p.nodeGroupHash?.(), config.settings.wardensec_node_groups);
+    assertIsolatable(host.tags, p.instance, p.nodeGroupHash?.(), config.settings.wardensec_node_groups);
     const vpc = host.vpcId;
     const expected = host.networkInterfaces.map((n) => n.networkInterfaceId).sort();
     if (
@@ -723,9 +738,23 @@ export function sweepReads(p: PlanStepPorts, config: NonNullable<SweepFacts["con
       } else if (t.cloud === "k8s" && p.kube) {
         const arn = String(t.cluster_arn);
         prior = await observeKube(p.kube(keys, String(arn.split(":")[3]), arn), t, p.nodeGroupHash?.());
-      } else if (t.type === "eks.access_entry" && p.entry)
+      } else if (t.type === "eks.access_entry" && p.entry) {
+        // The entry names its principal by ARN only, and the signed list may hold that principal's unique id alone.
+        const type = String(t.principal_arn).includes(":user/") ? "iam.user" : "iam.role";
+        const account = String(t.principal_arn).split(":")[4] ?? "";
+        const owner = {
+          cloud: "aws",
+          account,
+          region: "global",
+          type,
+          arn: t.principal_arn,
+        } as unknown as DefendTarget;
+        const live = await liveOf(plan_id, RESOLVE_ACT[type] ?? "", owner);
+        // A principal in an account Defend does not act in cannot be read. Its ARN is still checked.
+        if (live === null && inScope.has(account)) return null;
+        if (identityProtected(t, new Set(protectedPins(authority)), live?.id)) throw new Answer("ProtectedTarget");
         prior = await observeEntry(p.entry(keys, String(t.region), t), t);
-      else if (t.type === "s3.bucket" && p.bucket) prior = await observeBucket(p.bucket(keys, p.iam_region, t), t);
+      } else if (t.type === "s3.bucket" && p.bucket) prior = await observeBucket(p.bucket(keys, p.iam_region, t), t);
       else return null;
       if (!prior) return null;
       const already = Object.values(prior).every((v) => v === true);
@@ -965,7 +994,12 @@ export function sweepReads(p: PlanStepPorts, config: NonNullable<SweepFacts["con
       const step = secureEdge(repair, available).steps[0];
       if (!step || identityProtected(step.target, ids)) return;
       const k = response.observationKey(step.act, step.target);
-      const live = observations.get(k) ?? (await observe(planId, step.act, step.target));
+      const live =
+        observations.get(k) ??
+        (await observe(planId, step.act, step.target).catch((e: unknown) => {
+          if (e instanceof Answer && e.outcome === "ProtectedTarget") return null;
+          throw e;
+        }));
       if (!live || !stillExposed(exposure, live.observed.prior)) return;
       observations.set(k, live);
       edges.push(repair);
@@ -1132,6 +1166,8 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
     field?: refs.RefusalField,
     action?: { action_id: DefendAction["id"]; action_name: string; reason: string },
     target?: DefendTarget,
+    // A refused isolation pages even where the record names no target.
+    isolation = target?.type === "ec2.instance",
   ): Promise<undefined> {
     const about = "kind" in ask ? { request_sha256: ask.request_sha256 } : { case_id: ask.case_id };
     const named = field === undefined ? {} : { field };
@@ -1153,9 +1189,14 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
         ...(target && protection ? { target, protection } : {}),
       }),
     );
-    if (action !== undefined && result === "written")
+    const told =
+      action ??
+      (why === "protected_target" && isolation
+        ? { action_id: ISOLATE, action_name: ACTION_WORDS[ISOLATE].name, reason: "the host is protected" }
+        : undefined);
+    if (told !== undefined && result === "written")
       await p
-        .mailRefusal?.(`${action.action_name} (${action.action_id}) was refused because ${action.reason}.`)
+        .mailRefusal?.(`${told.action_name} (${told.action_id}) was refused because ${told.reason}.`)
         .catch(() => undefined);
     p.log.info("defend.plan.answered", { outcome: why, field: field ?? null });
   }
@@ -1248,7 +1289,11 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
         }
       }
       const pinned = await reads.resolve(ask.id, t);
-      const o = pinned === null ? null : await reads.observe(ask.id, act, pinned);
+      const o = pinned === null ? null : await reads.observe(ask.id, act, pinned).catch(podRefusal);
+      if (typeof o === "string") {
+        out.push({ ok: false, why: o });
+        continue;
+      }
       out.push(
         pinned === null || o === null ? { ok: false, why: "gone" } : { ok: true, target: pinned, observed: o.observed },
       );
@@ -1297,16 +1342,16 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
     );
     // A read as the cluster role must pin this exact pod before it can displace the manual and node fallback.
     const podAct = "k8s.pod.isolate";
+    let unproven: refs.PodRefusal | undefined;
     if (selected === null && available.has(podAct) && p.kube) {
       for (const a of actors) {
         if (a.exact?.kind !== "k8s.pod" || (a.entry === "linked" && !a.keeper_added)) continue;
         const target = a.exact.target;
         const key = response.observationKey(podAct, target);
         if (observations.has(key)) continue;
-        const o = await reads.observe(ask.id, podAct, target).catch(unreadItem);
-        if (o) {
-          observations.set(key, o);
-        }
+        const o = await reads.observe(ask.id, podAct, target).catch(podRefusal).catch(unreadItem);
+        if (typeof o === "string") unproven ??= o;
+        else if (o) observations.set(key, o);
       }
     }
     const { edges, block_sets } = await reads.repairs(
@@ -1325,7 +1370,7 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
       addresses: reads.addresses.guards,
     };
     const rows = actorActs.actorTable(c, base);
-    const perimeterWithheld = rows.some((row) => row.tasks.some((task) => task.code === "perimeter_unread"));
+    const asks = (code: string) => rows.some((row) => row.tasks.some((task) => task.code === code));
     const held = rows.flatMap((row) =>
       [...row.acts, ...row.tasks].flatMap(({ target }) =>
         target && identityProtected(target, protectedIds) ? [target] : [],
@@ -1336,7 +1381,9 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
       if (refresh) return;
       if (why !== "no_steps") return refuse(ask, why);
       if (held[0] !== undefined) return refuse(ask, "protected_target", undefined, undefined, held[0]);
-      return refuse(ask, perimeterWithheld ? "perimeter_unread" : why);
+      // A refusal carries no task list, so its reason is what still tells a person to isolate the pod.
+      if (asks("isolate_pod_yourself")) return refuse(ask, unproven ?? "isolate_pod_yourself");
+      return refuse(ask, asks("perimeter_unread") ? "perimeter_unread" : why);
     };
     const actorById = new Map(actors.map((a) => [a.actor_id, a]));
     for (const row of rows) {
@@ -1361,8 +1408,10 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
             response.observationKey(act, target),
             resource === undefined ? o : { ...o, time_box_s: resource.time_box_s },
           );
-        else if (selected !== null)
-          return refuse(ask, identityProtected(target, protectedIds) ? "protected_target" : "creation_changed");
+        else if (selected !== null) {
+          const why = identityProtected(target, protectedIds) ? "protected_target" : "creation_changed";
+          return refuse(ask, why, undefined, undefined, undefined, target.type === "ec2.instance");
+        }
       }
     }
     // Secure steps name no actor id. Only an unchanged, unsigned case with one matching lineage citation
@@ -1516,19 +1565,27 @@ export function planSteps(p: PlanStepPorts, facts: SweepFacts) {
   return {
     answer,
     async plan_requests(ctx: SweepContext): ReturnType<Step> {
-      const build = facts.build;
       const cfg = facts.config;
+      // Between a release's adoption and its stack step only an undo or a renewal is answered, under the build the live
+      // act was taken with. Every other ask waits.
+      const gap = facts.build === null && facts.authority?.fault === "kernel_not_adopted";
+      const build = gap ? (await p.refs?.())?.entries.at(-1)?.verifier_build : facts.build;
       // No plan without the adopted release, a healthy fold, Defend on and untampered state: a plan names all four.
-      if (build === null || cfg === null || facts.tampered || facts.authority?.health !== "healthy") return "ok";
+      if (typeof build !== "string" || cfg === null || facts.tampered) return "ok";
+      if (!gap && facts.authority?.health !== "healthy") return "ok";
       const timeLeft = () => ctx.elapsed() < SWEEP_TIMEOUT_MS - PLAN_RESERVE_MS;
-      const reads = sweepReads(p, cfg, timeLeft);
+      const reads = sweepReads(p, cfg, timeLeft, facts.authority);
       let failed = 0;
-      for (const ask of (await pending()).slice(0, PLANS_PER_SWEEP)) {
+      const live = (ask: PlanAsk | refs.RefAsk) => "kind" in ask && ask.intent !== "apply";
+      for (const ask of (await pending()).filter((x) => !gap || live(x)).slice(0, PLANS_PER_SWEEP)) {
         if (!timeLeft()) break;
         // A read that failed leaves the ask for the next sweep, behind fresh ones; the others still answer.
         const run = "kind" in ask ? answerRefAsk(ask, build, reads) : answer(ask, reads, build);
         await run.catch(async (e: unknown) => {
-          if (e instanceof Answer && e.outcome === "ProtectedTarget") return refuse(ask, "protected_target");
+          if (e instanceof Answer && e.outcome === "ProtectedTarget") {
+            const isolation = "kind" in ask && ask.items.some((i) => isObj(i) && i.action === ISOLATE);
+            return refuse(ask, "protected_target", undefined, undefined, undefined, isolation);
+          }
           failed++;
           p.log.warn("defend.plan.answered", { outcome: "unread" });
           await failedOnce(ask, e instanceof OutOfTime).catch(() => undefined);
@@ -1545,7 +1602,7 @@ export function scheduledPlans(p: PlanStepPorts, facts: SweepFacts, timeLeft: ()
   const { store, inputs, now } = p;
   const { config, build } = facts;
   if (!config || !build || !facts.listing) throw new RangeError("no planning authority");
-  const reads = sweepReads(p, config, timeLeft);
+  const reads = sweepReads(p, config, timeLeft, facts.authority);
   const { answer } = planSteps(p, facts);
   const pending = new Map<string, { seen: CaseForDefend; plan: ResponsePlan; signature: string; key: string }>();
   const views = new Map<string, string>();

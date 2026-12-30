@@ -32,7 +32,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-046", title: "Known vulnerability in an installed package" }],
+      expect: [{ rule: "V-046", title: "Known vulnerability in an installed package", min: "high" }],
     },
     {
       id: "V-046.private-package-named-like-a-squatter",
@@ -59,7 +59,7 @@ export const technique: Technique = {
           ],
         };
       },
-      expect: [{ rule: "V-046", title: "Package name is listed as malicious on the public registry" }],
+      expect: [{ rule: "V-046", title: "Package name is listed as malicious on the public registry", min: "high" }],
     },
   ],
 };

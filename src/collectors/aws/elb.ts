@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { nodePortGapCode } from "../../model/node-port.js";
-import type { AccountId, ApiName, IamAction, Region } from "../../model/primitives.js";
+import { type AccountId, type ApiName, type IamAction, type Region, sha256Hex } from "../../model/primitives.js";
 import type { ReceiptReason } from "../../model/receipt.js";
 import { ReceiptBuilder } from "../receipt.js";
 import { jsonReady, pageBytes, pageDigest } from "./json.js";
@@ -31,6 +31,8 @@ export const ELB_APIS = {
 
 export interface ElbReads {
   describeLoadBalancers(marker?: string): Promise<unknown>;
+  // The classic API's own listing, which the listing above never includes. Absent: this build has no client for it.
+  describeClassicLoadBalancers?(marker?: string): Promise<unknown>;
   describeListeners(loadBalancerArn: string, marker?: string): Promise<unknown>;
   describeTargetGroups(marker?: string): Promise<unknown>;
   describeTargetHealth(targetGroupArn: string): Promise<unknown>;
@@ -111,6 +113,10 @@ const Balancers = loose({
   NextMarker: opt,
 });
 type Balancers = z.infer<typeof Balancers>;
+const ClassicBalancers = loose({
+  LoadBalancerDescriptions: z.array(loose({ LoadBalancerName: z.string().min(1) })).optional(),
+  NextMarker: opt,
+});
 const Listeners = loose({
   Listeners: z
     .array(
@@ -196,6 +202,7 @@ interface Balancer {
   ipTargets: Set<string>;
   lambdaTargets: Set<string>;
   balancerTargets: Set<string>;
+  balancerTargetPaths: { balancer: string; port: number; listener: string }[];
 }
 
 function balancerOf(raw: Balancers["LoadBalancers"] extends (infer E)[] | undefined ? E : never): Balancer | null {
@@ -225,6 +232,7 @@ function balancerOf(raw: Balancers["LoadBalancers"] extends (infer E)[] | undefi
     ipTargets: new Set(),
     lambdaTargets: new Set(),
     balancerTargets: new Set(),
+    balancerTargetPaths: [],
   };
 }
 
@@ -251,6 +259,15 @@ function bodyOf(b: Balancer): Record<string, unknown> {
     ipTargets: sorted(b.ipTargets),
     lambdaTargets: sorted(b.lambdaTargets),
     balancerTargets: sorted(b.balancerTargets),
+    ...(b.balancerTargetPaths.length === 0
+      ? {}
+      : {
+          balancerTargetPaths: [
+            ...new Map(b.balancerTargetPaths.map((p) => [`${p.listener} ${p.balancer} ${p.port}`, p])).entries(),
+          ]
+            .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+            .map(([, p]) => p),
+        }),
     ...(b.nodePortTargets.length === 0 ? {} : { dnsName: b.dnsName, vpc: b.vpc, nodePortTargets: b.nodePortTargets }),
   };
 }
@@ -260,6 +277,46 @@ function aggregate(chunk: unknown, page: number): PageEnvelope<unknown> {
   const body = jsonReady(chunk);
   const items = (chunk as { loadBalancers: unknown[] }).loadBalancers.length;
   return { page, out: chunk, body, response_sha256: pageDigest(body), bytes: pageBytes(body), items };
+}
+
+// Classic load balancers stand outside every record this collector makes, so a region that has some says how many and
+// which (keyed names): exposure behind them is unknown, never "inside".
+async function declareClassic(
+  ctx: ScopeContext,
+  receipt: ReceiptBuilder,
+  reads: ElbReads,
+  bucket: string,
+): Promise<void> {
+  if (reads.describeClassicLoadBalancers === undefined) return;
+  const names = new Set<string>();
+  const listed = await paginate<z.infer<typeof ClassicBalancers>>(
+    ctx,
+    receipt,
+    {
+      api: ELB_APIS.balancers,
+      bucket,
+      request: {},
+      send: async (token) => ClassicBalancers.parse(await reads.describeClassicLoadBalancers?.(token)),
+      nextToken: (o) => marker(o.NextMarker),
+      items: (o) => o.LoadBalancerDescriptions?.length ?? 0,
+      body: (o) => ({ items: o.LoadBalancerDescriptions?.length ?? 0 }),
+    },
+    (env) => {
+      for (const b of env.out.LoadBalancerDescriptions ?? []) names.add(b.LoadBalancerName);
+    },
+  );
+  absorb(receipt, listed, { action: "elasticloadbalancing:DescribeLoadBalancers" as IamAction });
+  if (names.size === 0) return;
+  const ids = [...names].sort().map((name) => `${ctx.account}/${ctx.region}/classic/${name}`);
+  const { keyed } = ctx;
+  receipt.declared({
+    code: "ClassicLoadBalancerUnread",
+    subject: "classic_load_balancers",
+    counted: ids.length,
+    total: ids.length,
+    members_hash: sha256Hex(ids.join(",")),
+    ...(keyed === undefined ? {} : { members: ids.map((id) => keyed(id)) }),
+  });
 }
 
 export async function collectElb(ctx: ScopeContext, deps: ElbDeps, sink: PageSink): Promise<ElbResult> {
@@ -302,6 +359,8 @@ export async function collectElb(ctx: ScopeContext, deps: ElbDeps, sink: PageSin
   if (receipt.isFailed) return done();
   counts.balancers = found.size;
   const ordered = [...found.values()].sort((a, b) => (a.arn < b.arn ? -1 : a.arn > b.arn ? 1 : 0));
+
+  await declareClassic(ctx, receipt, reads, bucket);
 
   // The listeners, one load balancer at a time. A load balancer whose listeners were not read says so.
   let halted: StopReason | undefined;
@@ -551,7 +610,13 @@ export async function collectElb(ctx: ScopeContext, deps: ElbDeps, sink: PageSin
             }
           }
         } else if (g.type === "lambda" && FUNCTION_ARN.test(id)) b.lambdaTargets.add(unqualified(id));
-        else if (g.type === "alb" && BALANCER_ARN.test(id)) b.balancerTargets.add(id);
+        else if (g.type === "alb" && BALANCER_ARN.test(id)) {
+          b.balancerTargets.add(id);
+          const port = t.Target?.Port;
+          if (port !== undefined && Number.isInteger(port) && port >= 1 && port <= 65535)
+            for (const l of b.listeners.filter((l) => l.group === g.arn))
+              b.balancerTargetPaths.push({ balancer: id, port, listener: l.arn });
+        }
       }
     }
   }

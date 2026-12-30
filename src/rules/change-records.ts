@@ -1,13 +1,12 @@
 import type { EvidenceRecord, Finding } from "../model/index.js";
 
 // A change record is what the tick read of one principal or bucket after a write named it (run/tick-records.ts):
-// thinner than the sweep's record, so only the rules written for it may file on it. V-009 judges a role's trust
-// document alone, which GetRole returns whole; V-010 says in its note what the record lacks; V-015 reads the same bucket
-// reads the sweep makes.
+// thinner than the sweep's record, so only the rules written for it may file on it. V-010 says in its note what the
+// record lacks; V-011 leaves a grant held by a policy condition to the full scan, which reads the names it needs.
 
 export const CHANGE_RECORD_MARK = "change_record";
 
-export const CHANGE_RECORD_RULES: ReadonlySet<string> = new Set(["V-009", "V-010", "V-015"]);
+export const CHANGE_RECORD_RULES: ReadonlySet<string> = new Set(["V-009", "V-010", "V-011", "V-015"]);
 
 export function isChangeRecord(r: Pick<EvidenceRecord, "source">): boolean {
   return r.source.request[CHANGE_RECORD_MARK] === true;

@@ -43,6 +43,8 @@ export function bucket(o: {
   files?: Map<string, Buffer>;
   // When the head is issued (default 2026-10-22T12:00:00Z); the delegation and the manifest are dated before it.
   issued?: string;
+  // The delegation's serial (default 1): a feed read weeks later has signed a newer one.
+  delegation?: number;
 }) {
   const files = o.files ?? new Map<string, Buffer>();
   const serial = o.serial ?? 3;
@@ -54,10 +56,10 @@ export function bucket(o: {
   files.set(
     OBJECTS.delegation,
     sshSigned(
-      delegationBody(
-        [t.feed.a.kid, t.feed.b.kid],
-        at === null ? {} : { ...dated(2), not_after: iso(at + 28 * 86_400_000) },
-      ),
+      delegationBody([t.feed.a.kid, t.feed.b.kid], {
+        ...(at === null ? {} : { ...dated(2), not_after: iso(at + 28 * 86_400_000) }),
+        serial: o.delegation ?? 1,
+      }),
       t.release.slice(0, 2),
       DELEGATION_NAMESPACE,
     ),

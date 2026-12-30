@@ -44,13 +44,18 @@ export interface Redacted {
   readonly credentials: number;
 }
 
-function walk(v: JsonValue, dropFields: boolean, n: { fields: number; credentials: number }): JsonValue {
+function walk(
+  v: JsonValue,
+  dropFields: boolean,
+  n: { fields: number; credentials: number },
+  field?: string,
+): JsonValue {
   if (typeof v === "string") {
-    const r = sweep(v, { keep: [...NOT_CREDENTIALS] });
+    const r = sweep(v, { keep: [...NOT_CREDENTIALS], field });
     n.credentials += r.hits;
     return r.text;
   }
-  if (Array.isArray(v)) return v.map((x) => walk(x, dropFields, n));
+  if (Array.isArray(v)) return v.map((x) => walk(x, dropFields, n, field));
   if (v === null || typeof v !== "object") return v;
   const out: { [key: string]: JsonValue } = {};
   for (const [k, x] of Object.entries(v)) {
@@ -64,7 +69,7 @@ function walk(v: JsonValue, dropFields: boolean, n: { fields: number; credential
       out[k] = CREDENTIAL_MARK;
       continue;
     }
-    out[k] = walk(x, dropFields, n);
+    out[k] = walk(x, dropFields, n, k);
   }
   return out;
 }

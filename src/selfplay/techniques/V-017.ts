@@ -27,7 +27,9 @@ export const technique: Technique = {
           );
         }
       },
-      expect: [{ rule: "V-017", title: "One principal calling into five or more regions within a minute" }],
+      expect: [
+        { rule: "V-017", title: "One principal calling into five or more regions within a minute", min: "high" },
+      ],
     },
   ],
 };

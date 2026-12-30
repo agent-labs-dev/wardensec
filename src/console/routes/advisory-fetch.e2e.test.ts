@@ -3,10 +3,9 @@ import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { model } from "../__fixtures__/vulns.js";
 import type { AdvisoryStatus, VulnReadState } from "../model/vulns.js";
-import { NOW_FEED_WORDS } from "../words/now-scan.js";
 
-// Vulnerabilities and Now, through the console's own routes, tell what the advisory fetch did: the status is attached
-// to the scan's state on the way to each page.
+// Vulnerabilities, through the console's own route, tells what the advisory fetch did: the status is attached to the
+// scan's state on the way to the page. Home asks nothing of a person about it.
 
 const text = (html: string) =>
   html
@@ -15,7 +14,7 @@ const text = (html: string) =>
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, " ");
 
-describe("the advisory fetch on Vulnerabilities and Now", () => {
+describe("the advisory fetch on Vulnerabilities", () => {
   it("carries the refusal in place of 'no advisory list downloaded yet'", async () => {
     const h = await consoleHarness();
     const now = h.clock.now.getTime();
@@ -41,13 +40,9 @@ describe("the advisory fetch on Vulnerabilities and Now", () => {
     const vulns = text((await h.get(ALICE, "/vulnerabilities")).body);
     expect(vulns).toContain("Warden has tried to fetch the advisory list every 15 minutes since");
     expect(vulns).not.toContain("no advisory list downloaded yet");
-    // Home says it in one line under Needs you, never in a fold, and counts it among what needs the person.
-    const home = (await h.get(ALICE, "/")).body;
-    const needs = home.slice(home.indexOf('data-sect="needs"'));
-    expect(text(needs.slice(0, needs.indexOf("</section>")))).toContain(NOW_FEED_WORDS.failing);
-    expect(needs.slice(0, needs.indexOf(NOW_FEED_WORDS.failing.slice(0, 30)))).not.toContain("<details");
-    expect(text(home)).not.toContain("no advisory list downloaded yet");
-    // A scan that matched against a list: the refusal and the list it held, on both pages.
+    // Nobody can finish anything about a refused list on Home, so it is no task there.
+    expect(text((await h.get(ALICE, "/")).body)).not.toMatch(/advisory list/);
+    // A scan that matched against a list: the refusal and the list it held.
     const matched: VulnReadState = {
       kind: "model",
       model: model({ knowledge: { as_of_ms: now - 7 * 86_400_000, stale: false } }),

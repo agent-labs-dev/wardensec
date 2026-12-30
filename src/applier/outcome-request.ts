@@ -9,6 +9,7 @@ import {
   deploymentIntentSha256,
   readDeploymentIntent,
 } from "../install/deployment-intent.js";
+import { holdsState } from "../install/upgraded-stack.js";
 import { canonicalJson, parseTemplateStrict } from "../release/canon.js";
 import { closureLimit, denialReceipt, readClosure } from "./closure.js";
 import { matchesMemberOperation, memberOperationId, readMemberState } from "./member.js";
@@ -23,7 +24,7 @@ import {
   unsentBytes,
   unsentKey,
 } from "./outcome.js";
-import { readStartingState, startingStateSha256 } from "./starting-state.js";
+import { readStartingState } from "./starting-state.js";
 import { closureKey, retryEvidence, submissionToken, unpackAttempt } from "./submission.js";
 import { WRITER_TAKEOVER_MS } from "./writer-lock.js";
 
@@ -111,6 +112,7 @@ export async function deploymentOutcomeRequest(
       : {}),
   });
   const read = (name: string, maxBytes = 4096) => readApplierJournalObject(s3, journalBucket, name, maxBytes);
+  const evidence = async (name: string) => (await read(name))?.body ?? null;
   const closureRead = await read(closureKey(approval), closureLimit).catch((error: unknown) => {
     if (error instanceof AwsError && error.status === 403 && error.code === "AccessDenied") return undefined;
     throw error;
@@ -288,7 +290,8 @@ export async function deploymentOutcomeRequest(
       const cloud = cfnIn(intent.region);
       if (intent.target.kind === "stack") {
         const live = await readStartingState(cloud, intent, intent.install_id, true);
-        if (live && startingStateSha256(live) === intent.before_sha256) return bound("never-submitted");
+        if (live && (await holdsState(live, intent.release_sha256, intent.before_sha256, evidence)))
+          return bound("never-submitted");
       } else {
         const set = await cloud.describeStackSet(intent.target.name);
         const template = createHash("sha256")
@@ -340,6 +343,7 @@ export async function deploymentOutcomeRequest(
       recorded,
       initiated.lastModified.getTime(),
       await earliest(),
+      evidence,
     );
     if (await read(key)) return { outcome: "pending" };
     if (recovery === "redeliver")

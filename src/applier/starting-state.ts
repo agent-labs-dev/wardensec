@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type ParamChange, STACK_TEMPLATES } from "../authority/kernel/kinds/install-params.js";
 import { StackDoesNotExist } from "../awslite/query.js";
 import type { CloudFormationClient } from "../awslite/svc/cloudformation.js";
+import { STACK_NAMES } from "../install/contract.js";
 import { type DeploymentIntent, deploymentTemplateFile } from "../install/deployment-intent.js";
 import { type StartingState, startingStateSha256 } from "../install/deployment-state.js";
 import { validTrailChange } from "../install/parameter-changes.js";
@@ -67,17 +68,36 @@ export async function readStartingState(
       return null;
     deployRole = `${deployRole}V2`;
   }
-  if (
-    expectedInstall !== undefined &&
-    (stack.roleArn !== deployRole ||
-      stack.tags.filter(({ key }) => key === "wardensec:install").length !== 1 ||
-      !stack.tags.some(({ key, value }) => key === "wardensec:install" && value === expectedInstall))
-  )
-    return null;
+  if (expectedInstall !== undefined && stack.roleArn !== deployRole) return null;
   const parameters = new Map<string, string>();
   for (const { key, value } of stack.parameters) {
     if (value === null || parameters.has(key)) return null;
     parameters.set(key, value);
+  }
+  if (expectedInstall !== undefined) {
+    const installTags = stack.tags.filter(({ key }) => key === "wardensec:install");
+    if (name === STACK_NAMES.gate) {
+      // A02 creates wardensec-gate without stack tags, bound by InstallId and ReleaseBucket under Wardensec-Deploy.
+      const releaseBucket = `wardensec-release-${intent.account}-${expectedInstall}`;
+      const paramInstall = parameters.get("InstallId");
+      const paramBucket = parameters.get("ReleaseBucket");
+      if (
+        (stack.stackName !== undefined && stack.stackName !== STACK_NAMES.gate) ||
+        installTags.length > 1 ||
+        (installTags.length === 1 && installTags[0]?.value !== expectedInstall) ||
+        (paramInstall !== undefined && paramInstall !== expectedInstall) ||
+        (paramBucket !== undefined && paramBucket !== releaseBucket) ||
+        (installTags.length === 0 &&
+          (stack.stackName !== STACK_NAMES.gate || paramInstall !== expectedInstall || paramBucket !== releaseBucket))
+      )
+        return null;
+    } else if (
+      (stack.stackName !== undefined && stack.stackName !== name) ||
+      installTags.length !== 1 ||
+      installTags[0]?.value !== expectedInstall
+    ) {
+      return null;
+    }
   }
   const template = await cfn.getTemplate(stack.stackId, { stage: "Original" });
   return {

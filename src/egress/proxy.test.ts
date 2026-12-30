@@ -14,6 +14,8 @@ import {
   parseEgressConfig,
 } from "./config.js";
 import {
+  ALLOWED_HOSTS_LISTED,
+  allowedHostField,
   createEgressProxy,
   type Dial,
   EGRESS_REFUSAL_CODES,
@@ -98,6 +100,8 @@ async function startProxy(
     dial?: Dial;
     upstreamPolicy?: EgressProxyOptions["upstreamPolicy"];
     limits?: Partial<EgressLimits>;
+    webhookAllowed?: EgressProxyOptions["webhookAllowed"];
+    refusalWindowMs?: number;
   } = {},
 ) {
   const rec = recorder();
@@ -114,6 +118,8 @@ async function startProxy(
     },
     upstreamPort: 443,
     ...(o.limits === undefined ? {} : { limits: o.limits }),
+    ...(o.webhookAllowed === undefined ? {} : { webhookAllowed: o.webhookAllowed }),
+    ...(o.refusalWindowMs === undefined ? {} : { refusalWindowMs: o.refusalWindowMs }),
   });
   proxy.server.listen(0, "127.0.0.1");
   await once(proxy.server, "listening");
@@ -226,20 +232,98 @@ describe("the egress config document", () => {
 });
 
 describe("the egress proxy", () => {
-  it("records only the approved CONNECT destination once, without headers or tunneled data", async () => {
-    const { port, lines } = await startProxy();
-    await exchange(
-      port,
-      `CONNECT ${MODEL}:443 HTTP/1.1\r\nX-Private: hidden\r\nProxy-Authorization: Basic private\r\n\r\n/route?token=hidden`,
-      /hidden$/,
-    );
+  it("says a window's tunnels in one line, without headers or tunneled data", async () => {
+    const { port, proxy, lines } = await startProxy();
+    for (let i = 0; i < 12; i += 1)
+      await exchange(
+        port,
+        `CONNECT ${i < 9 ? STS : MODEL}:443 HTTP/1.1\r\nX-Private: hidden\r\nProxy-Authorization: Basic private\r\n\r\n/route?token=hidden`,
+        /hidden$/,
+      );
+    expect([...lines], "no line per tunnel").toEqual([]);
+    proxy.flushAllowed();
+    proxy.flushAllowed();
     expect([...lines]).toEqual([
       {
         level: "info",
         event: "egress.allowed",
-        fields: { event: "egress_allowed", host: MODEL, port: 443, class: "model_router" },
+        fields: {
+          count: 12,
+          window_s: 60,
+          hosts: [
+            { host: STS, class: "sts", count: 9 },
+            {
+              host: { h: expect.stringMatching(/^[0-9a-f]{16}$/), len: MODEL.length, class: "ascii" },
+              class: "model_router",
+              count: 3,
+            },
+          ],
+          count_unlisted: 0,
+        },
       },
     ]);
+    expect(JSON.stringify([...lines])).not.toMatch(/hidden|private|\/route|token/i);
+  });
+
+  it("never writes a customer's webhook host, reached or failing, and counts the ones past the list", async () => {
+    const hooks = Array.from({ length: ALLOWED_HOSTS_LISTED + 2 }, (_, i) => `hooks-${i}.acme-internal.example`);
+    const down = "pager.acme-internal.example";
+    const { port, proxy, lines } = await startProxy({
+      webhookAllowed: async (host) => host.endsWith(".acme-internal.example"),
+      resolve: (host) =>
+        host === down ? Promise.reject(new Error(`getaddrinfo ENOTFOUND ${host}`)) : Promise.resolve([PUBLIC_IP]),
+    });
+    for (const h of hooks) await exchange(port, `CONNECT ${h}:443 HTTP/1.1\r\n\r\n`, /\r\n\r\n/);
+    expect(statusOf((await exchange(port, `CONNECT ${down}:443 HTTP/1.1\r\n\r\n`)).text)).toBe(502);
+    proxy.flushAllowed();
+    expect(refusals(lines)).toEqual(["EGRESS_RESOLVE_FAILED"]);
+    const allowed = [...lines].find((l) => l.event === "egress.allowed")?.fields;
+    expect(allowed).toMatchObject({ count: hooks.length, count_unlisted: 2 });
+    expect(allowed?.hosts).toHaveLength(ALLOWED_HOSTS_LISTED);
+    expect(JSON.stringify([...lines])).not.toMatch(/acme|hooks|pager|ENOTFOUND/);
+  });
+
+  it("names an allowlisted AWS endpoint that failed, and hashes a host that was never on the list", async () => {
+    const { port, lines } = await startProxy({ dial: refusingSocket });
+    await exchange(port, `CONNECT ${STS}:443 HTTP/1.1\r\n\r\n`);
+    await exchange(port, "CONNECT ec2.eu-west-1.amazonaws.com:443 HTTP/1.1\r\n\r\n");
+    const said = lines.filter((l) => l.event === "egress.refused").map((l) => [l.level, l.fields.code, l.fields.host]);
+    expect(said).toEqual([
+      ["warn", "EGRESS_UPSTREAM_FAILED", STS],
+      ["warn", "EGRESS_HOST_REFUSED", { h: expect.any(String), len: 27, class: "ascii" }],
+    ]);
+  });
+
+  it("names only an AWS service's own endpoint: an AWS name that carries a customer's text is hashed", () => {
+    for (const h of [
+      STS,
+      "iam.amazonaws.com",
+      "api.ecr.us-gov-west-1.amazonaws.com",
+      "ec2.cn-north-1.amazonaws.com.cn",
+    ])
+      expect(allowedHostField(h), h).toBe(h);
+    for (const h of [
+      "acme-secret-bucket.s3.eu-west-1.amazonaws.com",
+      "acme-secret-bucket.s3.amazonaws.com",
+      "acme-alb-123456.eu-west-1.elb.amazonaws.com",
+      "a1b2c3d4e5.execute-api.eu-west-1.amazonaws.com",
+      "123456789012.dkr.ecr.eu-west-1.amazonaws.com",
+      "abcdef.lambda-url.eu-west-1.on.aws",
+      "hooks.acme.example",
+      "sts.eu-west-1.amazonaws.com.acme.example",
+    ])
+      expect(typeof allowedHostField(h), h).toBe("object");
+  });
+
+  it("says the tunnels on its own at the window's end and when it closes", async () => {
+    const timed = await startProxy({ refusalWindowMs: 20 });
+    await exchange(timed.port, `CONNECT ${STS}:443 HTTP/1.1\r\n\r\n`, /\r\n\r\n/);
+    await vi.waitFor(() => expect([...timed.lines].map((l) => l.event)).toEqual(["egress.allowed"]));
+    const closing = await startProxy();
+    const { sock } = await exchange(closing.port, `CONNECT ${STS}:443 HTTP/1.1\r\n\r\n`, /\r\n\r\n/);
+    sock.destroy();
+    await closing.proxy.close(0);
+    expect([...closing.lines].map((l) => [l.event, l.fields.count])).toEqual([["egress.allowed", 1]]);
   });
 
   it("tunnels a CONNECT to an allowlisted host on 443, early bytes included, and counts it by class", async () => {

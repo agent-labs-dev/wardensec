@@ -177,7 +177,7 @@ const urllib3Usn = advisoryOf({
   source: "ubuntu",
   first_in_feed: "2026-03-01T00:00:00Z",
   affects: [
-    affectOf({ purl: "pkg:deb/ubuntu/python3-urllib3?distro=ubuntu-24.04" }, [
+    affectOf({ purl: "pkg:deb/ubuntu/python-urllib3?distro=ubuntu-24.04" }, [
       { introduced: "0", fixed: "1.26.5-1~exp1ubuntu0.1" },
     ]),
   ],
@@ -320,7 +320,7 @@ export const CORPUS: readonly CorpusCase[] = [
     reads: [ssmHost("i-1")],
     feed: [
       rec("purl:pkg:pypi/urllib3", urllib3Ghsa),
-      rec("purl:pkg:deb/ubuntu/python3-urllib3?distro=ubuntu-24.04", urllib3Usn),
+      rec("purl:pkg:deb/ubuntu/python-urllib3?distro=ubuntu-24.04", urllib3Usn),
     ],
     expect: [
       { kind: "matches", resource: "i-1", count: 0 },

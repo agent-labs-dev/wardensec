@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NotifyDestination } from "../model/config.js";
 import type { HealthVerdict } from "../obs/telemetry.js";
@@ -21,6 +22,7 @@ import {
   SUMMARY_MAX_CHARS,
   WEBHOOK_COUNT_MAX,
   WEBHOOK_FORMATS,
+  WebhookBody,
   webhookBytes,
   webhookHealth,
 } from "./destination.js";
@@ -232,6 +234,55 @@ describe("the webhook body", () => {
 });
 
 // ----: mail and delivery statements ----
+describe("the case alert's webhook body", () => {
+  const CASE = {
+    text: "Under attack: case k-3f9a2c1b (account ending 7777).",
+    wardensec: {
+      v: 2,
+      type: "wardensec.case",
+      delivery_id: "d-01J8Z5QK7N9M2P4R",
+      target_id: "C-0000000d",
+      install: { mark: "decoy ash vigil cinder" },
+      case: {
+        state: "under_attack",
+        ref: "k-3f9a2c1b",
+        path: "/c/k-3f9a2c1b",
+        severity: "critical",
+        since: "2026-10-09T07:04:11Z",
+        detected_at: "2026-10-09T07:05:11Z",
+        notice_id: "n-01234567-89abcdef-01234567-89abcdef",
+      },
+    },
+  };
+  const wd = CASE.wardensec;
+
+  it("parses as a type of its own", () => {
+    expect(WebhookBody.parse(CASE)).toEqual(CASE);
+  });
+
+  it("is what the operations guide shows, field for field", () => {
+    const guide = readFileSync(new URL("../../docs/operations.md", import.meta.url), "utf8");
+    const section = guide.split("\n## ").find((s) => s.startsWith("Signed webhook messages\n")) ?? "";
+    const example: unknown = JSON.parse(/```json\n([\s\S]+?)```/.exec(section)?.[1] ?? "null");
+    expect(WebhookBody.parse(example)).toEqual(example);
+    expect(example).toMatchObject({ wardensec: { type: "wardensec.case" } });
+  });
+
+  it("is strict at every level, and carries no run and no alarm", () => {
+    for (const body of [
+      { ...CASE, evidence: [] },
+      { ...CASE, wardensec: { ...wd, detail: "x" } },
+      { ...CASE, wardensec: { ...wd, run: WEBHOOK_RUN.wardensec.run } },
+      { ...CASE, wardensec: { ...wd, case: { ...wd.case, principal: "x" } } },
+      { ...CASE, wardensec: { ...wd, case: { ...wd.case, state: "closed" } } },
+      { ...CASE, wardensec: { ...wd, case: { ...wd.case, path: "https://evil.invalid/c" } } },
+      { ...CASE, wardensec: { ...wd, case: { ...wd.case, notice_id: "a".repeat(64) } } },
+      { ...CASE, text: "two\nlines" },
+    ])
+      expect(WebhookBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
+  });
+});
+
 describe("MailMessage and DeliveryStatement", () => {
   it("are strict and closed", async () => {
     const { MailMessage, DeliveryStatement, MessageKind } = await import("./destination.js");

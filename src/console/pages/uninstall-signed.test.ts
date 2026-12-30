@@ -205,7 +205,7 @@ describe("before the first signature", () => {
     expect(refused).not.toContain(escHtml(UNINSTALL_WORDS.close_pending));
     const notRead = html({ genesis: read("unfounded"), bootstrapClose: "unread" });
     expect(notRead).toContain(escHtml(UNINSTALL_WORDS.close_unread));
-    expect(notRead).toContain("Gate bootstrap in Install › Parameters");
+    expect(notRead).toContain("Setup window in Install › Parameters");
     expect(notRead).not.toContain("GateBootstrap");
     expect(notRead).not.toContain("close is verified");
   });
@@ -373,18 +373,27 @@ describe("no console file emits the unsafe Defend advice", () => {
 });
 
 describe("the first-signature disclosure", () => {
-  it("states both removal paths, both lock lengths, and the pending close before the action", () => {
+  it("states both removal paths, both lock lengths, and what one signature costs, before the action", () => {
     const block = firstSignatureRemovalDisclosure({ state: "pending" });
-    expect(block).toContain("removed at once from the setup machine, with no signature");
-    expect(block).toContain("1 hour with one approver or at once with two");
-    expect(block).toContain(escHtml(ONBOARDING_WORDS.removal_close_pending));
-    const form = firstSignatureForm("tok", DEFAULT_CHOICES, undefined, [], false, block);
+    expect(block).toContain("Until you sign, the computer that ran setup can remove Warden at once.");
+    expect(block).toContain("After you sign, removing Warden needs your signature and a wait of 1 hour.");
+    expect(block).toContain("If a second approver signs too, there is no wait.");
+    // A close that is only pending is not news. One that was refused or not read is.
+    expect(block).not.toContain("Setup access ends");
+    const fold = firstSignatureRemovalDisclosure({ state: "pending" }, true);
+    expect(fold).toContain(`<summary>${escHtml(ONBOARDING_WORDS.removal_title)}</summary>`);
+    expect(fold).not.toMatch(/<details[^>]* open/);
+    expect(fold.indexOf(escHtml(ONBOARDING_WORDS.removal_line))).toBeLessThan(fold.indexOf("<details"));
+    expect(firstSignatureRemovalDisclosure({ state: "pending", refusal: "refused" }, true)).toMatch(
+      /<details[^>]* open/,
+    );
+    const form = firstSignatureForm("tok", DEFAULT_CHOICES, undefined, true, false, fold);
+    expect(form.indexOf(escHtml(ONBOARDING_WORDS.removal_line))).toBeGreaterThan(-1);
     expect(form.indexOf("first-signature-removal")).toBeLessThan(form.indexOf(ONBOARDING_WORDS.setup_continue));
     const review = reviewBody([], DEFAULT_CHOICES, "tok", "", undefined, false, block);
     expect(review.indexOf("first-signature-removal")).toBeLessThan(review.indexOf(ONBOARDING_WORDS.sign));
-    // The paired (second-signature) form is not the first signature: genesis passes no disclosure there,
-    // and the bare form without one renders none.
-    expect(firstSignatureForm("tok", DEFAULT_CHOICES, undefined, [], true)).not.toContain("first-signature-removal");
+    // The form draws no such text of its own: the page passes it in.
+    expect(firstSignatureForm("tok", DEFAULT_CHOICES, undefined, true, true)).not.toContain("first-signature-removal");
   });
 
   it("an unread close is stated as unread and a refusal is shown escaped, never as verified", () => {

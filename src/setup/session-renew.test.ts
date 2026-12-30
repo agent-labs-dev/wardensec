@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inventory } from "../footprint/__fixtures__/uninstall.js";
+import { forgetRoundTrips, recordRoundTrip } from "../install/network-profile.js";
 import { answer, xmlAnswer } from "../testing/__fixtures__/awslite-fake.js";
 import { expiringMfaSession } from "./__fixtures__/expiring-session.js";
 import type { BoundCatalogue } from "./catalogue.js";
@@ -9,6 +10,7 @@ import { setupSessionWorkLine } from "./go-summary.js";
 import { actStepBudget, WINDOW_CLOSE_BUDGET_MS } from "./session-budget.js";
 import {
   type BoundRun,
+  freshAwsSession,
   GO_RENEW_EXIT,
   principalOf,
   removalWaitSession,
@@ -137,6 +139,16 @@ describe("test 1: a two-stack run on a 50-minute MFA session renews at the check
   });
 });
 
+it("gives a cache-clearing sign-in command or the next role refresh time", () => {
+  const sso = freshAwsSession("refreshable_sso", T0, "setup profile");
+  expect(sso).toContain("aws sso logout");
+  expect(sso).toContain("all Identity Center profiles");
+  expect(sso).toContain("aws sso login --profile 'setup profile'");
+  const assumed = freshAwsSession("chained_role_1h_cap", T0 + 30 * MIN);
+  expect(assumed).toContain(new Date(T0 + 15 * MIN).toISOString());
+  expect(assumed).not.toContain("aws sso");
+});
+
 describe("test 5: one failure at every renewal step refuses cleanly and prints the exact same-plan command", () => {
   const cases: [string, (s: ReturnType<typeof expiringMfaSession>) => SessionRenewPort, RegExp][] = [
     ["wrong account", (s) => s.port({ account: "444455556666" }), /account 444455556666, not the approved account/],
@@ -228,6 +240,26 @@ describe("the approved setup run's own port (dispatch)", () => {
   it("hands an IAM user's renewal to the launcher once nothing is pending", async () => {
     const closure = { pending: async () => null, unresolved: async () => [] };
     expect(await setupCheckpoint({ ...base, closure }).renew(30 * MIN)).toBe(GO_RENEW_EXIT);
+  });
+
+  it("asks for no code when a whole MFA window cannot carry the step, and says why", async () => {
+    stops.length = 0;
+    const checkpoint = setupCheckpoint({ ...base, mfaWindowSeconds: 3000 });
+    expect(await checkpoint.renew(49 * MIN)).toBe(GO_RENEW_EXIT);
+    expect(stops).toEqual([]);
+    for (let i = 0; i < 5; i++) recordRoundTrip(1400);
+    try {
+      expect(await checkpoint.renew(53 * MIN)).toBe(65);
+    } finally {
+      forgetRoundTrips();
+    }
+    const said = stops.flat().join(" ").replace(/\s+/g, " ");
+    expect(said).toMatch(
+      /^GO_SESSION_ENDED: The next step needs about 53 min, and one sign-in of this kind lasts 50 min/,
+    );
+    expect(said).toContain("each request to this Region takes about 1.4 s from here");
+    expect(said).toContain("from a machine nearer the Region");
+    expect(said).toContain(RESUME);
   });
 
   it("re-assumes the installer when the source still covers the checkpoint", async () => {

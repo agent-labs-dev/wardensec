@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { canon } from "../authority/kernel/canon.js";
 import { AwsError } from "../awslite/http.js";
 import { serializeQuery } from "../awslite/query.js";
@@ -10,7 +10,7 @@ import { gateWindowMaintenance } from "../gate/window-maintenance.js";
 import * as windowPorts from "../gate/window-port.js";
 import { WindowWorld } from "../install/__fixtures__/deploy-window.js";
 import { releaseObjectKey } from "../install/contract.js";
-import { fusePolicyArn, openWindow, type WindowPort } from "../install/deploy-window.js";
+import { closeWindow, fusePolicyArn, openWindow, type WindowPort } from "../install/deploy-window.js";
 import {
   type DeploymentIntent,
   deploymentIntentSetSha256,
@@ -34,6 +34,7 @@ import {
   type WindowJournalStore,
   windowJournal,
 } from "../install/window-journal.js";
+import { lineStdout } from "../obs/line.js";
 import { canonTemplate, parseTemplateStrict } from "../release/canon.js";
 import { STORES } from "../release/text.js";
 import { CREDS } from "../testing/__fixtures__/awslite-fake.js";
@@ -42,6 +43,7 @@ import { defendTestLicense } from "../testing/license-keys.js";
 import { asObject } from "./code.js";
 import { defendPreparationBytes, defendPreparationKey } from "./defend-stage.js";
 import { handlerEcs, handlerEks } from "./handler.js";
+import { rollbackTarget } from "./rollback.js";
 
 const aws = vi.hoisted(() => ({
   readAuthority: vi.fn(),
@@ -201,7 +203,12 @@ function approval(hosting: "ecs" | "eks", activate: boolean) {
   };
 }
 
-async function installation(hosting: "ecs" | "eks", activate = false) {
+async function installation(
+  hosting: "ecs" | "eks",
+  activate = false,
+  /** The approval whose window came before this one's. */
+  before: (first: string) => string = () => "",
+) {
   const { intent, initial, ledger, first, request } = approval(hosting, activate);
   const world = new WindowWorld(ACCOUNT);
   world.nowMs = ledger.t;
@@ -241,9 +248,11 @@ async function installation(hosting: "ecs" | "eks", activate = false) {
   };
   const id = request.approval_sha256;
   const nextRun = { run: serialRunId(id), plan: id };
+  const earlier = before(first) || id;
   const previous = serialWindowJournal(store, bucket);
   const admitted = await previous.admit({
-    ...nextRun,
+    run: serialRunId(earlier),
+    plan: earlier,
     owner: randomUUID(),
     role: serialRoleIntent(scope),
     scope: serialEstateDigest(scope),
@@ -515,7 +524,7 @@ async function installation(hosting: "ecs" | "eks", activate = false) {
       };
     },
   );
-  const context = { getRemainingTimeInMillis: () => 900_000 - (world.nowMs - ledger.t) };
+  const context = (started: number) => ({ getRemainingTimeInMillis: () => 900_000 - (world.nowMs - started) });
   const adapter = (started = world.nowMs) =>
     lambdaCloseWindow({
       raw,
@@ -528,11 +537,26 @@ async function installation(hosting: "ecs" | "eks", activate = false) {
       nextRun,
       verifyApproval: async () => ({ id, expires: ledger.t + DAY }),
     });
+  const under = (plan: string) =>
+    lambdaCloseWindow({
+      raw,
+      scope,
+      s3: s3 as Parameters<typeof lambdaCloseWindow>[0]["s3"],
+      cfn: { describeStacks } as Pick<CloudFormationClient, "describeStacks">,
+      iam,
+      context: { getRemainingTimeInMillis: () => 900_000 },
+      credentials: () => CREDS,
+      nextRun: { run: serialRunId(plan), plan },
+      verifyApproval: async () => ({ id: plan, expires: ledger.t + DAY }),
+    });
   return {
     store,
     id,
+    first,
+    under,
+    s3,
     hooks,
-    invoke: () => (hosting === "eks" ? handlerEks : handlerEcs)(request, context),
+    invoke: (started = ledger.t) => (hosting === "eks" ? handlerEks : handlerEcs)(request, context(started)),
     world,
     raw,
     journal,
@@ -834,4 +858,145 @@ it("waits out even a late signed attempt and refuses a changed recovery inventor
   f.world.tags.set("wardensec:window:gate:0000000000009999", "1");
   await expect((await f.adapter()).maintain()).rejects.toThrow(/outside/);
   expect(f.world.calls.some((c) => c.startsWith("DetachRolePolicy "))).toBe(false);
+});
+
+/** The preparation's applier opened its window, removed every grant and left the second reading to a later call. */
+async function sealedBy(f: Awaited<ReturnType<typeof installation>>, plan: string) {
+  const opened = await openWindow({ ...f.raw, openingPort: (await f.under(plan)).writer }, "gate");
+  if (!opened.ok) throw Error(opened.detail);
+  await expect(closeWindow({ ...f.raw }, opened.lease, { settled: true })).rejects.toThrow(/settling/);
+  const head = await f.journal.read();
+  expect(head?.state).toMatchObject({ phase: "sample1", plan });
+  expect([...f.world.attached]).toEqual([f.fuse]);
+  if (!head?.state.lease) throw Error("missing sealed lease");
+  return head.state.lease;
+}
+const executions = (f: Awaited<ReturnType<typeof installation>>) =>
+  f.calls.filter((c) => c.startsWith("ExecuteChangeSet "));
+
+// Live, twice: the activation was signed while the preparation's window stood sealed. Nothing could finish that close,
+// so no gate check rolled the activation out and only `warden setup recover --window` freed the role.
+it.each(["eks", "ecs"] as const)(
+  "closes the preparation's sealed window and rolls the %s activation out",
+  async (h) => {
+    const f = await installation(h, true, (first) => first);
+    const lease = await sealedBy(f, f.first);
+    f.world.nowMs += WINDOW_CLOSE_GAP_MS + 4000;
+    expect(f.world.nowMs).toBeLessThan(lease.until);
+    await f.invoke();
+    expect(executions(f)).toEqual(["ExecuteChangeSet " + stackId]);
+    expect((await f.journal.read())?.state).toMatchObject({ phase: "sample1", plan: f.id });
+    expect([...f.world.attached]).toEqual([f.fuse]);
+  },
+);
+
+it("does not let an activation close a window that another approval sealed", async () => {
+  const other = "e".repeat(64);
+  const f = await installation("ecs", true, () => other);
+  await sealedBy(f, other);
+  const sealed = await f.journal.read();
+  f.world.nowMs += WINDOW_CLOSE_GAP_MS + 4000;
+  expect(await f.invoke()).toMatchObject({ ok: false, code: "APPLIER_BUSY" });
+  expect((await f.journal.read())?.version).toBe(sealed?.version);
+  expect(executions(f)).toEqual([]);
+});
+
+it("does not let an activation resume a preparation's window that still holds grants", async () => {
+  const f = await installation("ecs", true, (first) => first);
+  const opened = await openWindow({ ...f.raw, openingPort: (await f.under(f.first)).writer }, "gate");
+  expect(opened.ok).toBe(true);
+  const open = await f.journal.read();
+  expect(await f.invoke()).toMatchObject({ ok: false });
+  expect((await f.journal.read())?.version).toBe(open?.version);
+  expect(executions(f)).toEqual([]);
+});
+
+it.each(["sample1", "finalizing"])(
+  "recovers a %s window by schedule once its lease ends, not before",
+  async (phase) => {
+    const f = await installation("ecs", true, (first) => first);
+    const lease = await sealedBy(f, f.first);
+    f.world.nowMs += WINDOW_CLOSE_GAP_MS + 4000;
+    if (phase === "finalizing") {
+      vi.spyOn(f.raw, "untagRole").mockRejectedValueOnce(Error("the invocation stopped"));
+      await expect((await f.under(f.first)).settle()).rejects.toThrow("the invocation stopped");
+    }
+    const sealed = await f.journal.read();
+    expect(sealed?.state.phase).toBe(phase);
+    await (await f.adapter()).maintain({ waitForClose: true });
+    expect((await f.journal.read())?.version).toBe(sealed?.version);
+    f.world.nowMs = lease.until + 5000;
+    await (await f.adapter()).maintain({ waitForClose: true });
+    expect((await f.journal.read())?.state.phase).toBe("released");
+    expect(f.world.markers()).toHaveLength(0);
+    expect([...f.world.attached]).toEqual([f.fuse]);
+    await f.invoke(f.world.nowMs);
+    expect(executions(f)).toEqual(["ExecuteChangeSet " + stackId]);
+  },
+);
+
+describe("an S3 fault on the applier's window journal", () => {
+  const fault = (status: number) =>
+    new AwsError("s3", "PutObject", status >= 500 ? "server" : "client", status, "InternalError", null);
+  /** Fails the journal write that follows the third grant: the middle of the opening. */
+  function failing(f: Awaited<ReturnType<typeof installation>>, status: number, times: number, landed: boolean) {
+    const put = f.s3.putObjectIfMatch;
+    let left = times;
+    f.s3.putObjectIfMatch = (bucket, key, body, tag) => {
+      if (key !== "deploy-window.json" || f.world.attached.size !== 4 || left === 0) return put(bucket, key, body, tag);
+      left--;
+      if (landed) put(bucket, key, body, tag);
+      return Promise.reject(fault(status));
+    };
+    return () => times - left;
+  }
+
+  it.each([false, true])("is sent again and the activation still rolls out (write landed %s)", async (landed) => {
+    const f = await installation("eks", true);
+    const failed = failing(f, 500, 1, landed);
+    await f.invoke();
+    expect(failed()).toBe(1);
+    expect(executions(f)).toEqual(["ExecuteChangeSet " + stackId]);
+  });
+
+  it("is not sent again when S3 refused it, and the log says why nothing rolled out", async () => {
+    const f = await installation("eks", true);
+    const failed = failing(f, 403, 1, false);
+    const lines: string[] = [];
+    vi.spyOn(lineStdout, "write", "get").mockReturnValue((line) => void lines.push(line));
+    await f.invoke();
+    expect(failed()).toBe(1);
+    expect(executions(f)).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({ msg: "install_gate.refused", fn: "applier", code: "GATE_DEPLOY_WINDOW_REFUSED" }),
+    );
+  });
+});
+
+// The applier continues a failed rollback only when its own journal holds the update and the state before it. Setup makes
+// the first state of a stack, so the update itself has to record that state.
+it("records the signed state before an update, so that a failed rollback of it can be continued", async () => {
+  const f = await installation("ecs", true);
+  await f.invoke();
+  const read = (key: string) => Promise.resolve(f.tables.get(key)?.at(-1)?.body ?? null);
+  const attempt = [...f.tables.keys()].find((key) => key.startsWith(`claims/applied/outcome-attempt/${f.id}/`)) ?? "";
+  const token = /"token":"(wardensec-[0-9a-f]{16})"/.exec(String(await read(attempt)))?.[1];
+  expect(token).toBeDefined();
+  const event = {
+    stackId,
+    logicalResourceId: name,
+    resourceType: "AWS::CloudFormation::Stack",
+    resourceStatus: "UPDATE_ROLLBACK_FAILED",
+    clientRequestToken: token,
+  };
+  const live = { stackId, stackName: name, stackStatus: "UPDATE_ROLLBACK_FAILED", roleArn: role };
+  const cfn = {
+    describeStacks: async () => ({ items: [live], next: null }),
+    describeStackEvents: async () => ({ items: [event], next: null }),
+  } as unknown as Pick<CloudFormationClient, "describeStacks" | "describeStackEvents">;
+  const target = { stack: name, account: ACCOUNT, region, role };
+  expect(await rollbackTarget(cfn, read, target)).toMatchObject({ stackId, token });
+  // An update that the applier did not send is still refused.
+  event.clientRequestToken = "wardensec-0000000000000000";
+  expect(await rollbackTarget(cfn, read, target)).toBeNull();
 });

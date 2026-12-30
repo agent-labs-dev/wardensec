@@ -585,7 +585,7 @@ describe("stand-downs, countermand and freeze", () => {
     L.put("approve", K2, Ledger.ref(bind), { key: b });
     const veto = L.put("veto", K2, { ...Ledger.ref(bind), reason: "Not now." }, { key: b, mailbox: true });
     let s = run(L);
-    expect(decisionOf(s, bind)?.status).toBe("vetoed");
+    expect(decisionOf(s, bind)).toMatchObject({ status: "vetoed", restorable_until_ms: veto.lm + DAY });
     expect(s.standdowns).toMatchObject([{ kind: "veto", author: K2, countermandable: true }]);
     const own = L.put("countermand", K2, Ledger.ref(veto), { key: b, link: "anchor", refused: true });
     L.wait(DAY - HOUR);
@@ -594,6 +594,7 @@ describe("stand-downs, countermand and freeze", () => {
     expect(reasonOf(s, own)).toBe("own_standdown");
     const d = decisionOf(s, bind);
     expect(d?.status).toBe("locked");
+    expect(d?.restorable_until_ms).toBeUndefined();
     expect(d?.effective_at).toBe(cm.lm + HOUR);
     const again = L.put("countermand", K1, Ledger.ref(veto), { key: a, link: "anchor", refused: true });
     L.wait(HOUR + 10 * MIN);
@@ -609,7 +610,11 @@ describe("stand-downs, countermand and freeze", () => {
     const veto = L.put("veto", K2, { ...Ledger.ref(inv), reason: "No." }, { key: b, link: "anchor" });
     L.wait(DAY + MIN);
     const cm = L.put("countermand", K1, Ledger.ref(veto), { key: a, link: "anchor", refused: true });
-    expect(reasonOf(run(L), cm)).toBe("window_closed");
+    const s = run(L);
+    expect(reasonOf(s, cm)).toBe("window_closed");
+    expect(decisionOf(s, inv)?.status).toBe("vetoed");
+    // The deadline is a fact of the record. Who reads it asks its own clock whether that time has passed.
+    expect(decisionOf(s, inv)?.restorable_until_ms).toBe(veto.lm + DAY);
   });
 
   it("I4: the keeper of a frozen key cannot countermand its freeze with a second key; it lapses after 72 hours", () => {

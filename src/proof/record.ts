@@ -13,6 +13,8 @@ import { projectEvidence } from "../rules/evidence-view.js";
 import { StateStore, type StateStoreOptions, ulidTimeMs } from "../state/s3.js";
 import { BundleReader } from "../state/show.js";
 import { actBodyOf, loadLedger } from "../verifier/ledger.js";
+import { FOLLOW_ITEM_BASE } from "../verifier/parse.js";
+import { planHashOf } from "../verifier/plan/challenge.js";
 import { DefendStore, LEDGER_PREFIX, type StoreS3 } from "../verifier/store.js";
 import { loadPack } from "./catalog.js";
 import { readChainsDoc } from "./chains.js";
@@ -83,6 +85,7 @@ export interface RecordInput {
 
 const FRESH = new Set(["NEW", "CHANGED", "REOPENED"]);
 const TIMED = new Set(["accepted", "applied", "read_back_ok", "reverted"]);
+const PLAN_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const FINDING_ID = /^f\/[1-9A-HJ-NP-Za-km-z]{10}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -100,6 +103,61 @@ function strings(v: unknown, out: string[] = []): string[] {
   if (typeof v === "string") out.push(v);
   else if (Array.isArray(v)) for (const x of v) strings(x, out);
   else if (v !== null && typeof v === "object") for (const x of Object.values(v)) strings(x, out);
+  return out;
+}
+
+type Obj = Record<string, Json>;
+const objOf = (v: Json | undefined): Obj | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Obj) : null;
+const strOf = (v: Json | undefined): string | null => (typeof v === "string" ? v : null);
+const numOf = (v: Json | undefined): number | null => (typeof v === "number" ? v : null);
+
+/** What one numbered item of a signed act or plan does, and to what. */
+interface SignedItem {
+  readonly action: string | null;
+  readonly target: string | null;
+}
+const signedItem = (action: Json | undefined, target: Json | undefined): SignedItem => ({
+  action: strOf(action),
+  target: strOf(objOf(target)?.arn),
+});
+
+/**
+ * Each act's items by the number its ledger calls carry: an act's from 0, a plan's by step number, a follow firing's
+ * from FOLLOW_ITEM_BASE. A plan is not in the ledger: it is read from the verifier's copy, and only a body that hashes
+ * to the act the ledger names is used.
+ */
+async function signedItems(entries: readonly Obj[], sinceMs: number, store: DefendStore) {
+  const out = new Map<string, Map<number, SignedItem>>();
+  const add = (hash: string, n: number, item: SignedItem): void => {
+    out.set(hash, (out.get(hash) ?? new Map<number, SignedItem>()).set(n, item));
+  };
+  const inWindow = new Set(entries.filter((e) => Date.parse(String(e.at)) >= sinceMs).map((e) => e.act_hash));
+  const read = new Set<string>();
+  for (const e of entries) {
+    const hash = strOf(e.act_hash);
+    if (hash === null || !inWindow.has(hash)) continue;
+    const items = objOf(objOf(actBodyOf(e) ?? undefined)?.plan)?.items;
+    if (Array.isArray(items))
+      for (const [n, v] of items.entries()) add(hash, n, signedItem(objOf(v)?.action, objOf(v)?.target));
+    const follow = objOf(e.follow);
+    const first = numOf(follow?.first_k);
+    if (first !== null && Array.isArray(follow?.items))
+      for (const [i, v] of follow.items.entries())
+        add(hash, FOLLOW_ITEM_BASE + first + i, signedItem(objOf(v)?.action, objOf(v)?.target));
+    const id = e.kind === "plan_accepted" ? strOf(objOf(e.plan)?.plan_id) : null;
+    if (id === null || !PLAN_ID.test(id) || read.has(hash)) continue;
+    read.add(hash);
+    const got = await store.read(`defend/plans/${id}.json`);
+    const parsed = got.state === "present" ? parseCanonical(got.text) : null;
+    const steps = parsed?.ok && planHashOf(parsed.value) === hash ? objOf(parsed.value)?.steps : undefined;
+    if (!Array.isArray(steps)) continue;
+    for (const v of steps) {
+      const step = objOf(v);
+      const n = numOf(step?.n);
+      if (n !== null) add(hash, n, signedItem(step?.act, step?.target));
+    }
+  }
   return out;
 }
 
@@ -445,17 +503,7 @@ export async function buildProofRecord(input: RecordInput): Promise<ProofRecord>
       continue;
     entries.push(parsed.value as Record<string, Json>);
   }
-  // Each act's signed body, wherever in the chain it was accepted, so a later entry names the item it ran.
-  const bodies = new Map<string, Record<string, Json>>();
-  for (const e of entries) {
-    const body = actBodyOf(e);
-    if (body !== null && typeof e.act_hash === "string") bodies.set(e.act_hash, body as Record<string, Json>);
-  }
-  const itemAction = (body: Record<string, Json> | undefined, n: unknown): string | null => {
-    const items = (body?.plan as { items?: unknown } | undefined)?.items;
-    const item = Array.isArray(items) && typeof n === "number" ? (items[n] as { action?: unknown } | undefined) : null;
-    return typeof item?.action === "string" ? item.action : null;
-  };
+  const signed = await signedItems(entries, sinceMs, dstore);
   const ledger: LedgerRec[] = [];
   const signedAt = new Map<LedgerRec, string>();
   for (const e of entries) {
@@ -463,13 +511,17 @@ export async function buildProofRecord(input: RecordInput): Promise<ProofRecord>
     const kind = String(e.kind);
     const all = strings(e);
     const actHash = typeof e.act_hash === "string" ? e.act_hash : null;
-    const body = actHash === null ? undefined : bodies.get(actHash);
     const own = actBodyOf(e);
-    const call = e.call as { item?: unknown } | undefined;
+    const call = objOf(e.call);
+    const step = kind === "plan_step_outcome" ? objOf(e.step) : null;
+    const item = numOf(call?.item) ?? numOf(step?.n);
+    const items = actHash === null ? undefined : signed.get(actHash);
+    const about = item === null ? undefined : items?.get(item);
+    const mode = objOf(call?.session)?.mode;
     const cursor = e.cursor as { act?: unknown } | undefined;
     const action_id =
-      (own !== null ? itemAction(own as Record<string, Json>, 0) : null) ??
-      (call !== undefined ? itemAction(body, call.item) : null) ??
+      (own !== null ? items?.get(0)?.action : null) ??
+      about?.action ??
       (typeof cursor?.act === "string" ? cursor.act : null) ??
       all.find((x) => actIds.has(x)) ??
       null;
@@ -495,6 +547,10 @@ export async function buildProofRecord(input: RecordInput): Promise<ProofRecord>
           : typeof (refusal as { code?: unknown } | undefined)?.code === "string"
             ? ((refusal as { code: string }).code as string)
             : null,
+      item,
+      outcome: strOf((call ?? step ?? objOf(e.follow))?.outcome),
+      target: about?.target ?? null,
+      mode: mode === "act" || mode === "revert" ? mode : null,
     };
     if (kind === "accepted" && own !== null && typeof own.created === "string") signedAt.set(rec, own.created);
     ledger.push(rec);

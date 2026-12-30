@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type PolicyRow, policyRow } from "../../../authority/kernel/policykeys.js";
 import type { Json } from "../../../authority/kernel/strictjson.js";
 import { escHtml } from "../../../render/escape.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { WAIT_WORDS } from "../../words/settings.js";
@@ -41,7 +42,7 @@ describe("one Settings row", () => {
       keeper,
     );
     expect(html).toContain(
-      "signer and signing time unavailable. The result is incomplete. Check the original signature in the signed record. <code>provenance_unavailable</code>",
+      "signer and signing time unavailable. The result is incomplete. Check the original signature in the signed record.</span>",
     );
   });
 
@@ -137,7 +138,7 @@ describe("one Settings row", () => {
       state({ degraded: true, expires_ms: Date.UTC(2027, 0, 1) }),
       keeper,
     );
-    expect(html).toContain("Cannot read the ledger: changes wait.");
+    expect(html).toContain("Cannot read the signed record: changes wait.");
     expect(html).not.toContain("<form");
     expect(html).not.toContain("Renew");
   });
@@ -223,7 +224,7 @@ describe("a setting's change form says what the change waits before Review", () 
       body: bodiesOf(L),
     };
     const line = `<p class="hint setting-waits">${escHtml(shadowSolo)}</p>`;
-    const page = (await h.get(ALICE, "/settings")).body;
+    const page = (await everySection(h, ALICE)).body;
     const pop = /<div class="setting-change setting-pop" id="s-rules-shadow_days-change" popover>[\s\S]*?<\/div>/.exec(
       page,
     )?.[0];

@@ -63,6 +63,9 @@ describe("the plain words check", () => {
     expect(plainViolations("Approvals: the quorum is 2.", { keepers: 1 }).map((v) => v.word)).toEqual(["quorum"]);
     expect(plainViolations("The Install Seal is shown.", { keepers: 1 }).map((v) => v.word)).toEqual(["seal"]);
     expect(plainViolations("A sealed box; a household; withdrawn.", { keepers: 1 })).toEqual([]);
+    // Defend's countdown is never "a hold". A finding someone set aside is on hold.
+    expect(plainViolations("You can cancel the hold.", { keepers: 1 }).map((v) => v.word)).toEqual(["hold"]);
+    expect(plainViolations("On hold until 30 December", { keepers: 1 })).toEqual([]);
   });
 
   it("defines the approver in the glossary, and says nothing of the old name", () => {

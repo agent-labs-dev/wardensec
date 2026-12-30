@@ -114,8 +114,7 @@ describe("GET /install", () => {
     expect(page).toContain("<code>wardensec-edge</code> Look");
     expect(page).toContain("CloudFormation could not read wardensec-address");
     const home = (await h.get(VIEWER, "/")).body;
-    expect(home).toContain("CloudFormation reported a stack problem");
-    expect(home).toContain("wardensec-edge");
+    expect(home).not.toMatch(/CloudFormation|wardensec-edge/);
   });
 
   it("carries none of the deleted paragraphs: the Cloudflare Access branch, the hub update, the RBAC paragraph", async () => {
@@ -139,15 +138,15 @@ describe("GET /install", () => {
       ["/health", "/install#health"],
       ["/health?window=7d", "/install?window=7d#health"],
       ["/release", "/install#version"],
-      ["/footprint", "/install#footprint"],
+      ["/footprint", "/install/reference/footprint"],
       ["/uninstall", "/install#uninstall"],
     ];
     for (const [from, to] of cases) {
       const res = await h.get(VIEWER, from);
       expect([res.status, res.headers.location], from).toEqual([301, to]);
     }
-    // The rail's health pill opens Install's Health.
-    expect((await h.get(VIEWER, "/install")).body).toMatch(/class="pill health[^"]*" href="\/install#health"/);
+    // The state at the menu's foot opens Install's Health.
+    expect((await h.get(VIEWER, "/install")).body).toMatch(/<a[^>]*href="\/install#health"[^>]*>Warden: /);
   });
 });
 
@@ -328,7 +327,7 @@ describe("Install › Version and Door, from the install service's journal", () 
       },
       null,
     );
-    const html = adoptionHtml(view, null);
+    const html = adoptionHtml(view, null, 0);
     expect(html).toContain("Delivery was recorded by the Gate. It is not verified here.");
     expect(html).toContain("Verify the current deployment.");
     expect(html.match(/<pre class="panel-head">/g)).toHaveLength(2);
@@ -342,7 +341,7 @@ describe("Install › Version and Door, from the install service's journal", () 
       { stack: "hub", name: "OrgId", shown: orgId, value_sha256: createHash("sha256").update(orgId).digest("hex") },
     ]);
     const view = { at_ms: ROLLED_BACK.since_ms, adoption: { ...ROLLED_BACK, code: "GATE_ATTEMPT_UNKNOWN" as const } };
-    const html = adoptionHtml(view, run(ledger));
+    const html = adoptionHtml(view, run(ledger), 0);
     expect(html).toContain("Ask the installation administrator to review the running workloads and stack events.");
     expect(html).not.toContain("upgrade --to");
   });
@@ -362,9 +361,9 @@ describe("Install › Version and Door, from the install service's journal", () 
   });
 
   it("says plainly when the install service has reported no adoption, and names versions from the ledger when it knows them", () => {
-    expect(adoptionHtml(null, null)).toContain("Could not read a release delivery or running-workload check");
+    expect(adoptionHtml(null, null, 0)).toContain("Could not read a release delivery or running-workload check");
     expect(
-      adoptionHtml({ at_ms: 0, adoption: { ...ROLLED_BACK, phase: "watching", rolled_back_from: null } }, null),
+      adoptionHtml({ at_ms: 0, adoption: { ...ROLLED_BACK, phase: "watching", rolled_back_from: null } }, null, 0),
     ).toContain("checking the image digests of pods owned by Warden");
   });
 
@@ -373,8 +372,8 @@ describe("Install › Version and Door, from the install service's journal", () 
       at_ms: ROLLED_BACK.since_ms,
       adoption: { ...ROLLED_BACK, phase: "held" as const, code: "GATE_KUBE_DRIFT" as const },
     };
-    expect(adoptionHtml(held, null)).toContain("The rollout is on hold.");
-    expect(adoptionHtml({ ...held, refusal: "GATE_KUBE_REFUSED" }, null)).toContain(
+    expect(adoptionHtml(held, null, 0)).toContain("The rollout is on hold.");
+    expect(adoptionHtml({ ...held, refusal: "GATE_KUBE_REFUSED" }, null, 0)).toContain(
       "Sign a new adoption to try again.",
     );
   });

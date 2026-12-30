@@ -3,13 +3,13 @@ export const CASE_SUMMARY_CSS = `
 .cc-headline .cc-status{color:var(--fg-2);margin:0 0 var(--s-3)}
 .cc-response>.response{margin:0;max-width:none}
 .cc-response .case-plan{padding:0;border:0;background:none}
-.cc-response .plan-review{align-items:center;gap:var(--s-2) var(--s-3);padding:0;border:0;background:none}
-.cc-response .plan-review .plan-review-note,.cc-response .case-recovery{max-width:none;margin:0}
+.cc-response .plan-review{align-items:center;gap:var(--s-2) var(--s-3);margin:0;padding:0;border:0;background:none}
+.cc-response .plan-review .plan-review-note,.cc-response .case-decision{max-width:none;margin:0}
 .cc-response .plan-review .plan-review-note{flex:0 0 auto}
 .case-step-intro{display:flow-root}
 .case-plan-account{color:var(--fg-3);font-size:var(--t-13);float:right;margin-left:var(--s-2)}
 @media (max-width:640px){.case-plan-account{display:block;float:none;margin:0 0 var(--s-1);overflow-wrap:anywhere}}
-.cc-response .case-recovery{flex:1 1 18rem;max-width:var(--w-prose);color:var(--fg-1);font-size:var(--t-13)}
+.cc-response .case-decision{flex:1 1 18rem;max-width:var(--w-prose);color:var(--fg-1);font-size:var(--t-13)}
 main .cc-response .case-plan ol.steps li.step{grid-template-columns:32px minmax(0,1fr) auto;gap:var(--s-2);padding:var(--s-3);margin:0 0 var(--s-2)}
 main .cc-response .case-plan[data-plan-state=drafted] ol.steps li.step{grid-template-columns:32px minmax(0,1fr)}
 .case-plan[data-plan-state=drafted] .step-side{display:none}
@@ -30,7 +30,7 @@ main .cc-response .case-plan[data-plan-state=drafted] ol.steps li.step{grid-temp
 @media (max-width:599px){
   .crumb:has([data-case-crumb-name]){white-space:nowrap}
   .cc .cc-response{padding-inline:var(--s-3)}
-  .cc-response .case-recovery{flex-basis:100%}
+  .cc-response .case-decision{flex-basis:100%}
   .case-plan .case-step-line{font-size:var(--t-13)}
   .case-plan .step-side{grid-column:2;justify-self:start}
 }

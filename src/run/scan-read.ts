@@ -518,7 +518,14 @@ const REGISTRY_SPECS = {
     gapCode: "AGENT_READ_UNREAD",
   },
   vulns_state: {
-    files: ["src/run/steps/vulns.ts", "src/run/vuln-chain.ts", "src/run/tick-vulns.ts", "src/run/tick-vuln-hits.ts"],
+    files: [
+      "src/run/steps/vulns.ts",
+      "src/run/vuln-chain.ts",
+      "src/run/tick-vulns.ts",
+      "src/run/tick-vuln-hits.ts",
+      "src/run/first-match.ts",
+      "src/run/list-floor.ts",
+    ],
     surface: "Vulnerability knowledge, stocked pack, and tick vulnerability hit reads",
     api: "s3:GetObject",
     class: "recoverable_gap",

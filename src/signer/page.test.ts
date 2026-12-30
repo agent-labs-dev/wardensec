@@ -69,11 +69,13 @@ import type { DrillStatement } from "../authority/words/proof-statement.js";
 import { draftAuthority, enrolLink, signLink } from "../console/authority/draft.js";
 import { acceptEnrolLink, draftKeeperAccept } from "../console/authority/keeper-accept.js";
 import { DRAFT_ROUTE_KINDS } from "../console/authority/routes.js";
-import { IntentSigner } from "../console/intent.js";
+import { DEFEND_INTENT_TTL_MS, IntentSigner } from "../console/intent.js";
 import { DAY, invite, K1, Ledger, MIN, newKey, run, twoKeepers } from "../console/pages/__fixtures__/authority.js";
 import { uninstallSections } from "../console/pages/uninstall.js";
 import { describeBody, FRESH_MS, fragmentOf, whenText } from "../console/review.js";
+import { THEME_JS, themeHead } from "../console/theme.js";
 import { claimViolations, plainViolations } from "../console/words/plain.js";
+import { ADMIN_WORDS, STOPS_IDENTITY } from "../defend/impact-words.js";
 import { ACTION_WORDS, BLAST_LABELS, CAVEAT_WORDS, INVERSE_RULE_WORDS, STEP_WORDS } from "../defend/words.js";
 import { memberAuditName } from "../install/regional-audit.js";
 import { removalRegion, UNINSTALL_STACKS } from "../install/removal-target.js";
@@ -85,15 +87,17 @@ import {
   EnrolmentBody,
 } from "../model/enrolment.js";
 import { findingIdFor } from "../model/finding.js";
-import { sha256Hex } from "../model/primitives.js";
+import { IsoDateTime, sha256Hex } from "../model/primitives.js";
 import { RunRequestBody } from "../model/run-request.js";
+import { type NotaryConfig, precheck } from "../notary/handler.js";
+import { MIN_SIGN_BY_LEFT_MS } from "../notary/place.js";
 import { canonical } from "../policy/canonical.js";
 import { runRequestBodyHash } from "../policy/run-requests.js";
 import { type Vector, vectorBytes } from "../proof/wdp2/__fixtures__/vectors.js";
 import type { Wdproof2 } from "../proof/wdp2/format.js";
 import { PROOF_RECORD_NOTE } from "../proof/wdp2/note.js";
 import { databaseFinding, protectedInputs } from "../rules/__fixtures__/finding-admission.js";
-import { ceremonyFor, hex, iso, type Key, WITNESS_ACCOUNT } from "../testing/authority-ledger.js";
+import { ACCOUNT, ceremonyFor, hex, iso, type Key, WITNESS_ACCOUNT } from "../testing/authority-ledger.js";
 import { signerStatementLines } from "./statement-lines.js";
 
 // The WebAuthn challenge's preimage for a decision body: sha256 over its RFC 8785 form.
@@ -103,7 +107,9 @@ import { challengeFor, type StoredCredential, verifyAssertion, verifyAttestation
 import { CAVEATS } from "../verifier/actions/table.js";
 import { actHash, challengeOf } from "../verifier/challenge.js";
 import { BLAST_KEYS, parseStored, readActBody } from "../verifier/parse.js";
+import { actor, caseOf, inventory, keyTarget, PLAIN_USER, userTarget } from "../verifier/testing/case-input.js";
 import { withClass } from "../verifier/testing/judge.js";
+import { build } from "../verifier/testing/response-plan.js";
 import {
   bytesOf,
   cborBytes,
@@ -111,6 +117,7 @@ import {
   cborMap,
   cborText,
   credentialsOfDevices,
+  draftedAt,
   type FakeElement,
   fakeRegistrar,
   openPage,
@@ -118,6 +125,7 @@ import {
   type SignerTab,
   testAuthenticator,
 } from "./__fixtures__/browser.js";
+import { open as openPlan, settled } from "./__fixtures__/plan-page.js";
 import { SIGNER_JS, SIGNER_V2_JS, signerPage } from "./page.js";
 
 const HOST = "sign.wardensec.example.com";
@@ -128,11 +136,9 @@ const FID = findingIdFor(FP);
 // A token the console actually issues, not a shape copied from it: the signer carries the console's intent through
 // untouched and refuses anything that is not one, so the two patterns have to be pinned to each other or a change to
 // the token refuses every signature on the page that is meant to carry it.
-const INTENT = new IntentSigner(Buffer.alloc(32, 3)).issue(
-  "sub-alice@example.com",
-  "decide:config",
-  Date.parse("2026-09-12T10:10:00Z"),
-);
+const intentIssued = (atMs: number): string =>
+  new IntentSigner(Buffer.alloc(32, 3)).issue("sub-alice@example.com", "decide:config", atMs, DEFEND_INTENT_TTL_MS);
+const INTENT = intentIssued(Date.now());
 const TITLE = 'EC2 instance accepts IMDSv1 <on "prod">';
 const D1 = "D-01J9Q7AAAAAAAAAAAAAAAAAAAA";
 const R_SUPPRESS = `/f/${FID.slice(2)}/decide`;
@@ -143,17 +149,14 @@ const R_RUN = "/runs/decide";
 
 const alice = testAuthenticator("alice@example.com", HOST);
 
-it("signs only the approval test challenge and posts to its fixed route", async () => {
+function testRun(intent = INTENT): { body: string; hash: string } {
   const body = JSON.stringify(["warden.defend.test-run.v1", INSTANCE, "keeper", "a".repeat(32)]);
-  const hash = Buffer.from(
-    JSON.stringify({
-      v: 1,
-      kind: "defend_test_run",
-      body,
-      intent: INTENT,
-      credentials: [alice.credential.id],
-    }),
-  ).toString("base64url");
+  const handoff = { v: 1, kind: "defend_test_run", body, intent, credentials: [alice.credential.id] };
+  return { body, hash: Buffer.from(JSON.stringify(handoff)).toString("base64url") };
+}
+
+it("signs only the approval test challenge and posts to its fixed route", async () => {
+  const { body, hash } = testRun();
   const tab = openPage(page("sign"), { hash, hostname: HOST, get: (options) => alice.get(options) });
   const sign = tab.button("Sign test run");
   expect(sign).toBeDefined();
@@ -189,6 +192,9 @@ const base = {
   nonce: "q2Jk0x9vW3lN8sRt5yUe1A",
   note: "Café ✓ 日本語 — accepted until the agent upgrade lands 🎉",
 };
+
+// A version 1 page opened the moment its link was drafted.
+const AT_DRAFT = { hostname: HOST, now: Date.parse(base.created) };
 
 const suppress = DecisionBody.parse({
   ...base,
@@ -322,7 +328,7 @@ const links = (tab: SignerTab) => tab.root.all("a").map((a) => [a.textContent, a
 
 describe("the signer's page: what it shows and what it signs", () => {
   it("tells a Send test approver about the manual scan and its daily cost", async () => {
-    const tab = openPage(page("sign"), { hash: link(sendTest, R_RUN), hostname: HOST, get: (o) => alice.get(o) });
+    const tab = openPage(page("sign"), { hash: link(sendTest, R_RUN), ...AT_DRAFT, get: (o) => alice.get(o) });
     await ready(tab);
     expect(tab.root.textContent).toContain("can start a manual scan at the next gate check");
     expect(tab.root.textContent).toContain("uses one of the day's manual runs");
@@ -333,7 +339,7 @@ describe("the signer's page: what it shows and what it signs", () => {
   it.each(protectedInputs)("shows the exact admitted class facts on the independent signer", async (raw) => {
     const finding = databaseFinding(raw);
     const body = { ...accept, class: { ...accept.class, rule_id: finding.rule_id, facts: finding.facts } };
-    const tab = openPage(page("sign"), { hash: link(body, R_CLASS), hostname: HOST, get: (o) => alice.get(o) });
+    const tab = openPage(page("sign"), { hash: link(body, R_CLASS), ...AT_DRAFT, get: (o) => alice.get(o) });
     await ready(tab);
     expect(tab.root.textContent).toContain(String(finding.facts.db_status));
     expect(tab.root.textContent).not.toContain(raw);
@@ -353,14 +359,14 @@ describe("the signer's page: what it shows and what it signs", () => {
   ])(
     "$name: the console's words from the body alone, and the RFC 8785 SHA-256 as the challenge",
     async ({ body, ret }) => {
-      const tab = openPage(page("sign"), { hash: link(body, ret), hostname: HOST, get: (o) => alice.get(o) });
+      const tab = openPage(page("sign"), { hash: link(body, ret), ...AT_DRAFT, get: (o) => alice.get(o) });
       await ready(tab);
       expect(tab.sections()).toEqual(describeBody(body));
       // How many operators must sign is the signed ledger's to say, which the signer never reads, so it states no count.
       expect(tab.sections().flatMap((s) => s.rows.map(([label]) => label))).not.toContain("Operators needed");
       expect(tab.root.textContent).not.toContain("second operator");
       expect(tab.root.textContent).toContain(`As the console describes it: ${TITLE}`);
-      expect(tab.root.textContent).toContain(`The signature goes to ${CONSOLE}${ret}.`);
+      expect(tab.root.textContent).toContain(`The signature goes to ${new URL(CONSOLE).host}.`);
       // The deadline the console's freshness check sets, in the words the console's review page uses.
       const deadline = whenText(new Date(Date.parse(body.created) + FRESH_MS).toISOString());
       expect(deadline).toBe("2026-09-12 10:13 UTC");
@@ -411,7 +417,7 @@ describe("the signer's page: what it shows and what it signs", () => {
   );
 
   it("submits nothing when the passkey prompt ends without a signature, says why in words, and links back", async () => {
-    const tab = openPage(page("sign"), { hash: link(suppress, R_SUPPRESS), hostname: HOST });
+    const tab = openPage(page("sign"), { hash: link(suppress, R_SUPPRESS), ...AT_DRAFT });
     await ready(tab);
     expect(links(tab)).toEqual([
       ["Back to the finding", `${CONSOLE}/f/${FID.slice(2)}`],
@@ -421,7 +427,7 @@ describe("the signer's page: what it shows and what it signs", () => {
     expect(tab.gets).toHaveLength(1);
     await tab.until("the prompt to end", () => tab.button("Sign with passkey")?.disabled === false);
     expect(tab.status()).toBe(
-      "Nothing was signed: the passkey prompt was canceled or timed out, or this device holds none of your registered passkeys. Try again, sign on the device you registered, or register this device on Passkeys.",
+      "Nothing was signed. The passkey prompt was closed or timed out. Try again. If this device has no Warden passkey, sign on the device you registered.",
     );
     expect(tab.document.submissions).toEqual([]);
   });
@@ -431,14 +437,14 @@ describe("the signer's page: what it shows and what it signs", () => {
     async (name) => {
       const tab = openPage(page("sign"), {
         hash: link(overlay, "/config/decide"),
-        hostname: HOST,
+        ...AT_DRAFT,
         get: () => Promise.reject(Object.assign(new Error("interrupted"), { name })),
       });
       await ready(tab);
       tab.button("Sign with passkey")?.click();
-      await tab.until("the prompt to end", () => tab.status().startsWith("Nothing was signed:"));
+      await tab.until("the prompt to end", () => tab.status().startsWith("Nothing was signed."));
       expect(tab.status()).toBe(
-        `Nothing was signed: the passkey prompt did not complete. Try again on the device you registered, or register this device on Passkeys. (${name})`,
+        `Nothing was signed. The passkey prompt did not complete. Try again on the device you registered, or register this device on Passkeys. (${name})`,
       );
       const asides = tab.root.all("span").filter((s) => s.textContent.includes(name));
       expect(asides.map((s) => [s.className, s.textContent])).toEqual([["muted", ` (${name})`]]);
@@ -467,7 +473,7 @@ describe("the signer's page: what it shows and what it signs", () => {
   ])(
     "links a refused link ($name) back to the console page its return path names, and to Passkeys",
     async ({ hash, to }) => {
-      const tab = openPage(page("sign"), { hash, hostname: HOST });
+      const tab = openPage(page("sign"), { hash, ...AT_DRAFT });
       await tab.until("a refusal", () => tab.lede.className === "flash error");
       expect(links(tab)).toEqual([
         [to[0], `${CONSOLE}${to[1]}`],
@@ -477,8 +483,12 @@ describe("the signer's page: what it shows and what it signs", () => {
   );
 
   const refusals: { name: string; hash: string; says: string }[] = [
-    { name: "a fragment that is not base64url", hash: "not*base64", says: "the link is not readable" },
-    { name: "a fragment that is not JSON", hash: Buffer.from("{nope").toString("base64url"), says: "not readable" },
+    { name: "a fragment that is not base64url", hash: "not*base64", says: "This link is empty or incomplete" },
+    {
+      name: "a fragment that is not JSON",
+      hash: Buffer.from("{nope").toString("base64url"),
+      says: "This link is empty or incomplete",
+    },
     { name: "another link version", hash: link(suppress, R_SUPPRESS, { v: 2 }), says: "the link is not version 1" },
     {
       name: "a hash handed over by the console",
@@ -578,9 +588,9 @@ describe("the signer's page: what it shows and what it signs", () => {
   ];
 
   it.each(refusals)("refuses $name, and never asks for a passkey", async ({ hash, says }) => {
-    const tab = openPage(page("sign"), { hash, hostname: HOST, get: (o) => alice.get(o) });
+    const tab = openPage(page("sign"), { hash, ...AT_DRAFT, get: (o) => alice.get(o) });
     await tab.until("a refusal", () => tab.lede.className === "flash error");
-    expect(tab.lede.textContent.startsWith("This link cannot be signed: ")).toBe(true);
+    expect(tab.lede.textContent).toMatch(/^This link (cannot be signed: |is empty or incomplete\. )/);
     expect(tab.lede.textContent).toContain(says);
     tab.button("Sign with passkey")?.click();
     expect(tab.button("Sign with passkey")?.disabled ?? true).toBe(true);
@@ -589,14 +599,15 @@ describe("the signer's page: what it shows and what it signs", () => {
   });
 
   it("does nothing when the server embedded no instance to check against", () => {
-    const tab = openPage(page("sign", { instanceId: "" }), { hash: link(suppress, R_SUPPRESS), hostname: HOST });
+    const tab = openPage(page("sign", { instanceId: "" }), { hash: link(suppress, R_SUPPRESS), ...AT_DRAFT });
     expect(tab.lede.textContent).toBe("This signer is not configured: it has no console origin or instance.");
     expect(tab.sections()).toEqual([]);
   });
 
-  it("is one page with one nonce'd script and style, no external asset, and a script that cannot fetch or write markup", () => {
+  it("is one page with its nonce'd scripts and one style, no external asset, and scripts that cannot fetch or write markup", () => {
     const html = page("sign");
-    expect(html.match(/<script\b/g)).toHaveLength(1);
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+    expect(html).toContain(themeHead("bm9uY2U="));
     expect(html.match(/<style\b/g)).toHaveLength(1);
     expect(html).toContain('<script nonce="bm9uY2U=">');
     expect(html).toContain('<style nonce="bm9uY2U=">');
@@ -604,9 +615,10 @@ describe("the signer's page: what it shows and what it signs", () => {
     const icon = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,[^"]+">/;
     expect(html).toMatch(icon);
     expect(html.replace(icon, "")).not.toMatch(/<(link|img|iframe|object|embed|form)\b|\bsrc=/);
-    expect(SIGNER_JS).not.toMatch(
-      /innerHTML|outerHTML|insertAdjacentHTML|document\.write|fetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|eval\(|Function\(|<\//,
-    );
+    for (const js of [SIGNER_JS, THEME_JS])
+      expect(js).not.toMatch(
+        /innerHTML|outerHTML|insertAdjacentHTML|document\.write|fetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|eval\(|Function\(|import\(|<\//,
+      );
   });
 });
 
@@ -631,7 +643,7 @@ describe("the signer's pages when signing in dropped the link", () => {
       const device = fakeRegistrar(-7);
       const tab = openPage(page(kind), {
         hash: "",
-        hostname: HOST,
+        ...AT_DRAFT,
         get: (o) => alice.get(o),
         create: (o) => device.create(o),
       });
@@ -653,6 +665,31 @@ describe("the signer's pages when signing in dropped the link", () => {
       expect(html).toContain('<meta name="referrer" content="strict-origin">');
       expect(html).not.toContain("no-referrer");
     }
+  });
+});
+
+describe("a signing page that is given another link, or shown again by the browser", () => {
+  const PAGES = [
+    ["sign", () => openPage(page("sign"), { hash: link(suppress, R_SUPPRESS), ...AT_DRAFT })],
+    ["register", () => openPage(page("register"), { hash: fragmentOf(enrolHandoff()), ...AT_DRAFT })],
+    ["warrant", () => v2Open("warrant", { body: INVITE, facts: facts("root"), credentials: KEEPER_CRED })],
+    ["enrol", () => v2Open("enrol", { body: bodyText("credential.add", {}), facts: facts("root") })],
+    ["refused", () => openPage(v2Page("warrant"), { hash: "not*base64", hostname: V2_HOST })],
+  ] as const;
+
+  it.each(PAGES)("starts again when the link in the address changes (%s)", (_name, opened) => {
+    const tab = opened();
+    expect(tab.reloads()).toBe(0);
+    tab.fire("hashchange");
+    expect(tab.reloads()).toBe(1);
+  });
+
+  it.each(PAGES)("starts again when the browser brings back a page it kept, and only then (%s)", (_name, opened) => {
+    const tab = opened();
+    tab.fire("pageshow", { persisted: false });
+    expect(tab.reloads()).toBe(0);
+    tab.fire("pageshow", { persisted: true });
+    expect(tab.reloads()).toBe(1);
   });
 });
 
@@ -733,6 +770,9 @@ function assertionFrom(fields: Record<string, string>, prefix: string): Credenti
   });
 }
 
+// The second of a further passkey's two signatures has a button of its own.
+const HELD = "Sign with a passkey you already hold";
+
 describe("the signer's registration page", () => {
   // The whole point of the credential ledger: what this page posts must be a record the scanner can verify by itself,
   // with no console in the trust path. Every check refusalForEnrolment runs is run here against the real submission.
@@ -740,7 +780,7 @@ describe("the signer's registration page", () => {
     const device = fakeRegistrar(-7, HOST);
     const tab = openPage(page("register"), {
       hash: fragmentOf(enrolHandoff()),
-      hostname: HOST,
+      ...AT_DRAFT,
       create: (o) => device.create(o),
       get: (o) => device.get(o),
     });
@@ -749,7 +789,7 @@ describe("the signer's registration page", () => {
     await tab.until("the new passkey", () => tab.button("Confirm and record") !== undefined);
 
     const options = (tab.creates[0] as CreateOptions).publicKey;
-    expect({ ...options.rp }).toEqual({ id: HOST, name: "Warden AI" });
+    expect({ ...options.rp }).toEqual({ id: HOST, name: "Warden" });
     // The handle is the Cognito sub, so a changed e-mail does not orphan the key and a re-registration on the same
     // device replaces the right credential.
     expect(bytesOf(options.user.id).toString("utf8")).toBe(SUB);
@@ -815,7 +855,7 @@ describe("the signer's registration page", () => {
     const device = fakeRegistrar(-7, HOST);
     const tab = openPage(page("register"), {
       hash: fragmentOf(enrolHandoff({ first: false, exclude: [alice.credential.id] })),
-      hostname: HOST,
+      ...AT_DRAFT,
       create: (o) => device.create(o),
       get: credentialsOfDevices([device, alice]),
     });
@@ -825,6 +865,9 @@ describe("the signer's registration page", () => {
       (tab.creates[0] as CreateOptions).publicKey.excludeCredentials.map((c) => bytesOf(c.id).toString("base64url")),
     ).toEqual([alice.credential.id]);
     tab.button("Confirm and record")?.click();
+    await tab.until("the second signature's own button", () => tab.button(HELD) !== undefined);
+    expect(tab.document.submissions).toEqual([]);
+    tab.button(HELD)?.click();
     await tab.until("the reply", () => tab.document.submissions.length === 1);
     const post = submitted(tab);
     expect(post.body.first).toBe(false);
@@ -847,11 +890,57 @@ describe("the signer's registration page", () => {
     });
   });
 
+  it("asks for one passkey per click, and a failed second one does not ask for the first again", async () => {
+    const device = fakeRegistrar(-7, HOST);
+    const answer = credentialsOfDevices([device, alice]);
+    let cancel = true;
+    const tab = openPage(page("register"), {
+      hash: fragmentOf(enrolHandoff({ first: false, exclude: [alice.credential.id] })),
+      ...AT_DRAFT,
+      create: (o) => device.create(o),
+      get: (o) => {
+        const [asked] = (o as GetOptions).publicKey.allowCredentials.map((c) => bytesOf(c.id).toString("base64url"));
+        if (asked !== alice.credential.id || !cancel) return answer(o);
+        cancel = false;
+        return Promise.reject(Object.assign(new Error("canceled"), { name: "NotAllowedError" }));
+      },
+    });
+    const asked = () =>
+      (tab.gets as GetOptions[]).map((g) =>
+        g.publicKey.allowCredentials.map((c) => bytesOf(c.id).toString("base64url")).join(),
+      );
+    tab.button("Create passkey")?.click();
+    await tab.until("the new passkey", () => tab.button("Confirm and record") !== undefined);
+    const confirm = tab.button("Confirm and record");
+    confirm?.click();
+    await tab.until("the second signature's own button", () => tab.button(HELD) !== undefined);
+    expect(asked()).toEqual([device.credential.id]);
+    expect(confirm?.hidden).toBe(true);
+    expect(tab.status()).toBe("Signed with the new passkey. Now sign with a passkey you already hold.");
+
+    const held = tab.button(HELD);
+    held?.click();
+    expect(held?.disabled).toBe(true);
+    await tab.until("the canceled prompt", () => tab.status().startsWith("Nothing was recorded"));
+    expect(held?.disabled).toBe(false);
+    expect(tab.document.submissions).toEqual([]);
+    held?.click();
+    await tab.until("the reply", () => tab.document.submissions.length === 1);
+    expect(asked()).toEqual([device.credential.id, alice.credential.id, alice.credential.id]);
+    const post = submitted(tab);
+    const expected = { challenge: challengeFor(sha256Hex(post.text)), rpId: HOST, origin: `https://${HOST}` };
+    for (const [prefix, credential] of [
+      ["sig_credential", device.credential],
+      ["sig_existing", alice.credential],
+    ] as const)
+      expect(verifyAssertion(assertionFrom(post.fields, prefix), credential, expected)).toEqual({ ok: true });
+  });
+
   it("refuses a key Warden cannot verify, and a link the console did not build", async () => {
     const odd = fakeRegistrar(-35, HOST);
     const tab = openPage(page("register"), {
       hash: fragmentOf(enrolHandoff()),
-      hostname: HOST,
+      ...AT_DRAFT,
       create: (o) => odd.create(o),
     });
     tab.button("Create passkey")?.click();
@@ -872,7 +961,7 @@ describe("the signer's registration page", () => {
       revokeHandoff({ credential_id: "A".repeat(20) }),
       revokeHandoff({ challenge: CHALLENGE }),
     ]) {
-      const refused = openPage(page("register"), { hash: fragmentOf(bad), hostname: HOST });
+      const refused = openPage(page("register"), { hash: fragmentOf(bad), ...AT_DRAFT });
       expect(
         refused.lede.textContent.startsWith("This link cannot register or remove a passkey: "),
         JSON.stringify(bad),
@@ -887,18 +976,18 @@ describe("the signer's registration page", () => {
     const cases: [string, string][] = [
       [
         "InvalidStateError",
-        "No passkey was created: this device already holds one of your recorded passkeys, so it can already sign decisions.",
+        "No passkey was created. This device already holds one of your recorded passkeys, so it can already sign decisions.",
       ],
-      ["NotAllowedError", "No passkey was created: the passkey prompt was canceled or timed out. You can try again."],
+      ["NotAllowedError", "No passkey was created. The passkey prompt was closed or timed out. Try again."],
       [
         "SecurityError",
-        "No passkey was created: the passkey prompt did not complete. Try again, or register another device from Passkeys. (SecurityError)",
+        "No passkey was created. The passkey prompt did not complete. Try again, or register another device from Passkeys. (SecurityError)",
       ],
     ];
     for (const [name, says] of cases) {
       const tab = openPage(page("register"), {
         hash: fragmentOf(enrolHandoff({ first: false, exclude: [alice.credential.id] })),
-        hostname: HOST,
+        ...AT_DRAFT,
         create: () => Promise.reject(Object.assign(new Error("refused"), { name })),
         get: (o) => alice.get(o),
       });
@@ -916,7 +1005,7 @@ describe("the signer's removal page", () => {
     const other = testAuthenticator("alice@example.com", HOST);
     const tab = openPage(page("register"), {
       hash: fragmentOf(revokeHandoff({ exclude: [alice.credential.id, other.credential.id] })),
-      hostname: HOST,
+      ...AT_DRAFT,
       get: credentialsOfDevices([alice, other]),
     });
     expect(tab.lede.textContent).toBe("Removing a passkey for alice@example.com");
@@ -948,13 +1037,239 @@ describe("the signer's removal page", () => {
   it("refuses to remove the only passkey a person holds, and says what to do instead", () => {
     const tab = openPage(page("register"), {
       hash: fragmentOf(revokeHandoff()),
-      hostname: HOST,
+      ...AT_DRAFT,
       get: (o) => alice.get(o),
     });
     expect(tab.lede.textContent).toContain("this is your only passkey");
     expect(tab.lede.textContent).toContain("Register another passkey first");
     expect(tab.button("Remove this passkey")).toBeUndefined();
     expect(tab.document.submissions).toEqual([]);
+  });
+});
+
+describe("the version 1 pages once the console would refuse the reply", () => {
+  const FRESH = FRESH_MS;
+  const other = testAuthenticator("alice@example.com", HOST);
+  const held = { first: false, exclude: [alice.credential.id] };
+  const removal = { exclude: [alice.credential.id, other.credential.id] };
+  // Each page: its link, the button that asks for a passkey, the last millisecond its own record is taken in, and what
+  // it then says. A test run carries no date of its own.
+  const PAGES = [
+    ["a decision", "sign", (intent: string) => link(overlay, "/config/decide", { intent }), "Sign with passkey", FRESH],
+    [
+      "a request to scan",
+      "sign",
+      (intent: string) => link(runNow, R_RUN, { intent }),
+      "Sign with passkey",
+      10 * MIN - 1,
+    ],
+    ["a test run", "sign", (intent: string) => testRun(intent).hash, "Sign test run", null],
+    [
+      "a registration",
+      "register",
+      (intent: string) => fragmentOf(enrolHandoff({ ...held, intent })),
+      "Create passkey",
+      FRESH,
+    ],
+    [
+      "a removal",
+      "register",
+      (intent: string) => fragmentOf(revokeHandoff({ ...removal, intent })),
+      "Remove this passkey",
+      FRESH,
+    ],
+  ] as const;
+  const ENDS = {
+    "a decision": ["sign this ended. Nothing was signed.", "Back to config", "/config"],
+    "a request to scan": ["sign this ended. Nothing was signed.", "Back to runs", "/runs"],
+    "a test run": ["sign this test run ended. No signature was sent.", "Back to Defend", "/defend"],
+    "a registration": ["register this passkey ended. No passkey was added to Warden.", "Back to Passkeys", "/passkeys"],
+    "a removal": ["remove this passkey ended. Nothing was removed.", "Back to Passkeys", "/passkeys"],
+  } as const;
+  const drafted = AT_DRAFT.now;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const off = (tab: SignerTab) => [...tab.root.all("button"), ...tab.root.all("input")].every((c) => c.disabled);
+
+  for (const [name, kind, hash, label, taken] of PAGES) {
+    const [what, words, path] = ENDS[name];
+    const open = (at: number, intent = intentIssued(drafted)) =>
+      openPage(page(kind), { hash: hash(intent), hostname: HOST, now: at });
+    const press = async (tab: SignerTab) => {
+      await settle();
+      tab.button(label)?.click();
+      await settle();
+      return tab.gets.length + tab.creates.length;
+    };
+    const isOver = async (tab: SignerTab) => {
+      expect(tab.lede.textContent).toBe(
+        `The time to ${what} Go back to the console and start this step again. If you just started it, check the clock on this device. ${words}`,
+      );
+      expect(tab.lede.all("a").map((a) => a.getAttribute("href"))).toEqual([`${CONSOLE}${path}`]);
+      expect([tab.lede.className, tab.lede.getAttribute("role"), tab.status()]).toEqual(["flash error", "alert", ""]);
+      expect(off(tab)).toBe(true);
+      // A press that reaches a button already off, and a clock set back, change nothing.
+      tab.button(label)?.dispatch("click");
+      tab.pass(-60 * MIN);
+      tab.fire("focus");
+      await settle();
+      expect([off(tab), tab.status(), tab.gets, tab.creates, tab.document.submissions]).toEqual([true, "", [], [], []]);
+    };
+
+    it(`${name}: asks to the last millisecond the console takes the reply in, and not in the next`, async () => {
+      if (taken !== null) {
+        expect(await press(open(drafted + taken))).toBe(1);
+        await isOver(open(drafted + taken + 1));
+        await isOver(open(drafted + 16 * MIN));
+      }
+      const intent = intentIssued(drafted - 25 * MIN);
+      expect(await press(open(drafted + 5 * MIN - 1, intent))).toBe(1);
+      await isOver(open(drafted + 5 * MIN, intent));
+      await isOver(open(drafted, intent.replace(/\.[0-9]{13}\./, `.${"0".repeat(13)}.`)));
+    });
+
+    it(`${name}: turns itself off as the deadline passes, and when a tab that slept is looked at`, async () => {
+      const last = drafted + (taken ?? 30 * MIN - 1);
+      for (const wake of [null, "visibilitychange", "focus"] as const) {
+        const tab = open(drafted);
+        await settle();
+        tab.pass(last - drafted);
+        expect(off(tab)).toBe(false);
+        tab.pass(1, { asleep: wake !== null });
+        if (wake !== null) {
+          expect(off(tab)).toBe(false);
+          tab.fire(wake);
+        }
+        await isOver(tab);
+      }
+    });
+
+    it(`${name}: refuses a token whose end is negative or out of shape`, () => {
+      for (const end of ["-000000000001", "0", "", "Infinity"]) {
+        const tab = open(drafted, INTENT.replace(/\.[0-9]{13}\./, `.${end}.`));
+        expect(tab.lede.className, end).toBe("flash error");
+        expect(tab.root.all("button"), end).toEqual([]);
+      }
+    });
+  }
+
+  // Every place a version 1 link carries a time: its page, the button that asks for a passkey, and the link.
+  const act = (body: object, path: string) => (intent: string) => link(body, path, { intent });
+  const enrol = (handoff: Record<string, unknown>) => (intent: string) => fragmentOf({ ...handoff, intent });
+  const TIMES = [
+    ["sign", "Sign with passkey", (t: string) => act({ ...overlay, created: t }, "/config/decide")],
+    ["sign", "Sign with passkey", (t: string) => act({ ...runNow, created: t, not_after: t }, R_RUN)],
+    ["sign", "Sign with passkey", (t: string, now: string) => act({ ...runNow, created: now, not_after: t }, R_RUN)],
+    [
+      "sign",
+      "Sign with passkey",
+      (t: string, now: string) => act({ ...suppress, created: now, expires: t }, R_SUPPRESS),
+    ],
+    [
+      "sign",
+      "Sign with passkey",
+      (t: string, now: string) => act({ ...overlay, created: now, expires: t }, "/config/decide"),
+    ],
+    ["sign", "Sign with passkey", (t: string, now: string) => act({ ...setting, created: now, expires: t }, R_ADMIN)],
+    ["register", "Create passkey", (t: string) => enrol(enrolHandoff({ ...held, created: t }))],
+    ["register", "Remove this passkey", (t: string) => enrol(revokeHandoff({ ...removal, created: t }))],
+  ] as const;
+  // Each page is opened a minute before the moment JavaScript reads the time as, and its button pressed: nothing but
+  // the time itself can be what stops it.
+  const pressedAt = async (t: string): Promise<SignerTab[]> => {
+    const now = (Number.isNaN(Date.parse(t)) ? drafted : Date.parse(t)) - MIN;
+    const tabs = TIMES.map(([kind, , make]) =>
+      openPage(page(kind), { hash: make(t, new Date(now).toISOString())(intentIssued(now)), hostname: HOST, now }),
+    );
+    await settle();
+    TIMES.forEach(([, label], i) => {
+      tabs[i]?.button(label)?.click();
+    });
+    await settle();
+    return tabs;
+  };
+
+  it.each([
+    "2026-09-31T12:00:00Z",
+    "2026-04-31T12:00:00Z",
+    "2026-02-29T12:00:00Z",
+    "2100-02-29T12:00:00Z",
+    "2026-00-10T12:00:00Z",
+    "2026-09-00T12:00:00Z",
+    "2026-13-41T09:58:00Z",
+    "2026-09-12T24:00:00Z",
+    "2026-09-12T10:60:00Z",
+    "2026-09-12T10:00:60Z",
+    "2026-09-12T10:00Z",
+  ])("asks for no passkey over %s, a time the console's schema refuses", async (t) => {
+    expect(IsoDateTime.safeParse(t).success).toBe(false);
+    for (const tab of await pressedAt(t)) {
+      expect([tab.root.all("button"), tab.gets, tab.creates]).toEqual([[], [], []]);
+      expect(tab.lede.textContent).toMatch(/the (creation time|deadline|expiry) is not well formed/);
+    }
+  });
+
+  it.each(["2024-02-29T12:00:00Z", "2028-02-29T12:00:00Z", "2028-02-29T23:59:59.999Z"])(
+    "asks for the passkey over %s, a leap day there is",
+    async (t) => {
+      expect(IsoDateTime.safeParse(t).success).toBe(true);
+      for (const tab of await pressedAt(t)) {
+        expect(tab.lede.textContent).not.toContain("not well formed");
+        expect(tab.gets.length + tab.creates.length).toBe(1);
+      }
+    },
+  );
+
+  it("holds the dates inside an allowlist entry to the calendar as well", () => {
+    const entries = overlay.overlay as Record<string, Record<string, unknown>[]>;
+    for (const [list, field] of [
+      ["known_external_accounts", "expires"],
+      ["dormant_by_design", "reviewed"],
+      ["dormant_by_design", "expires"],
+      ["cluster_admins", "reviewed"],
+      ["cluster_admins", "expires"],
+    ] as const) {
+      const dated = (day: string) => {
+        const changed = { ...entries, [list]: [{ ...entries[list]?.[0], [field]: day }] };
+        return openPage(page("sign"), { hash: link({ ...overlay, overlay: changed }, "/config/decide"), ...AT_DRAFT });
+      };
+      for (const day of ["2026-09-31", "2026-02-29", "2026-00-10", "2026-09-00"]) {
+        const tab = dated(day);
+        expect(tab.lede.textContent, `${list} ${field}`).toMatch(/(entry expiry|review date) is not well formed/);
+        expect(tab.root.all("button")).toEqual([]);
+      }
+      expect(dated("2028-02-29").button("Sign with passkey"), `${list} ${field}`).toBeDefined();
+    }
+  });
+
+  it("keeps a reply that went out in time, and a refusal, as they are past the deadline", async () => {
+    const sent = openPage(page("sign"), {
+      hash: link(overlay, "/config/decide"),
+      ...AT_DRAFT,
+      get: (o) => alice.get(o),
+    });
+    await ready(sent);
+    sent.button("Sign with passkey")?.click();
+    await sent.until("the reply", () => sent.document.submissions.length === 1);
+    sent.pass(16 * MIN);
+    expect(sent.status()).toBe("Signed. Sending the signature to the console...");
+    const refused = openPage(page("sign"), {
+      hash: link({ ...approve, ref: "c".repeat(64) }, R_DECISION),
+      ...AT_DRAFT,
+    });
+    await refused.until("the refusal", () => refused.lede.className === "flash error");
+    refused.pass(16 * MIN);
+    expect(refused.lede.textContent).toContain("the decision it acts on is not the one it names");
+  });
+
+  it("asks the time right before every passkey call of both page scripts, with nothing awaited between", () => {
+    for (const script of [SIGNER_JS, SIGNER_V2_JS]) {
+      const calls = script.split(/navigator\.credentials\.(?:get|create)\(\{/).length - 1;
+      const asked = script.match(
+        /if \(time\.ended\(\)\) return(?: Promise\.resolve\(null\))?;\s*(?:[\w.]+ = [^;()]+;\s*)*(?:return )?navigator\.credentials\.(?:get|create)\(\{/g,
+      );
+      expect(calls).toBe(3);
+      expect(asked).toHaveLength(calls);
+    }
   });
 });
 
@@ -980,7 +1295,7 @@ function v2Link(fields: Record<string, unknown>): string {
 }
 
 function v2Open(kind: "warrant" | "enrol", fields: Record<string, unknown>, o: Partial<PageOptions> = {}): SignerTab {
-  return openPage(v2Page(kind), { hash: v2Link(fields), hostname: V2_HOST, ...o });
+  return openPage(v2Page(kind), { hash: v2Link(fields), hostname: V2_HOST, now: draftedAt(fields.body), ...o });
 }
 
 function textOf(tab: SignerTab, cls: string): string | null {
@@ -1002,8 +1317,21 @@ function rowsAnywhere(tab: SignerTab): [string, string][] {
   walk(tab.root);
   return out;
 }
+/** The line beside the button once a passkey call failed: an alert of its own, apart from the title line. */
+const failure = (tab: SignerTab): FakeElement | undefined =>
+  tab.root.all("p").find((p) => p !== tab.lede && p.className === "flash error" && p.getAttribute("role") === "alert");
+/** The label the page draws for one the kernel gives: two are worded otherwise, and their rows are the same. */
+const shownLabel = (kind: string, label: string): string => {
+  if (label === "Co-founder invited") return "Second approver invited";
+  return kind === "defend.order" && label === "Starts" ? "Earliest start" : label;
+};
 const byPair = (a: [string, string], b: [string, string]): number =>
   `${a[0]}\u0000${a[1]}`.localeCompare(`${b[0]}\u0000${b[1]}`);
+
+function barWords(tab: SignerTab): string[] {
+  const bar = tab.root.all("div").find((d) => d.className.split(" ").includes("sign-bar"));
+  return (bar?.all("li") ?? []).map((li) => li.textContent);
+}
 
 function sealsOf(tab: SignerTab): { words: string; sigil: string[] }[] {
   return tab.root
@@ -1023,6 +1351,8 @@ const KEEPER_CRED = [{ id: keeperKey.credential.id, key_class: "device_bound" }]
 /** The signer gets the exact statement and the records the draft refers to. */
 const statementOf = (c: { readonly statement?: string; readonly proofRecords?: readonly string[] }) =>
   c.statement === undefined ? {} : { statement: c.statement, proofRecords: c.proofRecords };
+
+const sent = (tab: SignerTab): boolean => tab.document.submissions.length > 0;
 
 async function rendered(tab: SignerTab): Promise<void> {
   await tab.until("the warrant or a refusal", () => tab.sections().length > 0 || tab.lede.className.includes("error"));
@@ -1100,7 +1430,7 @@ describe("the removal warrant", () => {
     projection?: { computed_ms: number; effective_ms: number | null; conditions: string[] },
     lockS?: number,
   ) {
-    const body = bodyText("install.decommission", { ...fields, ...over });
+    const body = bodyText("install.decommission", { created: iso(now), ...fields, ...over });
     const tab = openPage(v2Page("warrant"), {
       hash: v2Link({
         body,
@@ -1481,7 +1811,12 @@ it("renders each remaining defined table path in the signer", () => {
   }
   const result: { path: string; labels?: string[]; error?: string }[] = [];
   const root = { getAttribute: () => "" };
-  const context = createContext({ probes, result, document: { getElementById: () => root } });
+  const context = createContext({
+    probes,
+    result,
+    document: { getElementById: () => root },
+    addEventListener: () => undefined,
+  });
   const entry = "  var req;\n  try { req = readLink(); }";
   const harness = SIGNER_V2_JS.replace(
     entry,
@@ -1558,7 +1893,7 @@ function kernelEmptyRefusal(c: (typeof V2_CASES)[number], body: Record<string, J
 }
 
 describe("compressed (version 3) signer links", () => {
-  const Z = "This page will not sign this: the compressed record in this link is not readable.";
+  const Z = "This link is empty or incomplete. Open the change in the console and choose Review and sign again.";
   const zFields = (body: string, kind: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
     v: 3,
     kind,
@@ -1571,7 +1906,12 @@ describe("compressed (version 3) signer links", () => {
     ...over,
   });
   const openZ = (fields: Record<string, unknown>) =>
-    openPage(v2Page("warrant"), { hash: v2Link(fields), hostname: V2_HOST, get: credentialsOfDevices([keeperKey]) });
+    openPage(v2Page("warrant"), {
+      hash: v2Link(fields),
+      hostname: V2_HOST,
+      now: draftedAt(INVITE),
+      get: credentialsOfDevices([keeperKey]),
+    });
 
   it("inflates, shows the same sheet as the plain form, and signs the exact body", async () => {
     const plain = v2Open(
@@ -1595,6 +1935,20 @@ describe("compressed (version 3) signer links", () => {
     await tab.until("the signed record", () => tab.document.submissions.length > 0);
     expect(JSON.parse(tab.document.submissions[0]?.fields.record ?? "").body_c14n).toBe(INVITE);
   });
+
+  it.each(["none", "no-raw"] as const)(
+    "says the browser is the problem, not the link, when it cannot inflate one (%s)",
+    async (inflate) => {
+      const hash = v2Link(zFields(INVITE, "keeper.invite"));
+      const tab = openPage(v2Page("warrant"), { hash, hostname: V2_HOST, inflate });
+      await rendered(tab);
+      expect(tab.lede.textContent).toBe("This browser cannot open this link. Update it or use another browser.");
+      expect(tab.lede.className).toBe("flash error");
+      expect(tab.root.textContent).not.toMatch(/incomplete|choose Review and sign again/);
+      expect(tab.root.all("a").map((a) => a.textContent)).toEqual(["Back to the console"]);
+      expect(tab.button("Sign with your passkey")).toBeUndefined();
+    },
+  );
 
   it("refuses a bomb past the kind's envelope cap, a trailing byte, an early end, and a wrong digest, with one word", async () => {
     // A bomb whose inflated bytes are shaped like its kind's body, so only the cap can refuse it.
@@ -1881,15 +2235,11 @@ it.each([8192, 8193])("matches the custom rule reader at %i body bytes", async (
       preview_sha256: "a".repeat(64),
     },
   };
-  const text = bodyText(
-    "policy.change",
-    {
-      change,
-      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-      reason: "Review.",
-    },
-    true,
-  );
+  const text = bodyText("policy.change", {
+    change,
+    effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+    reason: "Review.",
+  });
   const reviewFacts = facts("loud");
   const accepted = readChange(change).ok;
   expect(accepted).toBe(bytes === 8192);
@@ -2306,7 +2656,7 @@ const settingBoundaries = [
 it.each(settingBoundaries)("matches the Defend reader at the $path boundary", async ({ path, max, at }) => {
   for (const size of [max, max + 1]) {
     const fields = { [path]: at(size) };
-    const body = bodyText("defend.settings", fields, true);
+    const body = bodyText("defend.settings", fields);
     const reviewFacts = facts("defend", { lock_row: "defend.settings" });
     const accepted = readDefendSettingsChange(fields) !== null;
     expect(accepted, `${path}: kernel admits ${size}`).toBe(size === max);
@@ -2347,15 +2697,11 @@ it.each([
     const change = { key, op: "set", value: JSON.parse(JSON.stringify(candidate)) };
     const accepted = readChange(change).ok;
     expect(accepted).toBe(candidate === value);
-    const text = bodyText(
-      "policy.change",
-      {
-        change,
-        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-        reason: "Review.",
-      },
-      true,
-    );
+    const text = bodyText("policy.change", {
+      change,
+      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+      reason: "Review.",
+    });
     const reviewFacts = facts("loud");
     expect(describeWarrant(text, reviewFacts).ok).toBe(accepted);
     const tab = v2Open(
@@ -2437,15 +2783,11 @@ it.each(objectPolicyBoundaries)("matches the object member bound for $key", asyn
     };
     const accepted = readChange(change).ok;
     expect(accepted).toBe(extra === 0);
-    const text = bodyText(
-      "policy.change",
-      {
-        change,
-        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-        reason: "Review.",
-      },
-      true,
-    );
+    const text = bodyText("policy.change", {
+      change,
+      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+      reason: "Review.",
+    });
     const reviewFacts = facts("loud");
     expect(describeWarrant(text, reviewFacts).ok).toBe(accepted);
     const tab = v2Open(
@@ -2481,15 +2823,11 @@ it.each(Object.entries(WARRANT_DATA.scope_policy))(
       const change = { key, op: "set", value };
       const accepted = readChange(change).ok;
       expect(accepted).toBe(count === limits.count);
-      const text = bodyText(
-        "policy.change",
-        {
-          change,
-          effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-          reason: "Review.",
-        },
-        true,
-      );
+      const text = bodyText("policy.change", {
+        change,
+        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+        reason: "Review.",
+      });
       const reviewFacts = facts("loud");
       expect(describeWarrant(text, reviewFacts).ok).toBe(accepted);
       const tab = v2Open(
@@ -2534,15 +2872,11 @@ it.each(Object.entries(WARRANT_DATA.text_policy))("checks the text bound of %s",
     const change = { key, op: limits.ops.includes("add") ? "add" : "set", value };
     const accepted = readChange(change).ok;
     expect(accepted).toBe(value === boundary);
-    const text = bodyText(
-      "policy.change",
-      {
-        change,
-        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-        reason: "Review.",
-      },
-      true,
-    );
+    const text = bodyText("policy.change", {
+      change,
+      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+      reason: "Review.",
+    });
     const reviewFacts = facts("loud");
     expect(describeWarrant(text, reviewFacts).ok).toBe(accepted);
     const tab = v2Open(
@@ -2670,15 +3004,11 @@ it.each(unionPolicyBoundaries)("matches the reader for $key", async (row) => {
     };
     const accepted = readChange(change).ok;
     expect(accepted).toBe(!rejected);
-    const text = bodyText(
-      "policy.change",
-      {
-        change,
-        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-        reason: "Review.",
-      },
-      true,
-    );
+    const text = bodyText("policy.change", {
+      change,
+      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+      reason: "Review.",
+    });
     const reviewFacts = facts("loud");
     expect(describeWarrant(text, reviewFacts).ok).toBe(accepted);
     const tab = v2Open(
@@ -2698,15 +3028,11 @@ it.each([null, [], "route53", { provider: "route53" }])(
   async (value) => {
     const change = { key: "dns.providers", op: "add", value };
     expect(readChange(change).ok).toBe(false);
-    const body = bodyText(
-      "policy.change",
-      {
-        change,
-        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-        reason: "Review.",
-      },
-      true,
-    );
+    const body = bodyText("policy.change", {
+      change,
+      effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+      reason: "Review.",
+    });
     const reviewFacts = facts("loud");
     expect(describeWarrant(body, reviewFacts).ok).toBe(false);
     const tab = v2Open(
@@ -2764,15 +3090,11 @@ it.each(Object.keys(WARRANT_DATA.scalar_policy))(
       };
       const accepted = readChange(change).ok;
       expect(accepted, `${key} reader at ${JSON.stringify(value)}`).toBe(expected);
-      const text = bodyText(
-        "policy.change",
-        {
-          change,
-          effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
-          reason: "Review.",
-        },
-        true,
-      );
+      const text = bodyText("policy.change", {
+        change,
+        effect: { class: "loud", before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+        reason: "Review.",
+      });
       const factsForBody = facts("loud");
       expect(describeWarrant(text, factsForBody).ok).toBe(accepted);
       const tab = v2Open(
@@ -2851,23 +3173,23 @@ describe("the version 2 signer renders every kind with the kernel's warrant", ()
         continue;
       }
       for (const { index } of values) {
-        const label = spec.label.replace("{n}", String(index));
+        const label = shownLabel(c.kind, spec.label.replace("{n}", String(index)));
         expect(
           main?.rows.some(
             ([shown]) =>
               shown === label ||
               (spec.as === "map" && shown.startsWith(`${label}: `)) ||
-              (spec.as === "removalstacks" && shown === `${label} 1`) ||
-              (c.kind === "defend.order" && label === "Starts" && shown === "Earliest start"),
+              (spec.as === "removalstacks" && shown === `${label} 1`),
           ),
           `${c.kind}:${spec.path}`,
         ).toBe(true);
       }
     }
     expect(main?.heading).toBe(w.warrant.sentence);
-    const shownLabel = (kind: string, label: string) =>
-      kind === "defend.order" && label === "Starts" ? "Earliest start" : label;
-    expect(main?.rows).toEqual(w.warrant.rows.map((r) => [shownLabel(w.warrant.kind, r.label), r.value]));
+    // Every row of the warrant is drawn, each once, in front of the reader or in the fold.
+    expect([...(main?.rows ?? [])].sort(byPair)).toEqual(
+      w.warrant.rows.map((r): [string, string] => [shownLabel(w.warrant.kind, r.label), r.value]).sort(byPair),
+    );
     expect(textOf(tab, "class-words")).toBe(w.warrant.class_words);
     expect(textOf(tab, "quorum")).toBe(w.warrant.quorum_line);
     expect(textOf(tab, "lock")).toBe(w.warrant.lock_line);
@@ -2887,15 +3209,20 @@ describe("the version 2 signer renders every kind with the kernel's warrant", ()
     if (a === null) expect(approving).toBeUndefined();
     else {
       expect(approving?.heading).toBe(a.heading);
-      expect(approving?.rows).toEqual(a.rows.map((r) => [shownLabel(a.kind, r.label), r.value]));
+      expect([...(approving?.rows ?? [])].sort(byPair)).toEqual(
+        a.rows.map((r): [string, string] => [shownLabel(a.kind, r.label), r.value]).sort(byPair),
+      );
       expect(textOf(tab, "sentence")).toBe(a.sentence);
     }
     // a genesis founds the install, so it shows no install seal, only its own.
     const install = { words: w.warrant.install_seal.words.join(" "), sigil: w.warrant.install_seal.sigil };
     expect(sealsOf(tab)).toEqual([
       ...(w.warrant.kind === "genesis" ? [] : [install]),
-      { words: w.warrant.decision_seal.words.join(" "), sigil: w.warrant.decision_seal.sigil },
+      { words: "", sigil: w.warrant.decision_seal.sigil },
     ]);
+    // The six check words are on the page once: in the bar, beside the button.
+    expect(barWords(tab)).toEqual(w.warrant.decision_seal.words);
+    expect(tab.root.textContent.replace(c.text, "")).not.toContain(w.warrant.decision_seal.words.join(" "));
     expect(tab.button("Sign with your passkey")).toBeDefined();
   });
 
@@ -2929,10 +3256,11 @@ describe("the version 2 signer renders every kind with the kernel's warrant", ()
     expect(claimViolations(text)).toEqual([]);
   });
 
-  it("serves the warrant with one inline script and no network assets", () => {
+  it("serves the warrant with its script, the theme script and no network assets", () => {
     const html = v2Page("warrant");
     expect(html.match(/<script nonce="bm9uY2U=">/g)).toHaveLength(1);
-    expect(html.match(/<script\b/g)).toHaveLength(1);
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+    expect(html).toContain(themeHead("bm9uY2U="));
     expect(html.match(/<style nonce="bm9uY2U=">/g)).toHaveLength(1);
     const icon = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,[^"]+">/;
     expect(html).toMatch(icon);
@@ -3319,13 +3647,131 @@ describe("the version 2 signer renders every kind with the kernel's warrant", ()
       const tab = v2Open("warrant", { body, facts: facts("restraint"), credentials: KEEPER_CRED });
       await rendered(tab);
       const rows = tab.sections()[0]?.rows ?? [];
-      expect(rows).toEqual(w.warrant.rows.map((r) => [r.label, r.value]));
+      expect([...rows].sort(byPair)).toEqual(
+        w.warrant.rows.map((r): [string, string] => [shownLabel(w.warrant.kind, r.label), r.value]).sort(byPair),
+      );
       const value = (JSON.parse(body) as { change: { value: Json } }).change.value;
       expect(rows).toContainEqual(["Value (exact)", canon(value)]);
       seen.push(JSON.stringify(rows));
     }
     for (let i = 0; i < pairs.length; i++) expect(seen[2 * i]).not.toBe(seen[2 * i + 1]);
   }, 30_000);
+
+  const FOLDED_HASHES = [
+    ...["Alert deployment plan", "Alert deployment release", "Anchor record", "Capabilities", "Case record seen"],
+    ...["Defaults", "Defend capabilities", "Deployment plans", "Detection", "Epoch root", "Floors", "Hardware roots"],
+    ...["License keys", "Never-quiet list", "Notice policy", "Parameters", "Permissions of the run's role"],
+    ...["Policy after", "Policy before", "Previous record", "Prior alert deployment", "Recovery code"],
+    ...["Removal stacks", "Run report", "Script", "Seed stack", "Source changes", "Stack the run creates"],
+    ...["Statement", "Watchdog duties", "What the install service derived"],
+  ]
+    .map((l) => `${l} (hash)`)
+    .concat(["Asset hash", "Enrolment record hash", "Invitation record hash", "Record hash", "Report hash"])
+    .concat(["Statement record hash", "Trust-path files (hashes)"]);
+
+  // What a person decides by is in front of them; ids, hashes, counters and formats are one click away, inside
+  // the fold, and each row is in exactly one of the two places.
+  it.each(V2_CASES.map((c) => [c.name, c] as const))(
+    "%s keeps the technical rows in the fold and the change, its effect and its times in front",
+    async (_name, c) => {
+      const tab = v2Open("warrant", { body: c.text, facts: c.facts, credentials: KEEPER_CRED, ...statementOf(c) });
+      await rendered(tab);
+      const sheet = tab.root.children.find((s) => s.className === "decision warrant");
+      const fold = sheet?.children.find((s) => s.className === "exact-record");
+      const labels = (dl: { children: { tagName: string; textContent: string }[] } | undefined) =>
+        (dl?.children ?? []).filter((x) => x.tagName === "dt").map((x) => x.textContent);
+      const front = labels(sheet?.children.find((x) => x.tagName === "dl"));
+      const folded = labels(fold?.children.find((x) => x.tagName === "dl"));
+      for (const label of ["Record format", "Record kind", "Install generation", "Authority epoch", "Record nonce"]) {
+        expect(folded, label).toContain(label);
+        expect(front, label).not.toContain(label);
+      }
+      // A hash is folded only when it is on this list; every other one says what the record names and is in front. A
+      // release leads with its version and what it changes, so every hash it names is compared in the fold.
+      const release = c.kind === "release.adopt";
+      // A setting's own hash is folded beside its value in clear, and in front where the value is not in the record.
+      const settingHash = /^(Setting \d+: value(?: before| after)?) \(hash\)$/;
+      const hashes = (list: string[]) =>
+        list.filter((l) => /\bhash(?:es)?\b/i.test(l) && !l.endsWith(" · Size") && !settingHash.test(l));
+      const rows = new Map(tab.sections()[0]?.rows);
+      for (const l of [...front, ...folded]) {
+        const value = settingHash.exec(l)?.[1];
+        if (value === undefined) continue;
+        const clear = ![undefined, "Not shown", "None"].includes(rows.get(value));
+        expect(folded.includes(l), l).toBe(clear);
+      }
+      expect(hashes(front).filter((l) => FOLDED_HASHES.includes(l))).toEqual([]);
+      expect(hashes(folded).filter((l) => !FOLDED_HASHES.includes(l))).toEqual(
+        release ? ["Release (hash)", "Kernel (hash)"] : [],
+      );
+      for (const label of ["Note", "Drafted", "Sign before", "Account"]) expect(front, label).toContain(label);
+      // The approvals and the wait are above the fold, never in it.
+      const kids = sheet?.children ?? [];
+      const at = (cls: string) => kids.findIndex((x) => x.className === cls);
+      if (at("line quorum") >= 0) expect(at("line quorum")).toBeLessThan(at("exact-record"));
+      if (at("line lock") >= 0) expect(at("line lock")).toBeLessThan(at("exact-record"));
+    },
+  );
+
+  it("folds a row only by a label it knows whole: a name from the record never hides its own row", async () => {
+    const c = V2_CASES.find((x) => x.kind === "accept_class");
+    const parsed = JSON.parse(c?.text ?? "") as { class: { facts: Record<string, Json> } };
+    const front = async (body: string) => {
+      const tab = v2Open("warrant", { body, facts: c?.facts, credentials: KEEPER_CRED });
+      await rendered(tab);
+      const sheet = tab.root.children.find((s) => s.className === "decision warrant");
+      return (sheet?.children.find((x) => x.tagName === "dl")?.children ?? []).map((x) => x.textContent);
+    };
+    expect(await front(canon(parsed as unknown as Json))).toEqual(
+      expect.arrayContaining(Object.keys(parsed.class.facts).map((k) => `Fact: ${k}`)),
+    );
+    const table = /var TECH_ROWS = \[\n([\s\S]*?)\n {2}\];/.exec(SIGNER_V2_JS)?.[1]?.split("\n") ?? [];
+    expect(table.length).toBeGreaterThan(0);
+    for (const line of table) expect(line.trim()).toMatch(/^\/\^.*\$\/,?$/);
+  });
+
+  it("heads a pause of the scheduled scan with the act and its end, and keeps the kernel's sentence in the fold", async () => {
+    const until = "2026-10-05T06:00:00Z";
+    for (const [value, cls, heading] of [
+      [{ until }, "quiet", "Pause scheduled scans until 06:00 UTC on 5 Oct 2026."],
+      [null, "loud", "Resume scheduled scans."],
+    ] as const) {
+      const body = bodyText("policy.change", {
+        change: { key: "scan.paused", op: "set", value },
+        effect: { class: cls, before_sha256: "a".repeat(64), after_sha256: "b".repeat(64) },
+        reason: "Maintenance",
+        ...(cls === "quiet" ? { expires: until } : {}),
+      });
+      const said = cls === "quiet" ? facts(cls, { quorum: 2, lock_row: "quiet" }) : facts(cls);
+      const w = describeWarrant(body, said);
+      if (!w.ok) throw new Error(w.reason);
+      const tab = v2Open("warrant", { body, facts: said, credentials: KEEPER_CRED });
+      await rendered(tab);
+      expect(tab.sections()[0]?.heading).toBe(heading);
+      const fold = tab.root.all("details").find((d) => d.className === "exact-record");
+      expect(fold?.all("p").find((p) => p.className === "line kernel-sentence")?.textContent).toBe(w.warrant.sentence);
+    }
+  });
+
+  // A refused link says what to do and leads back to the console the server named, whatever the link says.
+  it.each(["", "not*base64", Buffer.from("{nope").toString("base64url")])(
+    "guides a person whose link is empty or unreadable back to the console (%j)",
+    (hash) => {
+      for (const kind of ["warrant", "enrol"] as const) {
+        const tab = openPage(v2Page(kind), { hash, hostname: V2_HOST });
+        expect(tab.lede.className).toBe("flash error");
+        expect(tab.lede.textContent).toBe(
+          kind === "warrant"
+            ? "This link is empty or incomplete. Open the change in the console and choose Review and sign again."
+            : "This link is empty or incomplete. Go back to the console and start this step again.",
+        );
+        expect(tab.root.all("a").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+          ["Back to the console", `${CONSOLE}/`],
+        ]);
+        expect(tab.root.all("button")).toHaveLength(0);
+      }
+    },
+  );
 
   it("refuses unknown fields and hidden characters, and never offers to sign them", async () => {
     const c = V2_CASES.find((x) => x.kind === "suppress");
@@ -3393,7 +3839,10 @@ describe("the version 2 signer signs sha256 of the text it rendered, and returns
   }
 
   it.each([
-    ["NotAllowedError", "canceled or timed out"],
+    [
+      "NotAllowedError",
+      "Nothing was signed. The passkey prompt was closed or timed out. Try again. If this device has no Warden passkey, sign on the device you registered.",
+    ],
     ["NotSupportedError", "another browser"],
     ["AbortError", "did not complete"],
   ])("shows a retryable passkey error on a long warrant for %s", async (name, words) => {
@@ -3404,16 +3853,206 @@ describe("the version 2 signer signs sha256 of the text it rendered, and returns
     );
     await rendered(tab);
     const scroll = vi.fn();
-    Object.assign(tab.lede, { scrollIntoView: scroll });
+    const calm = tab.lede.textContent;
+    const line = tab.root.all("p").find((p) => p !== tab.lede && p.getAttribute("role") === "status");
+    Object.assign(line ?? {}, { scrollIntoView: scroll });
     const sign = tab.button("Sign with your passkey");
     sign?.click();
-    await tab.until("passkey feedback", () => tab.lede.className.includes("error"));
-    expect(tab.lede.textContent).toContain(words);
-    expect(tab.lede.textContent).not.toMatch(/This page will not sign this|private failure/);
-    expect(tab.lede.getAttribute("role")).toBe("alert");
+    await tab.until("passkey feedback", () => failure(tab) !== undefined);
+    expect(failure(tab)).toBe(line);
+    expect(line?.textContent).toContain(words);
+    expect(line?.textContent).not.toMatch(/This page will not sign this|private failure/);
+    expect([tab.lede.textContent, tab.lede.className]).toEqual([calm, "lede"]);
     expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
     expect(sign?.disabled).toBe(false);
     expect(tab.document.submissions).toEqual([]);
+  });
+
+  // The record's own deadline, a quarter of an hour after its draft, falls long before the console's token ends.
+  const drafted = draftedAt(text) ?? 0;
+  const LEFT = 15_000;
+  const ENDED =
+    "The time to sign this ended. Nothing was signed. Go back to the console and start this step again. If you just started it, check the clock on this device. Back to the console";
+  it.each([
+    ["with the least time left that the ledger writer takes", 15 * MIN - LEFT, 0, true],
+    ["a millisecond later", 15 * MIN - LEFT + 1, 0, false],
+    ["at the record's deadline", 15 * MIN, 0, false],
+    ["in minute 16, with the console's token still good", 16 * MIN, 0, false],
+    ["in minute 29, with the console's token still good", 29 * MIN, 0, false],
+    ["in the token's last millisecond", 5 * MIN, -25 * MIN + 1, true],
+    ["the moment the token ends", 5 * MIN, -25 * MIN, false],
+    ["one minute after the token ended", 5 * MIN, -26 * MIN, false],
+  ])("asks for a passkey only while a signature can still be recorded: %s", async (_n, at, issued, asks) => {
+    const tab = v2Open(
+      "warrant",
+      {
+        body: text,
+        facts: c?.facts,
+        credentials: KEEPER_CRED,
+        return: "/authority/suppress/decide",
+        intent: intentIssued(drafted + issued),
+      },
+      { get: credentialsOfDevices([keeperKey]), now: drafted + at },
+    );
+    await rendered(tab);
+    const sign = tab.button("Sign with your passkey");
+    sign?.click();
+    await tab.until("the post or a refusal", () => sent(tab) || tab.lede.className.includes("error"));
+    expect(tab.gets).toHaveLength(asks ? 1 : 0);
+    expect(tab.document.submissions).toHaveLength(asks ? 1 : 0);
+    if (asks) return;
+    expect(tab.lede.textContent).toBe(ENDED);
+    expect(tab.lede.all("a").map((a) => a.getAttribute("href"))).toEqual([`${CONSOLE}/`]);
+    expect(tab.lede.getAttribute("role")).toBe("alert");
+    expect(tab.status()).toBe("");
+    expect(sign?.disabled).toBe(true);
+  });
+
+  const open = (o: Partial<PageOptions>, intent = intentIssued(drafted)) =>
+    v2Open(
+      "warrant",
+      { body: text, facts: c?.facts, credentials: KEEPER_CRED, return: "/authority/suppress/decide", intent },
+      o,
+    );
+  const mac = INTENT.slice(INTENT.lastIndexOf("."));
+
+  it("stops where the ledger writer and the console stop", async () => {
+    expect(SIGNER_V2_JS).toContain(`var SIGN_BY_LEFT_MS = ${MIN_SIGN_BY_LEFT_MS};`);
+    expect(LEFT).toBe(MIN_SIGN_BY_LEFT_MS);
+    const last = drafted + 15 * MIN - LEFT;
+    const tab = open({ now: last, get: credentialsOfDevices([keeperKey]) });
+    await rendered(tab);
+    tab.button("Sign with your passkey")?.click();
+    await tab.until("the post", () => sent(tab));
+    const { instance_id, hub_account_id, generation } = JSON.parse(text) as NotaryConfig;
+    const filed = (at: number) =>
+      precheck(
+        tab.document.submissions[0]?.fields.record ?? "",
+        { instance_id, hub_account_id, generation } as NotaryConfig,
+        at,
+      );
+    expect(filed(last)).toMatchObject({ header: { kind: "suppress" } });
+    expect(filed(last + 1)).toBe("outside_window");
+    const console = new IntentSigner(Buffer.alloc(32, 3));
+    const ends = Number(INTENT.split(".")[1]);
+    const said = (at: number) => console.check(INTENT, "sub-alice@example.com", "decide:config", at);
+    expect(said(ends - 1)).toEqual({ ok: true });
+    expect(said(ends)).toMatchObject({ reason: "expired" });
+  });
+
+  it("takes a token that ends at zero as ended, and a negative or shapeless one as no token", async () => {
+    const zero = open({ get: credentialsOfDevices([keeperKey]) }, `${"a".repeat(8)}.${"0".repeat(13)}${mac}`);
+    await rendered(zero);
+    expect(zero.lede.textContent).toBe(ENDED);
+    expect(zero.button("Sign with your passkey")?.disabled).toBe(true);
+    for (const end of ["-000000000001", "0", "", "Infinity"]) {
+      const bad = open({ get: credentialsOfDevices([keeperKey]) }, `${"a".repeat(8)}.${end}${mac}`);
+      await rendered(bad);
+      expect(bad.lede.textContent, end).toContain("the link carries a token out of shape");
+      expect(bad.button("Sign with your passkey"), end).toBeUndefined();
+    }
+  });
+
+  it.each(["with the timer", "asleep, then shown", "asleep, then focused"])(
+    "turns itself off at the deadline with nobody pressing anything: %s",
+    async (how) => {
+      const tab = open({});
+      await rendered(tab);
+      const sign = tab.button("Sign with your passkey");
+      tab.pass(15 * MIN - LEFT);
+      expect(sign?.disabled).toBe(false);
+      tab.pass(1, { asleep: how !== "with the timer" });
+      if (how !== "with the timer") expect(sign?.disabled).toBe(false);
+      if (how === "asleep, then shown") tab.fire("visibilitychange");
+      if (how === "asleep, then focused") tab.fire("focus");
+      expect(sign?.disabled).toBe(true);
+      expect(tab.lede.textContent).toBe(ENDED);
+      // A clock set back does not turn it on again.
+      tab.pass(-10 * MIN);
+      tab.fire("focus");
+      expect(sign?.disabled).toBe(true);
+    },
+  );
+
+  it.each([true, false])(
+    "hands over nothing when the passkey answers after the deadline (timer ran: %s)",
+    async (ran) => {
+      let answer = (): void => undefined;
+      const tab = open({
+        get: (o) => new Promise((resolve) => (answer = () => resolve(credentialsOfDevices([keeperKey])(o)))),
+      });
+      await rendered(tab);
+      const sign = tab.button("Sign with your passkey");
+      sign?.click();
+      await tab.until("the prompt", () => tab.gets.length === 1);
+      tab.pass(16 * MIN, { asleep: !ran });
+      answer();
+      await tab.until("the refusal", () => tab.lede.className.includes("error"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(tab.document.submissions).toEqual([]);
+      expect(tab.root.all("a").filter((a) => a.getAttribute("download") !== null)).toEqual([]);
+      expect(tab.lede.textContent).toContain("The time to sign this ended. No signature was sent.");
+      expect(tab.status()).toBe("");
+      expect(sign?.disabled).toBe(true);
+    },
+  );
+
+  it("leaves a record that went out in time as it is, and a canceled prompt stays off past the deadline", async () => {
+    const link = { body: text, facts: c?.facts, credentials: KEEPER_CRED };
+    const saved = v2Open("warrant", link, { get: credentialsOfDevices([keeperKey]) });
+    await rendered(saved);
+    saved.button("Sign with your passkey")?.click();
+    await saved.until("the file", () => saved.lede.className.includes("ok"));
+    saved.pass(16 * MIN);
+    saved.fire("focus");
+    expect(saved.lede.textContent).toContain("Signed. Save the record");
+
+    let cancel = (_e: Error): void => undefined;
+    const tab = open({ get: () => new Promise((_resolve, reject) => (cancel = reject)) });
+    await rendered(tab);
+    tab.button("Sign with your passkey")?.click();
+    await tab.until("the prompt", () => tab.gets.length === 1);
+    tab.pass(16 * MIN);
+    cancel(Object.assign(new Error("canceled"), { name: "NotAllowedError" }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tab.button("Sign with your passkey")?.disabled).toBe(true);
+    expect(tab.lede.textContent).toContain("The time to sign this ended.");
+  });
+
+  it("says it is waiting for the passkey, and takes the last error down while it does", async () => {
+    let refuse = (_e: Error): void => undefined;
+    const tab = v2Open(
+      "warrant",
+      { body: text, facts: c?.facts, credentials: KEEPER_CRED },
+      { get: () => new Promise((_resolve, reject) => (refuse = reject)) },
+    );
+    await rendered(tab);
+    const calm = tab.lede.textContent;
+    const sign = tab.button("Sign with your passkey");
+    // The line is there, empty, before anything is said in it: a screen reader reads only what changes in one it knows.
+    const line = tab.root.all("p").filter((p) => p !== tab.lede && p.getAttribute("role") === "status");
+    expect(line.map((p) => p.textContent)).toEqual([""]);
+    for (const round of [1, 2]) {
+      sign?.click();
+      expect(tab.status()).toBe("Waiting for your passkey…");
+      expect([tab.lede.textContent, tab.lede.className, tab.lede.getAttribute("role")]).toEqual([
+        calm,
+        "lede",
+        "status",
+      ]);
+      await tab.until("the prompt", () => tab.gets.length === round);
+      refuse(Object.assign(new Error("private failure"), { name: "SecurityError" }));
+      await tab.until("passkey feedback", () => failure(tab) !== undefined);
+      expect(tab.lede.textContent).toBe(calm);
+      expect(failure(tab)?.textContent).toBe(
+        "Nothing was signed. The passkey prompt did not complete. Try again on the device you registered, or register this device on Passkeys. (SecurityError)",
+      );
+      expect(
+        failure(tab)
+          ?.all("span")
+          .map((s) => [s.className, s.textContent]),
+      ).toEqual([["muted", " (SecurityError)"]]);
+    }
   });
 
   it("posts the record to the console page of its kind, with the console's token, and the kernel verifies it", async () => {
@@ -3559,7 +4198,7 @@ describe("the version 2 signer derives the enrolment challenge and makes passkey
         { type: "public-key", alg: -257 },
       ]);
       expect(o).not.toHaveProperty("hints");
-      expect(o.rp).toEqual({ id: V2_HOST, name: "Warden AI" });
+      expect(o.rp).toEqual({ id: V2_HOST, name: "Warden" });
       expect((o.user as { name: string }).name).toBe(`Warden approvals: ${INSTANCE}`);
     }
     // Every credential the install has seen, and then each key made here, is excluded from the next.
@@ -3829,10 +4468,9 @@ describe("the version 2 signer derives the enrolment challenge and makes passkey
     await rendered(tab);
     const make = tab.button("Make a passkey");
     make?.click();
-    await tab.until("shared vault warning", () => tab.lede.className.includes("error"));
-    expect(tab.lede.textContent).toBe(SPARE_TRAP);
-    expect(tab.lede.textContent).toContain("you two are one approver");
-    expect(tab.lede.getAttribute("role")).toBe("alert");
+    await tab.until("shared vault warning", () => failure(tab) !== undefined);
+    expect(failure(tab)?.textContent).toBe(SPARE_TRAP);
+    expect(failure(tab)?.textContent).toContain("you two are one approver");
     expect(make?.disabled).toBe(false);
     expect(tab.document.submissions).toEqual([]);
   });
@@ -3981,9 +4619,10 @@ describe("the version 2 signer derives the enrolment challenge and makes passkey
     const approve = () => tab.button("Approve with a passkey you already have");
     await tab.until("approval", () => approve() !== undefined);
     approve()?.click();
-    await tab.until("passkey feedback", () => tab.lede.className.includes("error"));
-    expect(tab.lede.textContent).toContain("canceled or timed out");
-    expect(tab.lede.textContent).not.toContain("This page will not sign this");
+    await tab.until("passkey feedback", () => failure(tab) !== undefined);
+    expect(failure(tab)?.textContent).toBe(
+      "Nothing was signed. The passkey prompt was closed or timed out. Try again. If this device has no Warden passkey, sign on the device you registered.",
+    );
     expect(approve()?.disabled).toBe(false);
     expect(tab.document.submissions).toEqual([]);
   });
@@ -4035,6 +4674,86 @@ describe("the version 2 signer derives the enrolment challenge and makes passkey
     expect(JSON.parse(env.record.body_c14n).credential.credential_id).toBe(dev.credential.id);
     expect(tab.sections().at(-1)?.heading).toBe("Add a passkey to your approver.");
   });
+
+  // An added passkey asks twice, once to make the new one and once to approve it, and either answer can come too late.
+  const ADDED = bodyText("credential.add", {});
+  const adding = (o: Partial<PageOptions> = {}) =>
+    v2Open(
+      "enrol",
+      {
+        body: ADDED,
+        facts: facts("root", { lock_row: "credential.add", keepers: 1, solo: true }),
+        credentials: KEEPER_CRED,
+        return: "/authority/credential.add/decide",
+        intent: intentIssued(draftedAt(ADDED) ?? 0),
+      },
+      { create: (x) => fakeRegistrar(-7, V2_HOST).create(x), get: credentialsOfDevices([keeperKey]), ...o },
+    );
+  const APPROVE = "Approve with a passkey you already have";
+  const LATE = "The time to make this passkey ended. No passkey was added to Warden.";
+
+  it("makes no passkey and asks for none once the time to enrol has ended", async () => {
+    const late = adding({ now: (draftedAt(ADDED) ?? 0) + 16 * MIN });
+    await rendered(late);
+    expect(late.button("Make a passkey")?.disabled).toBe(true);
+    late.button("Make a passkey")?.dispatch("click");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([late.creates, late.gets, late.document.submissions]).toEqual([[], [], []]);
+    expect(late.lede.textContent).toContain(LATE);
+
+    const tab = adding();
+    await rendered(tab);
+    tab.pass(15 * MIN - 15_000);
+    expect(tab.button("Make a passkey")?.disabled).toBe(false);
+    tab.pass(1);
+    expect(tab.button("Make a passkey")?.disabled).toBe(true);
+    expect(tab.lede.textContent).toContain(LATE);
+  });
+
+  it("asks for no approval when the deadline falls while the new passkey is made, or before it is approved", async () => {
+    let made = (): void => undefined;
+    const during = adding({
+      create: (o) => new Promise((resolve) => (made = () => resolve(fakeRegistrar(-7, V2_HOST).create(o)))),
+    });
+    await rendered(during);
+    during.button("Make a passkey")?.click();
+    await during.until("the prompt", () => during.creates.length === 1);
+    during.pass(16 * MIN, { asleep: true });
+    made();
+    await during.until("the refusal", () => during.lede.className.includes("error"));
+    expect(during.button(APPROVE)).toBeUndefined();
+
+    const before = adding();
+    await rendered(before);
+    before.button("Make a passkey")?.click();
+    await before.until("the approve button", () => before.button(APPROVE) !== undefined);
+    before.pass(16 * MIN, { asleep: true });
+    before.button(APPROVE)?.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const tab of [during, before]) {
+      expect(tab.lede.textContent).toContain(LATE);
+      expect([tab.gets, tab.document.submissions]).toEqual([[], []]);
+    }
+    expect(before.button(APPROVE)?.disabled).toBe(true);
+  });
+
+  it("sends no record when the approval of a new passkey comes after the deadline", async () => {
+    let answer = (): void => undefined;
+    const tab = adding({
+      get: (o) => new Promise((resolve) => (answer = () => resolve(credentialsOfDevices([keeperKey])(o)))),
+    });
+    await rendered(tab);
+    tab.button("Make a passkey")?.click();
+    await tab.until("the approve button", () => tab.button(APPROVE) !== undefined);
+    tab.button(APPROVE)?.click();
+    await tab.until("the prompt", () => tab.gets.length === 1);
+    tab.pass(16 * MIN, { asleep: true });
+    answer();
+    await tab.until("the refusal", () => tab.lede.className.includes("error"));
+    expect(tab.lede.textContent).toContain(LATE);
+    expect(tab.document.submissions).toEqual([]);
+    expect(tab.button(APPROVE)?.disabled).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -4043,6 +4762,52 @@ describe("the version 2 signer derives the enrolment challenge and makes passkey
 describe("the version 2 signer for every kind", () => {
   it("renders every signed-record kind there is", () => {
     expect(new Set(V2_CASES.map((c) => c.kind))).toEqual(new Set(AUTHORITY_KINDS));
+  });
+
+  const opened = async (kind: string, o: Record<string, unknown> = {}): Promise<SignerTab> => {
+    const c = V2_CASES.find((x) => x.kind === kind);
+    if (c === undefined) throw new Error(`missing ${kind}`);
+    const tab = v2Open("warrant", { body: c.text, facts: c.facts, credentials: KEEPER_CRED, ...o });
+    await rendered(tab);
+    return tab;
+  };
+
+  it("says how to go back from a Defend change under the sentence, and nothing on any other kind", async () => {
+    const line = async (kind: string) =>
+      (await opened(kind)).root.all("p").find((p) => p.className === "line undo-line")?.textContent;
+    expect(await line("defend.enable")).toBe("To undo: turn Defend off in Settings with a new signature.");
+    expect(await line("defend.disable")).toBe("To turn it back on, an approver signs again.");
+    expect(await line("defend.settings")).toContain("To undo: sign another change with the old values.");
+    expect(await line("release.adopt")).toBeUndefined();
+  });
+
+  it("leads a release with what it changes and keeps its hashes in the fold, the rollback floor outside it", async () => {
+    const c = V2_CASES.find((x) => x.kind === "release.adopt" && x.text.includes('"capability_delta"'));
+    if (c === undefined) throw new Error("missing a release with its change lists");
+    const tab = v2Open("warrant", { body: c.text, facts: c.facts, credentials: KEEPER_CRED });
+    await rendered(tab);
+    const fold = tab.root.all("details").find((d) => d.className === "exact-record");
+    const inFold = fold?.all("dt").map((d) => d.textContent) ?? [];
+    const open = tab.root
+      .all("dt")
+      .map((d) => d.textContent)
+      .slice(0, tab.root.all("dt").length - inFold.length);
+    expect(open[0]).toMatch(/^What it (may do that it could not|detects differently)$/);
+    expect(open.filter((l) => / \(hash\)$/.test(l ?? ""))).toEqual([]);
+    expect(inFold).toContain("Release (hash)");
+    if (c.text.includes('"below_floor"')) expect(open).toContain("Goes below the rollback floor");
+  });
+
+  it("says where the signature goes and links the console under the button", async () => {
+    const back = (tab: SignerTab) => tab.root.all("p").find((p) => p.className === "back way-back");
+    const file = back(await opened("defend.disable"));
+    expect(file?.textContent).toBe("Back to the console");
+    const sent = back(
+      await opened("defend.disable", { return: "/authority/defend.disable/decide", intent: intentIssued(Date.now()) }),
+    );
+    expect(sent?.textContent).toMatch(/^The signature goes to [a-z0-9.-]+\. Back to the console$/);
+    // The address that takes the signature does not open by a link.
+    expect(sent?.all("a").map((a) => new URL(a.getAttribute("href") ?? "").pathname)).toEqual(["/"]);
   });
 
   it("shows the folded adoption wait on the signer and the console review", async () => {
@@ -4260,7 +5025,7 @@ describe("the version 2 signer for a first signature with settings left empty", 
     expect(tab.lede.className).not.toContain("error");
     const rows = rowsAnywhere(tab);
     expect([...rows].sort(byPair)).toEqual(
-      w.warrant.rows.map((r): [string, string] => [r.label, r.value]).sort(byPair),
+      w.warrant.rows.map((r): [string, string] => [shownLabel(w.warrant.kind, r.label), r.value]).sort(byPair),
     );
     expect(rows.filter((r) => /^Setting \d+: value$/.test(r[0] ?? "")).map((r) => r[1])).toEqual([
       "Empty",
@@ -4289,7 +5054,7 @@ describe("the version 2 signer for a first signature whose clear value is not it
     expect(tab.lede.className).not.toContain("error");
     const rows = rowsAnywhere(tab);
     expect([...rows].sort(byPair)).toEqual(
-      w.warrant.rows.map((r): [string, string] => [r.label, r.value]).sort(byPair),
+      w.warrant.rows.map((r): [string, string] => [shownLabel(w.warrant.kind, r.label), r.value]).sort(byPair),
     );
     expect(rows.filter((r) => /^Setting \d+: value$/.test(r[0] ?? "")).map((r) => r[1])).toEqual([
       "Not shown",
@@ -4325,7 +5090,7 @@ describe("the version 2 signer's spare offer and enrolment words", () => {
   });
 
   it.each([
-    ["NotAllowedError", "canceled or timed out"],
+    ["NotAllowedError", "No passkey was made. The passkey prompt was closed or timed out. Try again."],
     ["NotSupportedError", "cannot make a key"],
     ["InvalidStateError", "already holds"],
     ["AbortError", "did not complete"],
@@ -4339,16 +5104,76 @@ describe("the version 2 signer's spare offer and enrolment words", () => {
     );
     await rendered(tab);
     const scroll = vi.fn();
-    Object.assign(tab.lede, { scrollIntoView: scroll });
+    const calm = tab.lede.textContent;
+    const line = tab.root.all("p").find((p) => p !== tab.lede && p.getAttribute("role") === "status");
+    Object.assign(line ?? {}, { scrollIntoView: scroll });
     const make = tab.button("Make a passkey and sign");
     make?.click();
-    await tab.until("passkey feedback", () => tab.lede.className.includes("error"));
-    expect(tab.lede.textContent).toContain(words);
-    expect(tab.lede.textContent).not.toMatch(/This page will not sign this|spare/);
-    expect(tab.lede.getAttribute("role")).toBe("alert");
+    await tab.until("passkey feedback", () => failure(tab) !== undefined);
+    expect(failure(tab)).toBe(line);
+    expect(line?.textContent).toContain(words);
+    expect(line?.textContent).not.toMatch(/This page will not sign this|spare/);
+    expect([tab.lede.textContent, tab.lede.className]).toEqual([calm, "lede"]);
     expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
     expect(make?.disabled).toBe(false);
     expect(tab.document.submissions).toEqual([]);
+  });
+
+  it("says it is waiting for the passkey, and names an error it has no sentence for", async () => {
+    let refuse = (_e: Error): void => undefined;
+    const tab = v2Open(
+      "enrol",
+      { body: pre, facts: accept },
+      { create: () => new Promise((_resolve, reject) => (refuse = reject)) },
+    );
+    await rendered(tab);
+    const calm = tab.lede.textContent;
+    expect(tab.status()).toBe("");
+    for (const round of [1, 2]) {
+      tab.button("Make a passkey")?.click();
+      expect(tab.status()).toBe("Waiting for your passkey…");
+      expect([tab.lede.textContent, tab.lede.className]).toEqual([calm, "lede"]);
+      await tab.until("the prompt", () => tab.creates.length === round);
+      refuse(Object.assign(new Error("private failure"), { name: "SecurityError" }));
+      await tab.until("passkey feedback", () => failure(tab) !== undefined);
+      expect(tab.lede.textContent).toBe(calm);
+      expect(
+        failure(tab)
+          ?.all("span")
+          .map((s) => [s.className, s.textContent]),
+      ).toEqual([["muted", " (SecurityError)"]]);
+    }
+  });
+
+  it("makes one passkey or finishes, never both at once", async () => {
+    const one = fakeRegistrar(-7, V2_HOST);
+    const two = fakeRegistrar(-7, V2_HOST);
+    let refuse = (_e: Error): void => undefined;
+    const create = vi
+      .fn((o: unknown) => two.create(o))
+      .mockImplementationOnce((o) => one.create(o))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)));
+    const tab = v2Open("enrol", { body: pre, facts: accept }, { create });
+    await rendered(tab);
+    tab.button("Make a passkey")?.click();
+    await tab.until("the first key", () => tab.button("Finish") !== undefined);
+    const finish = tab.button("Finish");
+    const spare = tab.button(SPARE_BUTTON);
+    spare?.click();
+    await tab.until("the spare's prompt", () => tab.creates.length === 2);
+    expect(finish?.disabled).toBe(true);
+    refuse(Object.assign(new Error("canceled"), { name: "NotAllowedError" }));
+    await tab.until("passkey feedback", () => failure(tab) !== undefined);
+    expect([finish?.disabled, spare?.disabled]).toEqual([false, false]);
+    spare?.click();
+    await tab.until("the spare", () => tab.root.all("p").filter((p) => p.className === "fingerprint").length === 2);
+    expect([finish?.disabled, spare?.disabled]).toEqual([false, false]);
+    finish?.click();
+    await tab.until("the file", () => tab.root.all("a").some((a) => a.className === "file"));
+    expect([finish?.disabled, spare?.disabled]).toEqual([true, true]);
+    const saved = tab.root.all("a").find((a) => a.className === "file");
+    const record = decodeURIComponent((saved?.getAttribute("href") ?? "").split(",").slice(1).join(","));
+    expect(JSON.parse(record).ceremonies).toHaveLength(2);
   });
 
   it("explains an excluded spare passkey in the trap's words", async () => {
@@ -4367,8 +5192,8 @@ describe("the version 2 signer's spare offer and enrolment words", () => {
     tab.button("Make a passkey")?.click();
     await tab.until("the spare option", () => tab.button(SPARE_BUTTON) !== undefined);
     tab.button(SPARE_BUTTON)?.click();
-    await tab.until("the refusal", () => tab.lede.className.includes("error"));
-    expect(tab.lede.textContent).toBe(SPARE_TRAP);
+    await tab.until("the refusal", () => failure(tab) !== undefined);
+    expect(failure(tab)?.textContent).toBe(SPARE_TRAP);
   });
 
   it("tells a ticked hardware key that proved no model how it is recorded", async () => {
@@ -4473,6 +5298,47 @@ describe("the version 2 signer for Defend's confirmation and cancel bodies", () 
     expect(record.sigs.map((s) => s.kind)).toEqual(["webauthn"]);
   });
 
+  // The console's token still has fourteen minutes to run.
+  it.each([
+    ["confirm", confirm, 20],
+    ["cancel", cancel, 15],
+  ] as const)("asks for no passkey once the %s body's deadline has passed", async (n, text, minutes) => {
+    const now = Date.parse("2026-10-03T12:00:00Z") + (minutes + 1) * MIN;
+    const tab = v2Open(
+      "warrant",
+      {
+        body: text,
+        facts: install,
+        credentials: KEEPER_CRED,
+        return: `/defend/${n}/decide`,
+        intent: intentIssued(now - 16 * MIN),
+      },
+      { get: credentialsOfDevices([keeperKey]), now },
+    );
+    await rendered(tab);
+    tab.button("Sign with your passkey")?.dispatch("click");
+    expect(tab.lede.textContent).toContain("The time to sign this ended. Nothing was signed.");
+    expect(tab.gets).toHaveLength(0);
+    expect(tab.document.submissions).toEqual([]);
+  });
+
+  // The verifier takes a body up to five minutes ahead of its clock. A confirmation shows no date, only a deadline no
+  // honest act's can pass: an hour, the longest an act lives, and those five minutes.
+  it.each([
+    ["confirm", confirm, Date.parse("2026-10-03T12:20:00Z") - 65 * MIN],
+    ["cancel", cancel, Date.parse("2026-10-03T12:00:00Z") - 5 * MIN],
+  ] as const)("refuses a %s body dated ahead of what the verifier takes", async (_n, text, edge) => {
+    const at = async (now: number) => {
+      const tab = v2Open("warrant", { body: text, facts: install, credentials: KEEPER_CRED }, { now });
+      await rendered(tab);
+      return tab;
+    };
+    expect((await at(edge)).button("Sign with your passkey")).toBeDefined();
+    const early = await at(edge - 1000);
+    expect(early.lede.textContent).toContain("the record is dated in the future. Nothing was signed.");
+    expect(early.button("Sign with your passkey")).toBeUndefined();
+  });
+
   // the confirmation warrant says what the words are for, and when to sign nothing.
   it("tells the approver to confirm only the act the e-mail described", async () => {
     const tab = v2Open("warrant", { body: confirm, facts: install, credentials: KEEPER_CRED });
@@ -4504,9 +5370,9 @@ describe("the no-raw-challenge rule", () => {
   // an assertion from bodyChallenge or a Defend domain-tagged hash, a creation from enrolChallenge. Nothing else may
   // reach `challenge:`.
   const GET =
-    /(?:bodyChallenge\(rendered\)|signedChallenge\(mode, rendered\))\.then\(function \(challenge\) \{\s*return navigator\.credentials\.get\(\{\s*publicKey: \{\s*challenge: challenge,/g;
+    /(?:bodyChallenge\(rendered\)|signedChallenge\(mode, rendered\))\.then\(function \(challenge\) \{\s*if \(time\.ended\(\)\) return;\s*(?:asked = true;\s*)?return navigator\.credentials\.get\(\{\s*publicKey: \{\s*challenge: challenge,/g;
   const CREATE =
-    /enrolChallenge\(rendered\)\.then\(function \(challenge\) \{\s*return navigator\.credentials\.create\(\{\s*publicKey: \{\s*challenge: challenge,/g;
+    /enrolChallenge\(rendered\)\.then\(function \(challenge\) \{\s*if \(time\.ended\(\)\) return;\s*return navigator\.credentials\.create\(\{\s*publicKey: \{\s*challenge: challenge,/g;
 
   it("finds every credentials.get and credentials.create call site and each derives its challenge from the rendered text", () => {
     const gets = SIGNER_V2_JS.split("navigator.credentials.get(").length - 1;
@@ -4576,6 +5442,28 @@ describe("DF-S37: the version 2 signer renders a Defend act in its own words", (
     return tab.lede.className.includes("error") ? (tab.lede.textContent ?? "") : "";
   };
 
+  it("asks for no passkey once an act's deadline has passed, and refuses one dated ahead", async () => {
+    const text = canon(STANDARD);
+    const created = draftedAt(text) ?? 0;
+    const ends = Date.parse(String(STANDARD.not_after));
+    const intent = intentIssued(created);
+    const link = { return: "/defend/decide", intent };
+    const late = openAct(text, link, { now: ends + MIN, get: credentialsOfDevices([keeperKey]) });
+    await rendered(late);
+    late.button("Sign with your passkey")?.dispatch("click");
+    expect(late.lede.textContent).toContain("The time to sign this ended. Nothing was signed.");
+    expect(late.gets).toHaveLength(0);
+    expect(sent(late)).toBe(false);
+
+    const edge = openAct(text, {}, { now: created - 5 * MIN });
+    await rendered(edge);
+    expect(edge.button("Sign with your passkey")).toBeDefined();
+    const ahead = openAct(text, {}, { now: created - 5 * MIN - 1000 });
+    await rendered(ahead);
+    expect(ahead.lede.textContent).toContain("the record is dated in the future. Nothing was signed.");
+    expect(ahead.button("Sign with your passkey")).toBeUndefined();
+  });
+
   it("renders both recorded act vectors with the heading, the decoy layout and the act's seal", async () => {
     expect(ACTS.length).toBeGreaterThanOrEqual(2);
     for (const v of ACTS) {
@@ -4589,11 +5477,20 @@ describe("DF-S37: the version 2 signer renders a Defend act in its own words", (
       expect(act, v.name).toBeDefined();
       expect(act?.all("h2")[0]?.textContent).toBe("Runtime defense: this changes your environment");
       if (!body.drill && body.intent !== "revert") {
-        expect(act?.all("p").some((p) => p.textContent?.includes("an administrator can still reach the account"))).toBe(
-          true,
+        // Who can still administer is said for this action alone, and only where the action could take it away.
+        const admin = act?.all("p").filter((p) => p.className.startsWith("line admin")) ?? [];
+        const { action, target } = itemOf(body) as { action: string; target: { account: string } };
+        const stops = (STOPS_IDENTITY as readonly string[]).includes(action);
+        expect(admin.map((p) => p.textContent)).toEqual(
+          stops
+            ? [ADMIN_WORDS.action.replace("{accounts}", `account ${target.account}`)]
+            : action === "aws.iam.access_key.deactivate"
+              ? [ADMIN_WORDS.action_key]
+              : [],
         );
+        expect(act?.textContent).not.toContain("independent way back");
       }
-      expect(sealsOf(tab).map((s) => s.words)).toContain(v.expect.seal?.join(" "));
+      expect(barWords(tab)).toEqual(v.expect.seal);
       expect(sealsOf(tab).map((s) => s.words)).toContain(kernelSeal(install.install_sha256)?.words.join(" "));
     }
   });
@@ -4899,7 +5796,7 @@ describe("the version 2 signer lays out a first signature by group", () => {
     expect(tab.root.all("dt").length).toBe(w.warrant.rows.length);
     expect(tab.root.all("dd").length).toBe(w.warrant.rows.length);
     expect([...rowsAnywhere(tab)].sort(byPair)).toEqual(
-      w.warrant.rows.map((r): [string, string] => [r.label, r.value]).sort(byPair),
+      w.warrant.rows.map((r): [string, string] => [shownLabel(w.warrant.kind, r.label), r.value]).sort(byPair),
     );
     const summaries = tab.root.all("summary").map((s) => s.textContent);
     expect(summaries.some((s) => s.startsWith("Other rows"))).toBe(false);
@@ -4921,14 +5818,16 @@ describe("the version 2 signer lays out a first signature by group", () => {
     // the kernel's own order, narrowed to the glance labels
     const glanceLabels = new Set([
       "First approver's name",
-      "Licence",
+      "License",
       "Release",
       "Release sequence",
       "Release (hash)",
       "Kernel (hash)",
       "Co-founder invited",
     ]);
-    expect(labels).toEqual(w.warrant.rows.map((r) => r.label).filter((l) => glanceLabels.has(l)));
+    expect(labels).toEqual(
+      w.warrant.rows.map((r) => r.label).flatMap((l) => (glanceLabels.has(l) ? [shownLabel("genesis", l)] : [])),
+    );
     expect(labels).toHaveLength(7);
     expect(tab.root.all("p").find((p) => classes(p).includes("glance-off"))?.textContent).toBe(
       "Defend is not turned on in this record.",
@@ -4940,12 +5839,72 @@ describe("the version 2 signer lays out a first signature by group", () => {
       (e) => e.tagName === "svg" && (e.getAttribute("class") ?? "").includes("sigil-svg"),
     );
     expect(sigils).toHaveLength(1);
-    expect(sigils[0]?.children).toHaveLength(1);
+    expect(sigils[0]?.children).toHaveLength(2);
     const bar = everything(tab.root).find((e) => e.tagName === "div" && classes(e).includes("sign-bar"));
     expect(bar?.all("button").map((b) => b.textContent)).toEqual(["Make a passkey and sign"]);
     expect(bar?.all("input").map((i) => i.id)).toEqual(["hardware"]);
     expect(bar?.all("li").length).toBe(6);
     expect(tab.root.all("pre").map((p) => p.textContent)).toEqual([pre]);
+  });
+
+  const inFold = (tab: SignerTab, title: string) =>
+    tab.root
+      .all("details")
+      .find((d) => d.all("summary")[0]?.textContent.startsWith(title))
+      ?.all("dd")
+      .map((d) => d.textContent);
+  const inWords = (tab: SignerTab) =>
+    tab.root
+      .all("dd")
+      .filter((d) => classes(d).includes("setup-summary"))
+      .map((d) => d.all("li").map((l) => l.textContent));
+
+  it("says what setup chose in words, and keeps the exact record of it in the fold", async () => {
+    const policy = [
+      { key: "digest.max_items", op: "set", value: 10 },
+      { key: "assets.sensitive_buckets", op: "add", value: "customer-records" },
+    ];
+    const defend = {
+      classes: ["identity", "contain"],
+      scope: { accounts: [ACCOUNT], clusters: [`arn:aws:eks:us-east-1:${ACCOUNT}:cluster/prod`] },
+      hold: [{ account_id: ACCOUNT, mode: "account" }],
+      release_keyset_sha256: "9".repeat(64),
+      settings: { protected_add: [`AROA${"P".repeat(16)}`] },
+    };
+    const { tab } = open({ policy, defend });
+    await rendered(tab);
+    expect(inWords(tab)).toEqual([
+      ["Most items in one digest: 10 items", "Buckets that hold sensitive data: add customer-records"],
+      ["Kinds of action: identity and containment", `Account: ${ACCOUNT}`, "Cluster: prod", "Also set: Protect (1)"],
+    ]);
+    expect(tab.root.textContent.split("Exact values are below, under “Settings chosen at setup”.")).toHaveLength(2);
+    expect(inFold(tab, "Settings chosen at setup")).toEqual(expect.arrayContaining([canon(policy), canon(defend)]));
+    expect(tab.root.all("details").filter((d) => d.getAttribute("open") !== null)).toEqual([]);
+  });
+
+  it("names every setting of a long choice, with a long value cut and the exact one in the fold", async () => {
+    const long = "Never-page-on-the-staging-account".repeat(9);
+    const policy = [
+      { key: "agent.standing_rules", op: "add", value: long },
+      ...["one", "two", "three", "four"].map((b) => ({
+        key: "assets.sensitive_buckets",
+        op: "add",
+        value: `${b}-bucket`,
+      })),
+      { key: "assets.sensitive_buckets", op: "add", value: "five-bucket" },
+      { key: "digest.max_items", op: "set", value: 10 },
+      { key: "scan.anchor_utc", op: "set", value: "06:30" },
+    ];
+    const { tab } = open({ policy });
+    await rendered(tab);
+    const lines = inWords(tab)[0] ?? [];
+    expect(lines).toHaveLength(6);
+    expect(lines[0]).toMatch(/…$/);
+    expect(lines.every((l) => l.length <= 161)).toBe(true);
+    expect(lines[5]).toBe(
+      "Also changed: Buckets that hold sensitive data, Most items in one digest and Time of day the scheduled run is anchored to",
+    );
+    expect(inFold(tab, "Settings chosen at setup")).toContain(canon(policy));
   });
 
   it("names every label the kernel can draw for a first signature in a group of its own", () => {
@@ -4961,7 +5920,7 @@ describe("the version 2 signer lays out a first signature by group", () => {
     ]);
     const glance = new Set([
       "First approver's name",
-      "Licence",
+      "License",
       "Release",
       "Release sequence",
       "Release (hash)",
@@ -5008,5 +5967,58 @@ describe("the version 2 signer lays out a first signature by group", () => {
       w.warrant.decision_seal.words,
     ]);
     expect([...rowsAnywhere(tab)].sort(byPair).length).toBeGreaterThanOrEqual(w.warrant.rows.length);
+  });
+});
+
+describe("the version 2 signer says when the steps of a response plan run, once", () => {
+  const user = { users: { [String(userTarget("ci").unique_id)]: PLAIN_USER } };
+  const key = actor(
+    "key",
+    "access_key",
+    { kind: "iam.access_key", target: keyTarget("ci", "k1") },
+    { role_in_case: "origin" },
+  );
+  const planOf = (o: Parameters<typeof build>[1] = {}) => build(caseOf([key]), { inventory: inventory(user), ...o });
+  const WAITING =
+    "The waiting steps need another approver’s signature, or your confirmation by mail and a waiting period. You can cancel them until they run.";
+  /** The whole page's words, and the line that says what the signature needs. */
+  const read = async (plan: ReturnType<typeof build>) => {
+    const tab = openPlan(canon(plan as unknown as Json));
+    await settled(tab);
+    expect(tab.lede.className, tab.lede.textContent).not.toContain("error");
+    const needs = tab.root.all("p").filter((p) => p.className === "line needs");
+    return { text: tab.root.textContent, needs: needs.map((p) => p.textContent) };
+  };
+
+  it("says that nothing runs at once, and never the opposite, when every step waits", async () => {
+    const plan = planOf({
+      signed: { crown_jewel_accounts: [], raise_class: ["aws.iam.access_key.deactivate"] },
+      available: new Set(["aws.iam.access_key.deactivate"] as const),
+    });
+    expect(plan.steps.map((s) => s.tranche)).toEqual(["held"]);
+    const { text, needs } = await read(plan);
+    expect(text).toContain("Nothing runs at once. 1 step waits for one more check.");
+    expect(needs).toEqual([WAITING]);
+    expect(text.match(/at once/g)).toEqual(["at once"]);
+    expect(text).not.toContain("first steps");
+  });
+
+  it("says which steps run at once and what the others need, when only some wait", async () => {
+    const plan = planOf({ signed: { crown_jewel_accounts: [], raise_class: ["aws.iam.user.fence"] } });
+    const now = plan.steps.filter((s) => s.tranche === "now").length;
+    const held = plan.steps.length - now;
+    expect([now > 0, held > 0]).toEqual([true, true]);
+    const { text, needs } = await read(plan);
+    expect(text).toMatch(
+      new RegExp(`${now} steps? runs? at once in [^.]+\\. ${held} more waits? for one more check\\.`),
+    );
+    expect(needs).toEqual([WAITING]);
+    expect(text).not.toContain("Nothing runs at once");
+  });
+
+  it("asks for one signature when no step waits", async () => {
+    const { text, needs } = await read(planOf({ available: new Set(["aws.iam.access_key.deactivate"] as const) }));
+    expect(needs).toEqual(["One signature covers the whole plan."]);
+    expect(text).toContain("1 step runs at once");
   });
 });

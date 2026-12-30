@@ -29,8 +29,8 @@ describe("the uninstall tree", () => {
   // adopted release, the caller's own session). It changed again: the entry runs the tree, and without a terminal for
   // the typed install id it refuses, pointing at the console's Uninstall page.
   it("is run by the launcher only on the adopted release, and its entry points at the console's Uninstall page", () => {
-    // launcher/launcher.test.ts runs the rule in both shells; this holds the table's text. A finished uninstall then
-    // keeps the release that ran it for the cleanup it printed, forgets the installed release and the release setup was
+    // launcher/run-line-approved.test.ts runs the rule in both shells; this holds the table's text. A finished
+    // uninstall then keeps the release that ran it for the cleanup it printed, forgets the installed release and the release setup was
     // pinned to (only after the adopted release's removal succeeded, by the &&), and then says where this machine's
     // record of the install is and how to remove it.
     const launcher = readFileSync(join(ROOT, "launcher", "warden"), "utf8");
@@ -45,7 +45,8 @@ describe("the uninstall tree", () => {
   });
 
   // This test's subject changed: the tree is reached from its entry (src/setup/uninstall-entry.ts, which dispatch
-  // calls) and its ports' types (src/install/uninstall-ports.ts, src/install/retained.ts), and from nowhere else.
+  // calls, and its cluster check src/setup/frozen-cluster.ts) and its ports' types (src/install/uninstall-ports.ts,
+  // src/install/retained.ts), and from nowhere else.
   it("is imported only by its entry and its ports", () => {
     const importers: string[] = [];
     for (const file of sourcesUnder(SRC)) {
@@ -64,6 +65,7 @@ describe("the uninstall tree", () => {
       "src/install/uninstall-ports.ts",
       "src/setup/__fixtures__/retained-estate.ts",
       "src/setup/footprint.ts",
+      "src/setup/frozen-cluster.ts",
       "src/setup/uninstall-entry.ts",
     ]);
   });

@@ -6,6 +6,7 @@ import { ACT } from "./act-record.js";
 import { type LocalRelease, safeStackFailureReason } from "./gate-client.js";
 import { type GoBindings, verifyBindingParameters } from "./go-bindings.js";
 import type { Journal } from "./journal.js";
+import { isPutBack } from "./put-back.js";
 import { type RuntimeProofScope, type RuntimeSource, runtimeSource } from "./runtime-proof.js";
 
 type ReceiptContext = { aws: AwsCaller; journal: Pick<Journal, "lines"> };
@@ -50,6 +51,12 @@ export function requireRuntimeSource(
   // A receipt read from the live stack (stack_id) is the stack's truth. One recorded before its act applies is only once
   // that act's change set was executed on this stack: a session that ends before the execute leaves the stack as the
   // last applied receipt holds it. The live stack may then match either: the change may have landed as it ended.
+  // An executed change that AWS put back did not land either: the stack holds the settings of the change before it.
+  const putBack = (act: string, at: number) => {
+    const later = lines.slice(at + 1).filter((l) => l.act_id === act && l.stack_id === source.id);
+    const resent = later.findIndex((l) => l.event === "executed");
+    return later.slice(0, resent < 0 ? undefined : resent).some(isPutBack);
+  };
   const applied = ({ row, at }: (typeof approved)[number]) =>
     row.stack_id === source.id ||
     lines.some(
@@ -58,7 +65,8 @@ export function requireRuntimeSource(
         executed.event === "executed" &&
         executed.act_id === row.act_id &&
         executed.plan_sha256 === row.plan_sha256 &&
-        executed.stack_id === source.id,
+        executed.stack_id === source.id &&
+        !putBack(executed.act_id, after),
     );
   const latest = approved.at(-1);
   if (!latest?.row.parameters) throw new Error(`${stack}: no approved settings could be verified for this stack`);

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { outcomeBytes, outcomeIndexBytes, outcomeIndexKey, outcomeKey } from "../applier/outcome.js";
 import { clusterChoiceWords } from "../authority/cluster-choice-words.js";
 import type { FoldState } from "../authority/kernel/fold.js";
-import type { DefendDeployment } from "../gate/defend-deployment.js";
+import { type DefendDeployment, PROTECTED_LIST_REMEDY } from "../gate/defend-deployment.js";
 import type { DeploymentIntent } from "../install/deployment-intent.js";
 import { deploymentIntentSetSha256, deploymentIntentSha256 } from "../install/deployment-intent.js";
 import { keeperId, Ledger, newKey } from "../testing/authority-ledger.js";
@@ -50,7 +50,7 @@ describe("Defend deployment readback", () => {
       for (const html of [deploymentLine(status), rows]) expect(html).not.toContain("warden defend on");
       expect(rows).toContain('href="/runbooks/R-defend-selfcheck"');
       expect(rows.match(/data-defend-deployment="refused"/g)).toHaveLength(1);
-      expect(rows).not.toMatch(/Cannot tell|Not due yet|being set up/);
+      expect(rows).not.toMatch(/Not checked|Not due yet|being set up/);
     },
   );
 
@@ -297,8 +297,29 @@ describe("Defend deployment readback", () => {
     expect((await observedDefend(folded, null, beat, NOW)).kind).toBe("read_failed");
   });
 
+  it("shows what a running Defend needs seen to beside its state, and still reads it as active", async () => {
+    const told = { ...confirmed, notices: ["Protected identity AROAEXAMPLEGONE00001 is <not> here."] };
+    const beat = async () => NOW - 1000;
+    const observed = await observedDefend(folded, told, beat, NOW, async () => "settled" as const);
+    expect(observed).toMatchObject({ kind: "active", notices: told.notices });
+    const html = deploymentLine(observed);
+    expect(html).toContain("AROAEXAMPLEGONE00001 is &lt;not&gt; here.");
+    expect(html.match(/data-defend-notice/g)).toHaveLength(1);
+    const quiet = await observedDefend(folded, confirmed, beat, NOW, async () => "settled" as const);
+    expect(quiet).not.toHaveProperty("notices");
+  });
+
+  it("points a protected list that grew too long at its own remedy, not at deploying again", async () => {
+    const detail = `the member-defend stack has room for 64 protected principals ${PROTECTED_LIST_REMEDY}`;
+    const long = { ...confirmed, issue: { code: "GATE_TEMPLATE_SHAPE" as const, detail } };
+    const observed = await observedDefend(folded, long, async () => NOW - 1000, NOW);
+    expect(observed).toMatchObject({ kind: "refused", issue: `GATE_TEMPLATE_SHAPE: ${detail}` });
+    expect(observed.next).toBeUndefined();
+    expect(deploymentLine(observed)).not.toContain("warden defend on");
+  });
+
   it("ships no attack words in inactive status markup", () => {
-    expect(railBadgeHtml({ attack: null, known: true }, "")).not.toContain("Under attack");
+    expect(railBadgeHtml({ attack: null }, "")).not.toContain("Under attack");
     expect(attackStripHtml({ kind: "ok", attack: null } as never)).not.toContain("Attack in progress");
   });
 

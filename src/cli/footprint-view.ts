@@ -1,3 +1,4 @@
+import { searchScopeLines } from "../footprint/after-uninstall-scope.js";
 import {
   inventoryPriceBasis,
   inventorySubtotalIncomplete,
@@ -18,6 +19,7 @@ import {
 } from "../footprint/record.js";
 import { strandedCertificateLines } from "../footprint/stranded-certificate.js";
 import {
+  APPLIER_SURVIVORS,
   AWS_KEEPS,
   edgeLogsOfHub,
   type Survivor,
@@ -30,6 +32,9 @@ import {
   ADMINISTRATOR_GROUPS,
   AWS_RECORDS,
   afterUninstallCount,
+  custodyWords,
+  DECOYS_MAY_STAY,
+  defendLeftovers,
   recordWords,
   uncheckedWords,
 } from "../footprint/uninstall-words.js";
@@ -42,11 +47,11 @@ import {
 } from "../footprint/who-can-change.js";
 import { whySentence } from "../footprint/why.js";
 import { displayNameOf } from "../normalise/handles.js";
-import { ownStdout } from "../obs/stdio-guard.js";
+import { ownStderr, ownStdout } from "../obs/stdio-guard.js";
 import { displayName } from "../render/escape.js";
 import { detailWords } from "../state/optional-details.js";
 import type { FootprintView } from "./args.js";
-import { terminalWidth, wrapLines } from "./terminal.js";
+import { commandLines, terminalWidth, wrapLines } from "./terminal.js";
 import type { CommandHandler } from "./types.js";
 import { FOOTPRINT_WORDS } from "./words.js";
 
@@ -205,6 +210,8 @@ export interface Left {
   readonly record?: { readonly state: string; readonly until?: number };
   /** Its state could not be read: the command that reads it. */
   readonly unread?: string;
+  /** That read was refused for want of permission. Any other failure says nothing of who may read it. */
+  readonly denied?: true;
 }
 
 const RECORD_STATE = /^[A-Za-z][A-Za-z_-]{0,31}$/;
@@ -224,9 +231,10 @@ export function parseLeft(v: unknown): Left[] | null {
   const out: Left[] = [];
   for (const x of v) {
     if (typeof x !== "object" || x === null || Array.isArray(x)) return null;
-    const { account, region, arn, record, unread, stale, ...rest } = x as Record<string, unknown>;
+    const { account, region, arn, record, unread, denied, stale, ...rest } = x as Record<string, unknown>;
     if (Object.keys(rest).length > 0 || typeof arn !== "string" || typeof account !== "string") return null;
     if (typeof region !== "string" || !/^[0-9]{12}$/.test(account)) return null;
+    if (denied !== undefined && (denied !== true || unread === undefined)) return null;
     if (stale !== undefined) {
       if (stale !== true || record !== undefined || unread !== undefined) return null;
       out.push({ account, region, arn, stale });
@@ -237,7 +245,7 @@ export function parseLeft(v: unknown): Left[] | null {
       out.push({ account, region, arn, record: r });
     } else if (unread !== undefined) {
       if (typeof unread !== "string" || !READ_COMMAND.test(unread)) return null;
-      out.push({ account, region, arn, unread });
+      out.push({ account, region, arn, unread, ...(denied === true ? { denied } : {}) });
     } else out.push({ account, region, arn });
   }
   return out;
@@ -270,7 +278,7 @@ export async function administratorGroupsFor(
 /**
  * What the search found, by class: AWS's records of deleted resources, the survivors uninstall keeps, the
  * administrator's network groups, what could not be checked, and what should not be there. Only the last two keep the
- * search from passing.
+ * search from passing. The custodian's buckets are said as not verified, for the custodian to check.
  */
 export interface AfterUninstall {
   readonly left: readonly Left[];
@@ -280,6 +288,8 @@ export interface AfterUninstall {
   /** Live, and removed by the administrator's own command after the uninstall. */
   readonly administrator: readonly Left[];
   readonly unread: readonly Left[];
+  /** Unread because the deployment custodian's own bucket policy, which stays by design, refuses every other session. */
+  readonly custody: readonly Left[];
   readonly stray: readonly Left[];
 }
 
@@ -295,19 +305,18 @@ export function afterUninstallOf(
   const records = found.filter((l) => l.record !== undefined);
   const named = plan?.survivors ?? (inv ? survivorsOf(inv).survivors : []);
   const kept = found.filter((l) => {
-    if (l.record !== undefined) return false;
-    if (l.unread !== undefined) {
-      const bucket = /^arn:aws(?:-[a-z]+)*:s3:::([a-z0-9.-]+)$/.exec(l.arn)?.[1];
-      if (
-        !bucket ||
-        l.unread !==
-          `aws s3api get-bucket-tagging --region ${l.region} --bucket ${bucket} --expected-bucket-owner ${l.account}`
-      )
-        return false;
-    }
+    // Meant to stay is not read as standing: one whose own read was refused is counted with what was not checked.
+    if (l.record !== undefined || l.unread !== undefined) return false;
     if (plan?.trail.state === "removed" && plan.trail.arn === l.arn) return false;
     return isSurvivor(l.arn, inv, hubId, named, l.account);
   });
+  const unread = found.filter((l) => l.unread !== undefined);
+  const custodian = named.filter((s) => (APPLIER_SURVIVORS as readonly string[]).includes(s.name));
+  const custody = unread.filter(
+    (l) =>
+      l.denied === true &&
+      custodian.some((s) => l.arn.endsWith(`:::${s.id}`) && isSurvivor(l.arn, inv, hubId, [s], l.account)),
+  );
   const live = found.filter((l) => l.record === undefined && l.unread === undefined && !kept.includes(l));
   const proven = new Set(inv !== null && groups?.install === inv.install_id ? groups.arns : []);
   const administrator = live.filter((l) => {
@@ -320,20 +329,25 @@ export function afterUninstallOf(
     stale,
     kept,
     administrator,
-    unread: found.filter((l) => l.unread !== undefined && !kept.includes(l)),
+    unread: unread.filter((l) => !custody.includes(l)),
+    custody,
     stray: live.filter((l) => !administrator.includes(l)),
   };
 }
 
 /** The count sentence of a search. */
-export const afterUninstallLine = (a: AfterUninstall): string =>
-  afterUninstallCount({
-    left: a.left.length,
-    stray: a.stray.length,
-    unread: a.unread.length,
-    records: a.records.length,
-    administrator: a.administrator.length,
-  });
+export const afterUninstallLine = (a: AfterUninstall, label?: string): string =>
+  afterUninstallCount(
+    {
+      left: a.left.length,
+      stray: a.stray.length,
+      unread: a.unread.length,
+      custody: a.custody.length,
+      records: a.records.length,
+      administrator: a.administrator.length,
+    },
+    label,
+  );
 
 /** Match declared physical identities only. Tagged drift and service records never excuse a live leftover. */
 export function isSurvivor(
@@ -403,6 +417,7 @@ export function leftLines(
   kept: (l: Left) => boolean,
   other: string,
   administrator: (l: Left) => boolean = () => false,
+  custody: (l: Left) => boolean = () => false,
 ): string[] {
   // A plain ASCII ARN is printed whole, so a person can find what is left; anything else is fenced estate text.
   const arn = (a: string) => (PLAIN_ARN.test(a) ? `‹${a}›` : shown(a));
@@ -415,7 +430,7 @@ export function leftLines(
         : kept(l)
           ? `KEPT        ${at(l)}`
           : l.unread !== undefined
-            ? `UNCHECKED   ${at(l)}: ${uncheckedWords(l.unread)}`
+            ? `UNCHECKED   ${at(l)}: ${custody(l) ? custodyWords(l.unread) : uncheckedWords(l.unread)}`
             : `${(administrator(l) ? "ADMIN-STEP" : other).padEnd(11)} ${at(l)}`,
   );
   for (const l of left) {
@@ -434,6 +449,7 @@ export function leftLines(
 export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
   return async (ctx) => {
     const write = ctx.stdout ?? ownStdout;
+    const fail = ctx.stderr ?? ownStderr;
     const view: FootprintView = ctx.command.name === "footprint" ? ctx.command.view : "table";
     const wrap = (lines: readonly string[]) => (deps.columns === undefined ? lines : wrapLines(lines, deps.columns));
     const caller = callerWords(deps.caller);
@@ -441,7 +457,7 @@ export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
     try {
       inv = await readInventory(deps);
     } catch (e) {
-      write(footprintStopLine(e, caller));
+      fail(footprintStopLine(e, caller));
       return { kind: "exit", code: 1 };
     }
     if (view === "plain") {
@@ -487,9 +503,9 @@ export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
         "",
         ...wrapLines([FOOTPRINT_WORDS.identitiesDetail], 100),
       );
-      // A permissions inventory that cannot be read leads the output, so the first line says what failed.
+      // A permissions inventory that cannot be read is said first; what was read is still the report.
       const failed = who === null && deps.whoCanChange !== undefined;
-      if (failed) write(footprintStopLine(new FootprintReadError(FOOTPRINT_WORDS.permissionsUnread), caller));
+      if (failed) fail(footprintStopLine(new FootprintReadError(FOOTPRINT_WORDS.permissionsUnread), caller));
       write(
         `${wrap([FOOTPRINT_WORDS.plainSource(inv.at), ...lines, "", "WHO CAN CHANGE WARDEN", ...live]).join("\n")}\n`,
       );
@@ -501,12 +517,12 @@ export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
         try {
           left = parseLeft(await deps.tagSearch());
         } catch (e) {
-          write(footprintStopLine(e, caller, true));
+          fail(footprintStopLine(e, caller, true));
           return { kind: "exit", code: 1 };
         }
       }
       if (left === null) {
-        write(
+        fail(
           footprintStopLine(new FootprintReadError(AFTER_NOT_READ_LINE, { code: "AFTER_UNINSTALL_UNREAD" }), caller),
         );
         return { kind: "exit", code: 1 };
@@ -518,13 +534,21 @@ export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
         (l) => a.kept.includes(l),
         "SHOULD-NOT",
         (l) => a.administrator.includes(l),
+        (l) => a.custody.includes(l),
       );
       if (a.stale.length > 0) lines.push(`${a.stale.length} stale tag entries confirmed absent by direct reads.`);
       lines.push(afterUninstallLine(a), ...(a.records.length === 0 ? [] : [`AWS-RECORD: ${AWS_RECORDS}`]));
       // The command is printed whole, never wrapped, so it can be copied.
       const cleanup =
         a.administrator.length > 0 && groups ? [...wrap([`ADMIN-STEP: ${ADMINISTRATOR_GROUPS}`]), groups.command] : [];
-      write(`${[...wrap(lines), ...cleanup].join("\n")}\n`);
+      // Nor are the searches this count does not stand for.
+      const beyond = [...searchScopeLines(inv), ...defendLeftovers(), ...DECOYS_MAY_STAY].flatMap((line) => {
+        const at = line.indexOf(": aws ");
+        return at === -1 || deps.columns === undefined
+          ? wrap([line])
+          : [...wrap([line.slice(0, at + 1)]), ...commandLines(line.slice(at + 2), deps.columns)];
+      });
+      write(`${[...wrap(lines), ...beyond, ...cleanup].join("\n")}\n`);
       return { kind: "exit", code: a.stray.length + a.unread.length === 0 ? 0 : 1 };
     }
     if (view === "json") {
@@ -536,7 +560,7 @@ export function footprintCommandWith(deps: FootprintCliDeps): CommandHandler {
         write(`${wrap(await deps.uninstallPlan(inv)).join("\n")}\n`);
         return { kind: "exit", code: 0 };
       } catch (e) {
-        write(footprintStopLine(e, caller));
+        fail(footprintStopLine(e, caller));
         return { kind: "exit", code: 1 };
       }
     }

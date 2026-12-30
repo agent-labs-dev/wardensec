@@ -141,7 +141,7 @@ describe("V-017 one principal sweeping regions", () => {
     }
   });
 
-  it("is CRITICAL from a hostile network, at ten regions, or when five regions were written", () => {
+  it("is CRITICAL from a hostile network, at ten regions with one call that is not a read, or when five were written", () => {
     expect(run({ events: sweepEvents({ ip_class: "tor_exit" }) }).findings[0]?.severity.assigned).toBe("critical");
     expect(run({ events: sweepEvents({ writes: 5 }) }).findings[0]?.severity.assigned).toBe("critical");
     expect(run({ events: sweepEvents({ writes: 4 }) }).findings[0]?.severity.assigned).toBe("high");
@@ -159,9 +159,32 @@ describe("V-017 one principal sweeping regions", () => {
     ].map((region, i) =>
       event({ principal_h: SWEEPER_H, region, time: at(i * 5), ip_class: "aws_cloud", read_only: true }),
     );
-    const out = run({ events: ten });
-    expect(out.findings[0]?.severity.assigned).toBe("critical");
-    expect(out.findings[0]?.facts).toMatchObject({ regions: 10, ip_class: "aws_cloud" });
+    // An inventory tool reads every region in a minute: HIGH. One write, one refused write or one call whose kind the
+    // trail did not record among them, or a listed address, and the same width is CRITICAL.
+    const reads = run({ events: ten }).findings[0];
+    expect(reads?.severity.assigned).toBe("high");
+    expect(reads?.facts).toMatchObject({ regions: 10, ip_class: "aws_cloud" });
+    const oneOf = (change: (e: (typeof ten)[number]) => (typeof ten)[number]) =>
+      run({ events: ten.map((e, i) => (i === 3 ? change(e) : e)) }).findings[0]?.severity.assigned;
+    expect(oneOf((e) => ({ ...e, read_only: false }))).toBe("critical");
+    expect(oneOf((e) => ({ ...e, read_only: false, error_code: "AccessDenied" }))).toBe("critical");
+    expect(oneOf((e) => ({ ...e, request: { readOnlyUnknown: true } }))).toBe("critical");
+    expect(oneOf((e) => ({ ...e, src: { ...e.src, ip_class: "tor_exit" } }))).toBe("critical");
+    // A write after the last new region, in one already read, is outside the window and is found and cited all the same.
+    const write = (time: string) =>
+      event({
+        principal_h: SWEEPER_H,
+        region: "us-east-1",
+        time,
+        ip_class: "aws_cloud",
+        name: "RunInstances",
+        read_only: false,
+      });
+    const after = write(at(55));
+    const wrote = run({ events: [...ten, after] }).findings[0];
+    expect(wrote?.severity.assigned).toBe("critical");
+    expect(wrote?.evidence.map((c) => c.ref)).toContain(after.tid);
+    expect(run({ events: [...ten, write(at(600))] }).findings[0]?.severity.assigned).toBe("high");
   });
 
   it("counts regions inside one sliding minute: five regions over ten minutes is a walk, not a sweep", () => {

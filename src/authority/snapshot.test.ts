@@ -31,6 +31,8 @@ function bound(): Ledger {
 const unseen = (L: Ledger) => ({ head_seq: (L.head?.seq ?? 0) + 1, head_hash: "e".repeat(64) });
 const live = (L: Ledger) => foldEvidence(L.input(), L.now());
 const rewound = (L: Ledger) => foldSnapshot(snapshotAt({ input: L.input(), now: L.now(), aws_answers: 0 }, L.t)).state;
+const rewoundTo = (L: Ledger, ms: number) =>
+  foldSnapshot(snapshotAt({ input: L.input(), now: L.now(), aws_answers: 0 }, ms)).state;
 const kinds = (s: ReturnType<typeof live>) => evidenceOf(s).map((g) => g.kind);
 
 describe("a Witness checkpoint and the instant folded", () => {
@@ -69,5 +71,10 @@ describe("a Witness checkpoint and the instant folded", () => {
     expect(kinds(live(L))).toEqual(["checkpoint"]);
     L.signCheckpoint({ at: iso(L.t + 10 * MIN) });
     expect(kinds(live(L))).toEqual([]);
+  });
+
+  it("folds a ledger rewound to part of a second as at the second it falls in", () => {
+    const L = bound();
+    expect(rewoundTo(L, L.t + 437)).toEqual(rewoundTo(L, L.t));
   });
 });

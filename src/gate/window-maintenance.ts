@@ -51,7 +51,8 @@ export function gateWindowMaintenance(
         const tags = await raw.roleTags();
         const fresh = await serial.current(head);
         await verifySerialRole?.(fresh);
-        return serialSweepTags(fresh, serial.clock(fresh).lower, tags);
+        // The role's checks can outlast the clock observation: judge the leases by a read taken after them.
+        return serialSweepTags(fresh, serial.clock(await serial.current(fresh)).lower, tags);
       },
     };
     const judged = await judgeAndExtendHeldWindowFuse(observed);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ import { footprintText } from "../cli/footprint-view.js";
 import { FOOTPRINT_CODES, footprintUnexpectedSeverity, SELF_CODES } from "../rules/selfcodes.js";
 import { BUCKET, fakeBucket, INSTANCE, silentLog } from "../state/__fixtures__/fakes.js";
 import { StateStore } from "../state/s3.js";
-import { DEFEND_ROWS } from "./__fixtures__/uninstall.js";
+import { DEFEND_ROWS, QUARANTINE_POLICY } from "./__fixtures__/uninstall.js";
 import {
   type AwsPlace,
   type ExpectedRow,
@@ -21,7 +22,7 @@ import {
 import { buildInventory, type InstallInventory, inventoryKey, parseInventory, writeInventory } from "./inventory.js";
 import type { K8sObjectRef, LiveRead, StackResource, TaggedResource } from "./live.js";
 import { newestInventory } from "./read.js";
-import { whySentence } from "./why.js";
+import { WHY_SINCE_V010, whyIds, whySentence } from "./why.js";
 
 // the inventory is the adopted release's expected rows (templates, chart, Defend's ledger) matched against the live
 // rows. Matched rows carry Warden's own names and sentences; anything live that nothing declares is drift, kept
@@ -77,7 +78,7 @@ function liveOf(rows: readonly ExpectedRow[]): {
         name: r.match.name,
       });
   }
-  k8s.push({ api_version: "networking.k8s.io/v1", kind: "NetworkPolicy", namespace: "shop", name: "wd-quarantine" });
+  k8s.push({ api_version: "networking.k8s.io/v1", kind: "NetworkPolicy", namespace: "shop", name: QUARANTINE_POLICY });
   k8s.push({ api_version: "v1", kind: "Pod", namespace: "wardensec", name: "wardensec-console-7d9f-abcde" });
   k8s.push({ api_version: "v1", kind: "Pod", namespace: "wardensec", name: "wardensec-egress-55c4-fghij" });
   return { stack, k8s, tagged: [] };
@@ -389,6 +390,69 @@ describe("the self codes and the stored record", () => {
     expect((back as InstallInventory).release).toBe("v1.4.0");
     expect(() => inventoryKey("../x")).toThrow(TypeError);
     expect(whySentence("acts/IsolationGroup")).toMatch(/isolate/);
+  });
+});
+
+describe("an inventory v0.1.0 can still read after a return to it", () => {
+  const saveAndRead = async (inventory: InstallInventory) => {
+    let text = "";
+    const putIfAbsent = (_key: string, body: Uint8Array) => {
+      text ||= new TextDecoder().decode(body);
+      return Promise.resolve("written" as const);
+    };
+    await writeInventory({ putIfAbsent }, RUN, inventory);
+    return JSON.parse(text) as { rows: { why: string | null }[]; drift: { missing: { why: string | null }[] } };
+  };
+  const newer = [
+    "hub-global/IamServiceRoleWatcherRule",
+    "hub-global/IamBoundaryWatcherRule",
+    "hub/EndpointDeletionWatcherRule",
+  ];
+  const v010 = whyIds().filter((id) => !newer.includes(id));
+
+  it("knows exactly which reason ids v0.1.0 has", () => {
+    // sha256 of v0.1.0's sorted ids. If an id was added, v0.1.0 refuses it: add it to WHY_SINCE_V010 and to `newer`.
+    // Never change this digest for a new id.
+    const digest = createHash("sha256")
+      .update([...v010].sort().join("\n"))
+      .digest("hex");
+    expect(digest).toBe("c5f257826b0baea3d1860c284ff778170f1229f00ab3d614be9e9ccc582eb3ac");
+    expect(WHY_SINCE_V010).toEqual(newer);
+  });
+
+  it("saves the newer reason ids as null, keeps them in memory and gives them back on reading", async () => {
+    const rows = expectedFromListing({
+      template: "hub-global",
+      stack: "wardensec-hub-global",
+      place: HUB,
+      resources: ["IamRoleWatcherRule", "IamServiceRoleWatcherRule", "IamBoundaryWatcherRule"].map((logical_id) => ({
+        logical_id,
+        type: "AWS::Events::Rule",
+      })),
+    });
+    const live = (of: typeof rows) => {
+      const found = liveOf(of);
+      return read(found, { stacks: new Map([["wardensec-hub-global", { place: HUB, resources: found.stack }]]) });
+    };
+    const { inventory } = build(live(rows), rows);
+    const present = inventory.rows[0] as InstallInventory["rows"][number];
+    const listed = newer.filter((id) => id.startsWith("hub-global/"));
+    // One of the two is absent live, so a missing row carries its id too.
+    const lost = build(live(rows.slice(0, 2)), rows).inventory;
+    for (const inv of [inventory, lost]) {
+      const before = JSON.stringify(inv);
+      const saved = await saveAndRead(inv);
+      const all = (i: typeof saved) => [...i.rows, ...i.drift.missing].map((r) => r.why);
+      expect(JSON.stringify(inv)).toBe(before);
+      expect(all(inv as never).sort()).toEqual(["hub-global/IamRoleWatcherRule", ...listed].sort());
+      // v0.1.0's own check of `why`: null, or an id it knows.
+      expect(all(saved).filter((why) => why !== null)).toEqual(["hub-global/IamRoleWatcherRule"]);
+      expect(all(saved).every((why) => why === null || v010.includes(why as never))).toBe(true);
+      expect(parseInventory(saved)).toEqual(JSON.parse(before));
+    }
+    // A row that has no reason of its own keeps none.
+    const plain = { ...inventory, rows: [{ ...present, name: "Other", why: null }] };
+    expect(parseInventory(await saveAndRead(plain))?.rows[0]?.why).toBeNull();
   });
 });
 

@@ -3,9 +3,10 @@
 // export ships those five files alone. Prints one JSON verdict line with the Proof Standard version the statement meets
 // or the reason it does not; exits 0 when the file verifies (a reference run verifies), 1 when refused, 2 on usage.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { judgeStandard } from "./standard.js";
 import { verifyWdproof } from "./verify.js";
 
@@ -60,7 +61,47 @@ export function runStandalone(
   };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Whether Node was started on this file. Node 22.18 and later say so. For an older one, Node's own resolver looks up
+// the typed name, as it did to start the program, so one that only imports this file is never taken for it. If the
+// resolver refuses the name, the name itself is compared. A miss would end with 0, the code for a verified
+// file, with nothing checked.
+function startedAsCommand(typed: string | undefined): boolean {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  if (!typed) return false;
+  // The program came on standard input, and Node names it so.
+  if (typed === "-") return /\/\[eval\d+\]$/.test(import.meta.url);
+  // Node ran the text of -e or -p, and the typed name is only its argument. A worker is handed the same flags, but
+  // runs the file it names; Node disables chdir in one.
+  const worker = "disabled" in process.chdir;
+  if (!worker && process.execArgv.some((flag) => /^(?:-e|-pe?|--eval|--print)(?:=|$)/.test(flag))) return false;
+  // --entry-url may name a data: URL, which has no file path.
+  if (typed === import.meta.url) return true;
+  if (!import.meta.url.startsWith("file:")) return false;
+  const isThisFile = (path: string): boolean => {
+    try {
+      return realpathSync(path) === realpathSync(fileURLToPath(import.meta.url));
+    } catch {
+      return false;
+    }
+  };
+  const file = resolve(typed);
+  let program = file;
+  try {
+    program = createRequire(import.meta.url).resolve(file);
+  } catch {
+    // The typed name stands.
+  }
+  if (isThisFile(program)) return true;
+  // Node makes a typed path absolute, and leaves a URL for --entry-url as it was typed.
+  if (file === typed && !/--entry[-_]url/.test(`${process.execArgv} ${process.env.NODE_OPTIONS}`)) return false;
+  try {
+    return isThisFile(fileURLToPath(new URL(typed, pathToFileURL(`${resolve()}/`))));
+  } catch {
+    return false;
+  }
+}
+
+if (startedAsCommand(process.argv[1])) {
   const { code, out } = runStandalone(process.argv.slice(2), (p) => readFileSync(p), Date.now());
   process.stdout.write(`${out}\n`);
   process.exitCode = code;

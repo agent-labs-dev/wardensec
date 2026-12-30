@@ -38,8 +38,16 @@ function signedStorage() {
         reply = { Buckets: [...buckets.keys()].map((Name) => ({ Name, CreationDate: new Date(before) })) };
       else if (versions === undefined) throw new AwsCallError(service, action, "NotFound", 404);
       else if (action === "GetBucketTagging") reply = { TagSet: [{ Key: "wardensec:install", Value: scope.install }] };
-      else if (action === "ListObjectVersions") reply = { IsTruncated: false, Versions: versions };
-      else if (action === "GetObjectRetention")
+      else if (action === "ListObjectVersions") {
+        const from = Number(input.KeyMarker ?? 0);
+        const next = String(from + 1000);
+        const more = versions.length > from + 1000;
+        reply = {
+          IsTruncated: more,
+          Versions: versions.slice(from, from + 1000),
+          ...(more ? { NextKeyMarker: next, NextVersionIdMarker: next } : {}),
+        };
+      } else if (action === "GetObjectRetention")
         reply = {
           Retention: { Mode: "COMPLIANCE", RetainUntilDate: new Date(until.get(String(input.VersionId)) ?? 0) },
         };
@@ -147,6 +155,28 @@ describe("after a signed removal, the kept records go only once every version's 
     expect(out.result).toBe("kept");
     expect(s.writes).toEqual([]);
   });
+
+  it.each([5_000, 10_000])(
+    "still offers a state bucket that holds %i events discarded under a pause",
+    async (count) => {
+      const s = signedStorage();
+      const versions = s.buckets.get(state) ?? [];
+      for (let n = 0; n < count; n++)
+        for (const Key of [
+          `defend/notices/discarded/${n}.json`,
+          `defend/notices/discards/event/${n}.json`,
+          `defend/notices/discards/places/${n}.json`,
+          `defend/slots/event/${n}.json`,
+        ])
+          versions.push({ Key, VersionId: `v${versions.length}` });
+      expect(versions).toHaveLength(4 * count + 1);
+      const out = await s.run(ends.last, "no");
+      expect(out.result).toBe("kept");
+      expect(out.asked).toEqual([`To delete exactly these, type the install id: ${scope.install}`]);
+      expect(out.printed).toContain(`  ${state}: ${4 * count + 1} versions (SHA-256 ${versionsDigest(versions)})`);
+      expect(s.writes).toEqual([]);
+    },
+  );
 
   it("deletes exactly the listed versions, then the empty buckets, after the install id is typed", async () => {
     const s = signedStorage();

@@ -28,7 +28,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-040", title: "Recovery secret stored as a plain-text parameter" }],
+      expect: [{ rule: "V-040", title: "Recovery secret stored as a plain-text parameter", min: "critical" }],
     },
     {
       id: "V-040.password-in-plain-parameter",
@@ -39,7 +39,7 @@ export const technique: Technique = {
           parameter("/prod/db/password", { Type: "String", LastModifiedDate: new Date(at - 3 * DAY).toISOString() }),
         );
       },
-      expect: [{ rule: "V-040", title: "Secret stored as a plain-text parameter" }],
+      expect: [{ rule: "V-040", title: "Secret stored as a plain-text parameter", min: "critical" }],
     },
     {
       id: "V-040.forgotten-token-parameter",
@@ -50,7 +50,13 @@ export const technique: Technique = {
           parameter("/prod/partner/api-token", { LastModifiedDate: new Date(at - 700 * DAY).toISOString() }),
         );
       },
-      expect: [{ rule: "V-040", title: "Application token parameter has no expiry and has not changed in a year" }],
+      expect: [
+        {
+          rule: "V-040",
+          title: "Application token parameter has no expiry and has not changed in a year",
+          min: "critical",
+        },
+      ],
     },
     {
       id: "V-040.unrotated-token-secret",
@@ -65,7 +71,13 @@ export const technique: Technique = {
           LastChangedDate: new Date(at - 800 * DAY).toISOString(),
         });
       },
-      expect: [{ rule: "V-040", title: "Application token secret is never rotated and has not changed in a year" }],
+      expect: [
+        {
+          rule: "V-040",
+          title: "Application token secret is never rotated and has not changed in a year",
+          min: "critical",
+        },
+      ],
     },
   ],
 };

@@ -3,9 +3,9 @@
   "help_text": [
     "Usage: warden [--profile=<name>] [--root-sha256=<root-sha256>] <command>",
     "See warden help <command>, warden help operators or warden help --all.",
-    "Inspect once on Linux    warden try",
-    "Start and save answers   warden setup",
-    "Preview saved answers    warden setup plan",
+    "  try                   Check AWS load balancer and CloudFront TLS from Linux",
+    "  setup                 Start setup and save your answers",
+    "  setup plan            Preview the saved answers",
     "  setup go              Approve or resume a saved plan",
     "  upgrade               Move to a newer release (this-account installs only)",
     "  rollback              Return to an adopted release",
@@ -26,13 +26,15 @@
   "relocated": {
     "doctor": "Open Health in the Warden console to see the install checks.",
     "values": "Open Settings in the Warden console to see install values.",
-    "params": "Open Install › Parameters in the Warden console to see stack parameters."
+    "params": "Open Install › Parameters in the Warden console to see stack parameters.",
+    "findings": "Open Findings in the Warden console to see the findings.",
+    "cases": "Open Cases in the Warden console to see the cases."
   },
   "launcher": [
     {
       "id": "cmd-try",
       "usage": "try [--region <region>] [--keep]",
-      "summary": "Check one account locally without installing Warden",
+      "summary": "Check AWS load balancer and CloudFront TLS from Linux",
       "flags": [
         "--bundle",
         "--clear",
@@ -54,10 +56,18 @@
       "help": [
         "Open the local viewer",
         "  warden try [--region <region>]",
+        "The look reads TLS settings of load balancers in one Region and, where AWS",
+        "offers it, of CloudFront across the account. It does not scan this machine.",
         "Use Linux, Docker on PATH with a local Unix socket and Node.js 22.21+.",
         "Set DOCKER_HOST to choose a local socket. The look needs direct TLS to AWS.",
         "Select an AWS CLI v2 session and one Region.",
-        "Click Finish in the viewer or press Enter in the terminal for the setup command.",
+        "Click Finish in the report, or press Enter in the terminal and answer y, for the",
+        "setup command.",
+        "AWS reads       GetCallerIdentity, DescribeLoadBalancers, DescribeListeners,",
+        "                DescribeTags, DescribeSSLPolicies, DescribeListenerCertificates,",
+        "                DescribeLoadBalancerPolicies, ListDistributions,",
+        "                ListDistributionTenants, ListConnectionGroups, GetDistribution,",
+        "                GetOriginAccessControl, GetVpcOrigin",
         "Viewer options  --region --expect-account --expect-partition --to --bundle --now",
         "                --hosting --hint-cluster --keep",
         "Without a terminal, supply all three scope options",
@@ -378,13 +388,13 @@
       "id": "cmd-edge-stop",
       "usage": "edge stop|start|remove",
       "summary": "Manage the console endpoint",
-      "flags": ["--address"],
-      "forms": ["edge stop", "edge start", "edge remove [--address]"],
+      "flags": ["--address", "--during-upgrade"],
+      "forms": ["edge stop [--during-upgrade]", "edge start", "edge remove [--address]"],
       "group": "Sign-in, decoys and organization",
       "help": [
         "Manage the console endpoint",
         "  warden edge stop|start|remove",
-        "  warden edge stop",
+        "  warden edge stop [--during-upgrade]",
         "  warden edge start",
         "  warden edge remove [--address]"
       ]
@@ -436,8 +446,19 @@
     {
       "id": "cmd-authority",
       "usage": "authority <verb>",
-      "summary": "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The submit command hands a signed record to the ledger writer.",
-      "flags": ["--assertion", "--at", "--from", "--out", "--publication", "--share", "--withdrawal"],
+      "summary": "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). Without --share, the verify command also compares the records with values you received separately: --expect-fingerprint <six-words-or-sha256> and --expect-head <seq>:<sha256>. The submit command hands a signed record to the ledger writer.",
+      "flags": [
+        "--assertion",
+        "--at",
+        "--closing",
+        "--expect-fingerprint",
+        "--expect-head",
+        "--from",
+        "--out",
+        "--publication",
+        "--share",
+        "--withdrawal"
+      ],
       "forms": [
         "authority verify [--from <export>]",
         "authority show [--at <instant>] [--from <export>]",
@@ -446,11 +467,12 @@
         "authority export --from <export> --share <file>",
         "authority verify --from <file> --share <sha256>",
         "authority sign-offline <body> [--from <export>] [--assertion <file> --out <file>]",
-        "authority submit <record>"
+        "authority submit <record>",
+        "authority submit --closing <record>"
       ],
       "group": "Read install records",
       "help": [
-        "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). The submit command hands a signed record to the ledger writer.",
+        "Inspect the signed records in AWS or read an export offline. Use the auditor role of the hub account (wardensec-auditor by default) in the Region of the install. It needs s3:ListBucketVersions and s3:GetObjectVersion on the signed-records bucket, iam:ListRoleTags on Wardensec-Hub-ReadOnly, and logs:DescribeLogStreams and logs:GetLogEvents on the run log group (with kms:Decrypt on the ledger key). Without --share, the verify command also compares the records with values you received separately: --expect-fingerprint <six-words-or-sha256> and --expect-head <seq>:<sha256>. The submit command hands a signed record to the ledger writer.",
         "  warden authority <verb>",
         "  warden authority verify [--from <export>]",
         "  warden authority show [--at <instant>] [--from <export>]",
@@ -459,19 +481,20 @@
         "  warden authority export --from <export> --share <file>",
         "  warden authority verify --from <file> --share <sha256>",
         "  warden authority sign-offline <body> [--from <export>] [--assertion <file> --out <file>]",
-        "  warden authority submit <record>"
+        "  warden authority submit <record>",
+        "  warden authority submit --closing <record>"
       ]
     },
     {
       "id": "cmd-show",
-      "usage": "show <id>",
+      "usage": "show <id> [--json]",
       "summary": "Read a finding, evidence, event, group, suppression or run from recent scan bundles stored in the state bucket, or a built-in rule from the release catalog, using a recorded install and its wardensec-analyst session",
-      "flags": [],
+      "flags": ["--json"],
       "forms": [],
       "group": "Read install records",
       "help": [
         "Read a finding, evidence, event, group, suppression or run from recent scan bundles stored in the state bucket, or a built-in rule from the release catalog, using a recorded install and its wardensec-analyst session",
-        "  warden show <id>"
+        "  warden show <id> [--json]"
       ]
     },
     {
@@ -525,10 +548,18 @@
         "  warden post-quantum --regions <regions> --out <file-name> [--json]",
         "Open the local viewer",
         "  warden post-quantum --local [--region <region>]",
+        "The look reads TLS settings of load balancers in one Region and, where AWS",
+        "offers it, of CloudFront across the account. It does not scan this machine.",
         "Use Linux, Docker on PATH with a local Unix socket and Node.js 22.21+.",
         "Set DOCKER_HOST to choose a local socket. The look needs direct TLS to AWS.",
         "Select an AWS CLI v2 session and one Region.",
-        "Click Finish in the viewer or press Enter in the terminal for the setup command.",
+        "Click Finish in the report, or press Enter in the terminal and answer y, for the",
+        "setup command.",
+        "AWS reads       GetCallerIdentity, DescribeLoadBalancers, DescribeListeners,",
+        "                DescribeTags, DescribeSSLPolicies, DescribeListenerCertificates,",
+        "                DescribeLoadBalancerPolicies, ListDistributions,",
+        "                ListDistributionTenants, ListConnectionGroups, GetDistribution,",
+        "                GetOriginAccessControl, GetVpcOrigin",
         "Viewer options  --region --expect-account --expect-partition --to --bundle --now",
         "                --hosting --hint-cluster --keep",
         "Without a terminal, supply all three scope options",
@@ -568,12 +599,14 @@
       "verb": "whoami",
       "hosting": "both",
       "help": [
-        "Show the AWS identity, account, Region and session expiry.",
+        "Show AWS identity, account, Region and session expiry.",
         "  warden setup whoami",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --now",
-        "  --bundle"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website."
       ]
     },
     {
@@ -583,10 +616,12 @@
         "Preview the plan after saving your setup answers.",
         "  warden setup plan",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now",
-        "  --hosting"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --hosting ecs|eks         Choose where Warden runs."
       ]
     },
     {
@@ -596,12 +631,14 @@
         "Read or write the setup answers.",
         "  warden setup answers",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now",
-        "  --hosting",
-        "  --expert",
-        "  --set",
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --hosting ecs|eks         Choose where Warden runs.",
+        "  --expert                  Also show the values setup finds or defaults.",
+        "  --set <key>=<value>       Change one answer.",
         "  --region",
         "  --cluster",
         "  --watch-scope",
@@ -638,12 +675,15 @@
         "Review one step and its approval command.",
         "  warden setup show",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now",
-        "  --step",
-        "  --parameter",
-        "  --long"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --step <id>               Choose one step, such as A02.",
+        "  --parameter Name=Value    Set one stack parameter that setup does not ask",
+        "                            about.",
+        "  --long                    Show every line of the step summary."
       ]
     },
     {
@@ -653,13 +693,16 @@
         "Apply one approved step.",
         "  warden setup do",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now",
-        "  --step",
-        "  --plan-sha",
-        "  --yes",
-        "  --parameter"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --step <id>               Choose one step, such as A02.",
+        "  --plan-sha <hash>         Approve only the plan with this 64-character hash.",
+        "  --yes                     Confirm the step without a prompt.",
+        "  --parameter Name=Value    Set one stack parameter that setup does not ask",
+        "                            about."
       ]
     },
     {
@@ -669,13 +712,16 @@
         "Approve or resume a saved plan.",
         "  warden setup go",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now",
-        "  --plan-sha",
-        "  --parameter",
-        "  --full",
-        "  --verbose"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends.",
+        "  --plan-sha <hash>         Approve only the plan with this 64-character hash.",
+        "  --parameter Name=Value    Set one stack parameter that setup does not ask",
+        "                            about.",
+        "  --full                    Show the full plan without applying it.",
+        "  --verbose                 Show each step in detail while it runs."
       ]
     },
     {
@@ -685,9 +731,9 @@
         "Mark a setup step skipped.",
         "  warden setup skip",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --step",
-        "  --reason"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --step <id>               Choose one step, such as A02.",
+        "  --reason <text>           Record why the step is skipped."
       ]
     },
     {
@@ -697,8 +743,8 @@
         "Remove the skip decision for a setup step.",
         "  warden setup unskip",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --step"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --step <id>               Choose one step, such as A02."
       ]
     },
     {
@@ -709,11 +755,14 @@
         "  warden setup eks-access",
         "Use the recorded release for a new install. Only upgrades take --to. For an offline or early upgrade, repeat its --bundle and --now options.",
         "  Hosting: EKS",
-        "  --to <release> or --to=<release>",
-        "  --plan-sha",
-        "  --parameter",
-        "  --bundle",
-        "  --now"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --plan-sha <hash>         Approve only the plan with this 64-character hash.",
+        "  --parameter Name=Value    Set one stack parameter that setup does not ask",
+        "                            about.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends."
       ]
     },
     {
@@ -723,8 +772,9 @@
         "Remove recorded cluster access after uninstall.",
         "  warden setup eks-access-remove",
         "  Hosting: EKS",
-        "  --plan-sha",
-        "  --parameter"
+        "  --plan-sha <hash>         Approve only the plan with this 64-character hash.",
+        "  --parameter Name=Value    Set one stack parameter that setup does not ask",
+        "                            about."
       ]
     },
     {
@@ -734,9 +784,11 @@
         "Show the pending first-signature receipt.",
         "  warden setup receipt",
         "  Hosting: ECS and EKS",
-        "  --to <release> or --to=<release>",
-        "  --bundle",
-        "  --now"
+        "  --to <release>            Use this release. --to=<release> also works.",
+        "  --bundle <file>           Use a downloaded release bundle instead of the",
+        "                            website.",
+        "  --now                     Use the release named by --to before its 72-hour",
+        "                            wait ends."
       ]
     },
     {
@@ -748,7 +800,7 @@
       "verb": "recover",
       "hosting": "both",
       "help": [
-        "Recover an expired EKS installation window, or clear a stale deploy-window tag.",
+        "Recover an expired or stale deployment window.",
         "  Hosting: ECS and EKS",
         "Check the current deployment window.",
         "  warden setup window-status",
@@ -761,11 +813,7 @@
     {
       "verb": "window-status",
       "hosting": "both",
-      "help": [
-        "Show whether the deploy window holds anything pending.",
-        "  warden setup window-status",
-        "  Hosting: ECS and EKS"
-      ]
+      "help": ["Show whether a deployment window is open.", "  warden setup window-status", "  Hosting: ECS and EKS"]
     }
   ],
   "exit_codes": {
@@ -4194,7 +4242,7 @@
     "Use an AWS administrator session for the account Warden is installed in, on the setup machine (or CloudShell in the install's home Region). Warden's own identities never hold the deploy role, so this step is always the account owner's.",
     "Before the first signature, run the release's uninstall command: it removes Warden at once with no signature. After the first signature, if a signed decommission is already in force, run that command to remove the exact stacks it names; it prints the install id and asks you to type it back before deleting anything.",
     "If required approvers cannot sign (for example, every passkey is lost, or one of two enrolled approvers loses access when both must sign) and no signed decommission is in force, skip the uninstall command: it refuses without a signed decommission, and waiting for a signature cannot complete when the required approvers cannot sign. Remove Warden directly as the AWS account administrator using your setup record (deleting the account stacks in reverse order); Warden records any unsigned removal as tampering.",
-    "For an organization install, the command does not reach other accounts. In the management account, with administrator credentials, delete the wardensec member StackSets first (which removes their member-account stacks), then the wardensec-org stack. Named stacks only: nothing else in that account is Warden's.",
+    "For an organization install, the command does not reach other accounts. Leave wardensec-org in place until wardensec-hub is deleted: its policies guard it. Then, in the management account with administrator credentials, set HubGuards to lifted on wardensec-org, finish the removal here, and delete wardensec-org, which removes its member StackSet and member-account stacks. If the account Warden runs in is inside a target OU, delete wardensec-org as soon as wardensec-hub is gone. Named stacks only: nothing else in that account is Warden's.",
     "What the command keeps is named at the end of its plan, with the exact command that deletes each kept item. Nothing is deleted that the plan did not name."
   ]
 }

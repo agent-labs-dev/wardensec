@@ -15,6 +15,7 @@ import {
   launcherMainForm,
   RELOCATED_COMMAND_HELP,
   STOP_CLASSES,
+  setupGuideLines,
 } from "../src/cli/catalogue.js";
 import {
   DEPLOYED_ENTRY,
@@ -31,6 +32,7 @@ import {
 import { wrapLine } from "../src/cli/terminal.js";
 import { ADMIN_MFA_PATH, FIRST_STEPS, REMOVAL_HELP } from "../src/cli/words.js";
 import { RELEASE_FOUNDATION_STACK, RELEASE_STACK } from "../src/install/contract.js";
+import { VENDOR_CONTACT } from "../src/install/vendor-contact.js";
 import { MAX_LICENSE_FILE_BYTES } from "../src/license/boot.js";
 import { EXIT_WORDS, ExitCode, launcherStopExit } from "../src/model/exit.js";
 import { quoteCommandArgument, RELEASE_COMMAND_FORMAT } from "../src/release/command.js";
@@ -414,6 +416,7 @@ export const LAUNCHER_SETUP_TABLE = Object.freeze({
   "org --admin-door": { tree: "own", argv: ["setup", "org", "--admin-door"] },
   // Standalone keeper-signed console switching and administrator-owned removal.
   "edge stop": { tree: "own", argv: ["setup", "edge", "stop"] },
+  "edge stop --during-upgrade": { tree: "own", argv: ["setup", "edge", "stop", "--during-upgrade"] },
   "edge start": { tree: "own", argv: ["setup", "edge", "start"] },
   "edge remove": { tree: "own", argv: ["setup", "edge", "remove"] },
   "edge remove --address": { tree: "own", argv: ["setup", "edge", "remove", "--address"] },
@@ -642,6 +645,19 @@ const TRIAL_SHELL = [
   "  wd_trial_export_supported ||",
   '    wd_die AWS_CLI_TOO_OLD "Install AWS CLI v2 with configure export-credentials." "" "$wd_next" # @refusal AWS_CLI_TOO_OLD LOCAL',
   "}",
+  // A later release carries other helpers than this launcher, so the hashes come from the selected release's own
+  // launcher, whose signed record wd_fetched has checked. It is read as text and never run. The [;] keeps this
+  // pattern off the one line checkLauncher counts.
+  "wd_trial_pins() {",
+  "  wd_nl='",
+  "'",
+  `  wd_pins=$(LC_ALL=C grep -E '^set -eu[;] WD_TRIAL_HELPER_SHA256=[0-9a-f]{64} WD_TRIAL_HOST_SHA256=[0-9a-f]{64}$' "$wd_rd/warden") || wd_pins=''`,
+  '  case $wd_pins in "" | *"$wd_nl"*) wd_die FILE_HASH "This release does not include signed local look helpers." ;; esac # @refusal FILE_HASH LOCAL',
+  "  wd_pin_viewer=${wd_pins#*WD_TRIAL_HELPER_SHA256=} wd_pin_viewer=${wd_pin_viewer%% *}",
+  "  wd_pin_host=${wd_pins##*=}",
+  // Later launchers and the release check read the built-in hash line. This launcher only names it, for shellcheck.
+  '  : "${WD_TRIAL_HELPER_SHA256-}" "${WD_TRIAL_HOST_SHA256-}"',
+  "}",
   "wd_trial() {",
   "  wd_trial_prerequisites",
   '  if [ -n "$wd_bundle_file" ]; then wd_unbundle "$wd_bundle_file"; wd_verify_bundle; fi',
@@ -651,6 +667,7 @@ const TRIAL_SHELL = [
   '  [ -n "$wd_expected_account" ] || { [ -t 0 ] && [ -t 1 ]; } || wd_die TERMINAL_REQUIRED "Give --expect-account, --expect-partition and --region for a noninteractive look." # @refusal TERMINAL_REQUIRED LOCAL',
   // The release is checked before anything is asked: a release too young to use refuses before the person types.
   "  wd_fetched",
+  "  wd_trial_pins",
   '  if [ -z "$wd_expected_account" ]; then',
   // A typed account may carry the spaces or dashes the AWS console shows. Three tries, then the command stops.
   "    wd_tries=0",
@@ -683,14 +700,18 @@ const TRIAL_SHELL = [
   '    wd_trial_docker cp "$wd_copy:/opt/wardensec/trial/trial-viewer.mjs" "$wd_viewer" >/dev/null 2>&1 && wd_copied=1',
   '  wd_helper_remove || wd_die IMAGE_LOAD "Docker could not confirm removal of $wd_helper. Check the Docker daemon." # @refusal IMAGE_LOAD LOCAL',
   '  [ -n "$wd_copied" ] && [ -f "$wd_host" ] && [ ! -L "$wd_host" ] && [ -f "$wd_viewer" ] && [ ! -L "$wd_viewer" ] &&',
-  '    [ "$(wd_sha "$wd_host")" = "$WD_TRIAL_HOST_SHA256" ] && [ "$(wd_sha "$wd_viewer")" = "$WD_TRIAL_HELPER_SHA256" ] ||',
-  '    wd_die FILE_HASH "This release does not include the local look helpers signed for this launcher." # @refusal FILE_HASH LOCAL',
+  '    [ "$(wd_sha "$wd_host")" = "$wd_pin_host" ] && [ "$(wd_sha "$wd_viewer")" = "$wd_pin_viewer" ] ||',
+  '    wd_die FILE_HASH "The local look helpers do not match the ones release $wd_rel signed." # @refusal FILE_HASH LOCAL',
   '  set -- "--directory=$wd_data/trial" "--helper=$wd_viewer" "--release=$wd_rel" "--image=$wd_image" "--root-sha256=$wd_root1" --resolve-source',
   '  set -- "$@" "--expect-account=$wd_expected_account" "--expect-partition=$wd_expected_partition" "--region=$wd_region"',
   '  set -- "$@" ${wd_profile:+"--profile-name=$wd_profile"} ${wd_bundle_file:+"--bundle=$wd_bundle_file"} ${wd_trial_keep:+--keep} ${wd_trial_pq:+--post-quantum}',
   '  set -- "$@" ${wd_hosting:+"--hosting=$wd_hosting"} ${wd_cluster_hint:+"--hint-cluster=$wd_cluster_hint"}',
   '  [ -n "$wd_age" ] || set -- "$@" --early',
-  '  (unset NODE_OPTIONS NODE_PATH; DOCKER_HOST="$wd_socket" node "$wd_host" "$@")',
+  // Ctrl-C reaches this shell and the host together. The host cleans up and its status says how that ended, so the
+  // shell waits for it and passes it on. `exec` leaves no second shell in between to end first.
+  "  wd_ended=0; trap ':' INT",
+  '  (unset NODE_OPTIONS NODE_PATH; export DOCKER_HOST="$wd_socket"; exec node "$wd_host" "$@") || wd_ended=$?',
+  "  trap 'exit 1' INT; return \"$wd_ended\"",
   "}",
 ];
 
@@ -1230,12 +1251,12 @@ export function launcherOverviewRows(view: "tasks" | "operators" | "all"): strin
   const rows = LAUNCHER_HELP.flatMap(([usage, summary, , group]) => {
     if (view !== "all" && (view === "operators") !== (group !== undefined)) return [];
     const name = usage.split(" ")[0] ?? "";
-    // The first three lines already cover the one-off look and setup.
+    // The first three rows already cover the one-off look, setup and its preview.
     if (view === "tasks" && (name === "try" || usage.startsWith("setup ["))) return [];
     const label = group === undefined ? (usage.match(/^[a-z-]+(?: [a-z][a-z-]*)*/)?.[0] ?? name) : name;
     return [`  ${label.padEnd(20)}  ${brief[name] ?? summary}`];
   });
-  return view === "tasks" ? [...FIRST_STEPS, ...rows] : rows;
+  return view === "tasks" ? [...FIRST_STEPS.map(([form, words]) => `  ${form.padEnd(20)}  ${words}`), ...rows] : rows;
 }
 
 // The topic table carries command forms and full descriptions.
@@ -1257,6 +1278,7 @@ function launcherHelpShell(): string[] {
     ...["try", "post-quantum", "verify"].flatMap(
       (command) => guidedHelp(command)?.map((line) => `${command}\tguide\t${line}`) ?? [],
     ),
+    ...setupGuideLines().map((line) => `setup\tguide\t${line}`),
     ...REMOVAL_HELP.map((line) => `uninstall\tlegend\t${line}`),
     "setup\tlegend\tFor a new install use setup eks-access without --to. Use --to only for an upgrade.",
     "setup\tlegend\tExit codes",
@@ -1282,6 +1304,7 @@ export function launcherRunShell(): string {
     RUN_LINE_BEGIN,
     `WD_SETUP_RETRY_REPLY=${GO_PUBLIC_RETRY_REPLY} WD_PUBLIC_RETRY_EXIT=${ExitCode.RETRY}`,
     `WD_BUILT_IN_ROOT='${BUILT_IN_ROOT_SHA256}'`,
+    `WD_SUPPORT_CONTACT='${VENDOR_CONTACT.support}'; WD_SECURITY_CONTACT='${VENDOR_CONTACT.security}'`,
     `WD_UNATTENDED_MFA=${quoteCommandArgument(UNATTENDED_MFA_LINE)}`,
     "wd_bootstrap_custody() {",
     `  wd_boot=$(wd_aws cloudformation describe-stacks --stack-name ${RELEASE_STACK} \\`,
@@ -1327,17 +1350,17 @@ export function launcherRunShell(): string {
     '  wd_next=${3:-$wd_next}; printf "%s: %s\\nNext:\\n  %s\\n" "$1" "$2" "$wd_next" >&2',
     "}",
     "wd_root_record() {",
-    '  [ -z "$1" ] || [ "$wd_root1" = "$1" ] || wd_die ROOT_PIN "the stored root 1 is not the one you pinned with --root-sha256." # @refusal ROOT_PIN LOCAL',
+    '  [ -z "$1" ] || [ "$wd_root1" = "$1" ] || wd_die ROOT_PIN "The trust root stored on this machine is not the one named by --root-sha256." "" "Compare the hash with your signed setup instructions, then repeat this command." # @refusal ROOT_PIN LOCAL',
     "  wd_short=''",
     '  [ -n "${HOME-}" ] || return 0',
     "  wd_root_dir=$HOME/.wardensec wd_root_path=$HOME/.wardensec/trust-root",
     '  if [ -e "$wd_root_path" ] || [ -L "$wd_root_path" ]; then',
-    '    [ ! -L "$wd_root_dir" ] && [ ! -L "$wd_root_path" ] && [ -f "$wd_root_path" ] && [ -n "$(find "$wd_root_path" -prune -perm 600 -print)" ] && wd_record "$wd_root_path" && [ "$(wd_sha "$wd_root_path")" = "$WD_BUILT_IN_ROOT" ] && [ "$wd_root1" = "$WD_BUILT_IN_ROOT" ] || wd_die ROOT_PIN "the remembered root does not match the built-in root." # @refusal ROOT_PIN LOCAL',
+    '    [ ! -L "$wd_root_dir" ] && [ ! -L "$wd_root_path" ] && [ -f "$wd_root_path" ] && [ -n "$(find "$wd_root_path" -prune -perm 600 -print)" ] && wd_record "$wd_root_path" && [ "$(wd_sha "$wd_root_path")" = "$WD_BUILT_IN_ROOT" ] && [ "$wd_root1" = "$WD_BUILT_IN_ROOT" ] || wd_die ROOT_PIN "The trust root saved in $(wd_quote_argument "$wd_root_path") does not match the one built into this launcher." "" "Run the installer from https://wardensec.ai/install again. If it also stops, send the code above to $WD_SECURITY_CONTACT." # @refusal ROOT_PIN LOCAL',
     "    wd_short=1",
     '  elif [ -n "$1" ] && [ "$wd_root1" = "$WD_BUILT_IN_ROOT" ]; then',
-    '    [ ! -L "$wd_root_dir" ] && mkdir -p "$wd_root_dir" && wd_root_temp=$(mktemp "$wd_root_dir/.trust-root.XXXXXXXX") || wd_die ROOT_PIN "the verified root could not be saved." # @refusal ROOT_PIN LOCAL',
+    '    [ ! -L "$wd_root_dir" ] && mkdir -p "$wd_root_dir" && wd_root_temp=$(mktemp "$wd_root_dir/.trust-root.XXXXXXXX") || wd_die ROOT_PIN "The verified trust root could not be saved in $(wd_quote_argument "$wd_root_dir")." "" "Check free space and that you own that directory, then repeat this command." # @refusal ROOT_PIN LOCAL',
     '    if ! (chmod 600 "$wd_root_temp" && cat "$wd_w/root-1.txt" >"$wd_root_temp" && mv -f "$wd_root_temp" "$wd_root_path"); then',
-    '      rm -f "$wd_root_temp"; wd_die ROOT_PIN "the verified root could not be saved." # @refusal ROOT_PIN LOCAL',
+    '      rm -f "$wd_root_temp"; wd_die ROOT_PIN "The verified trust root could not be saved in $(wd_quote_argument "$wd_root_dir")." "" "Check free space and that you own that directory, then repeat this command." # @refusal ROOT_PIN LOCAL',
     "    fi",
     "    wd_short=1",
     "  fi",

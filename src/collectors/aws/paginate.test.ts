@@ -1,10 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EvidenceSource } from "../../model/evidence.js";
 import { HttpError, ProxyTunnelError } from "../../net/http.js";
 import { ReceiptBuilder } from "../receipt.js";
-import { accessDenied, makeCtx, notFound, serverError, throttled } from "./__fixtures__/context.js";
+import { accessDenied, hungCall, makeCtx, notFound, onTimers, serverError, throttled } from "./__fixtures__/context.js";
 import { jsonReady, pageBytes, pageDigest, withoutMetadata } from "./json.js";
-import { absorb, absorbSingle, callOnce, type PageSpec, paginate, rawPage } from "./paginate.js";
+import {
+  absorb,
+  absorbSingle,
+  callOnce,
+  ENDING_CALL_WALL_MS,
+  type PageSpec,
+  paginate,
+  pollQuery,
+  rawPage,
+  sendOnce,
+  stopQuery,
+} from "./paginate.js";
 import { ApiCallBudget } from "./types.js";
 
 interface Page {
@@ -85,6 +96,51 @@ describe("paginate", () => {
     });
   });
 
+  it.each([
+    ["the first page's token", undefined, 2],
+    ["the token the read started from", "m2", 1],
+  ])("stops any read whose next token repeats %s, without the option", async (_, startToken, pages) => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages();
+    const outcome = await paginate(
+      ctx,
+      receipt,
+      { ...spec, nextToken: () => "m2", maxPages: 5, ...(startToken === undefined ? {} : { startToken }) },
+      () => undefined,
+    );
+    absorb(receipt, outcome);
+    expect(sends).toHaveLength(pages);
+    expect(outcome).toMatchObject({ pages, exhausted: false, stop: "Error" });
+    expect(receipt.finish()).toMatchObject({
+      status: "PARTIAL",
+      reason: "ReadFailed",
+      next_token_exhausted: false,
+      errors: [{ api: "iam:ListUsers", code: "RepeatedPageToken", count: 1 }],
+    });
+  });
+
+  it("reads on past an earlier token that returns, unless the caller opts in to refuse it", async () => {
+    const answers = ["A", "B", "A", undefined];
+    const read = async (rejectRepeatedTokens: boolean) => {
+      const { ctx } = makeCtx();
+      let page = 0;
+      return await paginate<Page>(
+        ctx,
+        receiptFor(ctx),
+        {
+          ...threePages().spec,
+          send: () => Promise.resolve({ Items: ["a"], Marker: answers[page++] }),
+          nextToken: (o) => o.Marker,
+          rejectRepeatedTokens,
+        },
+        () => undefined,
+      );
+    };
+    expect(await read(false)).toMatchObject({ pages: 4, exhausted: true });
+    expect(await read(true)).toMatchObject({ pages: 3, exhausted: false, stop: "Error" });
+  });
+
   it("stops at the page budget and reports PaginationIncomplete", async () => {
     const { ctx } = makeCtx();
     const receipt = receiptFor(ctx);
@@ -102,7 +158,7 @@ describe("paginate", () => {
     const { ctx } = makeCtx({ budget: { api_calls: new ApiCallBudget(2) } });
     const receipt = receiptFor(ctx);
     const outcome = await paginate(ctx, receipt, threePages().spec, () => undefined);
-    expect(outcome).toMatchObject({ pages: 2, exhausted: false, stop: "ApiBudget" });
+    expect(outcome).toMatchObject({ pages: 2, exhausted: false, stop: "ApiBudget", code: "ApiBudget" });
     absorb(receipt, outcome);
     expect(receipt.finish()).toMatchObject({ status: "PARTIAL", reason: "BudgetExhausted" });
   });
@@ -126,6 +182,117 @@ describe("paginate", () => {
       () => undefined,
     );
     expect(exempt.exhausted).toBe(true);
+  });
+
+  it("asks for no further page once the signal aborts, and still sends a call that is exempt", async () => {
+    const { ctx } = makeCtx();
+    const stop = new AbortController();
+    ctx.signal = stop.signal;
+    const receipt = receiptFor(ctx);
+    const { spec, sends } = threePages();
+    const outcome = await paginate(ctx, receipt, spec, () => stop.abort(new Error("wall")));
+    expect(outcome).toMatchObject({ pages: 1, exhausted: false, stop: "SecondsBudget", code: "Interrupted" });
+    expect(sends).toHaveLength(1);
+    const call = { api: spec.api, send: () => Promise.resolve("sent") };
+    const late = { ok: false, stop: "SecondsBudget", code: "Interrupted" };
+    expect(await sendOnce(ctx, receipt, spec.bucket, call)).toEqual(late);
+    const exempt = { ...call, exemptFromDeadline: true };
+    expect(await sendOnce(ctx, receipt, spec.bucket, exempt)).toEqual({ ok: true, out: "sent" });
+  });
+
+  it("drops a poll still out at the abort, and gives the call that ends the work its own wall", async () => {
+    const { ctx } = makeCtx();
+    const poll = hungCall();
+    ctx.signal = poll.signal;
+    const receipt = receiptFor(ctx);
+    const api = "logs:GetQueryResults";
+    const polled = await sendOnce(ctx, receipt, "logs", { api, send: poll.send, interruptible: true });
+    expect(polled).toEqual({ ok: false, stop: "SecondsBudget", code: "Interrupted" });
+    expect(await poll.fail()).toEqual([]);
+
+    vi.useFakeTimers();
+    try {
+      let given: AbortSignal | undefined;
+      const send = (signal?: AbortSignal) => {
+        given = signal;
+        return new Promise<never>(() => undefined);
+      };
+      const ending = sendOnce(ctx, receipt, "logs", { api: "logs:StopQuery", send, exemptFromDeadline: true });
+      await vi.advanceTimersByTimeAsync(ENDING_CALL_WALL_MS - 1);
+      expect(given?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await ending).toEqual({ ok: false, stop: "Timeout", code: "TimeoutError" });
+      expect(given?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(receipt.finish().errors).toEqual([{ api: "logs:StopQuery", code: "TimeoutError", count: 1 }]);
+  });
+
+  it.each([
+    [true, { status: "OK", errors: [] }],
+    [
+      false,
+      {
+        status: "PARTIAL",
+        reason: "ReadFailed",
+        errors: [{ api: "logs:StopQuery", code: "StopUnconfirmed", count: 1 }],
+      },
+    ],
+  ])("records a stop the service answered with %s", async (confirmed, expected) => {
+    const { ctx } = makeCtx();
+    const receipt = receiptFor(ctx);
+    await stopQuery(ctx, receipt, "logs", { api: "logs:StopQuery", send: () => Promise.resolve(confirmed) });
+    expect(receipt.finish()).toMatchObject(expected);
+  });
+
+  it("ends a poll's wait for its turn at the query's wall, and sends nothing after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx } = makeCtx();
+      onTimers(ctx);
+      const receipt = receiptFor(ctx);
+      const api = "logs:GetQueryResults";
+      ctx.limiters.bucket("logs").penalize();
+      const send = vi.fn(() => Promise.resolve("sent"));
+      let ended: unknown;
+      const poll = pollQuery(ctx, receipt, "logs", { api, wait_ms: 50, wall_ms: Date.now() + 100, send });
+      void poll.then((r) => {
+        ended = r;
+      });
+      await vi.advanceTimersByTimeAsync(99);
+      expect(ended).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ended).toEqual({ ok: false, stop: "Timeout", code: "QueryWall" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(send).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names the deadline when a call would leave past it, and keeps the service's own error over an interruption", async () => {
+    const { ctx, clock } = makeCtx();
+    const receipt = receiptFor(ctx);
+    const api = "logs:GetQueryResults";
+    const send = () => Promise.reject(throttled());
+    expect(await sendOnce(ctx, receipt, "logs", { api, send }, clock.now())).toEqual({
+      ok: false,
+      stop: "SecondsBudget",
+      code: "StepDeadline",
+    });
+    const stop = new AbortController();
+    ctx.signal = stop.signal;
+    const refusedThenStopped = () => {
+      stop.abort(new Error("wall"));
+      return send();
+    };
+    expect(await sendOnce(ctx, receipt, "logs", { api, send: refusedThenStopped })).toEqual({
+      ok: false,
+      stop: "SecondsBudget",
+      code: "ThrottlingException",
+    });
   });
 
   it("delivers the page that crosses the byte budget, then stops with ByteBudget", async () => {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AwsError, type Transport } from "../../awslite/http.js";
+import { AwsError, type Transport, TransportError } from "../../awslite/http.js";
 import { type Environment, EnvironmentError, lambdaCredentialSource, lambdaRegion } from "../../awslite/lambda.js";
 import { RELEASE_ORIGIN } from "../../awslite/publication-origin.js";
 import { s3Client } from "../../awslite/s3.js";
@@ -115,14 +115,31 @@ async function readJson<T>(bucket: AdvisoriesBucket, key: string): Promise<T | n
   }
 }
 
-/** The head the bucket holds, as the status names it: read back, so it is the head the install stands on after the run. */
-async function heldHead(bucket: AdvisoriesBucket, at: Date): Promise<HeldHead | null> {
+/**
+ * A feed file the bucket holds, to compare with the one a verified file names. One past its bound is not that file: it
+ * reads as no bytes, which no check accepts, so it is replaced. Any other failed read is thrown.
+ */
+async function storedFile(bucket: AdvisoriesBucket, key: string, maxBytes: number): Promise<Uint8Array | null> {
+  try {
+    return await bucket.get(key, maxBytes);
+  } catch (e) {
+    if (e instanceof TransportError && e.failure === "too_large") return new Uint8Array();
+    throw e;
+  }
+}
+
+/**
+ * The head the bucket holds, as the status names it: read back, so it is the head the install stands on after the run.
+ * Its expiry is judged by the clock once it is read, not when the run began: a head can expire while a run goes on.
+ */
+async function heldHead(bucket: AdvisoriesBucket, now: () => Date): Promise<HeldHead | null> {
   let bytes: Uint8Array | null;
   try {
     bytes = await bucket.get(OBJECTS.head, BOUNDS.head);
   } catch {
     return null;
   }
+  const at = now();
   if (bytes === null) return null;
   const p = parseHead(bytes);
   if (!p.ok) return null;
@@ -130,9 +147,12 @@ async function heldHead(bucket: AdvisoriesBucket, at: Date): Promise<HeldHead | 
   return { seq, issued, expired_since: at.getTime() > Date.parse(expires) ? new Date(expires).toISOString() : null };
 }
 
+/** Whether the feed showed this install another file than the one it already accepted in the same place. */
+const splitView = (s: FetchSignal) => s.kind !== undefined && s.check === "split_view";
+
 /**
- * The refusal a refused run names: its last ADVISORIES_REJECTED signal that names a check, dated from the first refusal
- * of the row.
+ * The refusal a run names: a split view when there was one, else its last ADVISORIES_REJECTED signal that names a
+ * check, dated from the first refusal of the row.
  */
 export function rejectionOf(
   signals: readonly FetchSignal[],
@@ -143,7 +163,7 @@ export function rejectionOf(
     (s) => s.code === "ADVISORIES_REJECTED" && s.kind !== undefined && s.check !== undefined,
   );
   // "Nothing left to try" follows the refusal that caused it: that one is named.
-  const last = refusals.filter((s) => s.check !== "empty").at(-1) ?? refusals.at(-1);
+  const last = signals.find(splitView) ?? refusals.filter((s) => s.check !== "empty").at(-1) ?? refusals.at(-1);
   if (last?.kind === undefined || last.check === undefined) return null;
   // Refused since the first refusal in the row, whichever check refused since.
   return { kind: last.kind, check: last.check, since: prior?.since ?? at.toISOString() };
@@ -156,10 +176,12 @@ export async function runFetch(deps: FetchDeps, input: { now?: boolean } = {}): 
   const signals: FetchSignal[] = [];
   const failed: FetchStatus["failed"] = [];
   let written = 0;
+  // Whether the feed served the delegation held, or a newer one, and it verified.
+  let delegationAgrees = false;
 
   const finish = async (outcome: FetchOutcome["outcome"], seq: number | null, error: FetchError | null) => {
     const fetched = outcome === "written" || outcome === "unchanged";
-    const head = await heldHead(deps.bucket, at);
+    const head = await heldHead(deps.bucket, () => deps.now());
     // A head past its expiry is out-of-date knowledge: holding it is not a successful fetch, whatever this run did.
     const ok = fetched && head?.expired_since == null;
     const status: FetchStatus = {
@@ -167,13 +189,29 @@ export async function runFetch(deps: FetchDeps, input: { now?: boolean } = {}): 
       mode: deps.mode,
       last_success: ok ? at.toISOString() : (prior?.last_success ?? null),
       failing_since: fetched ? null : (prior?.failing_since ?? at.toISOString()),
-      failed,
+      // One failure a source, its first, in source order: a strict reader takes no more entries than there are sources.
+      failed: deps.sources.flatMap((s) => failed.find((f) => f.source === s.name) ?? []),
       last_error: fetched ? null : error,
       last_attempt: at.toISOString(),
       head,
     };
-    // Written only while refused: a status with no refusal stays the shape an older strict reader parses.
-    const rejected = error === "rejected" ? rejectionOf(signals, prior?.rejected ?? null, at) : null;
+    // Written only while a refusal stands: a status with none stays the shape an older strict reader parses. A second
+    // delegation for the serial held is refused while the run goes on with the one held, so it is named either way.
+    const before = prior?.rejected ?? null;
+    const refused = error === "rejected" || signals.some(splitView);
+    const named = refused ? rejectionOf(signals, before, at) : null;
+    // A run that could not check the feed settles nothing. A split view outlasts every later failure, and one between
+    // two delegations also a second head and a fetch that read no delegation: only a successful fetch, the head read
+    // back and inside its lifetime, that verified the delegation held, or a newer one, settles it.
+    const split = before?.check === "split_view";
+    const open = split && before.kind === "delegation" && !(ok && head !== null && delegationAgrees);
+    const rejected = open
+      ? before
+      : fetched || named?.check === "split_view"
+        ? named
+        : split
+          ? before
+          : (named ?? before);
     if (rejected !== null) status.rejected = rejected;
     await deps.bucket.replace(STATUS_KEY, json(status));
     return { outcome, seq, written, signals, status };
@@ -212,6 +250,17 @@ export async function runFetch(deps: FetchDeps, input: { now?: boolean } = {}): 
         signals.push({ code: "ADVISORIES_REJECTED", source: s.name, kind, check: m.check });
       }
       throw new Refusal({ code: "ADVISORIES_REJECTED", kind, check: "empty" });
+    };
+
+    // Puts the file a verified head or manifest names at its key. A key is a seq or a serial, not a hash, so a feed
+    // that was reset can reuse one: other bytes already there are replaced, never left for the scanner to refuse.
+    const store = async (kind: "shard" | "delta", key: string, want: { sha256: string; bytes: number }) => {
+      const stored = await storedFile(deps.bucket, key, BOUNDS[kind]);
+      const taken = stored !== null;
+      if (taken && fileMatches(kind, stored, want).ok) return;
+      const bytes = await content(kind, { sha256: want.sha256, bytes: want.bytes });
+      await (taken ? deps.bucket.replace(key, bytes) : deps.bucket.putOnce(key, bytes));
+      written += 1;
     };
 
     // The head a reset names: head/<seq> as published, verified like any head (both feed keys under the delegation, not
@@ -254,7 +303,9 @@ export async function runFetch(deps: FetchDeps, input: { now?: boolean } = {}): 
         continue;
       }
       const n = newestDelegation(delegation, v.delegation);
-      if (n.conflict) signals.push({ code: "ADVISORIES_SPLIT_VIEW", source: r.source, kind: "delegation" });
+      if (n.conflict)
+        signals.push({ code: "ADVISORIES_SPLIT_VIEW", source: r.source, kind: "delegation", check: "split_view" });
+      if (v.delegation.sha256 === n.delegation.sha256) delegationAgrees = true;
       if (n.changed) {
         delegation = n.delegation;
         delegationBytes = r.bytes;
@@ -374,24 +425,22 @@ export async function runFetch(deps: FetchDeps, input: { now?: boolean } = {}): 
       next = step.state;
     }
 
-    // Content first, the head last. A snapshot already held is not fetched again.
+    // Content first, the head last. A snapshot already held is not fetched again while the chain goes on from it: its
+    // manifest must be the one the head names and still verify, signatures included. A chain that starts over (a reset,
+    // or no chain kept) takes nothing in the bucket on trust: each shard is read back and checked.
     const serial = h.snapshot.serial;
-    const haveManifest = (await deps.bucket.get(OBJECTS.manifest(serial), BOUNDS.manifest)) !== null;
-    if (!haveManifest) {
-      for (const s of manifest.verified.manifest.shards) {
-        const bytes = await content("shard", { sha256: s.sha256, bytes: s.bytes });
-        await deps.bucket.putOnce(OBJECTS.shard(serial, s.name), bytes);
-        written += 1;
-      }
-      await deps.bucket.putOnce(OBJECTS.manifest(serial), mBytes);
+    const heldManifest = await storedFile(deps.bucket, OBJECTS.manifest(serial), BOUNDS.manifest);
+    const kept = heldManifest === null ? null : verifyManifest(heldManifest, ctx);
+    const same = kept?.ok === true && headNamesManifest(h, kept.verified);
+    if (!same || reset || chain === null)
+      for (const s of manifest.verified.manifest.shards) await store("shard", OBJECTS.shard(serial, s.name), s);
+    if (!same) {
+      if (heldManifest === null) await deps.bucket.putOnce(OBJECTS.manifest(serial), mBytes);
+      else await deps.bucket.replace(OBJECTS.manifest(serial), mBytes);
       written += 1;
     }
     const catchup = await content("catchup", { sha256: h.catchup.sha256, bytes: h.catchup.bytes });
-    for (const d of h.deltas) {
-      const bytes = await content("delta", { sha256: d.sha256, bytes: d.bytes });
-      await deps.bucket.putOnce(OBJECTS.delta(d.seq), bytes);
-      written += 1;
-    }
+    for (const d of h.deltas) await store("delta", OBJECTS.delta(d.seq), d);
     if (resetBytes !== null) await deps.bucket.putOnce(OBJECTS.resetHead(delegation.serial), resetBytes);
     await deps.bucket.replace(OBJECTS.catchup, catchup);
     if (delegationBytes !== null) await deps.bucket.replace(OBJECTS.delegation, delegationBytes);

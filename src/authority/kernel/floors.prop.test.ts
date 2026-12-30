@@ -163,7 +163,7 @@ describe("assurance rows, both ways, at every value", () => {
     floor_authority: "synced" as const,
   };
 
-  it("takes restraint one way and root with the 72-hour lock the other, never one keeper both ways", () => {
+  it("takes restraint one way and root with the root.long lock the other, never one keeper both ways", () => {
     let pairs = 0;
     for (const [key, values] of Object.entries(VALUES)) {
       for (const a of values) {

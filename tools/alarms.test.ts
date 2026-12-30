@@ -169,13 +169,13 @@ it("counts the global DNS watcher's pattern exactly as the template renders it",
     sizedTemplateDocs({ ...INSTALL_VALUES, EDGE_ZONE_IDS: list }).find(
       (d) => d.template === "hub-global" && d.logicalId === "EdgeZoneWatcherRule",
     )?.size;
-  for (const list of [ids(1, 21), ids(41, 21), ids(40, 33), ids(43, 33), ids(44, 33), [...ids(20, 33), ...ids(20, 14)]])
+  for (const list of [ids(1, 21), ids(41, 21), ids(40, 33), ids(42, 33), ids(43, 33), [...ids(20, 33), ...ids(20, 14)]])
     expect(size(list), `${list.length} ids`).toBe(watcherPatternChars(list));
   expect(EVENT_PATTERN_MAX_CHARS).toBe(CAPS.eventPattern);
-  expect(watcherZonesFit(ids(43, 33).join(","))).toBe(true);
-  expect(size(ids(43, 33))).toBeLessThanOrEqual(CAPS.eventPattern);
-  expect(watcherZonesFit(ids(44, 33).join(","))).toBe(false);
-  expect(size(ids(44, 33))).toBeGreaterThan(CAPS.eventPattern);
+  expect(watcherZonesFit(ids(42, 33).join(","))).toBe(true);
+  expect(size(ids(42, 33))).toBeLessThanOrEqual(CAPS.eventPattern);
+  expect(watcherZonesFit(ids(43, 33).join(","))).toBe(false);
+  expect(size(ids(43, 33))).toBeGreaterThan(CAPS.eventPattern);
 });
 
 describe("every alarm this product creates can be acted on (K8)", () => {
@@ -2137,9 +2137,8 @@ describe("the notice topic and its address", () => {
       TopicArn: { Ref: "NoticeTopic" },
       Protocol: "email",
       Endpoint: { Ref: "NoticeEmail" },
-      // the owner-only readback (audience=owner) is filtered out of every slot but the owner's.
+      // No filter: an alarm has no message attribute, and SNS never passes such a message through a filter.
       FilterPolicyScope: "MessageAttributes",
-      FilterPolicy: { audience: [{ exists: false }] },
     });
     // Signed at genesis beside AlertEmail, in the fixed widening list.
     expect(ALARM_MAIL_PARAMS.map((x) => x.name)).toContain("NoticeEmail");
@@ -2452,7 +2451,7 @@ describe("the lane's alarms and watchers", () => {
     }
     const lane = JSON.stringify(props(hub, "LaneWatcherRule").EventPattern);
     for (const s of [
-      '"eventBusName":["wardensec-trail"]',
+      '"eventBusName":["wardensec-trail",{"suffix":":event-bus/wardensec-trail"}]',
       '"/wardensec-lane"',
       '"/wardensec-lane-priority"',
       '"SetQueueAttributes"',

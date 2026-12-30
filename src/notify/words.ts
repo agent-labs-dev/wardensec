@@ -23,6 +23,10 @@ export const CASE_WORDS = Object.freeze({
   blindedSubject: (ref: string, sources: string) =>
     `${ACCOUNT_STATUS_WORDS.blinded}: case ${ref}, ${sources} went dark`,
   attackSubject: (ref: string) => `${ACCOUNT_STATUS_WORDS.under_attack}: case ${ref}`,
+  heldBackSubject: "Warden: case alert, details held back",
+  heldBack: (kind: "blinded" | "under_attack") =>
+    `A case is ${ACCOUNT_STATUS_WORDS[kind]}. Warden's safety check held back the details.`,
+  noticeId: (reference: string) => `Notice ID: ${reference}`,
   overflowSubject: (cases: string) =>
     `${cases} ${ACCOUNT_STATUS_WORDS.under_attack.toLowerCase()} or ${ACCOUNT_STATUS_WORDS.blinded.toLowerCase()}`,
   overflow: (cases: string) =>
@@ -43,9 +47,10 @@ export const DEFEND_WORDS = Object.freeze({
 });
 
 export const WITHHELD_WORDS = Object.freeze({
-  run: (run: string, code: string) => `Run ${run} finished; the report was withheld by the delivery gate: ${code}.`,
-  slackSubject: (kind: string) => `Warden: a ${kind} message was withheld by the delivery gate`,
-  slackBody: (kind: string, code: string) => `A ${kind} message was withheld by the delivery gate: ${code}.`,
+  run: (run: string, code: string) =>
+    `Run ${run} finished; the report was held back by Warden's safety check: ${code}.`,
+  slackSubject: (kind: string) => `Warden: a ${kind} message was held back by its safety check`,
+  slackBody: (kind: string, code: string) => `A ${kind} message was held back by Warden's safety check: ${code}.`,
   slackRead: "Open your console yourself to read it.",
 });
 
@@ -83,6 +88,7 @@ export const DIGEST_WORDS = Object.freeze({
   tasks: (n: string) => `Approver tasks open: ${n}.`,
   holds: (n: string) => `Holds that end within 12 hours: ${n}.`,
   findings: "Read them on the Findings page of your console.",
+  id: (finished: string, scan: string) => `Digest ID: ${finished}, ${scan}. A repeat has the same ID.`,
   casesAndFindings: "Open the Suspected section in Cases and check Findings.",
 });
 

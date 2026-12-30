@@ -1,5 +1,5 @@
 # Build context = repo root. The Dockerfile's test stage is the gate that runs the whole suite -
-# ci.yml runs it as its test-stage job, beside tools/ alone (--config tools/vitest.tools.config.ts) -
+# ci.yml runs it as its test-stage job, beside one part for the suites that need .git (tools/history-tests.json) -
 # and those suites read the repository's own shape: the workflows, the PR template, README.md, docs/ and runbooks/. A path the context drops is
 # therefore not a failing assertion on the pull request, it is an ENOENT in the image build of a commit that already
 # merged. So the context is the repository minus history, build output, local state and secrets, and that set

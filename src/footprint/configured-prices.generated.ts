@@ -15,7 +15,7 @@ export const LISTING_PRICE_FACTS: Readonly<Record<string, PriceFacts>> = {
   "ecs/ScannerSchedule": { fargate: { tasks: 1, vcpu: 1, gib: 3 }, schedule: "rate(5 minutes)" },
   "ecs/EgressService": { fargate: { tasks: 2, vcpu: 0.25, gib: 0.5 } },
   "ecs/LaneService": { fargate: { tasks: 1, vcpu: 0.5, gib: 1 } },
-  "ecs/PreviewService": { fargate: { tasks: 1, vcpu: 0.5, gib: 1 } },
+  "ecs/PreviewService": { fargate: { tasks: 1, vcpu: 0.5, gib: 2 } },
   "edge/Alb": { publicIpv4: 2 },
   "hub/UnusedAccessAnalyzer": { analyzerType: "ACCOUNT_UNUSED_ACCESS" },
   "hub/StsEndpoint": { endpointType: "Interface", zones: 2 },
@@ -43,5 +43,5 @@ export const ECS_SMALL_PRICE_FACTS: Readonly<Record<string, PriceFacts>> = {
   ConsoleService: { fargate: { tasks: 1, vcpu: 0.5, gib: 1 } },
   EgressService: { fargate: { tasks: 1, vcpu: 0.25, gib: 0.5 } },
   LaneService: { fargate: { tasks: 1, vcpu: 0.25, gib: 0.5 } },
-  PreviewService: { fargate: { tasks: 1, vcpu: 0.5, gib: 1 } },
+  PreviewService: { fargate: { tasks: 1, vcpu: 0.5, gib: 2 } },
 };

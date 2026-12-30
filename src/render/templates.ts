@@ -4,7 +4,13 @@ import type { DisplayName } from "../normalise/handles.js";
 import { nodePortGuidanceTitle } from "../rules/posture/V-014b.js";
 import { loadTemplates } from "../rules/templates.js";
 import { CHECK_COPY, PR_ONLY } from "./check-copy.js";
-import { secretRotationWhat, trustChangeWhat } from "./check-copy-resource.js";
+import {
+  deletedMfaCopy,
+  keptManagementAccess,
+  secretRotationWhat,
+  standingKeyWhat,
+  trustChangeWhat,
+} from "./check-copy-resource.js";
 import { escHtml, untrustedHtml } from "./escape.js";
 
 // Static text the renderer may emit beside structured data.
@@ -174,7 +180,7 @@ export const REPLY_COPY: Readonly<Record<TemplateId, ReplyCopy>> = {
   },
   "R-04": {
     label: "IAM access keys were minted in a pattern that does not match normal use",
-    what: "New long-lived IAM access keys appeared in a shape the rule flags: a burst, keys across several users at once, a key on a dormant user, or a key minted straight after a revocation.",
+    what: "New long-lived IAM access keys appeared in a shape the rule flags: a burst, keys across several users at once, a key beside one that is old or not used for a month, or a key minted straight after a revocation.",
     why: "A long-lived access key is a password that never expires and works from anywhere on the internet. Minting extra keys is the ordinary way an intruder keeps access after the door they came through is shut.",
     fix: "Find every consumer of the keys first and move each one to a role, then deactivate the key: deactivation is reversible, deletion is not.",
     agent: `Find the consumers before anyone touches the keys: search this repository and the CI configuration for the principals named above, and list every place a static key is read. Open a pull request that moves each consumer you find to a role assumption or Pod Identity. Do not delete a key and do not deactivate one from code: deactivation is the reversible step and it belongs to a person who can watch what breaks.`,
@@ -189,21 +195,21 @@ export const REPLY_COPY: Readonly<Record<TemplateId, ReplyCopy>> = {
   "R-06": {
     label: "a snapshot or export is shared outside the organization",
     what: "An EBS or RDS snapshot, an AMI, or an export task is readable by an account outside this organization.",
-    why: "A snapshot is a complete copy of the data. Sharing one moves the whole database out of the environment without anyone touching the database.",
+    why: "A snapshot or an image is a complete copy of the data. Whoever it is shared with can take all of it.",
     fix: "Remove the out-of-organization share where the snapshot or export is defined, and add the organization condition so the next one cannot be created shared.",
     agent: `Open a pull request that removes the out-of-organization share where the snapshot or export is defined, and adds the organization condition so the next one cannot be created shared. Do not delete the snapshot itself. ${PR_ONLY}`,
   },
   "R-07": {
     label: "a trust relationship points at something no live cluster or account matches",
     what: "An OIDC or SAML provider, or a role trust document, trusts an issuer or an account that nothing in the environment answers for.",
-    why: "A trust relationship is a way in that needs no password. One aimed at an issuer nobody runs is either a leftover or a back door, and from the outside the two look identical.",
+    why: "A trust relationship is a way into the account that needs no password. Whoever it trusts can use it for as long as it stands.",
     fix: "Delete the provider or the trust statement if nothing uses it; otherwise condition it on the exact issuer, audience and subject the workload presents.",
     agent: `Open a pull request that deletes the provider or the trust statement if nothing uses it, or narrows it with a condition on the exact issuer, audience and subject the workload presents. Show in the body which live cluster or organization account matches the trust after your change. Do not edit the trust document in the console. ${PR_ONLY}`,
   },
   "R-08": {
     label: "a policy allows everything, with no condition on it",
     what: "A policy document allows wildcard actions on wildcard resources with nothing narrowing it: no condition on principal, source, tag or region.",
-    why: "It is a standing key to the account that anything holding the policy can use at any time from anywhere, and nothing in the logs looks unusual when it is used.",
+    why: "A standing permission works at any time and from anywhere for whoever holds it, and for whoever steals the credentials behind it.",
     fix: "Replace the wildcard statement with the actions and resources its holders exercised, plus a condition on the accounts, regions or tags in use.",
     agent: `Open a pull request that replaces the wildcard statement with the actions and resources the holders exercised over a stated window, plus a condition scoping it to the accounts, regions or tags in use. Keep the policy and its name; change its document. Do not make the new version the default in the live account. ${PR_ONLY}`,
   },
@@ -339,7 +345,7 @@ export const REPLY_COPY: Readonly<Record<TemplateId, ReplyCopy>> = {
     what: "An IAM role, identity provider or instance profile has no recorded use for months, or points at something that no longer exists. Nothing about that switches it off: whoever can reach it still gets what it grants.",
     why: "Access nobody uses is access nobody watches. It is where an intruder settles in unnoticed, and a trust aimed at something deleted re-arms the moment someone recreates that thing under the same name.",
     fix: "Back it up, then delete it through the infrastructure code that owns it. Where Warden cannot see everything that might rely on it, quarantine it first and delete it after 14 quiet days.",
-    agent: `Remove each identity listed under this instruction through the infrastructure code that owns it, and keep a backup. First, search this repository and the CI and deployment configuration for its name and ARN, and list every reference, including resource policies that name it as a principal; if a reference shows a live consumer, stop and report it. Second, write a backup of its current definition as a JSON file beside the change: for a role, the trust document, attached policy ARNs, inline policies, permissions boundary, tags and instance profiles; for an identity provider, its ARN, its metadata document or issuer URL, client ids and thumbprints; for an instance profile, its ARN and role. Third, if the finding says consumer status unknown, quarantine in this pull request instead of deleting: add an inline policy to the role that denies every action, and say in the body that deletion follows in a second pull request after 14 days in which Warden did not report the quarantined role as assumed. Otherwise delete the definition in this pull request. If no code in this repository defines the identity but the repository manages that account, add an import for it in one commit and its removal in the next, so the plan shows one import and one destroy; if the repository does not manage that account, stop and say so. Never recreate a deleted identity provider to satisfy a trust. ${PR_ONLY}`,
+    agent: `Remove each identity listed under this instruction through the infrastructure code that owns it, and keep a backup. First, search this repository and the CI and deployment configuration for its name and ARN, and list every reference, including resource policies that name it as a principal; if a reference shows a live consumer, stop and report it. If a role's trust names your organization's management account, change nothing on that role and report it: it may be the only way back into the account. Second, write a backup of its current definition as a JSON file beside the change: for a role, the trust document, attached policy ARNs, inline policies, permissions boundary, tags and instance profiles; for an identity provider, its ARN, its metadata document or issuer URL, client ids and thumbprints; for an instance profile, its ARN and role. Third, if the finding says consumer status unknown, quarantine in this pull request instead of deleting: add an inline policy to the role that denies every action, and say in the body that deletion follows in a second pull request after 14 days in which Warden did not report the quarantined role as assumed. Otherwise delete the definition in this pull request. If no code in this repository defines the identity but the repository manages that account, add an import for it in one commit and its removal in the next, so the plan shows one import and one destroy; if the repository does not manage that account, stop and say so. Never recreate a deleted identity provider to satisfy a trust. ${PR_ONLY}`,
   },
   "R-17": {
     label: "an IAM user credential nobody uses is still live",
@@ -429,6 +435,29 @@ function reviewStep(rule: string, title: string): string | undefined {
   return REVIEW[rule];
 }
 
+/**
+ * A runbook's reason is about one kind of problem, and a rule files other checks under the same runbook. Where the
+ * reason is not true for all of them, this says which titles it stands on. Null: none.
+ */
+const REASON_FITS: Partial<Record<TemplateId, RegExp | null>> = {
+  "R-03": /trail/i,
+  "R-05": /\badmin/i,
+  "R-06": /\bshar(?:ed|ing)\b/,
+  "R-09": /^(?!aws-auth ConfigMap).*(?:cluster-admin|system:masters|wildcard verbs|creator retains admin)/i,
+  "R-10": /^Root /,
+  "R-29": null,
+};
+
+/** A runbook's words for one of its checks. Where its reason is about another problem, the check's own sentence stands. */
+function lentCopy(runbook: TemplateId, title: string, says: string, facts: Facts | undefined): ReplyCopy {
+  const copy = REPLY_COPY[runbook];
+  const fits = REASON_FITS[runbook];
+  // A set of servers can be weak in its hop limit alone. The reason is about the old metadata service.
+  const other = runbook === "R-12" && facts?.imdsv1_instances === 0;
+  if (!other && (fits === undefined || fits?.test(title) === true)) return copy;
+  return { ...copy, why: `${says.charAt(0).toUpperCase()}${says.slice(1)}.` };
+}
+
 // The copy for one finding: the template's, with the check's own label (and, where the template's paragraph is wrong
 // for it, its own "what", "why", "fix", "agent" or runbook) over the top.
 export function copyFor(f: {
@@ -443,20 +472,21 @@ export function copyFor(f: {
   const over = CHECK_COPY[checkKey(f.rule_id, title)];
   const advice = nodePort === undefined || nodePort === title ? over : CHECK_COPY[checkKey(f.rule_id, nodePort)];
   const runbook = over?.runbook ?? f.remediation_template;
-  const base = REPLY_COPY[runbook];
+  const base = lentCopy(runbook, title, over?.label ?? title, f.facts);
   const guidance = over?.guidance?.[runbook];
   const next =
     advice?.next ??
     (f.state === "UNOBSERVED"
       ? "Check the collection receipt for the missing read and confirm coverage before acting."
       : reviewStep(f.rule_id, title));
-  return {
+  const copy: ResolvedCopy = {
     ...base,
     runbook,
     label: over?.label ?? base.label,
     ...(over?.what === undefined ? {} : { what: over.what }),
     ...trustChangeWhat(f),
     ...secretRotationWhat(f),
+    ...standingKeyWhat(f),
     ...(over?.why === undefined ? {} : { why: over.why }),
     ...(advice?.fix === undefined ? {} : { fix: advice.fix }),
     ...(next === undefined ? {} : { next }),
@@ -477,7 +507,9 @@ export function copyFor(f: {
             "Read the archived finding and check for archive calls that name its detector and finding ID. Report any gaps. Do not change the finding.",
         }
       : {}),
+    ...deletedMfaCopy(f),
   };
+  return { ...copy, ...keptManagementAccess(f, copy) };
 }
 
 // The case narrative, rendered.

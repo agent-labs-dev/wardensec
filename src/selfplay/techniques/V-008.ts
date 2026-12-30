@@ -25,7 +25,7 @@ export const technique: Technique = {
           restore: [FOREIGN_ACCOUNT],
         });
       },
-      expect: [{ rule: "V-008", title: "RDS snapshot shared with an out-of-org account" }],
+      expect: [{ rule: "V-008", title: "RDS snapshot shared with an out-of-org account", min: "critical" }],
     },
   ],
 };

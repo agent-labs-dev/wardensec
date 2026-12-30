@@ -282,6 +282,55 @@ describe("loadConfig", () => {
 // The operators file has no YAML reader and no suite: nothing reads operators.yaml, as nothing reads the frozen
 // decision ledger. The default quorum is held below.
 
+describe("the release a workstation reader is told", () => {
+  const release = { release_sha256: "1".repeat(64), kernel_sha256: "2".repeat(64) };
+  const bucket = "wardensec-release-123456789012-abcdefgh";
+  const INSTALL_YAML = `instance_id: abcdefgh\n${MINIMAL_CONFIG_YAML}`;
+  const withBlock = (block: unknown, config = INSTALL_YAML) =>
+    makeEstate({ config: `${config}reader_release: ${JSON.stringify(block)}\n` });
+
+  it("takes it off before the schema and moves no hash", () => {
+    const plain = loadConfig({ paths: makeEstate({ config: INSTALL_YAML }), env: {} });
+    expect(plain).not.toHaveProperty("readerRelease");
+    const told = loadConfig({ paths: withBlock({ ...release, bucket }), env: {} });
+    expect(told.readerRelease).toEqual({ release, bucket });
+    expect(told.config).toEqual(plain.config);
+    expect(told.hashes).toEqual(plain.hashes);
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "v0.1.1"],
+    ["a list", []],
+    ["a missing field", release],
+    ["an extra field", { ...release, bucket, note: "x" }],
+    ["a short hash", { ...release, kernel_sha256: "ab", bucket }],
+    ["another bucket", { ...release, bucket: "someone-elses-bucket" }],
+    ["another account's bucket", { ...release, bucket: "wardensec-release-111122223333-abcdefgh" }],
+    ["another install's bucket", { ...release, bucket: "wardensec-release-123456789012-hgfedcba" }],
+    ["the state bucket", { ...release, bucket: "wardensec-state-123456789012-abcdefgh" }],
+    ["a bucket that is no text", { ...release, bucket: [bucket] }],
+  ])("refuses %s in its place", (_name, block) => {
+    const e = failure(() => loadConfig({ paths: withBlock(block), env: {} }));
+    expect([e.code, e.exitCode]).toEqual(["CONFIG_INVALID", 65]);
+    expect((e as ConfigInvalidError).issues.map((i) => i.path)).toEqual(["reader_release"]);
+  });
+
+  it("holds the bucket to the install the config names, not to the state bucket's name alone", () => {
+    const e = failure(() => loadConfig({ paths: withBlock({ ...release, bucket }, MINIMAL_CONFIG_YAML), env: {} }));
+    expect((e as ConfigInvalidError).issues).toEqual([
+      { path: "reader_release", message: "bucket is not the release bucket of this install" },
+    ]);
+  });
+
+  it("is refused where Warden is installed, so config cannot tell a cluster its release", () => {
+    const paths = withBlock({ ...release, bucket });
+    const clusterArn = "arn:aws:ecs:us-east-1:123456789012:cluster/wardensec";
+    for (const o of [{ env: { KUBERNETES_SERVICE_HOST: "10.0.0.1" } }, { env: {}, ecsTask: { clusterArn } }])
+      expect(failure(() => loadConfig({ paths, ...o })).code).toBe("CONFIG_INVALID");
+  });
+});
+
 describe("no policy mount", () => {
   it("never opens an operators.yaml an older install mounted, and ignores WARDEN_POLICY_DIR", () => {
     const yaml = "operators:\n  - email: alice@example.com\n    credentials: []\napprovals:\n  critical_suppress: 2\n";

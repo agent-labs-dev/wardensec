@@ -3,6 +3,7 @@ import { ALERT_TEST_ROUTE_WORDS, ALERT_TEST_ROUTES } from "../../../authority/ke
 import { RunId } from "../../../model/primitives.js";
 import { SCAN_KIND_WORDS } from "../../../obs/words.js";
 import { dashRunId } from "../../../render/__fixtures__/dashboard.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { dumpViolations } from "../../words/plain.js";
@@ -42,7 +43,7 @@ const SECTION_TITLES = ["Watching", "Agents", "Defend", "People", "Alerts", "Exc
 describe("the Settings page", () => {
   it("has seven sections in order, each an anchor in the section list, under Settings in the rail", async () => {
     const h = await harness(signed());
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     expect(res.body).toContain("<title>Settings · Warden AI</title>");
     expect(res.body).toContain('<a href="/settings" aria-current="page">Settings</a>');
@@ -50,7 +51,8 @@ describe("the Settings page", () => {
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
     for (const id of ["watching", "agents", "defend", "people", "alerts", "exceptions", "licence"]) {
-      expect(res.body).toContain(`<a href="#${id}">`);
+      // Each section is a page of its own, under its tab.
+      expect(res.body).toContain(`href="/settings?tab=${id === "exceptions" ? "waits" : id}"`);
       expect(res.body).toContain(`id="${id}"`);
     }
   });
@@ -61,16 +63,15 @@ describe("the Settings page", () => {
       ["clusters", ["clusters", "w-clusters"]],
       ["license", ["license", "licence"]],
     ] as const) {
-      for (const path of ["/settings", `/settings?tab=${tab}`]) {
-        const body = (await h.get(ALICE, path)).body;
-        for (const id of ids) expect(body.split(`id="${id}"`)).toHaveLength(2);
-      }
+      // The index sends an older link to a place on to this page (lines.test.ts).
+      const body = (await h.get(ALICE, `/settings?tab=${tab}`)).body;
+      for (const id of ids) expect(body.split(`id="${id}"`)).toHaveLength(2);
     }
   });
 
   it("gives an approver a Change on every row and shows a signed value with who signed it", async () => {
     const h = await harness(signed());
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.body).toContain("Signed by AB on");
     expect(res.body).toContain("<summary>Change</summary>");
     // Each section is a table of rows, a row at its default shows only its value.
@@ -81,7 +82,7 @@ describe("the Settings page", () => {
 
   it("gives a viewer the values and no control", async () => {
     const h = await harness(signed());
-    const res = await h.get(VIEWER, "/settings");
+    const res = await everySection(h, VIEWER);
     expect(res.status).toBe(200);
     expect(res.body).toContain("You can read these settings. An approver changes them.");
     // The one form a viewer gets is the find by name, which reads.
@@ -92,9 +93,9 @@ describe("the Settings page", () => {
 
   it("shows no value it cannot read: with no ledger it says changes wait and shows the headlines alone", async () => {
     const h = await harness(null);
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
-    expect(res.body).toContain("Cannot read the ledger: changes wait.");
+    expect(res.body).toContain("Cannot read the signed record: changes wait.");
     // No policy row: only the licence, which has its own read, may show.
     expect(res.body).not.toMatch(/class="setting" id="s-(?!licence")/);
     const main = res.body.slice(res.body.indexOf("<main"), res.body.indexOf("</main>"));
@@ -103,7 +104,7 @@ describe("the Settings page", () => {
 
   it("only shows the effective state for a value its reader proves", async () => {
     const h = await harness(signed());
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     // The one signed row's reader, the scheduled run, ships in this release; nothing else claims anything.
     expect(res.body.match(/class="setting-state">In force</g)?.length).toBe(1);
     expect(res.body).not.toContain("Applied");
@@ -133,7 +134,7 @@ describe("the Settings page", () => {
       notice_subscriptions: { at: earlier, confirmed: 0, pending: 1 },
     });
     // name the accepted count before the address is confirmed.
-    const pending = await h.get(ALICE, "/settings");
+    const pending = await everySection(h, ALICE);
     expect(pending.body).toContain("4 notices accepted. The subscription check showed no confirmed email recipients.");
     await store.state.withProfile("log").putPost({
       ...post,
@@ -145,7 +146,7 @@ describe("the Settings page", () => {
       history: null,
       board: { ...board, run: { ...board.run, run_id: log, started: later } },
     });
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     expect(page.status).toBe(200);
     expect(page.body).toContain(`<a href="/runs/${log}">${SCAN_KIND_WORDS.change} of`);
     expect(page.body).toContain(
@@ -170,19 +171,19 @@ describe("the Settings page", () => {
       notice_held: 4,
       notice_subscriptions: { at, confirmed: 0, pending: 1 },
     });
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     expect(page.body).toContain("4 notices held for email confirmation.");
     expect(page.body).not.toContain("The Notice topic accepted 4 messages");
   });
 
   it("keeps standing rules accessible without enabling a legacy model or probe", async () => {
     const h = await harness(signed());
-    expect((await h.get(ALICE, "/settings")).body).toContain('<a href="/agents"');
+    expect((await everySection(h, ALICE)).body).toContain('<a href="/agents"');
     h.deps.config.installedScanner = true;
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     expect(page.status).toBe(200);
     expect(page.body).not.toContain('<a href="/agents"');
-    expect(page.body).toContain('href="#agents"');
+    expect(page.body).toContain('href="/settings?tab=agents"');
     expect(page.body).toContain('name="key" value="agent.standing_rules"');
     expect(page.body).not.toContain('name="key" value="agents.models"');
     expect(page.body).not.toContain('name="key" value="agents.model_target"');
@@ -219,7 +220,7 @@ describe("the Settings page", () => {
 
   it("finds a setting by its name or key across the page, folded rows too, each linked to its own page", async () => {
     const h = await harness(signed());
-    const page = (await h.get(VIEWER, "/settings")).body;
+    const page = (await everySection(h, VIEWER)).body;
     expect(page).toContain('<form method="get" action="/settings" role="search" class="settings-find">');
     expect(page).not.toContain("data-find-results");
     for (const q of ["time%20ZONE", "digest.timezone"]) {
@@ -261,7 +262,7 @@ describe("refused alert recipients through Settings", () => {
     h.deps.gateJournal = async () => rows;
     const page = async () => {
       h.clock.now = new Date(L.t);
-      const response = await h.get(VIEWER, "/settings");
+      const response = await everySection(h, VIEWER);
       expect(response.status).toBe(200);
       return response.body;
     };
@@ -344,25 +345,25 @@ describe("gate rows read the reconcile journal", () => {
 
   it("says it waits for the install service with no journal, or when the journal cannot be read", async () => {
     for (const j of [undefined, () => Promise.resolve(null), () => Promise.reject(new Error("AccessDenied"))]) {
-      const res = await (await gateHarness(j)).get(ALICE, "/settings");
+      const res = await (await gateHarness(j)).get(ALICE, "/settings?tab=watching");
       expect(row(res.body)).toContain("Signed; waiting for the install service");
       expect(row(res.body)).not.toContain("Applied");
     }
   });
 
   it("says applying until a run names the record, then Applied or the install service's refusal", async () => {
-    const applying = await (await gateHarness(() => Promise.resolve([]))).get(ALICE, "/settings");
+    const applying = await (await gateHarness(() => Promise.resolve([]))).get(ALICE, "/settings?tab=watching");
     expect(row(applying.body)).toContain("Signed, applying");
     const applied = await (await gateHarness(() => Promise.resolve([{ record_sha256: REC, outcome: "applied" }]))).get(
       ALICE,
-      "/settings",
+      "/settings?tab=watching",
     );
     expect(row(applied.body)).toContain("Applied");
     const refused = await (
       await gateHarness(() =>
         Promise.resolve([{ record_sha256: REC, outcome: "refused", refusal: "GATE_PARAM_UNSIGNED" }]),
       )
-    ).get(ALICE, "/settings");
+    ).get(ALICE, "/settings?tab=watching");
     expect(row(refused.body)).toContain(
       "The signed change did not take effect because the plan did not match the signed value, so sign again to try it.",
     );
@@ -389,10 +390,10 @@ describe("gate rows read the reconcile journal", () => {
 });
 
 describe("Settings as rows", () => {
-  it("is one table of rows per section, with a sticky section list and never a disclosure inside a disclosure", async () => {
+  it("is one table of rows per section, with the sections as tabs and never a disclosure inside a disclosure", async () => {
     const h = await harness(signed());
-    const res = await h.get(ALICE, "/settings");
-    expect(res.body).toContain('<nav class="toc settings-sections"');
+    const res = await everySection(h, ALICE);
+    expect(res.body).toMatch(/<nav class="section-tabs"[^>]* data-settings-tabs/);
     expect(res.body).toContain('<table class="setting-rows">');
     expect(dumpViolations(res.body)).toEqual([]);
     // The signed row opens in full; a row at its default shows only its value.
@@ -432,7 +433,7 @@ describe("Settings as rows", () => {
 
   it("gives a folded row its Change form over the page and its own Change page, and a viewer the value without it", async () => {
     const h = await harness(signed());
-    const page = (await h.get(ALICE, "/settings")).body;
+    const page = (await everySection(h, ALICE)).body;
     const pop =
       /<div class="setting-change setting-pop" id="s-rules-shadow_days-change" popover>[\s\S]*?<\/div>/.exec(
         page,
@@ -441,7 +442,7 @@ describe("Settings as rows", () => {
     expect(pop).toContain('action="/authority/policy.change/draft"');
     expect(pop).toContain('name="key" value="rules.shadow_days"');
     expect(pop).toContain('href="/settings/change/rules.shadow_days"');
-    expect((await h.get(VIEWER, "/settings")).body).not.toContain("popovertarget=");
+    expect((await everySection(h, VIEWER)).body).not.toContain("popovertarget=");
     const res = await h.get(ALICE, "/settings/change/rules.shadow_days");
     expect(res.status).toBe(200);
     expect(res.body).toMatch(/<h1>[^<]+<\/h1>/);

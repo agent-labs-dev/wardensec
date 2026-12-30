@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { summarizeRegionalCoverage } from "../../install/regional-audit.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { CONSOLE_CSS } from "../css.js";
 import { CASE_CSS } from "../css-case.js";
@@ -8,11 +7,10 @@ import { NOW_CSS } from "../css-now.js";
 import { PLAN_CSS } from "../css-plan.js";
 import { type ShellInput, shell, TABS } from "../html.js";
 import type { PlanView } from "../model/cases.js";
-import type { LiveAudit } from "../model/live-audit.js";
 import { planBlocks } from "../plan/words.js";
 import { routeMetaByKey } from "../route-registry.js";
 import { RAIL_WORDS } from "../words/rail.js";
-import { liveHead, liveSections, segments } from "./now.js";
+import { headClock, liveSections, segments } from "./now.js";
 import { planHtml } from "./plan.js";
 
 const base: ShellInput = {
@@ -77,9 +75,10 @@ describe("rail dock and grouped navigation", () => {
     expect(ctx.match(/aria-current="page"/g)).toHaveLength(1);
   });
 
-  it("nests the five common links under their primary destinations", () => {
-    for (const active of ["now", "cases", "defend"] as const) {
-      const out = page({ active });
+  it("nests the same links under their primary destinations on every page, so no entry moves", () => {
+    // Passkeys, the keeper's own, joins as the last entry while Settings is open, so it moves none of these.
+    for (const active of ["now", "findings", "vulns", "cases", "defend", "runs", "install"] as const) {
+      const out = page({ active, role: "viewer" });
       const dock = out.slice(out.indexOf('<div class="rail-dock">'), out.indexOf('<div class="sidebar-foot"'));
       const hrefs = [...dock.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);
       expect(hrefs, active).toEqual([
@@ -87,13 +86,17 @@ describe("rail dock and grouped navigation", () => {
         "/needs",
         "/posture",
         "/findings",
+        "/vulnerabilities",
+        "/overview",
         "/cases",
         "/defend",
         "/runs",
+        "/ledger",
         "/settings",
         "/install",
         "/install/reference/health",
         "/rules",
+        "/agents",
       ]);
     }
   });
@@ -135,7 +138,6 @@ describe("shared visual contract", () => {
     expect(CONSOLE_CSS).toContain(".rail-item{display:contents}");
     expect(NOW_CSS).toContain(".band-grid .segs:not(.steps){gap:var(--s-05)");
     expect(NOW_CSS).not.toContain(".band-grid .segs:not(.steps){gap:0");
-    expect(NOW_CSS).toContain(".now-sect.needs .items.shared-urgency{display:grid");
     expect(CASE_SUMMARY_CSS).toContain(".case-plan-act{");
     expect(CASE_SUMMARY_CSS).toContain("background:var(--bg-2)");
     expect(PLAN_CSS).toContain(".step-attention{");
@@ -274,8 +276,9 @@ describe("each reviewed cascade and ground is held on its own element", () => {
     expect(ruleBody(CONSOLE_CSS, ".rail-dock .rail-item>.wd-icon")).toContain("pointer-events:none");
   });
 
-  it("keeps the attack metrics strip on the inset ground, distinct from the attack surface", () => {
-    expect(NOW_CSS).toContain(".now-ember .band-grid{background:var(--bg-inset)");
+  it("sets the attack metrics on the attack surface itself, with no box in the box", () => {
+    expect(NOW_CSS).not.toContain(".now-ember .band-grid{background");
+    expect(NOW_CSS).toMatch(/\.band-grid\{[^}]*border-top:var\(--hairline\) solid var\(--attack-line\)/);
     expect(NOW_CSS).toContain(".now-ember{background:var(--attack-fill)");
   });
 
@@ -374,7 +377,7 @@ describe("each reviewed cascade and ground is held on its own element", () => {
     }
   });
 
-  it("orders the home measures so the narrowest band wins, and keeps the needs tile and its chevron", () => {
+  it("orders the home measures so the narrowest band wins", () => {
     const mid = NOW_CSS.indexOf("@media (max-width:1100px){.now-ember .band-grid{grid-template-columns:repeat(2");
     const phone = NOW_CSS.indexOf("@media(max-width:640px){.now-ember .band-grid{grid-template-columns:repeat(2");
     const tiny = NOW_CSS.indexOf("@media(max-width:359px){.now-ember .band-grid{grid-template-columns:minmax(0,1fr)}");
@@ -382,10 +385,6 @@ describe("each reviewed cascade and ground is held on its own element", () => {
     expect(phone).toBeGreaterThan(mid);
     expect(tiny).toBeGreaterThan(phone);
     expect(NOW_CSS).not.toContain(".item.need{background:transparent");
-    expect(NOW_CSS).toContain('.item.need>.act:only-child::after{content:"›"');
-    expect(NOW_CSS).toContain(
-      ".now-sect.needs .shared-urgency>.item.need{min-width:0;grid-template-columns:minmax(0,1fr);gap:var(--s-2);padding:var(--s-3);background:var(--bg-inset);border:var(--hairline) solid var(--line-1)",
-    );
   });
 
   it("lays the case facts out four, then two, then one", () => {
@@ -411,44 +410,23 @@ describe("each reviewed cascade and ground is held on its own element", () => {
     expect(rows).toEqual([
       [needs?.path, needs?.name],
       [tab("findings")?.[1], tab("findings")?.[2]],
+      [tab("vulns")?.[1], tab("vulns")?.[2]],
+      [tab("overview")?.[1], tab("overview")?.[2]],
+      [tab("ledger")?.[1], tab("ledger")?.[2]],
       [install?.[1], install?.[2]],
       [`${install?.[1]}/reference/health`, RAIL_WORDS.health_link],
       [tab("rules")?.[1], tab("rules")?.[2]],
+      [tab("agents")?.[1], tab("agents")?.[2]],
     ]);
   });
 });
 
 describe("the audit header and the containment count", () => {
   const NOW_MS = Date.parse("2026-10-19T14:05:00Z");
-  const iso = (ms: number) => new Date(ms).toISOString();
-  const auditOf = (over: Partial<LiveAudit> = {}): LiveAudit => ({
-    now: NOW_MS,
-    receipts: [{ ended: iso(NOW_MS - 30_000) } as never],
-    newestEvent: iso(NOW_MS - 60_000),
-    oldestAgeS: 4,
-    ready: true,
-    scopeRead: true,
-    scopes: [],
-    regionalSummary: summarizeRegionalCoverage([]),
-    ...over,
-  });
-
-  it("carries the reader dot and dividers between separated 24px measures on the audit branch", () => {
-    const head = liveHead({} as never, NOW_MS, false, undefined, null, auditOf());
-    expect(head).toContain('<span class="beat" aria-hidden="true"></span>');
-    expect(head).toContain('<span class="sep" aria-hidden="true"></span>');
-    expect(head).toContain("<span>Reader cycle");
-    expect(head).toContain("<span>Queue wait 4 s</span>");
-    expect(CONSOLE_CSS).toContain(".livehead>*:not(.beat):not(.sep){min-height:var(--s-6)");
-    expect(ruleBody(CONSOLE_CSS, ".livehead .sep")).toContain("border-left:var(--hairline) solid var(--line-1)");
-  });
-
-  it("keeps the dot neutral when only the event age is known, and marks a reader behind", () => {
-    const neutral = liveHead({} as never, NOW_MS, false, undefined, null, auditOf({ receipts: [] }));
-    expect(neutral).toContain('<span class="beat quiet" aria-hidden="true"></span>');
-    const behind = liveHead({} as never, NOW_MS, false, undefined, null, auditOf({ oldestAgeS: 685, ready: false }));
-    expect(behind).toContain('<span class="beat stale" aria-hidden="true"></span>');
-    expect(behind).toContain("Last AWS event");
+  it("draws the clock alone in the head", () => {
+    expect(headClock(NOW_MS)).toMatch(
+      /^<span class="livehead[^>]*><time class="clock" data-clock>[^<]*<\/time><\/span>$/,
+    );
   });
 
   it("puts the containment count above its meter", async () => {

@@ -556,4 +556,27 @@ describe("a form a person can read and fill (settings forms)", () => {
     const read = readPolicyForm(form({ key: "agents.models", op: "set", subject: "lead", v: MODEL_OFF }));
     expect(read?.change).toEqual({ key: "agents.models", op: "set", subject: "lead", value: MODEL_OFF });
   });
+
+  it("ticks an export's formats instead of asking for them typed, and reads the ticks as the same record", () => {
+    const html = renderPolicyForm(policyForm(row("export.targets")), [], { intent: "t", id: "x" });
+    for (const f of ["ocsf", "asff", "csv", "jsonl"])
+      expect(html).toMatch(new RegExp(`<input type="checkbox"[^>]*name="v\\.formats"[^>]*value="${f}"`));
+    expect(html).not.toMatch(/<textarea[^>]*name="v\.formats"/);
+    const fields = {
+      key: "export.targets",
+      op: "add",
+      "v.id": '"x-02"',
+      "v.sink": '"files"',
+      "v.content": "findings",
+      "v.min_severity": '"medium"',
+      "v.text_mode": '"escaped"',
+      expires: "2026-10-02T16:15",
+    };
+    const ticked = new URLSearchParams(fields);
+    ticked.append("v.formats", "csv");
+    ticked.append("v.formats", "jsonl");
+    const typed = new URLSearchParams({ ...fields, "v.formats": "csv\njsonl" });
+    expect(readPolicyForm(ticked)?.change).toBeDefined();
+    expect(readPolicyForm(ticked)).toEqual(readPolicyForm(typed));
+  });
 });

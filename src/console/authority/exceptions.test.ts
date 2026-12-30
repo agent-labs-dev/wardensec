@@ -6,19 +6,22 @@ import type { FoldState } from "../../authority/kernel/fold.js";
 import type { ExceptionReasonCode } from "../../authority/kernel/kinds/exceptions.js";
 import { NEVER_QUIET } from "../../authority/kernel/policykeys.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
-import { finding } from "../../model/__fixtures__/samples.js";
+import { finding, RUN_ID } from "../../model/__fixtures__/samples.js";
 import { type Finding, findingIdFor } from "../../model/index.js";
-import { dashboardInput } from "../../render/__fixtures__/dashboard.js";
+import { DASH_ACCT_A, dashboardInput, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
 import { sweepDashboardInput } from "../../render/dashboard.js";
 import { DashboardInput } from "../../render/dashboard-types.js";
 import { databaseFinding, protectedInputs } from "../../rules/__fixtures__/finding-admission.js";
-import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
+import { checkDraft, fillDraftForm, fillPostForm } from "../../signer/__fixtures__/draft-roundtrip.js";
+import { RP_ID } from "../../testing/authority-ledger.js";
+import { ALICE, consoleHarness, HIGH, seedBoard } from "../__fixtures__/signing.js";
 import { renderBulkRenewSection } from "../findings-query.js";
 import { bodiesOf, K1, Ledger, newKey, run } from "../pages/__fixtures__/authority.js";
 import { renderFindings } from "../pages/findings.js";
 import { exceptionsSection } from "../pages/settings/exceptions.js";
-import { EXCEPTION_REFUSAL_WORDS } from "../words/exceptions.js";
+import { EXCEPTION_REFUSAL_WORDS, EXCEPTIONS_SECTION, FINDING_EXCEPTION_WORDS } from "../words/exceptions.js";
 import { SignOutcomes } from "./decide.js";
+import { AUTHORITY_DRAFT_FORM } from "./draft.js";
 import {
   type BoardBasis,
   CLASS_MAX_DAYS,
@@ -778,5 +781,115 @@ describe("multi-select bulk exception renewal", () => {
     expect(JSON.parse(handed.body).kind).toBe("suppress");
     expect(handed.return).toBe("/authority/suppress/decide");
     expect(handed.door).toMatch(/^[A-Za-z0-9_-]{40,800}$/);
+  });
+});
+
+// The finding page's forms are judged by the newest finished scan too: a scan with limits will do, and without one the
+// form comes back as it was filled in.
+describe("an exception, judged by the newest finished scan", () => {
+  const SHOWN: Finding = { ...HIGH, facts: { check: "imds_v1", weak_count: 5 } };
+  const PAGE = `/f/${SHOWN.finding_id.slice(2)}`;
+
+  async function withScan(state: DashboardInput["run"]["state"]) {
+    const t = setup();
+    const h = await consoleHarness(undefined, { hosts: { signer: RP_ID, console: "console.wd.example.test" } });
+    h.clock.now = t.now();
+    const empty = emptyDashboardInput();
+    const ends = (as: DashboardInput["run"]["state"]) =>
+      seedBoard(
+        h.state,
+        [SHOWN],
+        {
+          run: { ...empty.run, run_id: RUN_ID, started: new Date(t.L.t - 20 * 60_000).toISOString(), state: as },
+          coverage: {
+            ...empty.coverage,
+            receipts: ["OK", "OK", "FAILED"].map((status) => ({
+              collector: "s3",
+              account: DASH_ACCT_A,
+              region: "us-east-1",
+              status,
+              ...(status === "OK" ? {} : { reason: "Throttled" }),
+            })),
+          },
+        },
+        h.bucket,
+      );
+    await ends(state);
+    h.deps.authority = {
+      fold: () => Promise.resolve(run(t.L)),
+      invoke: () => Promise.reject(new Error("nothing is signed here")),
+      keeperOf: (identity) => (identity.email === ALICE ? K1 : null),
+      outcomes: new SignOutcomes(),
+    };
+    h.deps.kube = {
+      cronJob: () => Promise.resolve({ schedule: "*/5 * * * *", suspend: false, lastScheduleTime: null }),
+      activeJobs: () => Promise.resolve([]),
+    };
+    return { t, h, ends };
+  }
+  const typed = { note: "Shared by the 'docs' team <public>", days: "12" };
+
+  it.each(["PARTIAL", "DEGRADED"] as const)(
+    "reaches the review with a %s scan, which says what was not read",
+    async (state) => {
+      const { h } = await withScan(state);
+      for (const kind of ["suppress", "accept_class"] as const) {
+        const form = fillDraftForm((await h.get(ALICE, PAGE)).body, kind, typed);
+        const res = await h.post(ALICE, `/authority/${kind}/draft`, form);
+        expect(res.status, res.body).toBe(200);
+        expect(res.body).toMatch(
+          /Based on the scan of \d+ \w+(?: \d{4})?, \d\d:\d\d UTC\. It finished 2 of 3 reads\. Findings from the missing read are not counted here\./,
+        );
+      }
+    },
+  );
+
+  it.each(["FAILED", "FAILED_POST"] as const)("asks for a scan after %s and keeps everything typed", async (state) => {
+    const { t, h, ends } = await withScan(state);
+    for (const [kind, heading] of [
+      ["suppress", FINDING_EXCEPTION_WORDS.one],
+      ["accept_class", FINDING_EXCEPTION_WORDS.all],
+    ] as const) {
+      const sent = fillDraftForm((await h.get(ALICE, PAGE)).body, kind, typed);
+      const res = await h.post(ALICE, `/authority/${kind}/draft`, sent);
+      expect(res.status, kind).toBe(422);
+      expect(res.body).toContain(
+        `Not saved.</strong> ${EXCEPTION_REFUSAL_WORDS.basis_unavailable} The next one starts`,
+      );
+      expect(res.body).toContain(`<h1>${heading}</h1>`);
+      expect(res.body).toContain(`<a href="${PAGE}">Back to the finding</a>`);
+      expect({ ...fillDraftForm(res.body, kind, {}), intent: "" }).toEqual({ ...sent, intent: "" });
+      expect(fillPostForm(res.body, "/runs/request", {}, "Start a scan now").note).toContain(heading);
+
+      // Forty minutes later a scan has finished. The form that came back is good as it stands: reviewed, signed, counted.
+      const back = fillDraftForm(res.body, kind, {});
+      await ends("PARTIAL");
+      t.L.wait(40 * 60_000);
+      const signed = await checkDraft({ L: t.L, a: t.a, h }, kind, back);
+      expect(signed.note).toBe(typed.note);
+      await ends(state);
+      h.clock.now = t.now();
+    }
+  });
+
+  it("keeps a renewal's words too, and needs no scan to end an exception", async () => {
+    const { t, h } = await withScan("FAILED");
+    const landed = land(
+      t,
+      draftSuppress(
+        run(t.L),
+        { finding: SHOWN, ahash: AHASH, basis: basis([SHOWN]), days: 7, note: "First", actor: K1 },
+        t.now(),
+      ),
+    );
+    const seq = String(landed.exceptions[0]?.seq);
+    h.clock.now = t.now();
+    const renewal = { renew: seq, ...typed };
+    const res = await h.post(ALICE, "/authority/suppress/draft", renewal, AUTHORITY_DRAFT_FORM);
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(`<h1>${EXCEPTIONS_SECTION.renew}</h1>`);
+    expect(fillDraftForm(res.body, "suppress", {})).toMatchObject(renewal);
+    const end = await h.post(ALICE, "/authority/revoke/draft", { end: seq, note: "Fixed." }, AUTHORITY_DRAFT_FORM);
+    expect(end.body).not.toContain(EXCEPTION_REFUSAL_WORDS.basis_unavailable);
   });
 });

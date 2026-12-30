@@ -1,5 +1,5 @@
 import type { EventRecord } from "../model/event.js";
-import { type EvidenceRecord, KIND_COLLECTOR } from "../model/evidence.js";
+import { type EvidenceRecord, KIND_COLLECTOR, SELF_VOUCHING_KINDS } from "../model/evidence.js";
 import { NOT_PUSHED } from "../model/ledger.js";
 import {
   type BaselineStatus,
@@ -11,19 +11,12 @@ import {
 import type { Eid, IsoDateTime, RunId, Sha256Hex } from "../model/primitives.js";
 import type { CollectorId, CollectorReceipt } from "../model/receipt.js";
 import { isStateError } from "./errors.js";
+import { onlyReportRefused, type RecordFor } from "./refused-report.js";
 import type { PostRecord, RunListing, Snapshot, StateStore } from "./s3.js";
 
-// Baseline selection and acceptance semantics: the manifest is the acceptance record; the baseline is the most recent
-// manifest in {COMPLETE, PARTIAL} passing the digest cross-check that the ledger records; a PARTIAL manifest
-// contributes only scopes whose receipts were OK; a manifest without a confirmed post is re-posted once.
-//
-// "That the ledger records" is the clause a crash needs. Step 10 writes the manifest before the post, the post
-// record and the ledger record, so a pod killed in between leaves a manifest that says COMPLETE over a run that never
-// finished: nothing was delivered, the dead-man never counted it, and its successor chained from the ledger head
-// past it. Read as a baseline it was a completed run in every reader but the ledger, and the chain walk two runs
-// later read the resulting fork as an edit (RUN_CHAIN_BROKEN, CRITICAL). The ledger is written last and is the
-// authority on which runs completed, so a manifest newer than its head is `unrecorded` — a run that stopped before
-// it finished — and a manifest a later run named in `set_aside` is the same run, already reported.
+// Baseline selection: newest ledger-recorded COMPLETE/PARTIAL manifest passing digest verification (PARTIAL uses OK
+// scopes only; unconfirmed posts re-post once). A DEGRADED run sealed as having lost only its report reads as PARTIAL.
+// The ledger is written last, so a manifest newer than its head is `unrecorded`, and one named in `set_aside` is skipped.
 
 export type DigestVerdict = "OK" | "SUSPECT" | "UNVERIFIED";
 
@@ -53,7 +46,7 @@ export interface Baseline {
   run_id: RunId | null;
   status: BaselineStatus;
   partial: boolean;
-  // "all" for a COMPLETE baseline; the OK receipt scopes of a PARTIAL one.
+  // "all" for a COMPLETE baseline; the OK receipt scopes of any other.
   ok_scopes: ReadonlySet<ScopeId> | "all";
   // Manifest present, post.json absent or not 200: the successor re-posts the NEW set once, labelled
   // "re-posted (unconfirmed delivery)".
@@ -75,6 +68,8 @@ export interface SelectBaselineOptions {
   // manifest newer than it is `unrecorded` and never a baseline. Absent: the ledger was not consulted and every
   // manifest is taken at its word, which is what a caller with no ledger (a unit fixture, a read-only tool) gets.
   newest_recorded?: RunId | null;
+  // A run's record as the ledger holds it, never its copy in the bucket. Absent: no DEGRADED run is a baseline.
+  recordFor?: RecordFor;
 }
 
 // A manifest the ledger has not recorded: newer than its newest record, or every manifest when it records none.
@@ -234,8 +229,13 @@ export async function selectBaseline(store: StateStore, options: SelectBaselineO
       skipped.push({ run_id: run.run_id, reason: "foreign" });
       continue;
     }
+    // Another run's manifest under this run's key: its records would be read against this run's ledger and post.
+    if (manifest.run_id !== run.run_id) {
+      skipped.push({ run_id: run.run_id, reason: "invalid" });
+      continue;
+    }
     for (const id of manifest.set_aside ?? []) setAside.add(id);
-    if (!BASELINE_STATES.has(manifest.state)) {
+    if (!BASELINE_STATES.has(manifest.state) && !(await onlyReportRefused(store, manifest, options.recordFor))) {
       skipped.push({ run_id: run.run_id, reason: "state", state: manifest.state });
       continue;
     }
@@ -246,7 +246,8 @@ export async function selectBaseline(store: StateStore, options: SelectBaselineO
     }
     const post = run.post ? await store.getPost(run.run_id) : null;
     const unconfirmed = !postConfirmed(post);
-    const partial = manifest.state === "PARTIAL";
+    // What a refused report's run read is not told apart from a partial read: only its OK scopes count.
+    const partial = manifest.state !== "COMPLETE";
     return {
       mode: "BASELINE",
       manifest,
@@ -277,7 +278,7 @@ export function baselineView(baseline: Baseline, snapshot: Snapshot | null): Bas
   const view: BaselineView = { evidence: [], events: [], index: {}, excluded_evidence: 0, excluded_events: 0 };
   if (snapshot === null || baseline.mode === "BOOTSTRAP") return view;
   for (const e of snapshot.evidence) {
-    if (scopeContributes(baseline, evidenceScopeId(e))) {
+    if (SELF_VOUCHING_KINDS.has(e.kind) || scopeContributes(baseline, evidenceScopeId(e))) {
       view.evidence.push(e);
       view.index[e.eid] = { ahash: e.ahash, vhash: e.vhash };
     } else view.excluded_evidence += 1;

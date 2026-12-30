@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { ROOT1, run, SHELLS, sha, world } from "../launcher/fixture.js";
+import { ago, DAY, ROOT1, run, SHELLS, serveIndex, sha, world } from "../launcher/fixture.js";
 import { wrapLines } from "../src/cli/terminal.js";
 import {
   latestBaseUpdateCommand,
@@ -193,6 +193,14 @@ describe("printed release commands", () => {
   it("renders the command messages whole at widths 40 through 120 and parses the extracted commands", async () => {
     const w = world();
     try {
+      const shell = SHELLS[0] ?? { name: "dash", argv: ["dash"] };
+      const published = { name: release, seq: 7, date: ago(5 * DAY), channel: "stable" as const };
+      w.publish(published);
+      const stored = readFileSync(join(w.data, "trust", "index.txt"));
+      serveIndex(w, { serial: 6, prev: sha(stored), releases: [published] });
+      const fetched = run(w, shell, ["bundle", "fetch", "--to", release]);
+      expect(fetched.status, fetched.stderr).toBe(0);
+      const bundle = join(w.dir, `warden-${release}.wdb`);
       const launcher = buildLauncher()
         .replace("  wd_keep=$wd_w/out/wdb", "  return 0\n  wd_keep=$wd_w/out/wdb")
         .replace(
@@ -256,6 +264,11 @@ describe("printed release commands", () => {
           if (line !== undefined) parsed.add(line.slice(start, start + command.length));
         }
       }
+      const bundled = [...parsed].filter((text) => text.includes("--bundle <file>"));
+      expect(bundled.map((text) => / (base-update|upgrade) --to /.exec(text)?.[1]).sort()).toEqual([
+        "base-update",
+        "upgrade",
+      ]);
       for (const text of parsed) {
         const words = text
           .replace(/--root-sha256=\S+/, `--root-sha256=${sha(ROOT1)}`)
@@ -266,10 +279,11 @@ describe("printed release commands", () => {
           .replace(/<(?:the plan )?hash>/g, hash)
           .replace(/<(?:release|version)>/g, release)
           .replace(/<id>/g, "A03")
+          .replace("--bundle <file>", `--bundle ${bundle}`)
           .replace(/<[^>]*>/g, "example")
           .split(/\s+/)
           .slice(1);
-        const result = run(w, SHELLS[0] ?? { name: "dash", argv: ["dash"] }, words);
+        const result = run(w, shell, words);
         expect(result.status, `${text}\n${result.stderr}`).toBe(0);
       }
       // The root-pinned forms without --to, which eks-access takes on a first install and eks-access-remove always.
@@ -279,7 +293,7 @@ describe("printed release commands", () => {
           .replace(/--root-sha256=\S+/, `--root-sha256=${sha(ROOT1)}`)
           .split(/\s+/)
           .slice(1);
-        const result = run(w, SHELLS[0] ?? { name: "dash", argv: ["dash"] }, words);
+        const result = run(w, shell, words);
         expect(result.status, `${text}\n${result.stderr}`).toBe(0);
       }
     } finally {

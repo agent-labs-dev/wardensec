@@ -16,8 +16,8 @@ vi.mock("../../authority/kernel/data/license-keys.json", async () =>
 // The first hour of a fresh install, read through the production stages and the console's own readers and routes. The
 // full-run dead-man alarm counts finished full runs per hour over 25 hours with missing data as breaching, so on a
 // fresh install it is in alarm before the first full run has finished and stays there until CloudWatch counts that
-// run's heartbeat. Now judges the watch from the console's own reads; the alarm is named as itself, with when it was
-// read, never read as the watch stopping, and a newer read replaces an older one. A real stop still says Not watching.
+// run's heartbeat. Home judges the watch from the console's own reads, so a ringing alarm changes no word there. Health
+// names it, with when it was read, and a newer read replaces an older one. A real stop still says so on Home.
 
 const awsAt = (ms: number): TrustedTime => ({
   local_ms: ms,
@@ -77,14 +77,26 @@ async function consoleOn(estate: ReturnType<typeof makeOfflineEstate>, defendSin
   return { h, readers };
 }
 
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ");
+const mainOf = (html: string) => text(html.slice(html.indexOf("<main"), html.indexOf("</main>")));
+/** Warden's one state on Home, by its mark, and Home's own words. */
+const homeOf = (html: string) => ({
+  state: /data-warden-state="([a-z-]+)"/.exec(html)?.[1],
+  words: mainOf(html),
+});
 
 async function nowKey(h: Awaited<ReturnType<typeof consoleOn>>["h"]): Promise<string> {
   return (JSON.parse((await h.get(ALICE, "/api/now")).body) as { key: string }).key;
 }
 
-describe("the first hour of a fresh install: Now judges the watch from its own reads", () => {
-  it("refreshes the alarm independently of the scan", { timeout: 120_000 }, async () => {
+describe("the first hour of a fresh install: Home judges the watch from its own reads", () => {
+  it("says the same on Home while an alarm of Warden's own rings as when it is quiet, and lists it on Health", {
+    timeout: 120_000,
+  }, async () => {
     const estate = makeOfflineEstate();
     await liveRun(estate, 1);
     const { h } = await consoleOn(estate);
@@ -103,13 +115,15 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
       ],
     });
     const alarmKey = await nowKey(h);
-    expect(text((await h.get(ALICE, "/")).body)).toContain("No change check finished inside the alarm window");
+    const rings = homeOf((await h.get(ALICE, "/")).body);
+    expect(rings.words).not.toContain("No change check finished inside the alarm window");
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toContain("No change check finished inside the alarm window");
     state = "OK";
-    expect(await nowKey(h)).not.toBe(alarmKey);
-    expect(text((await h.get(ALICE, "/")).body)).not.toContain("wardensec-deadman-log was in alarm");
+    expect(await nowKey(h)).toBe(alarmKey);
+    expect(homeOf((await h.get(ALICE, "/")).body)).toEqual(rings);
   });
 
-  it("a dead-man alarm in alarm since before the first full scan: watching, the alarm named as read, Health not failing", {
+  it("a dead-man alarm in alarm since before the first full scan: Home stays calm, Health names it and does not fail", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -118,11 +132,11 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     await liveRun(estate, 1);
     const { h, readers } = await consoleOn(estate);
     h.clock.now = new Date(h.clock.now.getTime() + 20 * 60_000);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).not.toContain("Not watching");
-    expect(page).not.toContain("is not watching");
-    expect(page).toMatch(
-      /When Warden read it at \d\d:\d\d UTC, the dead-man alarm wardensec-deadman was in alarm \(since \d\d:\d\d UTC, from before this install(&#39;|')s first full scan started\)/,
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("gaps");
+    expect(home.words).not.toContain("wardensec-deadman");
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toMatch(
+      /When Warden read it at .{0,60} , wardensec-deadman was in alarm \(since [^)]+\), from before this install's first full scan started\./,
     );
     expect(await nowKey(h)).not.toMatch(/^not_watching/);
     const health = await readers.health();
@@ -132,7 +146,7 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     expect(health?.unanswered?.find((u) => u.id === "alarms.pager")?.kind).toBe("not_due");
   });
 
-  it("a newer read wins: the change check reads the alarm OK, and ten hours on Now names nothing and Health passes it", {
+  it("a newer read wins: the change check reads the alarm OK, and ten hours on Health passes it", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -147,28 +161,29 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     // The change checks of those ten hours read it OK as well; the newest one is what the console holds.
     estate.clock.advance(10 * HOUR - 20 * 60_000);
     await liveRun(estate, 3, { profile: "log", again: true });
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).not.toContain("wardensec-deadman");
-    expect(page).not.toContain("Not watching");
+    expect(homeOf((await h.get(ALICE, "/")).body).state).toBe("gaps");
     expect((await readers.health())?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("pass");
   });
 
-  it("no newer read: the full scan's read ten hours old is told as a read at its time, never as the present", {
+  it("no change check in the ten hours after the first full scan: Home says that it is late, not that all is well", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
     estate.deadman = deadmanIn("ALARM", new Date(estate.clock.now() - 10 * 60_000));
     await liveRun(estate, 1);
     const { h } = await consoleOn(estate);
-    h.clock.now = new Date(h.clock.now.getTime() + 10 * HOUR);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).toContain("When Warden read it at");
-    expect(page).toContain("the dead-man alarm wardensec-deadman was in alarm");
-    expect(page).not.toContain("has been in alarm");
-    expect(page).not.toContain("is firing");
+    const scanned = h.clock.now.getTime();
+    h.clock.now = new Date(scanned + HOUR);
+    expect(homeOf((await h.get(ALICE, "/")).body).state).toBe("gaps");
+    h.clock.now = new Date(scanned + 10 * HOUR);
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("not-watching");
+    expect(home.words).toContain("The next change check is late. None has finished yet.");
+    // Health still tells the scan's read of the alarm as a read at its time, never as the present.
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toMatch(/When Warden read it at .{0,60} , wardensec-deadman/);
   });
 
-  it("the same alarm still in alarm at the second full scan: Health fails on it; no word on Now, rail included, says Not watching", {
+  it("the same alarm still in alarm at the second full scan: Health fails on it, and Home does not change", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -181,17 +196,16 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     const health = await readers.health();
     expect(health?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
     expect(health?.full.verdict).toBe("failing");
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).not.toContain("Not watching");
-    expect(page).not.toContain("is not watching");
-    expect(page).toContain("the paging alarm wardensec-deadman was firing");
-    // The rail says what failed: a check Warden runs on itself.
-    expect(page).toContain("Failing");
-    expect(page).toContain("A check Warden runs on itself is failing");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("gaps");
+    expect(home.words).not.toContain("wardensec-deadman");
+    const install = mainOf((await h.get(ALICE, "/install")).body);
+    expect(install).toContain("An alarm of Warden's own was ringing when Warden last read them.");
+    expect(install).toContain("wardensec-deadman In alarm since");
     expect(await nowKey(h)).not.toMatch(/^not_watching/);
   });
 
-  it("names a paging alarm other than the dead-man by its AWS name, on Now and on Health", {
+  it("names a paging alarm other than the dead-man by its AWS name, on Health and not on Home", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -201,15 +215,16 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     await liveRun(estate, 1);
     const { h, readers } = await consoleOn(estate);
     h.clock.now = new Date(h.clock.now.getTime() + 20 * 60_000);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).toContain("the paging alarm wardensec-dns-long-qname was firing");
-    expect(page).not.toContain("Not watching");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("gaps");
+    expect(home.words).not.toContain("wardensec-dns-long-qname");
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toContain("wardensec-dns-long-qname In alarm since");
     const health = await readers.health();
     expect(health?.paging?.map((a) => a.alarm)).toEqual(["dns_long_qname"]);
     expect(health?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
   });
 
-  it("Defend's dead-man in alarm from after the first scan started: Now names what Health names, as itself", {
+  it("Defend's dead-man in alarm from after the first scan started: Health names it, and Home does not change", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -220,11 +235,12 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     const { h, readers } = await consoleOn(estate);
     h.clock.now = new Date(h.clock.now.getTime() + 20 * 60_000);
     const health = await readers.health();
-    const named = (health?.paging ?? []).map((a) => a.alarm);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(named).toEqual(["defend_deadman"]);
+    expect((health?.paging ?? []).map((a) => a.alarm)).toEqual(["defend_deadman"]);
     expect(health?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
-    expect(page).toContain("the paging alarm wardensec-defend-deadman was firing");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("gaps");
+    expect(home.words).not.toContain("wardensec-defend-deadman");
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toContain("wardensec-defend-deadman In alarm since");
   });
 
   // Defend's dead-man alarm comes with Defend's own stack, which the guided Defend step creates after the first
@@ -245,15 +261,14 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     expect(health?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("unknown");
     expect(health?.full.verdict).not.toBe("failing");
     expect(health?.unanswered?.find((u) => u.id === "alarms.pager")?.kind).toBe("not_due");
-    const page = text((await h.get(ALICE, "/")).body).replace(/&#39;/g, "'");
-    expect(page).not.toContain("the paging alarm wardensec-defend-deadman was firing");
-    expect(page).toMatch(
-      /Defend is still being set up: when Warden read it at \d\d:\d\d UTC, its dead-man alarm wardensec-defend-deadman was in alarm \(since \d\d:\d\d UTC\), as it is until Defend's first self-check reports, due a minute after its stack stands; read still in alarm after \d\d:\d\d UTC, it counts as failing\./,
-    );
-    expect(page).not.toContain("A check Warden runs on itself is failing");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("gaps");
+    expect(home.words).not.toMatch(/Defend|alarm/);
     const install = (await h.get(ALICE, "/install")).body;
-    expect(text(install)).not.toContain("A paging alarm was firing");
-    expect(text(install).replace(/&#39;/g, "'")).toContain("Defend is still being set up");
+    expect(mainOf(install)).not.toContain("An alarm of Warden's own was ringing");
+    expect(mainOf(install)).toMatch(
+      /Defend is still being set up: when Warden read it at [^,]+, \d\d:\d\d UTC, its alarm wardensec-defend-deadman was on \(since [^)]+\)\. It clears after Defend's first check\. Still on after [^,]+, \d\d:\d\d UTC, it counts as failing\./,
+    );
     // Delivery still needs a Pager test while Defend waits for its first self-check.
     const tile = (label: string) =>
       new RegExp(`<a class="tile tile-(\\w+)"[^>]*><span class="tile-name">${label}</span>`).exec(install)?.[1];
@@ -261,7 +276,7 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     expect(tile("Defend")).toBe("due");
   });
 
-  it("the same alarm with Defend not chosen in the console's fold is firing, as before", {
+  it("the same alarm with Defend not chosen fails Health, and still changes nothing on Home", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
@@ -272,7 +287,8 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     const { h, readers } = await consoleOn(estate);
     h.clock.now = new Date(h.clock.now.getTime() + 17 * 60_000);
     expect((await readers.health())?.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
-    expect(text((await h.get(ALICE, "/")).body)).toContain("the paging alarm wardensec-defend-deadman was firing");
+    expect(homeOf((await h.get(ALICE, "/")).body).state).toBe("gaps");
+    expect(mainOf((await h.get(ALICE, "/install")).body)).toContain("wardensec-defend-deadman In alarm since");
   });
 
   it("a full scan is late by the number Health fails it at: its interval and the late-run grace after it finished", {
@@ -290,19 +306,19 @@ describe("the first hour of a fresh install: Now judges the watch from its own r
     h.clock.now = new Date(finished + day + RUN_LATE_GRACE_S * 1000 + 60_000);
     expect(await nowKey(h)).toMatch(/^not_watching/);
     h.clock.now = new Date(finished + 26 * HOUR);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).toContain("Not watching");
-    expect(page).toContain("Warden is not watching: last full read");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("not-watching");
+    expect(home.words).toMatch(/The next full scan is late\. The last one ended yesterday, \d\d:\d\d UTC\./);
   });
 
-  it("no read at all on a fresh install: Now waits for the first scan and says nothing is read yet", {
+  it("no read at all on a fresh install: Home waits for the first scan and says nothing is read yet", {
     timeout: 120_000,
   }, async () => {
     const estate = makeOfflineEstate();
     estate.deadman = deadmanIn("ALARM", new Date(estate.clock.now() - 10 * 60_000));
     const { h } = await consoleOn(estate);
-    const page = text((await h.get(ALICE, "/")).body);
-    expect(page).toContain("Warden has not read your accounts yet");
-    expect(page).not.toContain("is not watching:");
+    const home = homeOf((await h.get(ALICE, "/")).body);
+    expect(home.state).toBe("starting");
+    expect(home.words).toContain("Warden has not read your accounts yet");
   });
 });

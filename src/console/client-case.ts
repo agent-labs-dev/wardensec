@@ -19,7 +19,7 @@ export const CASE_JS = `
   var pad = function (n) { return (n < 10 ? '0' : '') + n; };
   var clockWords = function (ms) {
     var d = new Date(ms);
-    return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
+    return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
   };
   var agoWords = function (iso, now) {
     var t = Date.parse(iso || '');
@@ -34,7 +34,9 @@ export const CASE_JS = `
 
   var tick = function () {
     var now = Date.now() + offset;
-    root.querySelectorAll('[data-live-clock]').forEach(function (el) { el.textContent = clockWords(now); });
+    root.querySelectorAll('[data-live-clock]').forEach(function (el) {
+      if (el.textContent !== clockWords(now)) el.textContent = clockWords(now);
+    });
     root.querySelectorAll('[data-live-ago]').forEach(function (el) { el.textContent = agoWords(el.getAttribute('data-at'), now); });
     root.querySelectorAll('time[data-ago]').forEach(function (el) { el.textContent = agoWords(el.getAttribute('datetime'), now); });
   };
@@ -111,31 +113,40 @@ export const CASE_JS = `
 
   // A different plan: the part is replaced, and the approver is told for a moment, so a button that moved is explained.
   var CHANGED_WORDS = 'The plan changed: review the new steps';
-  var detailKey = function (d) {
-    var s = d.querySelector('summary');
-    return (d.id ? 'id:' + d.id + '|' : '') + (d.className ? 'class:' + d.className + '|' : '') + 'summary:' + (s ? s.textContent.trim() : '');
+  // Steps and rows share their words, so a control is known by where it is as well as by what it says.
+  var placeOf = function (el) {
+    for (var p = el; p && p !== root && p.getAttribute; p = p.parentNode) {
+      var step = p.getAttribute('data-step');
+      var plan = step && p.closest('[data-stage]');
+      if (step) return 'step:' + (plan ? plan.getAttribute('data-stage') : '') + ':' + step;
+      if (p.getAttribute('data-k')) return 'k:' + p.getAttribute('data-k');
+    }
+    return '';
   };
-  var focusKeyOf = function (el) {
-    if (!el || el === doc.body) return null;
-    if (el.tagName === 'SUMMARY') return 'summary:' + el.textContent.trim();
-    var field = el.getAttribute && (el.getAttribute('data-plan-field') || el.getAttribute('data-step-field'));
-    if (field) return 'field:' + field;
-    if (el.id) return 'id:' + el.id;
-    if (el.tagName === 'A' || el.tagName === 'BUTTON') return 'control:' + el.tagName + ':' + (el.getAttribute('href') || '') + ':' + el.textContent.trim();
+  var summaryOf = function (d) { var s = d.querySelector('summary'); return s ? s.textContent.trim() : ''; };
+  var detailKey = function (d) { return placeOf(d) + '|' + (d.id ? 'id:' + d.id : '') + '|summary:' + summaryOf(d); };
+  // loose leaves out where the control is and where it leads, for a new plan whose ids moved.
+  var focusKeyOf = function (el, loose) {
+    if (!el || el === doc.body || !el.getAttribute) return null;
+    var at = loose ? '' : placeOf(el) + '|';
+    if (el.tagName === 'SUMMARY') return at + 'summary:' + el.textContent.trim();
+    var field = el.getAttribute('data-plan-field') || el.getAttribute('data-step-field');
+    if (field) return at + 'field:' + field;
+    if (el.id) return at + 'id:' + el.id;
+    if (el.tagName === 'A' || el.tagName === 'BUTTON') return at + 'control:' + el.tagName + ':' + (loose ? '' : el.getAttribute('href') || '') + ':' + el.textContent.trim();
     return null;
   };
-  var findFocus = function (rootEl, key) {
-    if (!key) return null;
-    var hit = null;
-    var parts = key.split(':');
-    rootEl.querySelectorAll('summary, a, button, [data-plan-field], [data-step-field], [id]').forEach(function (n) {
-      if (hit) return;
-      if (parts[0] === 'summary' && n.tagName === 'SUMMARY' && n.textContent.trim() === key.slice(8)) hit = n;
-      else if (parts[0] === 'field' && (n.getAttribute('data-plan-field') === parts[1] || n.getAttribute('data-step-field') === parts[1])) hit = n;
-      else if (parts[0] === 'id' && n.id === parts[1]) hit = n;
-      else if (parts[0] === 'control' && (n.tagName === 'A' || n.tagName === 'BUTTON') && n.textContent.trim() === key.split(':').slice(3).join(':')) hit = n;
-    });
-    return hit;
+  var focusHits = function (rootEl, key, loose) {
+    if (!key) return [];
+    return [].slice.call(rootEl.querySelectorAll('summary, a, button, [data-plan-field], [data-step-field], [id]')).filter(function (n) { return focusKeyOf(n, loose) === key; });
+  };
+  // The same control in the same place; failing that the only one with its words. Never a guess between two.
+  var findFocus = function (rootEl, held) {
+    if (!held) return null;
+    var hits = focusHits(rootEl, held.exact, false);
+    if (hits.length > 0) return hits.length === held.of ? hits[held.at] : null;
+    var near = focusHits(rootEl, held.loose, true);
+    return near.length === 1 ? near[0] : null;
   };
   var announce = function (part, anchor) {
     var at = anchor && anchor.parentNode ? anchor : part.querySelector('[data-plan-id]');
@@ -163,9 +174,20 @@ export const CASE_JS = `
       if (hadPlans !== '' && hadPlans === planIds(adopted)) { syncPlans(here, adopted); return; }
       var before = keyed(here);
       var open = [];
-      here.querySelectorAll('details[open]').forEach(function (d) { open.push(detailKey(d)); });
+      var drawn = [].slice.call(here.querySelectorAll('details'));
+      drawn.forEach(function (d) {
+        if (!d.open) return;
+        var key = detailKey(d);
+        var same = drawn.filter(function (n) { return detailKey(n) === key; });
+        open.push({ key: key, at: same.indexOf(d), of: same.length });
+      });
       var activeEl = doc.activeElement;
-      var focusKey = activeEl && here.contains(activeEl) ? focusKeyOf(activeEl) : null;
+      var heldFocus = null;
+      if (activeEl && here.contains(activeEl)) {
+        var exact = focusKeyOf(activeEl, false);
+        var alike = focusHits(here, exact, false);
+        heldFocus = { exact: exact, loose: focusKeyOf(activeEl, true), at: alike.indexOf(activeEl), of: alike.length };
+      }
       var focusTop = activeEl && here.contains(activeEl) && activeEl.getBoundingClientRect ? activeEl.getBoundingClientRect().top : null;
       var scrollBefore = typeof window !== 'undefined' ? window.scrollY : 0;
       adopted.querySelectorAll('[data-k]').forEach(function (n) {
@@ -173,17 +195,20 @@ export const CASE_JS = `
         if (!Object.prototype.hasOwnProperty.call(before, k)) n.classList.add('fresh');
         else if (before[k] !== (n.getAttribute('data-s') || '')) n.classList.add('changed');
       });
-      open.forEach(function (key) {
-        adopted.querySelectorAll('details').forEach(function (d) { if (detailKey(d) === key || key.indexOf(detailKey(d)) >= 0 || detailKey(d).indexOf(key.split('|').pop() || '') >= 0) d.open = true; });
-        // Equivalent disclosure under a new plan id: same summary or class stays open.
-        var summaryKey = key.split('summary:').pop();
-        adopted.querySelectorAll('details').forEach(function (d) {
+      var folds = [].slice.call(adopted.querySelectorAll('details'));
+      open.forEach(function (o) {
+        var same = folds.filter(function (d) { return detailKey(d) === o.key; });
+        if (same.length === o.of) { same[o.at].open = true; return; }
+        // The same disclosure under a new plan: opened by its words, only when no other shares them.
+        var summaryKey = o.key.split('|summary:').pop();
+        if (same.length > 0 || folds.filter(function (d) { return summaryOf(d) === summaryKey; }).length !== 1) return;
+        folds.forEach(function (d) {
           var s = d.querySelector('summary');
-          if (s && summaryKey && s.textContent.trim() === summaryKey) d.open = true;
+          if (s && s.textContent.trim() === summaryKey) d.open = true;
         });
       });
       here.parentNode.replaceChild(adopted, here);
-      var restored = findFocus(adopted, focusKey);
+      var restored = findFocus(adopted, heldFocus);
       if (restored && restored.focus) {
         restored.focus({ preventScroll: true });
         if (focusTop !== null && restored.getBoundingClientRect && typeof window !== 'undefined' && window.scrollBy) {
@@ -200,12 +225,13 @@ export const CASE_JS = `
       }
       if (hadPlans !== '' && planIds(adopted) !== '') announce(adopted, restored);
     });
+    if (doc.wardenLabelTables) doc.wardenLabelTables();
     tick();
   };
 
+  var ask = doc.wardenAsk || function (url, init, read) { return fetch(url, init).then(read); };
   var fetchParts = function () {
-    return fetch(src, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } })
-      .then(function (r) { return r.ok ? r.text() : null; })
+    return ask(src, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } }, function (r) { return r.ok ? r.text() : null; })
       .then(function (t) { if (t !== null && t !== '') { swap(t); return true; } return false; });
   };
 
@@ -217,7 +243,7 @@ export const CASE_JS = `
     if (etag) headers['if-none-match'] = etag;
     (doc.wardenPollLive || fetch)('/live.json', { credentials: 'same-origin', cache: 'no-store', headers: headers })
       .then(function (r) {
-        if (r.status === 304) { if (liveRecord) root.classList.remove('stale'); beat(); return null; }
+        if (r.status === 304) { if (liveRecord) { root.classList.remove('stale'); beat(); } return null; }
         if (!r.ok) { root.classList.add('stale'); return null; }
         etag = r.headers.get('etag');
         return r.json();
@@ -225,14 +251,15 @@ export const CASE_JS = `
       .then(function (j) {
         if (!j || j.v !== 1) return null;
         try { doc.dispatchEvent(new CustomEvent('wardensec:live', { detail: j })); } catch (e) {}
-        root.classList.remove('stale');
         liveRecord = j.live === true;
-        if (!liveRecord) { root.classList.add('stale'); return null; }
+        if (liveRecord) root.classList.remove('stale'); else root.classList.add('stale');
+        // "none" and "unread" carry no record. A record that is behind still has parts to show.
+        if (!liveRecord && j.reason) return null;
         var last = j.heartbeat && j.heartbeat.last_event_at;
         if (typeof last === 'string') {
           root.querySelectorAll('[data-live-ago]').forEach(function (el) { el.setAttribute('data-at', last); });
         }
-        beat();
+        if (liveRecord) beat();
         if (typeof j.version === 'string' && j.version !== version) {
           var want = j.version;
           // The version moves only once the parts arrived, so parts that did not arrive are asked for again on the next answer.

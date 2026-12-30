@@ -206,12 +206,15 @@ export const CONTRACT = {
     "defend.follow.contradicted",
     "defend.hold.undone",
     "defend.confirm.finding",
+    "defend.fence.outside",
     // the scanner's Defend proof (src/run/defend-checks.ts).
     "selfcheck.defend",
     "selfcheck.defend.unread",
     "selfcheck.defend.failed",
     // a plan request the console would not draft, by its closed code (src/console/routes/defend.ts).
     "console.defend.plan_refused",
+    // a console write the state bucket refused (src/console/state-writes.ts): its error in closed facts, no key.
+    "console.write.failed",
   ],
   console_routes: [
     "/plans/:id",
@@ -248,6 +251,8 @@ export const CONTRACT = {
     "/defend/listener-policy/request",
     "/defend/plans/:id",
     "/defend/plans/:id/sign",
+    // the one more check of a signed plan, where one person approves.
+    "/defend/plans/:id/confirm",
     // Undo plan and Renew plan, each a plan request for a signed plan's live steps.
     "/defend/plans/:id/undo",
     "/defend/plans/:id/renew",

@@ -21,24 +21,16 @@ export interface RootFile {
   readonly sha256: string;
 }
 
-export interface LiveAct {
-  readonly act_id: string;
-  /** When the act's box ends, ISO 8601 UTC. */
-  readonly ends_at: string;
-}
-
 export interface A17Keeper {
   readonly keeper_id: string;
   readonly display: string;
 }
 
 export interface A17Input {
-  readonly want: "on" | "off";
   readonly enable: A17Enable | null;
   /** Whether the founder answered yes to the genesis Defend readback in this terminal. */
   readonly readbackConfirmed: boolean;
   readonly installedRoots: readonly RootFile[];
-  readonly liveActs: readonly LiveAct[];
   readonly keepers: readonly A17Keeper[];
   /** `assurance.second_path`: the mailed confirmation by default, the terminal renderer when signed. */
   readonly secondPath: "mail" | "terminal";
@@ -69,32 +61,6 @@ export function keysetVerdict(
     };
   }
   return { ok: true, serial: root.serial };
-}
-
-const hhmm = (iso: string): string => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toISOString().slice(11, 16);
-};
-
-const listed = (xs: readonly string[]): string =>
-  xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-
-/** The two ways to end a containment now, said the same way everywhere. */
-export const UNDO_NOW = "with two approvers at once, with one approver after a confirmation and 30 minutes";
-
-/** Off is refused while any act is live. */
-export function offVerdict(
-  live: readonly LiveAct[],
-): { readonly ok: true } | { readonly ok: false; readonly why: string } {
-  if (live.length === 0) return { ok: true };
-  const ends = [...live].sort((a, b) => (a.ends_at < b.ends_at ? -1 : 1)).map((a) => hhmm(a.ends_at));
-  return {
-    ok: false,
-    why:
-      live.length === 1
-        ? `1 action is still in force; it ends at ${ends[0]}, or you can undo it now: ${UNDO_NOW}`
-        : `${live.length} actions are still in force; they end at ${listed(ends)}, or you can undo them now: ${UNDO_NOW}`,
-  };
 }
 
 /** The words for an account signed into organisation hold mode, which the launch release does not offer. */
@@ -137,12 +103,6 @@ export function dollarLine(
 }
 
 export function a17Decide(input: A17Input): A17Decision {
-  if (input.want === "off") {
-    const off = offVerdict(input.liveActs);
-    return off.ok
-      ? { kind: "proceed", lines: ["Defend's stacks are removed; nothing of Defend's is live."], drills: [] }
-      : { kind: "refuse", why: off.why };
-  }
   const enable = input.enable;
   if (enable === null || !enable.effective) {
     return {

@@ -40,6 +40,11 @@ function run(input: ReturnType<typeof v036Input>): { findings: Finding[]; skippe
 }
 const checks = (fs: readonly Finding[]) => fs.map((f) => String(f.facts.check)).sort();
 const DECRYPT = ["kms:Decrypt"];
+const CIPHERTEXT_ONLY = [
+  "kms:GenerateDataKeyWithoutPlaintext",
+  "kms:GenerateDataKeyPairWithoutPlaintext",
+  "kms:ReEncryptTo",
+];
 
 describe("V-036 contract", () => {
   it("satisfies the rule contract, is registered, introduced by this build and matches its catalog row", () => {
@@ -97,6 +102,10 @@ describe("a host's role reaches a key without attestation", () => {
     expect(checks(at(["kms:Gen*"]))).toEqual(["enclave_key_unattested"]);
     expect(checks(at(["kms:GenerateDataKeyPair"]))).toEqual(["enclave_key_unattested"]);
     expect(at(["kms:Sign", "kms:DescribeKey"])).toEqual([]);
+    for (const a of ["Decrypt", "GenerateDataKey", "GenerateDataKeyPair", "ReEncryptFrom", "DeriveSharedSecret"]) {
+      expect(checks(at([`kms:${a}`])), a).toEqual(["enclave_key_unattested"]);
+    }
+    expect(at(CIPHERTEXT_ONLY)).toEqual([]);
   });
 
   it("requires a fixed positive pin on a host grant", () => {
@@ -131,6 +140,8 @@ describe("a host's role reaches a key without attestation", () => {
     const spare = { ...statement("Deny", DECRYPT, "any", [REQUIRE_ATTESTATION_DENY]), NotPrincipal: { Any: true } };
     expect(checks(at(spare))).toEqual(fileOne);
     expect(checks(at(statement("Deny", DECRYPT, "any", [{ ...ANY_IMAGE, op: "StringNotLike" }])))).toEqual(fileOne);
+    // A Deny on actions that return no plaintext leaves the ones that do.
+    expect(checks(at(statement("Deny", CIPHERTEXT_ONLY, "any", [REQUIRE_ATTESTATION_DENY])))).toEqual(fileOne);
     const region = { op: "StringEquals", key: "aws:RequestedRegion", values: ["none"] };
     expect(checks(at(statement("Deny", DECRYPT, "any", [REQUIRE_ATTESTATION_DENY, region])))).toEqual(fileOne);
   });

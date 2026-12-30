@@ -3,78 +3,66 @@ import { defendOn } from "../../authority/kernel/defend-on.js";
 import { POLICY_DEFAULTS } from "../../authority/kernel/policykeys.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
 import { AgentsResult } from "../../model/agents-result.js";
-import type { Finding } from "../../model/index.js";
 import { stateKeys } from "../../model/index.js";
 import type { RunId } from "../../model/primitives.js";
-import { RUN_ACTIVE_DEADLINE_MS } from "../../model/scan-deadline.js";
 import { changeLateMs } from "../../obs/change-read.js";
 import { errorInfo } from "../../obs/errors.js";
 import { alarmNameOf } from "../../obs/plane.js";
-import { escHtml } from "../../render/dashboard.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
+import { escHtml } from "../../render/html-escape.js";
 import { ulidMs } from "../../run/gate.js";
 import { listingFailureWords, type RunListing } from "../../state/s3.js";
-import { deploymentLine, deploymentNeedsAttention, deploymentOf, type ObservedDefend } from "../defend-deployment.js";
+import { deploymentOf, type ObservedDefend } from "../defend-deployment.js";
 import { firstScanDue, firstScanDueWords, firstScanWait, firstScanWaitWords, readFirstScan } from "../first-scan.js";
 import { firstRunWords } from "../freshness.js";
 import { messagePage, type NavKey, warnBanner } from "../html.js";
 import { html, redirect } from "../http.js";
-import { type LiveRead, readLive, snapOf } from "../live-read.js";
-import { accountReadsOf } from "../model/account-reads.js";
-import { fetchTelling } from "../model/advisory-fetch.js";
-import { readAlertDelivery } from "../model/alert-delivery.js";
-import { readCaseLane } from "../model/case-freshness.js";
+import { displayedHistory, type LiveRead, readLive, snapOf } from "../live-read.js";
 import { investigatingCases, type LiveSnapshot } from "../model/cases.js";
-import { nativeGuardDutyFinding } from "../model/guardduty.js";
-import { installWindowNeedsClose, installWindowNoticeHtml } from "../model/install-window.js";
 import { inertJson } from "../model/live.js";
-import { headerLiveAudit } from "../model/live-audit.js";
-import { agentsStatusOf, scanFinishedWords } from "../model/live-state.js";
-import { stackHealthRows, stillSettling } from "../model/own-health.js";
+import { agentsStatusOf } from "../model/live-state.js";
+import { stillSettling } from "../model/own-health.js";
 import { installedInvestigationLanes } from "../model/read-model.js";
-import { readRouteGaps } from "../model/scan-read.js";
 import type { SinglesTaken } from "../model/singles.js";
 import { singlesHeld } from "../model/singles-held.js";
-import { operatingGap, readConsoleVerdict } from "../model/verdict-read.js";
+import type { ConsoleVerdict } from "../model/verdict.js";
+import {
+  COMPLETE_RUNS,
+  lastCompleteRun,
+  readNeeds,
+  recentRuns,
+  stateOrUnknown,
+  stoppedFullScan,
+} from "../model/verdict-read.js";
 import { computeNow, type NowJson, notWatchingAlone, nowJson, type WatchFacts } from "../now.js";
 import { agentSettingsHtml, idleRoles } from "../pages/agents.js";
 import { caseAlertGap } from "../pages/case-alerts.js";
-import { laneCycleWords } from "../pages/case-words.js";
 import { chatPanelHtml, recordsOnly } from "../pages/chat.js";
 import { contestedActionRows } from "../pages/contested.js";
 import { currentChecks, HEALTH_NONE, validHealth } from "../pages/health.js";
 import { readFold } from "../pages/ledger.js";
-import { noticeFacts } from "../pages/needs.js";
+import { taskRows } from "../pages/needs.js";
 import {
-  homeRailQuiet,
+  HOME_WORDS,
+  headClock,
   LIVE_PAGES,
   type LivePage,
   type LivePageInput,
-  liveHead,
   liveSections,
   PAGE_TITLES,
+  scanFinished,
 } from "../pages/now.js";
 import { pqReadinessText, remainingRisks } from "../pages/posture.js";
-import { effectiveWatchState } from "../pages/quiet-scope.js";
 import { adoptedPacks } from "../pages/rules.js";
-import { verdictBanner } from "../pages/verdict-banner.js";
-import { readAdvisoryStatus } from "../pages/vuln-read.js";
 import { INSTALLED_AI_HEADING, installedAiLine } from "../scanner-ai.js";
 import type { ConsoleHealthRead, ConsoleResponse, RequestContext, Route } from "../types.js";
-import {
-  FULL_SCAN_FAILED,
-  FULL_SCAN_STOPPED,
-  LAST_FULL_SCAN_OF,
-  RUN_FAILURE_NEXT,
-  runFailureWords,
-  type ScanFailure,
-} from "../words/run-gaps.js";
-import { dateTimeWords } from "../words/when.js";
+import type { ScanFailure } from "../words/run-gaps.js";
 import { defendHeld, singlesTaken } from "./defend.js";
 import {
   dashboardReadWarning,
   displayBoard,
   frame,
+  newestManifest,
   prelude,
   savedFindings,
   scheduleNow,
@@ -87,30 +75,6 @@ import {
 // first paint would not.
 
 const VERSION_SAFE = /^[A-Za-z0-9._-]{1,64}$/;
-const COMPLETE_RUNS = new Set(["COMPLETE", "PARTIAL"]);
-
-/**
- * The last complete read the scheduled run's record shows: the board's run if it completed, else the newest complete
- * run in its history (by when it started, which is never later than when it finished).
- */
-function lastCompleteRun(board: DashboardInput | null, unrecorded: ReadonlySet<string> = new Set()): string | null {
-  if (board === null) return null;
-  if (COMPLETE_RUNS.has(board.run.state) && !unrecorded.has(board.run.run_id)) return board.run.finished;
-  const runs = board.history.runs.filter((r) => COMPLETE_RUNS.has(r.state) && !unrecorded.has(r.run_id));
-  return runs.at(-1)?.started ?? null;
-}
-
-// Include recent unrecorded runs and failures since the last complete read.
-async function recentRuns(ctx: RequestContext, since: number, lastRead: string | null) {
-  if (!Number.isFinite(since)) return { runs: [], truncated: false };
-  try {
-    const after = Math.min(since, Date.parse(lastRead ?? "") || Infinity);
-    return await ctx.deps.store.state.listRunsSince(after);
-  } catch (e) {
-    ctx.deps.log.debug("console.read.failed", { read: "runs", error: errorInfo(e) });
-    return { runs: [], truncated: true };
-  }
-}
 
 /**
  * The change check as the console's health read judged it, at the instant it judged it, so Now and Install agree.
@@ -137,6 +101,12 @@ function finishedOf(board: DashboardInput | null, runId: string | undefined): st
   return COMPLETE_RUNS.has(board.run.state) ? board.run.finished : null;
 }
 
+/** What Home says of a run list that was not read in full. A page that failed says more than that the list was cut. */
+function listingWarning(failedPage: string | undefined, cut: boolean): string | undefined {
+  if (failedPage !== undefined) return `The run list is incomplete. ${failedPage}`;
+  return cut ? "The recent run list could not be read in full. The run listing is incomplete. Reload Runs." : undefined;
+}
+
 /**
  * What the console knows about the watch itself (A3.1 Not watching): the tick from config, the last complete read (the
  * live agent's where there is one, else the scheduled run's) and when its run finished, the change check's newest
@@ -147,6 +117,7 @@ export async function watchFacts(
   snapshot: LiveSnapshot | null,
   board: DashboardInput | null,
   boardFailed = false,
+  manifestWarning?: string,
 ): Promise<WatchFacts> {
   const { read: held, alarms, topics, daemonSets, stacks } = await currentChecks(ctx);
   const health = validHealth(held);
@@ -166,14 +137,13 @@ export async function watchFacts(
   let runs: number | null = null;
   let firstFullScanDue: number | undefined;
   let listing = recent;
-  let runListingWarning = truncated
-    ? "The recent run list could not be read in full. The run listing is incomplete. Reload Runs."
-    : undefined;
+  let cut = truncated;
+  let failedPage: string | undefined;
   if (lastCompleteAt === null || board === null) {
     try {
       // The whole listing, or a throw: a listing cut short is never read as "no scan yet".
       listing = await ctx.deps.store.state.listRuns();
-      runListingWarning = undefined;
+      cut = false;
       runs = listing.length;
       if (
         board === null &&
@@ -192,7 +162,7 @@ export async function watchFacts(
         listing = [...new Map([...partial.runs, ...recent].map((run) => [run.run_id, run])).values()].sort((a, b) =>
           b.run_id.localeCompare(a.run_id),
         );
-        runListingWarning = `The run list is incomplete. ${listingFailureWords(partial.failure)}`;
+        failedPage = listingFailureWords(partial.failure);
       }
     }
   }
@@ -201,23 +171,12 @@ export async function watchFacts(
     lastCompleteAt === null && board === null && runs !== null
       ? await readFirstScan(ctx.deps, ctx.now.getTime(), listing)
       : null;
-  // A change check can refresh the live snapshot. Only a completed full scan supersedes a full scan failure.
-  const lastFullScan = lastCompleteRun(board, unrecorded);
-  const failed = runListingWarning
-    ? undefined
-    : listing.find((r) => {
-        const at = ulidMs(r.run_id);
-        const missing =
-          r.started &&
-          !r.manifest &&
-          !r.post &&
-          (r.died === true || (runListingWarning === undefined && at + RUN_ACTIVE_DEADLINE_MS <= ctx.now.getTime()));
-        return (
-          (r.failed === true || missing) &&
-          (r.run_id === board?.run.run_id || lastFullScan === null || at >= Date.parse(lastFullScan))
-        );
-      });
+  const failed =
+    cut || failedPage !== undefined
+      ? undefined
+      : stoppedFullScan(listing, board, lastCompleteRun(board, unrecorded), ctx.now.getTime());
   const failure = failed === undefined ? null : await fullScanFailure(ctx, failed);
+  const runListingWarning = listingWarning(failedPage ?? manifestWarning, cut);
   const hourly = hourlyOf(health);
   const recorded = (health?.paging ?? []).map((a) => {
     const waiting = stillSettling(a, ctx.now.getTime(), health?.pagingWindow);
@@ -303,15 +262,13 @@ function rootOpen(
   page: LivePage,
   s: LiveSnapshot | null,
   nowKey: string | null,
-  quiet: boolean | undefined,
   deployment: ObservedDefend | null,
 ): string {
   const v = s !== null && VERSION_SAFE.test(s.version) ? ` data-version="${s.version}"` : "";
   // The key /api/now answers for this same state: closed words and counts, checked again because it is an attribute.
   const k = nowKey !== null && NOW_KEY.test(nowKey) ? ` data-now="${nowKey}"` : "";
-  const q = quiet === undefined ? "" : ` data-home-quiet="${quiet ? "yes" : "no"}"`;
   const d = deployment === null ? "" : ` data-defend-key="${deploymentKey(deployment)}"`;
-  return `<div class="now now-${page}" data-live-root data-page="${page}"${v}${k}${q}${d}>`;
+  return `<div class="now now-${page}" data-live-root data-page="${page}"${v}${k}${d}>`;
 }
 
 function deploymentKey(s: ObservedDefend): string {
@@ -319,52 +276,46 @@ function deploymentKey(s: ObservedDefend): string {
   return `${s.kind}.${at}.${s.heartbeat ?? 0}`;
 }
 
-function nowAnswer(snapshot: LiveSnapshot | null, watch: WatchFacts, unread: boolean): NowJson {
+/** What waits for a person. A fault here leaves Home with the state and the problems of the scan. */
+async function homeNeeds(ctx: RequestContext): Promise<Pick<LivePageInput, "needs" | "tasks">> {
+  try {
+    return { needs: await readNeeds(ctx), tasks: await taskRows(ctx) };
+  } catch (e) {
+    ctx.deps.log.error("console.read.failed", { read: "needs", error: errorInfo(e) });
+    return {};
+  }
+}
+
+/** What Home says besides the live record: Warden's state and the number that waits. A new one redraws the page. */
+const stateKey = (v: ConsoleVerdict, listingWarning = ""): string =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([v.state, v.summary, v.needsYou ?? 0, v.paused ?? null, v.changesUnread === true, listingWarning]),
+    )
+    .digest("hex")
+    .slice(0, 12);
+
+function nowAnswer(
+  snapshot: LiveSnapshot | null,
+  watch: WatchFacts,
+  unread: boolean,
+  verdict: ConsoleVerdict | null,
+): NowJson {
   const answer =
     snapshot === null
       ? nowJson(notWatchingAlone(watch), unread ? "unread" : "off")
       : nowJson(computeNow(snapshot, watch));
-  const failure = watch.failure;
-  const runKey =
-    failure === undefined
-      ? ""
-      : `.${failure.runId}.${failure.stopped ? 1 : 0}.${failure.record === null || failure.record === "no_result" ? 0 : 1}`;
-  const alarms = (watch.alarms ?? []).map(({ name, since, starting, condition }) => ({
-    name,
-    since,
-    starting,
-    condition,
-  }));
-  const daemonSetAttention =
-    watch.daemonSets === null ||
-    (watch.daemonSets !== undefined && (!watch.daemonSets.complete || watch.daemonSets.faults.length > 0));
-  const stackAttention =
-    watch.stacks === null ||
-    (watch.stacks !== undefined &&
-      stackHealthRows(watch.stacks).some((r) => r.status === "attention" || r.status === "unread"));
-  const separate = [
-    alarms,
-    watch.alarmUnreadAt !== undefined,
-    watch.pagerEmptyAt !== undefined,
-    daemonSetAttention ? watch.daemonSets : undefined,
-    stackAttention ? watch.stacks : undefined,
-    watch.healthUnread,
-  ] as const;
-  const alarmKey =
-    alarms.length === 0 && !separate[1] && !separate[2] && !daemonSetAttention && !stackAttention && !watch.healthUnread
-      ? ""
-      : `.${createHash("sha256").update(JSON.stringify(separate)).digest("hex").slice(0, 12)}`;
-  return { ...answer, key: `${answer.key}${runKey}${alarmKey}` };
+  return verdict === null ? answer : { ...answer, key: `${answer.key}.${stateKey(verdict, watch.runListingWarning)}` };
 }
 
-/**
- * Whether a full scan's findings hold an open GuardDuty finding. V-019 files one only at GuardDuty's high or critical
- * severity (7 and above), so an open one is the whole test.
- */
-export function openHighGuardDuty(findings: readonly Finding[]): boolean {
-  return findings.some(
-    (f) => f.state !== "RESOLVED" && f.state !== "UNOBSERVED" && nativeGuardDutyFinding(f)?.open === true,
-  );
+/** What Home could not read beside the findings of the full scan. It stands in the part that a live update redraws. */
+function unreadNotes(verdict: ConsoleVerdict | null, listing: string | undefined): string {
+  const changes =
+    verdict?.changesUnread === true
+      ? `<p class="warn" role="status" data-changes-unread>${escHtml(HOME_WORDS.changes_unread)} <a href="/runs#hourly">Open Runs</a></p>`
+      : "";
+  const runs = listing === undefined ? "" : `<p class="warn" role="status" data-listing-unread>${escHtml(listing)}</p>`;
+  return changes + runs;
 }
 
 export async function renderLive(
@@ -375,120 +326,107 @@ export async function renderLive(
     | string
     | ((snapshot: LiveSnapshot | null, singles: SinglesTaken | null, read: LiveRead) => string | Promise<string>) = "",
 ): Promise<ConsoleResponse> {
-  const cycleRead = page === "now" ? ctx.deps.laneLastCycle?.().catch(() => null) : undefined;
+  const home = page === "now";
   const installed = ctx.deps.config.installedScanner;
   const installedFold = installed ? await readFold(ctx) : null;
   const rulesOnly = installed === true && !installedInvestigationLanes(installedFold);
   const read = await readLive(ctx);
   const snapshot = snapOf(read);
   const unread = read.kind === "unread";
-  const pre = await prelude(ctx, page === "now", { live: read });
+  const pre = await prelude(ctx, home, { live: read });
   const notice = warnBanner(
     pre.hourlyFailure === undefined
       ? pre.status.freshness.notices
       : [...pre.status.freshness.notices, pre.hourlyFailure],
   );
-  const watch =
-    page === "now" ? await watchFacts(ctx, snapshot, pre.boardFailed ? null : pre.board, pre.boardFailed) : undefined;
-  // The companion pages read the first scan's wait as Now's band does: their header says what Now's says, their body
-  // that the first full scan fills them.
+  const { manifestWarning, ...status } = pre.status;
+  const watch = home
+    ? await watchFacts(ctx, snapshot, pre.boardFailed ? null : pre.board, pre.boardFailed, manifestWarning)
+    : undefined;
+  // The companion pages read the first scan's wait as Now's band does: their body says the first full scan fills them.
   const wait =
-    page === "now" || snapshot !== null || unread
+    home || snapshot !== null || unread
       ? null
       : await firstScanWait(ctx.deps, ctx.now.getTime(), { board: pre.board, failed: pre.boardFailed });
-  const nowWaiting = snapshot === null && watch !== undefined ? notWatchingAlone(watch)?.waiting : undefined;
-  const waitingFirst =
-    page === "now" ? nowWaiting : wait?.waiting === "due" || wait?.waiting === "running" ? wait.waiting : undefined;
+  const alone = snapshot === null && watch !== undefined ? notWatchingAlone(watch) : null;
+  const waitingFirst = home
+    ? alone?.waiting
+    : wait?.waiting === "due" || wait?.waiting === "running"
+      ? wait.waiting
+      : undefined;
   const singles =
     page === "agents" && (await defendIsOn(ctx)) ? ((await singlesTaken(ctx)) ?? { taken: [], complete: false }) : null;
-  const actions = page === "now" || (snapshot !== null && page === "cases") ? await defendHeld(ctx, "singles") : null;
+  const actions = home || (snapshot !== null && page === "cases") ? await defendHeld(ctx, "singles") : null;
   const held = actions === null ? [] : singlesHeld(actions, ctx.now.getTime());
   const after = typeof tail === "string" ? tail : await tail(snapshot, singles, read);
   // With no record of cases, the agents' state comes from the newest full scan's own agents record.
   const agents =
-    !installed && snapshot === null && !unread && (page === "now" || page === "agents")
+    !installed && snapshot === null && !unread && page === "agents"
       ? agentsStatusOf(true, {
           kind: "none",
           codes: pre.board === null ? null : await newestAgentCodes(ctx, pre.board),
         })
       : null;
-  const accounts = page === "now" ? await accountReadsOf(ctx, pre.rawBoard) : null;
-  // Health as the rail's pill reads it (server.ts pageChrome): no verdict yet is no line, a failed read is Cannot tell.
-  const deployment = page === "now" ? await deploymentOf(ctx) : null;
-  const installWindow = page === "now" ? (await currentChecks(ctx)).installWindow : null;
   const board = pre.boardFailed ? null : pre.board;
   const saved =
-    (page === "now" || page === "footprint") &&
-    board?.findings.some((f) => f.rule_id === "V-019" || f.rule_id === "V-002") === true
+    page === "footprint" && board?.findings.some((f) => f.rule_id === "V-019" || f.rule_id === "V-002") === true
       ? await savedFindings(ctx, board.run.run_id)
       : null;
-  const openSevereGuardDuty = page === "now" && saved != null && openHighGuardDuty(saved);
-  const routes = page === "now" ? await readRouteGaps(ctx.deps.regionalAudit, ctx.now.getTime()) : undefined;
-  const cycle = await cycleRead;
   const scanUnknown = pre.boardFailed || (watch?.runs === null && watch.lastCompleteAt === null);
-  const fold = installedFold ?? (page === "now" || page === "footprint" ? await readFold(ctx) : null);
+  const fold = installedFold ?? (home || page === "footprint" ? await readFold(ctx) : null);
+  const boardWarning =
+    skippedBoardRecords(pre.boardSkipped) +
+    (pre.boardFailed ? dashboardReadWarning(ctx, PAGE_PATHS[page].template, pre.board) : "");
+  const deployment = home ? await deploymentOf(ctx, fold) : null;
+  const verdict = home
+    ? await stateOrUnknown(ctx, {
+        fold,
+        board: pre.board,
+        boardFailed: pre.boardFailed,
+        deployment,
+        hourly: pre.hourly ?? null,
+        hourlyFailed: pre.hourlyFailed,
+      })
+    : null;
   const input: LivePageInput = {
-    defendAttention: deploymentNeedsAttention(deployment),
-    ...(page === "now" ? await noticeFacts(ctx, accounts) : {}),
-    ...(cycle === undefined ? {} : { readerCycle: cycle }),
-    accountReads: accounts,
-    ...(openSevereGuardDuty ? { openSevereGuardDuty } : {}),
+    ...(verdict === null
+      ? {}
+      : {
+          verdict,
+          boardWarning: boardWarning + unreadNotes(verdict, watch?.runListingWarning),
+          ...(await homeNeeds(ctx)),
+        }),
     ...(saved === null ? {} : { findings: saved }),
-    ...(routes === undefined ? {} : { routes }),
     page,
     ...(installed && page === "agents"
       ? { installedAi: installedAiLine(installedFold, snapshot, "agents") }
       : rulesOnly
         ? { installedAi: "" }
         : {}),
-    ...(page === "now" || page === "footprint" ? { adoptedPacks: adoptedPacks(fold) } : {}),
+    ...(page === "footprint" ? { adoptedPacks: adoptedPacks(fold) } : {}),
     snapshot,
     board,
     ...(scanUnknown ? { boardUnread: true as const } : {}),
-    hourly: pre.hourly ?? null,
+    hourly: displayedHistory(pre.hourly, read),
     facts: pre.facts,
     ...(page === "posture" && pre.hourly?.board != null ? { changeBoard: pre.hourly.board } : {}),
-    ...(pre.hourly?.started === undefined ? {} : { newestCheck: pre.hourly.started }),
     boardNotice: notice,
-    setupOpen: board?.setup_open_since != null,
     now: ctx.now,
     unread,
-    ...(watch?.firstFullScanDue !== undefined && nowWaiting !== undefined
+    ...(watch?.firstFullScanDue !== undefined && waitingFirst !== undefined
       ? { schedule: firstScanDueWords(watch.firstFullScanDue) }
       : waitingFirst === "due"
         ? { schedule: firstRunWords(pre.status.schedule, pre.status.nextAt) }
         : {}),
-    ...(watch === undefined ? {} : { watch, notWatching: snapshot === null ? notWatchingAlone(watch) : null }),
-    ...(page === "now" && actions !== null ? { contested: contestedActionRows(actions.live) } : {}),
+    ...(watch === undefined ? {} : { watch, notWatching: alone }),
+    ...(home && actions !== null ? { contested: contestedActionRows(actions.live) } : {}),
     ...(held.length === 0 ? {} : { held }),
     ...(page === "agents" ? { singles } : {}),
     ...(wait === null ? {} : { waitWords: firstScanWaitWords(wait, ctx.now.getTime()) }),
     ...(agents === null ? {} : { agents }),
-    ...(page === "now" ? { delivery: await readAlertDelivery(ctx, null, ctx.now.getTime(), pre.status.nextAt) } : {}),
-    ...(page === "now" && fetchTelling(await readAdvisoryStatus(ctx), ctx.now.getTime())?.failing === true
-      ? { feedFailing: true }
-      : {}),
   };
-  const failed = watch?.failure;
-  const previous = pre.board?.run;
-  const kept =
-    previous !== undefined && previous.run_id !== failed?.runId && COMPLETE_RUNS.has(previous.state)
-      ? ` ${LAST_FULL_SCAN_OF} ${dateTimeWords(Date.parse(previous.started))}.`
-      : "";
-  const warning =
-    failed === undefined
-      ? ""
-      : `<p class="warn" role="status" data-sect="scan-failure"><a href="/runs/${escHtml(failed.runId)}">${failed.stopped ? FULL_SCAN_STOPPED : FULL_SCAN_FAILED}</a>. ${escHtml(runFailureWords(failed.record))} ${escHtml(RUN_FAILURE_NEXT + kept)}</p>`;
-  const lane =
-    installed && page === "now" && snapshot !== null ? await readCaseLane(ctx.deps, ctx.now.getTime()) : null;
-  const laneNote =
-    lane === null || lane.kind === "observed"
-      ? ""
-      : `<p class="banner" role="status">${escHtml(laneCycleWords(lane))} <a href="/install#health">Check health</a></p>`;
   const notices =
-    installed && page === "now" && snapshot !== null
-      ? await ctx.deps.caseNotices?.().catch(() => "unread" as const)
-      : undefined;
+    installed && home && snapshot !== null ? await ctx.deps.caseNotices?.().catch(() => "unread" as const) : undefined;
   const gaps =
     notices === undefined
       ? ""
@@ -497,56 +435,15 @@ export async function renderLive(
           .filter(Boolean)
           .slice(0, 1)
           .join("");
-  const computedNow = snapshot === null || watch === undefined ? null : computeNow(snapshot, watch);
-  const watchState = computedNow !== null ? computedNow.state : effectiveWatchState(snapshot, ctx.now.getTime());
-  const notWatchingNow = watchState === "not_watching";
-  const consoleVerdict =
-    page === "now"
-      ? await readConsoleVerdict(ctx, {
-          board,
-          boardFailed: pre.boardFailed,
-          deployment,
-          notWatching: notWatchingNow,
-        })
-      : null;
-  const verdictHtml = consoleVerdict === null ? "" : verdictBanner(consoleVerdict, { compact: true });
-  const boardWarning =
-    skippedBoardRecords(pre.boardSkipped) +
-    (pre.boardFailed ? dashboardReadWarning(ctx, PAGE_PATHS[page].template, pre.board) : "");
-  const windowBanner = installWindowNeedsClose(installWindow) ? installWindowNoticeHtml(installWindow) : "";
-  const defendAttentionSection =
-    deployment !== null && deployment.kind !== "active" && deployment.kind !== "absent"
-      ? `<section data-sect="defend-deployment">${deploymentLine(deployment)}</section>`
-      : "";
-  const attackActive = snapshot?.cases.some((c) => c.status === "active_attack") === true;
-  // Keep the attack and its actions first when the only warning is already in the health link.
-  const deferVerdict =
-    attackActive &&
-    consoleVerdict?.gaps.length === 0 &&
-    (consoleVerdict.kind === "working" || consoleVerdict.kind === "working_with_gaps");
-  const listingNote = watch?.runListingWarning
-    ? `<p class="warn" role="status">${escHtml(watch.runListingWarning)}</p>`
-    : "";
-  const sections =
-    (deferVerdict ? "" : verdictHtml) +
-    defendAttentionSection +
-    boardWarning +
-    windowBanner +
-    laneNote +
-    warning +
-    listingNote +
-    liveSections(input) +
-    (deferVerdict ? verdictHtml : "") +
-    gaps;
-  const nowKey = watch === undefined ? null : nowAnswer(snapshot, watch, unread).key;
-  const railQuiet = page === "now" ? !pre.boardFailed && !pre.hourlyFailed && homeRailQuiet(input) : undefined;
-  const root = `${rootOpen(page, snapshot, nowKey, railQuiet, deployment)}${sections}</div>`;
+  const sections = (home ? "" : boardWarning) + liveSections(input) + gaps;
+  const nowKey = watch === undefined ? null : nowAnswer(snapshot, watch, unread, verdict).key;
+  const root = `${rootOpen(page, snapshot, nowKey, deployment)}${sections}</div>`;
   if (fragment) return html(200, root);
   const at = snapshot === null ? ctx.now.getTime() : Date.parse(snapshot.at);
   const title = installed && page === "agents" ? INSTALLED_AI_HEADING : PAGE_TITLES[page];
-  const updates = page === "now" ? '<p class="sr-only" role="status" data-attack-updates></p>' : "";
+  const updates = home ? '<p class="sr-only" role="status" data-attack-updates></p>' : "";
   const questions =
-    page === "now" && installed && snapshot !== null && ctx.role !== "viewer" && recordsOnly(ctx)
+    home && installed && snapshot !== null && scanFinished(board) && ctx.role !== "viewer" && recordsOnly(ctx)
       ? chatPanelHtml(ctx, { kind: "dock", snapshot })
       : "";
   const body = { title, body: `${updates}${root}${after}${questions}` };
@@ -554,30 +451,18 @@ export async function renderLive(
     ...body,
     active: page,
     board: pre.board,
-    status: pre.status,
+    // Home says it in its own part, which a live update redraws.
+    status: home ? status : pre.status,
     manifest: pre.manifest,
-    headRight: liveHead(
-      notWatchingNow && snapshot !== null
-        ? { ...snapshot, now: { ...snapshot.now, state: "not_watching" as const } }
-        : snapshot,
-      Number.isFinite(at) ? at : ctx.now.getTime(),
-      unread,
-      waitingFirst,
-      waitingFirst === undefined ? scanFinishedWords(pre.board) : null,
-      await headerLiveAudit(ctx.deps, ctx.now.getTime(), { notWatching: notWatchingNow }),
-      input.checkGrade ?? operatingGap(ctx) ?? input.health ?? null,
-      input.healthCheck,
-      scanUnknown,
-      watchState,
-    ),
+    headRight: headClock(Number.isFinite(at) ? at : ctx.now.getTime()),
     counts: railCounts(snapshot),
     demoLabel: snapshot?.label ?? null,
     // Now draws the full-width state itself; the companion pages carry the one-line strip every other page does.
-    attackStrip: page !== "now",
+    attackStrip: !home,
     // Scripts off, the state still refreshes itself (A3.1 "Live").
-    ...(page === "now" ? { refreshSeconds: 30 } : {}),
+    ...(home ? { refreshSeconds: 30 } : {}),
   });
-  return railQuiet === undefined ? framed : { ...framed, hideSetupBanner: true, railQuiet };
+  return home ? { ...framed, hideSetupBanner: true } : framed;
 }
 
 /** The newest full scan's agents codes (runs/<run_id> agents record), or null when it holds none or cannot be read. */
@@ -708,12 +593,15 @@ const api: Route = {
     const read = await readLive(ctx);
     const snapshot = snapOf(read);
     const { board, failed } = await displayBoard(ctx, false);
-    const watch = await watchFacts(ctx, snapshot, failed ? null : board, failed);
-    const deployment = await deploymentOf(ctx);
+    const { warning } = await newestManifest(ctx);
+    const watch = await watchFacts(ctx, snapshot, failed ? null : board, failed, warning);
+    const fold = await readFold(ctx);
+    const deployment = await deploymentOf(ctx, fold);
+    const verdict = await stateOrUnknown(ctx, { fold, board, boardFailed: failed, deployment });
     return {
       status: 200,
       body: inertJson({
-        ...nowAnswer(snapshot, watch, read.kind === "unread"),
+        ...nowAnswer(snapshot, watch, read.kind === "unread", verdict),
         ...(deployment === null ? {} : { defend: deploymentKey(deployment) }),
       }),
       contentType: "application/json",

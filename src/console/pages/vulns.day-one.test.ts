@@ -128,6 +128,7 @@ describe("a day-one install's Vulnerabilities pages say the scan's state", () =>
 
   it("each recorded reason is said in its own words, never as a failed read", async () => {
     const reasons: VulnUnmatchedReason[] = [
+      "matching_now",
       "release_unverified",
       "feed_not_fetched",
       "feed_rejected",

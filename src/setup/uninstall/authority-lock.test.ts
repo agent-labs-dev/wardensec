@@ -25,7 +25,7 @@ function reader(table: Parameters<typeof sdkLoader>[0]) {
   };
 }
 
-it("reads every page, reports each legal hold and uses the earliest compliance deadline for all versions", async () => {
+it("reads every page, summarizes legal holds and both compliance deadlines", async () => {
   const fixture = reader({
     "s3:ListObjectVersions": ({ KeyMarker }) =>
       KeyMarker
@@ -45,10 +45,9 @@ it("reads every page, reports each legal hold and uses the earliest compliance d
     `${bucket} is kept.`,
     AUTHORITY_ACCESS_AFTER_HUB,
     "Signed records have a 10-year compliance lock. At $0.023 per GiB per month, holding 1 GiB for 10 years costs $2.76 in storage.",
-    `Object "records/first", version "first": compliance retention ends at ${first}.`,
-    `Object "records/held", version "held": compliance retention ends at ${later}.`,
-    'Object "records/held", version "held" has a legal hold.',
+    "2 object versions listed. 1 on legal hold.",
     `Object Lock protects all kept versions from deletion or changes until at least ${first}.`,
+    `Latest verified compliance retention ends at ${later}.`,
   ]);
   expect(fixture.calls.filter(({ action }) => action === "ListObjectVersions")).toHaveLength(2);
   expect(fixture.calls.filter(({ action }) => action === "GetObjectRetention")).toHaveLength(2);
@@ -56,6 +55,30 @@ it("reads every page, reports each legal hold and uses the earliest compliance d
   expect(
     fixture.calls.every(({ input }) => input.Bucket === bucket && input.ExpectedBucketOwner === scope.account),
   ).toBe(true);
+});
+
+it("summarizes a thousand locked versions and keeps the exact ID of an unread version", async () => {
+  const opaqueId = "Nf2mY6ZOJaBC1NrVQsiP5wuLqEt8dbxGS3Uog9zy";
+  const fixture = reader({
+    "s3:ListObjectVersions": () => ({
+      IsTruncated: false,
+      Versions: [
+        ...Array.from({ length: 999 }, (_, i) => version(String(i))),
+        { Key: `records/${opaqueId}`, VersionId: opaqueId },
+      ],
+    }),
+    "s3:GetObjectRetention": () => ({ Retention: { Mode: "COMPLIANCE", RetainUntilDate: later } }),
+    "s3:GetObjectLegalHold": ({ VersionId }) => {
+      if (VersionId === opaqueId) throw new SdkError("AccessDenied", 403);
+      return { LegalHold: { Status: "OFF" } };
+    },
+  });
+  const lines = await fixture.report();
+  expect(lines).toContain("1000 object versions listed. 0 on legal hold.");
+  expect(lines.filter((line) => line.startsWith("Object "))).toEqual([
+    `Object "[REDACTED:high_entropy]", version "${opaqueId}": legal hold could not be read.`,
+  ]);
+  expect(lines.length).toBeLessThan(10);
 });
 
 it("reads a version with no lock configuration as unprotected, not unread (the genesis claim)", async () => {

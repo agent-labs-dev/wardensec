@@ -70,6 +70,8 @@ export interface PackageRaw {
     repository_url?: string;
     file_owner?: string;
   };
+  /** Where a language package is installed, when a distro installs that directory. Never part of the key. */
+  path?: string;
   fixed_version?: string;
   lambda_modified_at?: IsoDateTime;
   source: PackageSource;

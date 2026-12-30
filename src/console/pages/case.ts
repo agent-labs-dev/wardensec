@@ -19,6 +19,7 @@ import { reachNotComputed, reachTest } from "../model/reach-test.js";
 import { endWords, type SingleHeld, type SinglePast, undoWords } from "../model/singles-held.js";
 import { leftForYou, notReadLines } from "../now.js";
 import { severityBadge } from "../severity.js";
+import { AGENT_PREVIEW_WORDS, previewTag } from "../words/agents.js";
 import { BLOCKS_WORDS, blockEnds, blockEndsOf, clockDayWords } from "../words/blocks.js";
 import { CASE_AUDIT_WORDS } from "../words/case-audit.js";
 import { CASE_CHANGE_WORDS as CW, caseChangeWords, CASE_HISTORY_WORDS as HW } from "../words/case-history.js";
@@ -408,19 +409,14 @@ function responseRow(s: LiveSnapshot, c: Case, button: string): string {
   return `<p class="cc-response-line">${escHtml(PW.count_row(k.total, plan.plan.steps.length))}${button}</p>${note}`;
 }
 
-function headline(c: Case, singles: readonly SingleHeld[], ask: boolean, nowMs: number, installed: boolean): string {
+const CASE_ASK = "Ask about this case";
+
+function headline(c: Case, singles: readonly SingleHeld[], ask: boolean, nowMs: number): string {
   const held = caseContained(c, singles);
   const status =
     c.status === "active_attack"
-      ? [
-          statusWord(c),
-          durationWords(Math.max(0, (nowMs - Date.parse(attackSince(c) ?? c.opened_at)) / 1000)),
-          severityBadge(c.severity.word),
-          `${held.held} of ${held.total} contained`,
-          ...((c.exposed_count ?? c.still_exposed.length) === 0
-            ? []
-            : [`${c.exposed_count ?? c.still_exposed.length} to rotate`]),
-        ].join(" · ")
+      ? // The bar right under it says since when, how severe and what to rotate.
+        `${statusWord(c)} · ${held.held} of ${held.total} contained`
       : [
           statusWord(c),
           c.status === "suspected" ? attackAgeHtml(c, nowMs) : `Updated ${agoHtml(c.updated_at, nowMs)}`,
@@ -430,9 +426,9 @@ function headline(c: Case, singles: readonly SingleHeld[], ask: boolean, nowMs: 
   const confidence = c.status === "suspected" ? `<p class="cc-note">${confidenceWhy(c.confidence)}</p>` : "";
   const askLink =
     ask && (c.status === "active_attack" || c.status === "suspected")
-      ? button(`/chat?case=${c.case_id}`, installed ? "Record questions" : "Ask", "quiet")
+      ? button(`/chat?case=${c.case_id}`, CASE_ASK, "quiet")
       : "";
-  return `<div class="cc-headline"><p class="cc-status">${status}</p>${pageHeader(sentenceHtml(caseHeadline(c)), askLink)}${confidence}</div>`;
+  return `<div class="cc-headline${c.status === "active_attack" ? " case-attack" : ""}"><p class="cc-status">${status}</p>${pageHeader(sentenceHtml(caseHeadline(c)), askLink)}${confidence}</div>`;
 }
 
 function narrative(s: LiveSnapshot, c: Case, index: ReadonlyMap<string, number>): string {
@@ -841,6 +837,9 @@ function pastFeed(x: SinglePast, nowMs: number): string {
   return `<li data-k="single-${escHtml(x.act12)}" data-ended="${escHtml(x.end.how)}"><p class="feed-what"><span class="job job-defend">${JOB_WORDS.defend}</span><a href="/defend/a/${escHtml(x.act12)}">${escHtml(actionName(x.action))}</a> <code>${escHtml(o.target)}</code>: ${escHtml(SW.did)}.</p><p class="feed-why">${escHtml(when)}${from}</p></li>`;
 }
 
+/** The newest entries of what Warden did, in sight; the rest open under them. */
+const ACTIVITY_SHOWN = 5;
+
 function activityPart(
   s: LiveSnapshot,
   c: Case,
@@ -850,20 +849,29 @@ function activityPart(
   past: readonly SinglePast[] = [],
   installed = false,
 ): string {
-  const acts = s.activity.filter((a) => a.case_id === c.case_id).slice(0, 12);
-  const held = [...singles.map((x) => singleFeed(x, nowMs)), ...past.map((x) => pastFeed(x, nowMs))].join("");
-  if (acts.length === 0 && held === "") {
+  const acts = s.activity.filter((a) => a.case_id === c.case_id);
+  const held = [...singles.map((x) => singleFeed(x, nowMs)), ...past.map((x) => pastFeed(x, nowMs))];
+  if (acts.length === 0 && held.length === 0) {
     if (installed) return "";
     const none =
       s.agent.state === "rules_only" ? CASE_NOTHING_DONE_OFF : "The agent has done nothing on this case yet.";
     return `<p class="muted-line">${escHtml(none)}</p>`;
   }
-  return `<ol class="feed">${held}${acts
-    .map(
+  const agent = (a: (typeof acts)[number]): boolean => !!s.label && a.job !== "code" && a.job !== "defend";
+  const rows = [
+    ...held,
+    ...acts.map(
       (a) =>
-        `<li data-k="${escHtml(a.id)}"><p class="feed-what"><span class="job job-${a.job}"${a.job === "code" ? ` title="${escHtml(PW.by_code_title)}"` : ""}>${JOB_WORDS[a.job] ?? "Agent"}${s.label && a.job !== "code" && a.job !== "defend" ? " (preview, not in this release)" : ""}</span>${sentenceHtml(a.what)}${citeMarkers(a.evidence, index)}</p><p class="feed-why">${sentenceHtml(a.why)} · ${agoHtml(a.at, nowMs)}</p></li>`,
-    )
-    .join("")}</ol>`;
+        `<li data-k="${escHtml(a.id)}"><p class="feed-what"><span class="job job-${a.job}"${a.job === "code" ? ` title="${escHtml(PW.by_code_title)}"` : ""}>${JOB_WORDS[a.job] ?? "Agent"}${previewTag(agent(a))}</span>${sentenceHtml(a.what)}${citeMarkers(a.evidence, index)}</p><p class="feed-why">${sentenceHtml(a.why)} · ${agoHtml(a.at, nowMs)}</p></li>`,
+    ),
+  ];
+  const notice = acts.some(agent) ? `<p class="cc-note">${escHtml(AGENT_PREVIEW_WORDS.notice)}</p>` : "";
+  const older = rows.slice(ACTIVITY_SHOWN);
+  const more =
+    older.length === 0
+      ? ""
+      : `<details class="fold" id="more-activity"><summary>${escHtml(HW.show_all)} ${rows.length}</summary><ol class="feed">${older.join("")}</ol></details>`;
+  return `${notice}<ol class="feed">${rows.slice(0, ACTIVITY_SHOWN).join("")}</ol>${more}`;
 }
 
 function gapsPart(c: Case): string {
@@ -1162,7 +1170,13 @@ export function caseParts(
     ),
   );
   return [
-    part("headline", headline(c, singles, ask, nowMs, installed) + next),
+    part("headline", headline(c, singles, ask, nowMs) + next),
+    // What happened and what is still running, exposed and held comes first, in sight on a phone, never in a fold.
+    part("bar", stateBar(s, c, records, singles)),
+    // Always present so the live swap can fill it as soon as the case is contained.
+    part("clock", caseClock(s, c, records)),
+    part("contain", contain),
+    installed ? story : "",
     part(
       "response",
       response === undefined
@@ -1170,19 +1184,10 @@ export function caseParts(
         : `<div class="card cc-section cc-response">${response}</div>`,
       ' data-tour="result"',
     ),
-    // The case's status (what is still running, exposed and held) is in sight under the button, never in a fold.
-    part("bar", stateBar(s, c, records, singles)),
-    // Always present so the live swap can fill it as soon as the case is contained.
-    part("clock", caseClock(s, c, records)),
-    part("contain", contain),
     part("lineage", lineagePart(settled(c))),
-    `<div class="cc-grid"><div class="cc-col cc-main">${[
-      installed ? story : "",
-      part("timeline", section("timeline", HW.events, timeline(c, index, nowMs))),
-    ].join("")}</div><div class="cc-col cc-side">${[
+    `<div class="cc-grid"><div class="cc-col cc-main">${part("timeline", section("timeline", HW.events, timeline(c, index, nowMs)))}${part("gaps", section("gaps", "What we cannot see", gapsPart(c)))}</div><div class="cc-col cc-side">${[
       part("reach", reachPart(s, c, index, nowMs)),
       activity === "" ? "" : part("activity", section("activity", "What Warden did", activity)),
-      part("gaps", section("gaps", "What we cannot see", gapsPart(c))),
     ].join("")}</div></div>`,
     `<details class="fold" id="case-details"><summary>Case counts and background</summary>${part("details", `${twinLineHtml(s, c)}${createdLine(c)}${figures(s, c, singles)}${headDetails(s, c)}`)}</details>`,
     part("actors", section("actors", "Everything involved", actorsPart(s, c, nowMs, singles))),
@@ -1229,7 +1234,7 @@ export function notRunningBody(
   finished: string | null = null,
 ): string {
   if (unavailable === null && waitWords !== null)
-    return `<div class="card empty"><h2>${escHtml(START_WORDS.no_cases)}</h2><p>${escHtml(waitWords)}</p></div>`;
+    return `<div class="card empty"><h2>${escHtml(START_WORDS.no_cases)}</h2><p>${escHtml(waitWords)}</p><p><a href="/runs">${escHtml(START_WORDS.see_scan)}</a></p></div>`;
   const state = missingRecordState(unavailable !== null, finished);
   const head = recordWord(state);
   return `<div class="card empty"><h2>${escHtml(head)}</h2><p>${escHtml(unavailable ?? recordSentence(state) ?? "")}</p><p><a href="/findings">Open Findings</a></p></div>`;

@@ -106,6 +106,25 @@ function form(b: Button, signing: Signing, seq: number | null, sha: string): str
   );
 }
 
+/** The way to stop one waiting decision: its author cancels it, another approver vetoes it; null when neither may. */
+export function stopButton(d: DecisionView, signing: Signing, nowMs?: number): string | null {
+  if (d.author === signing.keeper && isWaiting(d) && (nowMs === undefined || !vetoTooLate(d, nowMs, true)))
+    return form(
+      { kind: "withdraw", cls: "restraint", label: "Cancel", primary: false, prompt: "Why you cancel it" },
+      signing,
+      d.seq,
+      d.body_sha256,
+    );
+  if (!mayVeto(d, nowMs)) return null;
+  const cls = d.kind === "regenesis" ? "restraint" : "standdown";
+  return form(
+    { kind: "veto", cls, label: "Veto", primary: false, prompt: "Why you veto" },
+    signing,
+    d.seq,
+    d.body_sha256,
+  );
+}
+
 /** The approve and veto buttons for one waiting decision, for this keeper; empty when there are none. */
 export function decisionButtons(d: DecisionView, signing: Signing | null, nowMs?: number): string {
   if (signing === null) return "";
@@ -122,21 +141,8 @@ export function decisionButtons(d: DecisionView, signing: Signing | null, nowMs?
       ),
     );
   }
-  if (d.author === signing.keeper && isWaiting(d) && (nowMs === undefined || !vetoTooLate(d, nowMs, true))) {
-    out.push(
-      form(
-        { kind: "withdraw", cls: "restraint", label: "Cancel", primary: false, prompt: "Why you cancel it" },
-        signing,
-        d.seq,
-        d.body_sha256,
-      ),
-    );
-  } else if (mayVeto(d, nowMs)) {
-    const cls = d.kind === "regenesis" ? "restraint" : "standdown";
-    out.push(
-      form({ kind: "veto", cls, label: "Veto", primary: false, prompt: "Why you veto" }, signing, d.seq, d.body_sha256),
-    );
-  }
+  const stop = stopButton(d, signing, nowMs);
+  if (stop !== null) out.push(stop);
   const html = out.join("");
   if (html === "" && out.length > 0) {
     return `<p>${readFailures.decision("incomplete")}</p>`;

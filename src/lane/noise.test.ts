@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type CfnObject, parseTemplate } from "../../tools/cfn.js";
 import { EVENT_FAMILIES } from "../model/event.js";
-import { RECON_PATTERN, WRITE_NAMES } from "../model/lane-forward.js";
+import { MANAGEMENT_ONLY, RECON_PATTERN, uncarriedCategory, WRITE_NAMES } from "../model/lane-forward.js";
 import { HIGH_SIGNAL_NAMES } from "./event.js";
 import {
   INTEGRITY_NAMES,
@@ -15,7 +15,7 @@ import {
   priorityNames,
   RECON_NAMES,
 } from "./noise.js";
-import { LR01_NAMES } from "./rules/lr-01.js";
+import { LR01_CUT_KEYS, LR01_NAMES } from "./rules/lr-01.js";
 
 // (5.): the lists the forwarders and the hub rules carry are these lists, and the noise list drops nothing a lane rule
 // reads.
@@ -30,6 +30,7 @@ const pattern = (t: CfnObject, id: string): CfnObject =>
 // Names the lane rules key on (src/lane/rules). A name here is never noise.
 const RULE_NAMES = [
   ...LR01_NAMES,
+  ...LR01_CUT_KEYS.map((k) => k.slice(k.indexOf("|") + 1)),
   "CreateAccessKey",
   "CreateLoginProfile",
   "UpdateLoginProfile",
@@ -120,6 +121,23 @@ describe("the forwarders' lists", () => {
     ] as const) {
       expect(pattern(t, id).source, id).toEqual([{ prefix: "aws." }]);
     }
+  });
+});
+
+describe("the data-event filter at the hub bus", () => {
+  it("is one filter, the drain's own test, on the lane, intake and wide order rules", () => {
+    const hub = load("wardensec-hub.yaml");
+    const defend = load("wardensec-defend.yaml");
+    for (const [t, id] of [
+      [hub, "LaneInRule"],
+      [defend, "IntakeRule"],
+      [defend, "OrderWideRule"],
+    ] as const)
+      expect((pattern(t, id).detail as CfnObject).eventCategory, id).toEqual(MANAGEMENT_ONLY);
+    // An event the intake indexes and the drain drops would page as a suppressed lane, so both drop the same ones.
+    const excluded = MANAGEMENT_ONLY[0]["anything-but"];
+    for (const c of [...excluded, "Management", "Insight", undefined, null, 1])
+      expect(uncarriedCategory(c), String(c)).toBe((excluded as readonly unknown[]).includes(c));
   });
 });
 

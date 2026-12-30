@@ -1,55 +1,50 @@
 import { authorityDraftForm } from "../authority/draft-form.js";
 import { emptyState, noticeBox, supportFold } from "../components.js";
-import { deploymentLine, deploymentNeedsAttention, deploymentOf } from "../defend-deployment.js";
-import { installWindowCloseHtml, installWindowNeedsClose, readInstallWindow } from "../model/install-window.js";
+import { deploymentLine, deploymentOf } from "../defend-deployment.js";
 import { readFailures } from "../words/read-failures.js";
-// ("Needs you"): what needs a person, in the design's order. A ledger or a findings board the console could not read is
-// a row of its own, first, and the page never says "Nothing needs you" over a read it could not make (proof or
-// silence).
+// ("Needs you"): what a person has to do, and nothing else: what waits for an approver, then every critical problem. The
+// number in the title, the rows below it, Home and the menu are one list (model/problems.ts). A ledger or a findings
+// board the console could not read is said above the list, and the page never says "Nothing needs you" over a read it
+// could not make (proof or silence).
 
 import { fromLastModified } from "../../authority/kernel/clock.js";
 import { basisId } from "../../authority/kernel/effect.js";
-import { FOLD_ALARMS, type FoldAlarmCode, type FoldState } from "../../authority/kernel/fold.js";
-import type { AccountReads } from "../../model/account-reads.js";
+import type { FoldState } from "../../authority/kernel/fold.js";
 import type { HeldQuiet } from "../../model/board-quiet.js";
 import type { Finding } from "../../model/index.js";
 import { RunId } from "../../model/primitives.js";
 import { carriedHeld, type PassOffer, passOffers } from "../../policy/effective.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { escHtml } from "../../render/escape.js";
-import { projectScope } from "../../rules/evidence-view.js";
 import { readLive } from "../live-read.js";
-import { accountReadsOf } from "../model/account-reads.js";
-import { fetchTelling } from "../model/advisory-fetch.js";
-import { pagerContext } from "../model/alert-delivery.js";
-import { openProblems } from "../model/problems.js";
-import { needsShown } from "../model/read-model.js";
+import { type ApproverAlarm, type NeedsNow, needsNow, type OwnerTask } from "../model/problems.js";
+import { readNeeds } from "../model/verdict-read.js";
 import { dashboardReadWarning, displayBoard, skippedBoardRecords } from "../routes/read.js";
 import { foldRulesTurnOn } from "../stocked-releases.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
 import { PASS_EXTEND_WORDS } from "../words/exceptions.js";
+import { kindLabel } from "../words/ledger.js";
 import { PARAMS_WORDS } from "../words/params.js";
 import { SHELL_EMPTY_WORDS } from "../words/rail.js";
-import { NEEDS_NO_BOARD } from "../words/refusals.js";
 import { SETTING_HEADLINES } from "../words/settings.js";
-import { VERSION_WORDS } from "../words/version.js";
 import { dateTimeWords } from "../words/when.js";
-import { findingPath, isOpen } from "./findings.js";
-import { currentChecks, HEALTH_NONE, pillState } from "./health.js";
+import { findingPath } from "./findings.js";
 import { keeperName, page, readFold, whenInWords } from "./ledger.js";
-import { homeNotices, type NoticeFacts, renderGroupedNeeds } from "./now.js";
-import { countermandButton, mayApprove, mayVeto, type Signing, signingFor, waitingItem } from "./pending.js";
+import { fixRows, HOME_WORDS, liveNeedRows } from "./now.js";
+import { countermandButton, type Signing, signingFor, waitingItem } from "./pending.js";
 import { rowId } from "./settings/row.js";
 import type { JournalEntry } from "./settings/state.js";
-import { readAdvisoryStatus } from "./vuln-read.js";
 
 export const NOTHING_NEEDS_YOU = "Nothing needs you";
 export const REVIEW_WINDOW_DAYS = 30;
 export const ENDING_WINDOW_DAYS = 14;
 const DAY_MS = 86_400_000;
 
+/** In the order of the page. What could not be read, and what can wait, is listed and not counted. */
 export const NEED_GROUPS = [
+  "unread",
   "failure",
+  "setup",
   "standdown",
   "decision",
   "keeper",
@@ -59,6 +54,7 @@ export const NEED_GROUPS = [
   "ending",
 ] as const;
 export type NeedGroup = (typeof NEED_GROUPS)[number];
+const CAN_WAIT: ReadonlySet<NeedGroup> = new Set(["pass", "review", "ending"]);
 
 export interface NeedRow {
   readonly group: NeedGroup;
@@ -66,39 +62,92 @@ export interface NeedRow {
   readonly html: string;
 }
 
-/** One fixed sentence per fold alarm. Only critical and high alarms are rows here; the rest are Health's. */
-export const ALARM_WORDS: Readonly<Record<FoldAlarmCode, string>> = {
-  AUTHORITY_UNREAD: readFailures.ledgerUnavailable("incomplete"),
-  AUTHORITY_FLOOD: "The ledger holds more objects than a reader will fetch: someone flooded it.",
-  AUTHORITY_UNFETCHABLE: readFailures.record("incomplete"),
-  AUTHORITY_GENESIS_MISMATCH: "The ledger's first signature does not match this install's commitment.",
-  AUTHORITY_TAMPERED: "A ledger record has an extra version or a delete marker: someone tampered with the ledger.",
-  AUTHORITY_STRAY: "The ledger check found an unexpected object. See its key and reason on Ledger.",
-  AUTHORITY_AWAITING_GENESIS: "Your first signature is pending.",
-  KEEPER_KEY_CLASS_CHANGED: "An approver's passkey signed as a different class of key than it enrolled as.",
-  KEEPER_KEY_CLONED: "An approver's passkey looks cloned: its signature counter went backward.",
-  CLOCK_SKEW_DECISIVE: "The two clock readings disagree on something that decides an outcome, so it is held.",
-  AUTHORITY_RECOVERY_PENDING: "A recovery claim is waiting. If no approver made it, veto it now.",
-  AUTHORITY_RECOVERY_VETOED: "A recovery claim was vetoed.",
-  AUTHORITY_RECOVERY_REFUSED: "A recovery claim was refused.",
-  AUTHORITY_RECOVERED: "This install was recovered: a new epoch began.",
-  RELEASE_NOT_ADOPTED: "Running release not yet approved in the ledger.",
-  KEEPER_KEY_DISTRUST_PENDING: "A passkey model is waiting to be distrusted.",
-  WITNESS_DISAGREES: "The Watchdog's checkpoint disagrees with this console's reading of the ledger.",
-  WITNESS_SILENT: "The Watchdog has not published a checkpoint in time.",
-  AUTHORITY_SOLO_PENDING: "A decision by a single approver is waiting out its lock.",
-  AUTHORITY_BELOW_QUORUM: "Fewer approvers can sign than the quorum needs.",
-  AUTHORITY_GENESIS: "The first signature is recorded.",
-  AUTHORITY_NEW_GENERATION: "Approvals started over and carried the old policy.",
-  KEEPER_SIGNING_BURST: "An approver signed an unusual number of decisions in a short time.",
-  AUTHORITY_AWAY: "An approver is marked away.",
+interface Act {
+  readonly href: string;
+  readonly label: string;
+}
+
+/** One fixed sentence for each alarm of the record that an approver has to settle, and where. */
+export const APPROVER_ALARM_ROWS: Readonly<Record<ApproverAlarm, { words: string; act: Act; also?: Act }>> = {
+  AUTHORITY_RECOVERY_PENDING: {
+    words: "Somebody asked to recover this install. If no approver did, stop it now.",
+    act: { href: "/pending", label: "Review the claim" },
+    also: { href: "/runbooks/R-regenesis", label: "How recovery works" },
+  },
+  AUTHORITY_RECOVERY_REFUSED: {
+    words: "Somebody tried to recover this install and was refused. If no approver did, treat it as a break-in.",
+    act: { href: "/runbooks/R-regenesis", label: "Check the recovery" },
+  },
+  AUTHORITY_RECOVERY_VETOED: {
+    words: "An approver stopped a recovery of this install. Whoever asked for it had the recovery code.",
+    act: { href: "/runbooks/R-regenesis", label: "See what to do" },
+  },
+  AUTHORITY_RECOVERED: {
+    words:
+      "This install was recovered: one new approver took over, and no earlier passkey works. Check that you know them.",
+    act: { href: "/settings#people", label: "Review approvers" },
+    also: { href: "/runbooks/R-regenesis", label: "How recovery works" },
+  },
+  KEEPER_KEY_CLONED: {
+    words: "An approver's passkey looks copied: its counter went backward.",
+    act: { href: "/settings#people", label: "Review approvers" },
+    also: { href: "/runbooks/R-freeze", label: "Freeze a passkey" },
+  },
+  KEEPER_KEY_CLASS_CHANGED: {
+    words: "An approver's passkey signed as another kind of key than the one that was enrolled.",
+    act: { href: "/settings#people", label: "Review approvers" },
+    also: { href: "/runbooks/R-freeze", label: "Freeze a passkey" },
+  },
+  KEEPER_SIGNING_BURST: {
+    words: "An approver signed an unusual number of decisions in a short time.",
+    act: { href: "/settings#people", label: "Review approvers" },
+    also: { href: "/runbooks/R-freeze", label: "Freeze a passkey" },
+  },
+  AUTHORITY_NEW_GENERATION: {
+    words: "Approvals were started again with a new first signature. Check that you know the approvers.",
+    act: { href: "/settings#people", label: "Review approvers" },
+    also: { href: "/runbooks/R-new-generation", label: "How a new record starts" },
+  },
+  AUTHORITY_BELOW_QUORUM: {
+    words: "Fewer approvers can sign than a decision needs.",
+    act: { href: "/settings#people", label: "Review approvers" },
+  },
+  CLOCK_SKEW_DECISIVE: {
+    words: "Two clocks disagree so much that a signed decision would count by one and not by the other.",
+    act: { href: "/runbooks/R-01", label: "Check the clock" },
+  },
 };
 
-const LICENSE_FAILURE: Readonly<Record<string, string>> = {
-  expired: "The license expired: Warden is watching only.",
-  unlicensed: "No license is installed: Warden is watching only.",
-  invalid: "The installed license is not valid: Warden is watching only.",
-};
+const TASK_WORDS = Object.freeze({
+  first_signature: "Nobody can approve changes yet.",
+  first_signature_act: "Make yourself the approver",
+  setup: "Setup is not finished.",
+  setup_act: "Continue setup",
+  setup_access: "The access that setup used is still switched on.",
+  setup_access_act: "See how to turn it off",
+  licence: Object.freeze({
+    expired: "The license expired, so Warden only watches.",
+    invalid: "The license is not valid, so Warden only watches.",
+  }),
+  licence_act: "Open the license",
+  licence_ends: (when: string): string => `The license expires on ${when}.`,
+  parameters_act: "Open the settings of the install",
+  record_rules: (n: number): string =>
+    n === 1
+      ? "1 new rule for the signed record came with this release. It is off until you turn it on."
+      : `${n} new rules for the signed record came with this release. They are off until you turn them on.`,
+  record_rules_act: "See the rules",
+  approver: (name: string): string => `${name} accepted an invitation and waits to be confirmed.`,
+  approver_act: "Open approvers",
+  defend_act: "Open Defend",
+  pending: (what: string, name: string): string => `Waits for approval: ${what}, by ${name}.`,
+  locked: (what: string, name: string): string => `Takes effect soon: ${what}, by ${name}. It can still be stopped.`,
+  review: "Review",
+  no_scan: "Critical problems appear here when the first full scan has finished.",
+  none: "Nothing needs you now.",
+  waiting: "Waiting for you",
+  can_wait: "Can wait",
+});
 
 export interface NeedsInput {
   /** The console's fold, or null when the ledger could not be read. */
@@ -121,6 +170,9 @@ export interface NeedsInput {
   readonly held?: readonly HeldQuiet[];
   /** Signed wardensec-base records the gate's newest reconcile read as another value in the live base. */
   readonly baseUnapplied?: number;
+  /** What waits now, as Home and the menu count it. Read from the record and the board where it is absent. */
+  readonly needs?: NeedsNow;
+  readonly defendHtml?: string;
 }
 
 /**
@@ -146,7 +198,7 @@ function passRows(state: FoldState, input: NeedsInput): NeedRow[] {
   if (input.findings === null) {
     return [
       li(
-        "pass",
+        "unread",
         "The console could not read the last run's findings, so it cannot say whether a new resource matches an existing pass. The findings request failed. Review Runs.",
       ),
     ];
@@ -219,176 +271,145 @@ function li(group: NeedGroup, text: string, extra = ""): NeedRow {
   return { group, html: `<li class="need ${group}"><p>${escHtml(text)}</p>${extra}</li>` };
 }
 
-function alarmAction(code: FoldAlarmCode): string {
-  switch (code) {
-    case "RELEASE_NOT_ADOPTED":
-      return '<p><a href="/install/reference/version">Review and adopt the release</a></p>';
-    case "KEEPER_KEY_CLONED":
-    case "KEEPER_KEY_CLASS_CHANGED":
-    case "KEEPER_SIGNING_BURST":
-      return '<p><a href="/settings#people">Review approvers</a> · <a href="/runbooks/R-freeze">Freeze a passkey</a></p>';
-    case "AUTHORITY_BELOW_QUORUM":
-      return '<p><a href="/settings#people">Review approvers and quorum</a></p>';
-    case "AUTHORITY_RECOVERY_PENDING":
-      return '<p><a href="/pending">Review or veto the claim</a> · <a href="/runbooks/R-regenesis">Check recovery</a></p>';
-    case "AUTHORITY_RECOVERY_REFUSED":
-    case "AUTHORITY_RECOVERY_VETOED":
-    case "AUTHORITY_RECOVERED":
-      return '<p><a href="/runbooks/R-regenesis">Check recovery</a></p>';
-    case "AUTHORITY_NEW_GENERATION":
-      return '<p><a href="/runbooks/R-new-generation">Check the new generation</a></p>';
-    default:
-      return '<p><a href="/ledger">Check the ledger</a> · <a href="/runbooks/R-01">Troubleshoot the alarm</a></p>';
-  }
+/** A row with its one button: the sentence says what waits, the button does it or opens the page that does. */
+function row(group: NeedGroup, whatHtml: string, act: Act): NeedRow {
+  return {
+    group,
+    html: `<li class="item need"><div class="what">${whatHtml}</div><a class="act button" href="${escHtml(act.href)}">${escHtml(act.label)}</a></li>`,
+  };
 }
 
-function failures(state: FoldState): NeedRow[] {
-  const out: NeedRow[] = [];
-  if (state.degraded !== null) {
-    out.push(
-      li(
-        "failure",
-        readFailures.ledgerPartial("incomplete"),
-        supportFold({ summary: "For support", code: state.degraded }),
-      ),
-    );
-  }
-  const counts = new Map<FoldAlarmCode, number>();
-  for (const a of state.alarms) {
-    const severity = FOLD_ALARMS[a.code];
-    if (severity !== "critical" && severity !== "high") continue;
-    counts.set(a.code, (counts.get(a.code) ?? 0) + 1);
-  }
-  // Critical first, then high, each in the kernel's own order.
-  for (const band of ["critical", "high"] as const) {
-    for (const code of Object.keys(FOLD_ALARMS) as FoldAlarmCode[]) {
-      const n = counts.get(code);
-      if (n === undefined || FOLD_ALARMS[code] !== band) continue;
-      out.push(li("failure", n > 1 ? `${ALARM_WORDS[code]} (${n} times)` : ALARM_WORDS[code], alarmAction(code)));
+const said = (group: NeedGroup, words: string, act: Act, also?: Act): NeedRow =>
+  row(
+    group,
+    `<p>${escHtml(words)}</p>${also === undefined ? "" : `<p class="muted"><a href="${escHtml(also.href)}">${escHtml(also.label)}</a></p>`}`,
+    act,
+  );
+
+/** How a decision or a stand-down is shown: with its own form on Needs you, as a link to that form on Home. */
+interface TaskView {
+  readonly state: FoldState | null;
+  readonly nowMs: number;
+  readonly signing: Signing | null;
+  readonly forms: boolean;
+  readonly defendHtml?: string;
+}
+
+function taskRow(t: OwnerTask, view: TaskView): NeedRow {
+  const { state } = view;
+  const name = (id: string): string => (state === null ? id : keeperName(state, id));
+  switch (t.kind) {
+    case "first_signature":
+      return said("setup", TASK_WORDS.first_signature, { href: "/genesis", label: TASK_WORDS.first_signature_act });
+    case "setup":
+      return said("setup", TASK_WORDS.setup, { href: "/install", label: TASK_WORDS.setup_act });
+    case "setup_access":
+      return said("setup", TASK_WORDS.setup_access, {
+        href: "/install/reference/parameters#param-gate-GateBootstrap",
+        label: TASK_WORDS.setup_access_act,
+      });
+    case "defend":
+      return row("failure", view.defendHtml ?? "", { href: "/defend", label: TASK_WORDS.defend_act });
+    case "licence":
+      return said("failure", TASK_WORDS.licence[t.state], { href: "/settings#licence", label: TASK_WORDS.licence_act });
+    case "approver":
+      return said("keeper", TASK_WORDS.approver(t.name), { href: "/keepers", label: TASK_WORDS.approver_act });
+    case "approvers": {
+      const { words, act, also } = APPROVER_ALARM_ROWS[t.code];
+      return said("failure", t.times > 1 ? `${words} (${t.times} times)` : words, act, also);
+    }
+    case "standdown": {
+      const words = `${name(t.of.author)} stood Warden down (${t.of.kind}) on ${whenInWords(t.of.lm)}. It can still be countermanded.`;
+      return view.forms && state !== null
+        ? li("standdown", words, countermandButton(state, t.of, view.signing))
+        : said("standdown", words, { href: "/pending", label: TASK_WORDS.review });
+    }
+    case "decision": {
+      if (view.forms && state !== null)
+        return { group: "decision", html: waitingItem(state, t.of, view.nowMs, view.signing) };
+      const words = t.of.status === "pending" ? TASK_WORDS.pending : TASK_WORDS.locked;
+      return said("decision", words(kindLabel(t.of.kind, true), name(t.of.author)), {
+        href: "/pending",
+        label: TASK_WORDS.review,
+      });
     }
   }
-  const licenseState = state.status === "awaiting_genesis" ? undefined : state.license.state;
-  const lic = licenseState === undefined ? undefined : LICENSE_FAILURE[licenseState];
-  if (lic !== undefined) {
-    // Keep the ledger's notice available if the shell could not read the license.
-    const marker = licenseState === "unlicensed" ? " data-unlicensed" : "";
-    out.push({
-      group: "failure",
-      html: `<li class="need failure"${marker}><p>${escHtml(lic)}</p><p><a href="/settings#licence">License</a></p></li>`,
-    });
-  }
-  return out;
 }
 
-/** Every row, in the design's order. */
+const byGroup = (rows: readonly NeedRow[]): NeedRow[] =>
+  NEED_GROUPS.flatMap((group) => rows.filter((r) => r.group === group));
+
+/** The signed record's tasks for Home: the rows of Needs you, each with a link where that page has a form. */
+export async function taskRows(ctx: RequestContext): Promise<string[]> {
+  const { tasks } = await readNeeds(ctx);
+  if (tasks.length === 0) return [];
+  const state = await readFold(ctx);
+  const defendHtml = deploymentLine(await deploymentOf(ctx, state));
+  const view = { state, nowMs: ctx.now.getTime(), signing: null, forms: false, defendHtml };
+  return byGroup(tasks.map((t) => taskRow(t, view))).map((r) => r.html);
+}
+
+/** Every row, in the order of the page. */
 export function needsYou(input: NeedsInput): NeedRow[] {
   const rows: NeedRow[] = [];
   const { state, nowMs, signing } = input;
+  const board = input.board ?? null;
+  const needs = input.needs ?? needsNow({ state, board, approver: signing?.keeper ?? null, nowMs });
   if (state === null) {
     rows.push({
-      group: "failure",
-      html: `<li class="need failure">${noticeBox({
+      group: "unread",
+      html: `<li class="need">${noticeBox({
         tone: "bad",
         source: "Ledger",
         messageHtml: readFailures.needs("incomplete"),
       })}</li>`,
     });
-  } else {
-    rows.push(...failures(state));
-    if (state.status === "awaiting_genesis" && state.degraded === null) {
-      rows.push(li("review", ALARM_WORDS.AUTHORITY_AWAITING_GENESIS, '<p><a href="/genesis">Finish setup</a></p>'));
-    }
-    for (const s of state.standdowns) {
-      if (!s.countermandable || s.countermanded_at !== null) continue;
-      rows.push(
-        li(
-          "standdown",
-          `${keeperName(state, s.author)} stood Warden down (${s.kind}) on ${whenInWords(s.lm)}. It can still be countermanded.`,
-          countermandButton(state, s, signing),
-        ),
-      );
-    }
-    for (const d of state.decisions) {
-      // A veto of one's own record is not asked of its author, except a viewer's invitation: Settings › People and the
-      // owner's notice send its signer here to cancel it while the viewer hold runs.
-      const forYou =
-        signing === null
-          ? d.status === "pending" || d.status === "locked"
-          : mayApprove(d, signing.keeper) ||
-            (mayVeto(d, nowMs) && (d.author !== signing.keeper || d.kind === "people.set"));
-      if (!forYou) continue;
-      rows.push({ group: "decision", html: waitingItem(state, d, nowMs, signing) });
-    }
-    for (const k of state.roster.keepers) {
-      if (k.state !== "pending_confirm") continue;
-      rows.push(
-        li(
-          "keeper",
-          `${k.display} accepted an invitation and waits to be confirmed.`,
-          '<p><a href="/keepers">Approvers</a></p>',
-        ),
-      );
-    }
-  }
-  const displayedBoard = input.board ?? null;
-  if (input.board === undefined) {
+  } else if (state.degraded !== null) {
     rows.push(
-      input.boardWarning === undefined
-        ? {
-            group: "critical",
-            html: `<li class="need critical">${noticeBox({
-              tone: "bad",
-              source: "Findings",
+      li(
+        "unread",
+        readFailures.ledgerPartial("incomplete"),
+        supportFold({ summary: "For support", code: state.degraded }),
+      ),
+    );
+  }
+  if (input.board === undefined) {
+    rows.push({
+      group: "unread",
+      html: `<li class="need">${noticeBox({
+        tone: "bad",
+        source: "Findings",
+        ...(input.boardWarning === undefined
+          ? {
               time: dateTimeWords(nowMs),
               messageHtml: `The findings read failed at ${escHtml(dateTimeWords(nowMs))}. New critical findings are unknown.`,
               next: { href: "/needs", label: "Retry findings" },
-            })}</li>`,
-          }
-        : {
-            group: "critical",
-            html: `<li class="need critical">${noticeBox({
-              tone: "bad",
-              source: "Findings",
-              messageHtml: input.boardWarning,
-            })}</li>`,
-          },
-    );
+            }
+          : { messageHtml: input.boardWarning }),
+      })}</li>`,
+    });
   } else if (input.board === null) {
-    rows.push(li("review", NEEDS_NO_BOARD));
+    rows.push(li("unread", TASK_WORDS.no_scan));
   }
-  if (displayedBoard !== null) {
-    const critical = displayedBoard.findings.filter((f) => f.severity === "critical" && f.state === "NEW" && isOpen(f));
-    for (const [f, ...repeats] of openProblems(critical)) {
-      if (f === undefined) continue;
-      const path = findingPath(f.fid);
-      const title = escHtml(f.title);
-      const links =
-        repeats.length === 0
-          ? ""
-          : `<details><summary>${repeats.length + 1} regions</summary><ul>${[f, ...repeats]
-              .map((row) => {
-                const href = findingPath(row.fid);
-                const region = escHtml(projectScope(row).region ?? "");
-                return `<li>${href === null ? region : `<a href="${escHtml(href)}">${region}</a>`}</li>`;
-              })
-              .join("")}</ul></details>`;
-      rows.push({
-        group: "critical",
-        html: `<li class="need critical"><p>New CRITICAL: ${path === null ? title : `<a href="${escHtml(path)}">${title}</a>`}</p>${links}</li>`,
-      });
-    }
-    if (input.board?.setup_open_since != null) {
-      rows.push(li("review", "Setup is still open.", '<p><a href="/install">Continue setup</a></p>'));
-    }
+  const view = {
+    state,
+    nowMs,
+    signing,
+    forms: true,
+    ...(input.defendHtml === undefined ? {} : { defendHtml: input.defendHtml }),
+  };
+  rows.push(...byGroup(needs.tasks.map((t) => taskRow(t, view))));
+  const accounts = Math.max(1, board?.coverage.accounts[1] ?? 1);
+  for (const html of fixRows([...needs.critical.own, ...needs.critical.aws], accounts)) {
+    rows.push({ group: "critical", html });
   }
   if (state !== null) rows.push(...passRows(state, input));
   if ((input.baseUnapplied ?? 0) > 0) {
     rows.push(
-      li(
-        "review",
-        PARAMS_WORDS.base_unapplied(input.baseUnapplied ?? 0),
-        '<p><a href="/install#parameters">Install › Parameters</a></p>',
-      ),
+      said("review", PARAMS_WORDS.base_unapplied(input.baseUnapplied ?? 0), {
+        href: "/install#parameters",
+        label: TASK_WORDS.parameters_act,
+      }),
     );
   }
   if (state !== null) {
@@ -396,11 +417,10 @@ export function needsYou(input: NeedsInput): NeedRow[] {
     const turnOn = foldRulesTurnOn(state);
     if (turnOn !== null) {
       rows.push(
-        li(
-          "review",
-          `${VERSION_WORDS.rules_turn_on(turnOn.missing.length)}.`,
-          '<p><a href="/install/reference/version#ledger-rules">Review ledger rules</a></p>',
-        ),
+        said("review", TASK_WORDS.record_rules(turnOn.missing.length), {
+          href: "/install/reference/version#ledger-rules",
+          label: TASK_WORDS.record_rules_act,
+        }),
       );
     }
     const expires = Date.parse(state.license.license?.expires_at ?? "");
@@ -411,11 +431,10 @@ export function needsYou(input: NeedsInput): NeedRow[] {
       expires - nowMs <= REVIEW_WINDOW_DAYS * DAY_MS
     ) {
       rows.push(
-        li(
-          "review",
-          `The license expires on ${whenInWords(expires)}. Review it before then.`,
-          '<p><a href="/settings#licence">License</a></p>',
-        ),
+        said("review", TASK_WORDS.licence_ends(whenInWords(expires)), {
+          href: "/settings#licence",
+          label: TASK_WORDS.licence_act,
+        }),
       );
     }
     for (const d of state.decisions) {
@@ -434,104 +453,70 @@ export function needsYou(input: NeedsInput): NeedRow[] {
   return rows;
 }
 
-/** The Needs you page's body. */
-export function needsBody(rows: readonly NeedRow[], live = "", totalCount?: number): string {
-  const count = totalCount ?? rows.length;
-  const hidden = count === 0 && rows.length > 0 ? " hidden" : "";
-  const heading = `<h1>Needs you <span class="cnt"${hidden} data-count="needs_you">${count}</span></h1>`;
-  const pendingLink = `<p class="muted">${escHtml(SHELL_EMPTY_WORDS.needs_pending_link)} <a href="/pending">Pending</a>.</p>`;
-  if (rows.length === 0 && live === "") {
+/** The Needs you page's body. The number in the title is the number of the rows that ask for something. */
+export function needsBody(rows: readonly NeedRow[], live: readonly string[] = []): string {
+  const of = (keep: (group: NeedGroup) => boolean) => rows.filter((r) => keep(r.group)).map((r) => r.html);
+  const unread = of((g) => g === "unread");
+  const waiting = [...live, ...of((g) => g !== "unread" && g !== "critical" && !CAN_WAIT.has(g))];
+  const critical = of((g) => g === "critical");
+  const later = of((g) => CAN_WAIT.has(g));
+  const count = waiting.length + critical.length;
+  const heading = `<h1>Needs you <span class="cnt" data-count="needs_you">${count}</span></h1>`;
+  if (count === 0 && unread.length === 0 && later.length === 0) {
     return `${heading}${emptyState({
       what: `${NOTHING_NEEDS_YOU}. ${SHELL_EMPTY_WORDS.needs_empty}`,
       next: { href: "/findings", label: "Review Findings" },
       secondary: { href: "/pending", label: "Open Pending" },
     })}`;
   }
-  const other = rows.length === 0 ? "" : `<ul class="needs">${rows.map((r) => r.html).join("")}</ul>`;
-  return `${heading}${live}${other}${pendingLink}`;
-}
-
-/** Home's notices as Home reads them (routes/now.ts): Health, refused accounts, the Pager and the advisory list. */
-export async function noticeFacts(ctx: RequestContext, accounts: AccountReads | null): Promise<NoticeFacts> {
-  const [{ read: health, delivery, panel, grade, anchor: check }, advisory] = await Promise.all([
-    currentChecks(ctx),
-    readAdvisoryStatus(ctx),
-  ]);
-  const denied = accounts?.rows.filter((a) => a.assume_role_denied !== undefined).length ?? 0;
-  const other = panel.rows.find((r) => r.kind !== "not_due" && !r.pagerNotice);
-  return {
-    checkGrade: grade,
-    ...(panel.line ? { checkLine: panel.line, pagerOnly: other === undefined } : {}),
-    ...(panel.grade === "Failing"
-      ? { health: panel.grade }
-      : health === HEALTH_NONE
-        ? {}
-        : { health: pillState(health) }),
-    ...(check === undefined ? {} : { healthCheck: check }),
-    ...(accounts === null || denied === 0 || accounts.rows.length !== accounts.total_accounts
-      ? {}
-      : { deniedAccounts: [denied, accounts.total_accounts] as const }),
-    delivery,
-    ...(fetchTelling(advisory, ctx.now.getTime())?.failing === true ? { feedFailing: true } : {}),
-  };
+  const section = (title: string, html: readonly string[], id: string) =>
+    html.length === 0
+      ? ""
+      : `<section class="now-sect" id="${id}"><h2>${escHtml(title)}</h2><ol class="items todo">${html.join("")}</ol></section>`;
+  const nothing = count === 0 && unread.length === 0 ? `<p>${escHtml(TASK_WORDS.none)}</p>` : "";
+  const pendingLink = `<p class="muted">${escHtml(SHELL_EMPTY_WORDS.needs_pending_link)} <a href="/pending">Pending</a>.</p>`;
+  return `<div class="needs-page">${heading}${unread.length === 0 ? "" : `<ul class="needs">${unread.join("")}</ul>`}${nothing}${section(TASK_WORDS.waiting, waiting, "waiting")}${section(HOME_WORDS.fix_first, critical, "fix-first")}${section(TASK_WORDS.can_wait, later, "can-wait")}${pendingLink}</div>`;
 }
 
 async function needsRoute(ctx: RequestContext): Promise<ConsoleResponse> {
-  const [state, live, observed] = await Promise.all([readFold(ctx), readLive(ctx), displayBoard(ctx)]);
+  const [state, live, observed, needs] = await Promise.all([
+    readFold(ctx),
+    readLive(ctx),
+    displayBoard(ctx),
+    readNeeds(ctx),
+  ]);
   const board = observed.failed ? undefined : observed.board;
-  const targets =
-    state === null
-      ? []
-      : [
-          ...state.decisions.filter((d) => d.status === "pending" || d.status === "locked").map((d) => d.body_sha256),
-          ...state.standdowns.filter((s) => s.countermandable && s.countermanded_at === null).map((s) => s.body_sha256),
-        ];
+  const targets = needs.tasks.flatMap((t) =>
+    t.kind === "decision" || t.kind === "standdown" ? [t.of.body_sha256] : [],
+  );
   const signing = state === null ? null : await signingFor(ctx, state, targets);
   const read = state === null ? undefined : await passFindings(ctx, state, observed.skipped === 0 ? board : undefined);
   const rows = needsYou({
     state,
     board,
+    needs,
     ...(observed.failed ? { boardWarning: dashboardReadWarning(ctx, "/needs", observed.board) } : {}),
     nowMs: ctx.now.getTime(),
     signing,
     ...(read === undefined ? {} : { findings: read.findings, held: read.held }),
     baseUnapplied: state === null ? 0 : await unappliedBase(ctx, state),
+    defendHtml: deploymentLine(await deploymentOf(ctx, state)),
   });
-  const [deployment, installWindow] = await Promise.all([deploymentOf(ctx, state), readInstallWindow(ctx, state)]);
-  if (installWindowNeedsClose(installWindow)) {
+  if (live.kind === "unread") {
     rows.unshift({
-      group: "failure",
-      html: `<li class="item need urgency-now" data-key="install-window"><span class="when cap">Now</span><div class="what">${escHtml(installWindow.line)} ${installWindowCloseHtml(installWindow)}</div><a class="act" href="/install/reference/parameters#param-gate-GateBootstrap">Review Parameters</a></li>`,
+      group: "unread",
+      html: `<li class="need">${noticeBox({
+        tone: "warn",
+        messageHtml: escHtml(SHELL_EMPTY_WORDS.needs_live_unread),
+        next: { href: "/install#health", label: "Check Health" },
+      })}</li>`,
     });
   }
-  if (deploymentNeedsAttention(deployment)) {
-    rows.unshift({
-      group: "failure",
-      html: `<li class="item need urgency-now" data-key="defend-deployment"><span class="when cap">Now</span><div class="what">${deploymentLine(deployment)}</div><a class="act" href="/defend">Review Defend</a></li>`,
-    });
-  }
-  const facts = await noticeFacts(ctx, await accountReadsOf(ctx, board ?? null));
-  const notices = homeNotices(facts);
-  const grouped = renderGroupedNeeds(
-    live.kind === "ok" ? { ...live.snap, needs_you: needsShown(live.snap) } : null,
-    ctx.now.getTime(),
-    notices,
-  );
-  const unread =
-    live.kind === "unread"
-      ? noticeBox({
-          tone: "warn",
-          messageHtml: escHtml(SHELL_EMPTY_WORDS.needs_live_unread),
-          next: { href: "/install#health", label: "Check Health" },
-        })
-      : "";
-  const liveActions =
-    grouped.html === "" ? unread : `<section class="card" aria-label="Actions">${grouped.html}${unread}</section>`;
   if (observed.skipped > 0) {
-    rows.unshift({ group: "critical", html: `<li>${skippedBoardRecords(observed.skipped)}</li>` });
+    rows.unshift({ group: "unread", html: `<li class="need">${skippedBoardRecords(observed.skipped)}</li>` });
   }
-  const liveCount = grouped.count;
-  return page(ctx, 200, "Needs you", needsBody(rows, liveActions, liveCount) + pagerContext(facts), "needs");
+  const snap = live.kind === "ok" ? { ...live.snap, needs_you: [...needs.live] } : null;
+  return page(ctx, 200, "Needs you", needsBody(rows, liveNeedRows(snap, ctx.now.getTime())), "needs");
 }
 
 // The gate's journal is read only when a wardensec-base value is signed by a record; one it cannot read counts none.

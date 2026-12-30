@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type EvidenceRecord, eidFor, type Finding, type KeyedHash } from "../../model/index.js";
+import { CHECK_COPY } from "../../render/check-copy.js";
 import { ACCOUNT, baseInput, CLUSTER, healthyReceipts, receipt } from "../__fixtures__/estate.js";
 import {
   ADMIN_H,
@@ -31,7 +32,7 @@ import { loadRuleFixture, RuleFixture, runFixture } from "../fixtures.js";
 import { RULES, RULES_INTRODUCED_HERE } from "../index.js";
 import { ruleContractViolations } from "../invariants.js";
 import { handedOffTo } from "../profile.js";
-import { CODES, DENIED_BURST_REQUESTS, TITLES, V029 } from "./V-029.js";
+import { CODES, DENIED_BURST_REQUESTS, POD_TUNNEL_TITLE, TITLES, V029 } from "./V-029.js";
 
 // V-029: cluster audit behaviours over the eks-audit rows, identity by the boundary's authenticator-decided class, the
 // deployer by the keyed admission.managers, never by a name.
@@ -197,6 +198,25 @@ describe("V-029 hourly checks", () => {
     });
     expect(one(anonymousSecret.findings, CODES.ANONYMOUS_ALLOWED).severity.assigned).toBe("critical");
   });
+
+  it.each([
+    ["exec", "critical"],
+    ["attach", "critical"],
+    ["portforward", "critical"],
+    ["proxy", "critical"],
+    ["log", "high"],
+  ])("an anonymous GET of pods/%s that was answered is %s", (subresource, severity) => {
+    const into = request("eksaudit.anonymous", {
+      user: h("system:anonymous"),
+      identity: "anonymous",
+      verb: "get",
+      resource: "pods",
+      subresource,
+      namespace: "app",
+    });
+    const f = one(run({ evidence: [into] }).findings, CODES.ANONYMOUS_ALLOWED);
+    expect(f.severity.assigned).toBe(severity);
+  });
 });
 
 describe("V-029 daily checks", () => {
@@ -222,6 +242,46 @@ describe("V-029 daily checks", () => {
     expect(node.facts).toMatchObject({ reason: "address_not_a_node" });
     expect(node.evidence[0]?.fields).toEqual(expect.arrayContaining(["material.source_h", "material.iam_arn_h"]));
   });
+
+  it.each(["portforward", "proxy"])("%s into a pod is filed under its own words, as grave as exec", (subresource) => {
+    const into = (namespace: string, code = 200) =>
+      request("eksaudit.sensitive_verb", {
+        user: INTRUDER_H,
+        identity: "iam_mapped",
+        verb: "create",
+        resource: "pods",
+        subresource,
+        namespace,
+        ...(code === 200 ? {} : { decision: "forbid" as const, code }),
+      });
+    const f = one(run({ evidence: [into("app")] }).findings, CODES.EXEC_OR_ATTACH);
+    expect(f).toMatchObject({ title: POD_TUNNEL_TITLE, severity: { assigned: "high" }, facts: { subresource } });
+    expect(CHECK_COPY[`V-029::${f.title}`]?.what).toMatch(/port-forward/);
+    const system = one(run({ evidence: [into("kube-system")] }).findings, CODES.EXEC_OR_ATTACH);
+    expect(system.severity.assigned).toBe("critical");
+    expect(run({ evidence: [into("app", 403)] }).findings).toEqual([]);
+  });
+
+  it.each(["portforward", "proxy", "exec", "attach"])(
+    "%s with no recorded outcome is filed, and its words claim none",
+    (subresource) => {
+      const asked = request("eksaudit.sensitive_verb", {
+        user: INTRUDER_H,
+        identity: "iam_mapped",
+        verb: "create",
+        resource: "pods",
+        subresource,
+        namespace: "app",
+      });
+      const { decision: _decision, code: _code, ...material } = asked.material;
+      const f = one(run({ evidence: [{ ...asked, material }] }).findings, CODES.EXEC_OR_ATTACH);
+      const copy = CHECK_COPY[`V-029::${f.title}`];
+      expect(copy?.label).toMatch(/requested/);
+      expect(copy?.label).not.toMatch(/opened|attached to|used/);
+      expect(copy?.what).toContain("the audit log records no refusal");
+      expect(copy?.what).not.toMatch(/allowed|succeeded|reached|\bran\b/);
+    },
+  );
 
   it("a node claim is held to the address of an instance whose profile carries the claimed role, and a claim without IAM is never a node", () => {
     const claims = (r: ReturnType<typeof nodeClaim>[]) =>
@@ -468,6 +528,56 @@ describe("V-029 daily checks", () => {
     expect(only(run({ evidence: denied(DENIED_BURST_REQUESTS, 4) }).findings, CODES.DENIED_BURST)).toHaveLength(0);
     expect(only(run({ evidence: denied(40, 5) }).findings, CODES.DENIED_BURST)).toHaveLength(0);
     expect(run({ evidence: quietEstate() }).findings).toEqual([]);
+  });
+
+  describe("deletions by volume", () => {
+    const SA_H = h("system:serviceaccount:ci:runner-controller");
+    const deleted = (resource: string, count: number, over: Partial<Parameters<typeof request>[1]> = {}) =>
+      request("eksaudit.delete", {
+        user: SA_H,
+        identity: "service_account",
+        verb: "delete",
+        resource,
+        count,
+        ...(resource === "namespaces" || resource === "nodeclaims" ? {} : { namespace: "ci" }),
+        ...over,
+      });
+    const person = { user: ADMIN_H, identity: "iam_mapped" } as const;
+    const bursts = (evidence: EvidenceRecord[]) =>
+      only(run({ evidence }).findings, CODES.DELETE_BURST).map((f) => [
+        f.severity.assigned,
+        f.facts.requests,
+        f.facts.namespaces_deleted,
+      ]);
+
+    it.each(["pods", "jobs", "events", "leases", "nodeclaims"])(
+      "a service account clearing its finished %s is not a burst at any volume",
+      (resource) => {
+        expect(bursts([deleted(resource, 400)])).toEqual([]);
+      },
+    );
+
+    it("a service account's other deletions are judged on their own count", () => {
+      expect(bursts([deleted("pods", 400), deleted("deployments", 30)])).toEqual([["high", 30, 0]]);
+      expect(bursts([deleted("pods", 400), deleted("deployments", 24)])).toEqual([]);
+      expect(bursts([deleted("pods", 400), deleted("secrets", 200)])).toEqual([["critical", 200, 0]]);
+      expect(bursts([deleted("namespaces", 3), deleted("secrets", 30)])).toEqual([["critical", 33, 3]]);
+    });
+
+    it.each(["deployments", "statefulsets", "secrets", "configmaps", "persistentvolumeclaims"])(
+      "a service account deleting %s in bulk is still a burst",
+      (resource) => {
+        expect(bursts([deleted(resource, 25)])).toEqual([["high", 25, 0]]);
+      },
+    );
+
+    it("only an unimpersonated service account is a controller: a person or a borrowed identity still counts", () => {
+      expect(bursts([deleted("pods", 25, person)])).toEqual([["high", 25, 0]]);
+      expect(bursts([deleted("pods", 400, person)])).toEqual([["critical", 400, 0]]);
+      expect(bursts([deleted("deployments", 30, person)])).toEqual([["high", 30, 0]]);
+      expect(bursts([deleted("pods", 400, { identity: "other" })])).toEqual([["critical", 400, 0]]);
+      expect(bursts([deleted("pods", 400, { impersonated: true })])).toEqual([["critical", 400, 0]]);
+    });
   });
 });
 

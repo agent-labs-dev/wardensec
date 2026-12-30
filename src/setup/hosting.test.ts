@@ -3,7 +3,7 @@ import { pinned } from "../../tools/pinned.js";
 import { wrapLines } from "../cli/terminal.js";
 import { delegationDns, nsAddress } from "./__fixtures__/delegation-dns.js";
 import { SDK_ACCOUNT, sdkLoader } from "./__fixtures__/sdk.js";
-import { verifiedWith } from "./__fixtures__/verified.js";
+import { verifiedWith, withEksHosting } from "./__fixtures__/verified.js";
 import { Answers, AnswersV2, answersPath, missingAnswerLines, readAnswers, writeAnswers } from "./answers.js";
 import { answerRecoveryLines, hostAnswerPath } from "./command-lines.js";
 import { releaseSetupCommand, type SetupDeps, setupDispatch } from "./dispatch.js";
@@ -623,6 +623,413 @@ describe("public hosting selection", () => {
     expect(await run(["answers", "--set", "cluster=fake"], h)).not.toBe(0);
     expect(h.write).not.toHaveBeenCalled();
     expect(h.loader).not.toHaveBeenCalled();
+  });
+  it("saves a Route 53 zone name typed with its trailing dot, at the length limit too", async () => {
+    const answers = (...zone: string[]) => [
+      ...["answers", "--region", "eu-central-1", ...zone, "--where-dns-lives", "elsewhere"],
+      ...["--first-operator-email", "you@example.com", "--state-retention-days", "30"],
+      ...["--watch-scope", "this-account"],
+    ];
+    for (const zone of ["security.example.com", `${"x".repeat(44)}.example.com`]) {
+      for (const typed of [
+        ["--zone", `${zone}.`],
+        ["--set", `zone=${zone}.`],
+      ]) {
+        const h = harness();
+        expect(await run(answers(...typed), h), `${typed.join(" ")}\n${h.text()}`).toBe(0);
+        expect(JSON.parse(h.files[answersPath("/j")] ?? "").zone).toBe(zone);
+        expect(h.loader).not.toHaveBeenCalled();
+      }
+    }
+  });
+  it.each(["ecs", "eks"] as const)(
+    "refuses a zone with two trailing dots on %s however it is typed",
+    async (hosting) => {
+      const bad = "security.example.com..";
+      const rest = [
+        ...["answers", "--hosting", hosting, "--region", "eu-central-1"],
+        ...["--first-operator-email", "you@example.com", "--state-retention-days", "30"],
+        ...["--watch-scope", "this-account", ...(hosting === "eks" ? ["--expert", "--cluster", "demo"] : [])],
+      ];
+      for (const where of ["elsewhere", "route53-here"])
+        for (const typed of [
+          ["--zone", bad],
+          ["--set", `zone=${bad}`],
+          ["--zone", bad, "--set", `zone=${bad}`],
+          ["--set", `zone=${bad}`, "--set", `zone=${bad}`],
+          ["--zone", bad, "--set", `zone=${bad}`, "--set", `zone=${bad}`],
+        ])
+          for (const lookup of [true, false]) {
+            const h = harness();
+            h.deps.releaseDir = () => ({
+              release: withEksHosting({ verified: verifiedWith({}), read: () => null }),
+              bytes: { text: new Uint8Array(), json: new Uint8Array(), sigs: [], roots: [], indexes: [] },
+            });
+            const dns = delegationDns("referral");
+            if (lookup) h.deps.delegationDns = dns.env;
+            const label = `${where} ${typed.join(" ")} lookup=${lookup}`;
+            expect(await run([...rest, "--where-dns-lives", where, ...typed], h), `${label}\n${h.text()}`).toBe(65);
+            expect(h.text(), label).toMatch(/Invalid zone|zone: expected a DNS name/);
+            expect(h.text(), label).toContain("Nothing was written.");
+            expect(dns.asked, label).toEqual([]);
+            expect(h.files[answersPath("/j")], label).toBeUndefined();
+            expect(h.loader, label).not.toHaveBeenCalled();
+          }
+    },
+  );
+  it.each(["ecs", "eks"] as const)(
+    "refuses a malformed zone typed beside a valid one on %s, whichever came first",
+    async (hosting) => {
+      const good = "security.example.com";
+      const flags = (...zones: string[]) => zones.flatMap((zone) => ["--zone", zone]);
+      const sets = (...zones: string[]) => zones.flatMap((zone) => ["--set", `zone=${zone}`]);
+      const rest = [
+        ...["answers", "--hosting", hosting, "--region", "eu-central-1"],
+        ...["--first-operator-email", "you@example.com", "--state-retention-days", "30"],
+        ...["--watch-scope", "this-account", ...(hosting === "eks" ? ["--expert", "--cluster", "demo"] : [])],
+      ];
+      const saved = { ...common, zone: "saved.example.com", whereDnsLives: "elsewhere" };
+      const held = hosting === "eks" ? { ...saved, v: 2, cluster: "demo" } : { ...saved, v: 3, hosting };
+      const attempt = async (args: string[], raw: unknown, lookup: boolean) => {
+        const h = harness(raw);
+        h.deps.releaseDir = () => ({
+          release: withEksHosting({ verified: verifiedWith({}), read: () => null }),
+          bytes: { text: new Uint8Array(), json: new Uint8Array(), sigs: [], roots: [], indexes: [] },
+        });
+        const dns = delegationDns("referral");
+        if (lookup) h.deps.delegationDns = dns.env;
+        return { h, dns, code: await run(args, h) };
+      };
+      for (const bad of [`${good}..`, `.${good}`, "example", "", `${"x".repeat(45)}.example.com`])
+        for (const typed of [
+          flags(bad, good),
+          flags(good, bad),
+          flags(good, bad, good),
+          sets(bad, good),
+          sets(good, bad),
+          sets(good, bad, good),
+          [...flags(bad, good), ...sets(good)],
+          [...flags(good), ...sets(bad, good)],
+        ])
+          for (const lookup of [true, false])
+            for (const [args, raw] of [
+              [[...rest, "--where-dns-lives", "elsewhere", ...typed], undefined],
+              [[...rest, "--where-dns-lives", "route53-here", ...typed], undefined],
+              [["answers", ...typed], held],
+            ] as const) {
+              const { h, dns, code } = await attempt([...args], raw, lookup);
+              const label = `${args.join(" ")} lookup=${lookup}\n${h.text()}`;
+              // A flag and a --set that differ are a usage error where no lookup would have come first.
+              expect([64, 65], label).toContain(code);
+              if (!(typed.includes("--zone") && typed.includes("--set"))) expect(code, label).toBe(65);
+              expect(h.text(), label).toMatch(/Nothing was (written|changed)\./);
+              expect(dns.asked, label).toEqual([]);
+              expect(h.write, label).not.toHaveBeenCalled();
+              expect(h.loader, label).not.toHaveBeenCalled();
+            }
+      // Two valid zones keep the last one, with or without the root dot.
+      for (const typed of [flags("first.example.com", `${good}.`), sets("first.example.com.", good)]) {
+        const { h, code } = await attempt([...rest, "--where-dns-lives", "elsewhere", ...typed], undefined, true);
+        expect(code, h.text()).toBe(0);
+        expect(JSON.parse(h.files[answersPath("/j")] ?? "").zone).toBe(good);
+      }
+    },
+  );
+  describe.each(["ecs", "eks"] as const)("--to beside typed answers on %s", (hosting) => {
+    const pin = "/j/planning-release";
+    const good = "security.example.com";
+    const flags = (...zones: string[]) => zones.flatMap((zone) => ["--zone", zone]);
+    const sets = (...zones: string[]) => zones.flatMap((zone) => ["--set", `zone=${zone}`]);
+    const expert = hosting === "eks" ? ["--expert", "--cluster", "demo"] : [];
+    const where = ["--where-dns-lives", "elsewhere"];
+    const base = [
+      ...["answers", "--hosting", hosting, "--region", "eu-central-1"],
+      ...["--first-operator-email", "you@example.com", "--watch-scope", "this-account"],
+    ];
+    const fresh = [...base, "--state-retention-days", "30", ...where, ...expert];
+    const saved = { ...common, zone: "saved.example.com", whereDnsLives: "elsewhere" };
+    const held = hosting === "eks" ? { ...saved, v: 2, cluster: "demo" } : { ...saved, v: 3, hosting };
+    const release = verifiedWith({}).text.release;
+    const attempts = async (
+      args: readonly string[],
+      raw: unknown,
+      check: (h: ReturnType<typeof harness>, code: number, before: string | undefined, label: string) => void,
+    ) => {
+      for (const dispatch of [releaseSetupCommand, setupDispatch])
+        for (const before of [undefined, "v0.0.9\n"])
+          for (const lookup of [true, false]) {
+            const h = harness(raw);
+            if (before !== undefined) h.files[pin] = before;
+            h.deps.releaseDir = () => ({
+              release: withEksHosting({ verified: verifiedWith({}), read: () => null }),
+              bytes: { text: new Uint8Array(), json: new Uint8Array(), sigs: [], roots: [], indexes: [] },
+            });
+            if (lookup) h.deps.delegationDns = delegationDns("referral").env;
+            const code = await dispatch(["setup", ...args, "--to", release, "--journal", "/j"], h.deps);
+            check(h, code, before, `${dispatch.name} ${args.join(" ")} lookup=${lookup} before=${before}\n${h.text()}`);
+          }
+    };
+    const refusesUnrecorded = (args: readonly string[], raw: unknown) =>
+      attempts(args, raw, (h, code, before, label) => {
+        expect([64, 65], label).toContain(code);
+        expect(h.text(), label).toMatch(/Nothing was (written|changed)\.|is not a question Warden asks/);
+        expect(h.files[pin], label).toBe(before);
+        expect(Object.hasOwn(h.files, pin), label).toBe(before !== undefined);
+        expect(h.write, label).not.toHaveBeenCalled();
+        expect(h.io.mkdir, label).not.toHaveBeenCalled();
+        expect(h.loader, label).not.toHaveBeenCalled();
+      });
+
+    it("leaves the recorded release alone when a zone is malformed, typed once or beside another", async () => {
+      for (const bad of [`${good}..`, `.${good}`, "example", "", `${"x".repeat(45)}.example.com`])
+        for (const typed of [
+          flags(bad),
+          sets(bad),
+          flags(bad, bad),
+          sets(bad, bad),
+          flags(bad, good),
+          flags(good, bad),
+          sets(bad, good),
+          sets(good, bad),
+          sets(good, bad, good),
+          [...flags(bad), ...sets(bad)],
+          [...flags(bad, good), ...sets(good)],
+          [...flags(good), ...sets(bad, good)],
+        ]) {
+          await refusesUnrecorded([...fresh, ...typed], undefined);
+          await refusesUnrecorded(["answers", ...typed], held);
+        }
+    });
+
+    it("leaves the recorded release alone when another typed answer is refused", async () => {
+      for (const typed of [
+        ["--set", "stateRetentionDays=0"],
+        ["--set", "firstOperatorEmail=nobody"],
+        ["--set", "region=nowhere"],
+        ["--set", "whereDnsLives=here"],
+        ["--set", "watchScope=everything"],
+        ["--set", "nonsense=1"],
+        ["--set", "alertEmail=owner@example.com"],
+        ["--alert-email", "owner@example.com"],
+        ["--expert", "--set", "alertEmail=owner"],
+        ["--state-retention-days", "60", "--set", "stateRetentionDays=90"],
+      ])
+        await refusesUnrecorded(["answers", ...typed], held);
+      // A size neither hosting takes; EKS takes none.
+      await refusesUnrecorded(["answers", "--footprint-size", "huge"], held);
+    });
+
+    it("records the release beside answers that are accepted, or only incomplete", async () => {
+      for (const [args, raw, exit] of [
+        [[...fresh, ...flags("first.example.com", `${good}.`)], undefined, 0],
+        [["answers", "--set", "stateRetentionDays=60"], held, 0],
+        [[...base, ...flags(good), ...where, ...expert], undefined, 65],
+        [["answers"], held, 0],
+      ] as const)
+        await attempts(args, raw, (h, code, _before, label) => {
+          expect(code, label).toBe(exit);
+          expect(h.files[pin], label).toBe(`${release}\n`);
+        });
+    });
+
+    it("follows each hosting's own rule for a malformed --set before a valid one", async () => {
+      const args = ["answers", "--set", "stateRetentionDays=0", "--set", "stateRetentionDays=60"];
+      if (hosting === "eks") await refusesUnrecorded(args, held);
+      else
+        await attempts(args, held, (h, code, _before, label) => {
+          expect(code, label).toBe(0);
+          expect(h.files[pin], label).toBe(`${release}\n`);
+        });
+    });
+
+    it("leaves the recorded release alone when an answer belongs to the other hosting", async () => {
+      const eksOnly = (key: string, flag: string) =>
+        `ECS does not accept ${key}: omit ${flag} or --set ${key}.\nNothing was written.\n`;
+      const capacity = "--footprint-size is for ECS hosting.\nNothing was written.\n";
+      const cases: readonly (readonly [readonly string[], string])[] =
+        hosting === "eks"
+          ? [
+              [["--footprint-size", "small"], capacity],
+              [["--set", "footprintSize=small"], capacity],
+              [
+                ["--expert", "--console-ingress-cidrs", "203.0.113.0/24"],
+                "--console-ingress-cidrs is for ECS hosting.",
+              ],
+              [["--parameter", "ConsoleIngressCidrs=203.0.113.0/24"], "Set console admission on the administrator's"],
+            ]
+          : [
+              [["--cluster", "demo"], eksOnly("cluster", "--cluster")],
+              [["--set", "cluster=demo"], eksOnly("cluster", "--cluster")],
+              [["--expert", "--node-group-name", "demo"], eksOnly("nodeGroupName", "--node-group-name")],
+              [["--watch-scope", "organization"], "ECS hosting supports watching one AWS account in this release."],
+              [["--parameter", "ControllerServiceAccount=demo"], "needs an empty value on ECS."],
+            ];
+      for (const [typed, words] of cases)
+        for (const [args, raw] of [
+          [[...fresh, ...flags(good), ...typed], undefined],
+          [["answers", ...typed], held],
+        ] as const)
+          await attempts(args, raw, (h, code, before, label) => {
+            expect(code, label).toBe(65);
+            expect(h.text(), label).toContain(words);
+            expect(h.files[pin], label).toBe(before);
+            expect(Object.hasOwn(h.files, pin), label).toBe(before !== undefined);
+            expect(h.write, label).not.toHaveBeenCalled();
+            expect(h.io.mkdir, label).not.toHaveBeenCalled();
+            expect(h.loader, label).not.toHaveBeenCalled();
+          });
+    });
+
+    it("leaves the recorded release alone when the saved choice rules out the hosting", async () => {
+      const other = hosting === "eks" ? "ecs" : "eks";
+      for (const [args, raw] of [
+        [["answers", "--hosting", other, "--state-retention-days", "60"], held],
+        [["answers", "--state-retention-days", "60"], { ...held, region: 1 }],
+      ] as const)
+        await refusesUnrecorded(args, raw);
+    });
+
+    it("reads a repeated --set as setup does while other answers are still missing", async () => {
+      const days = (...values: string[]) => values.flatMap((value) => ["--set", `stateRetentionDays=${value}`]);
+      // EKS takes --set on a fresh install only beside an answer flag.
+      const starts =
+        hosting === "eks" ? [["--hosting", "eks", "--region", "eu-central-1"]] : [["--hosting", "ecs"], []];
+      for (const start of starts) {
+        await attempts(["answers", ...start, ...days("0", "60")], undefined, (h, code, _before, label) => {
+          expect(code, label).toBe(65);
+          expect(h.text(), label).toContain("Nothing was written.");
+          expect(h.text(), label).not.toMatch(/Invalid stateRetentionDays/);
+          expect(h.files[pin], label).toBe(`${release}\n`);
+          expect(h.files[answersPath("/j")], label).toBeUndefined();
+        });
+        for (const refused of [
+          days("60", "0"),
+          days("0"),
+          [...days("0", "60"), "--set", "nonsense=1"],
+          [...days("0", "60"), "--set", "alertEmail=owner@example.com"],
+          [...days("0", "60"), "--state-retention-days", "30"],
+          [...days("0", "60"), ...sets("example", good)],
+          [...days("0", "60"), ...sets("example")],
+        ])
+          await refusesUnrecorded(["answers", ...start, ...refused], undefined);
+      }
+    });
+
+    it("records no release for a --set with no complete answer file to edit", async () => {
+      const without = (key: string, from: Record<string, unknown> = held) =>
+        Object.fromEntries(Object.entries(from).filter(([name]) => name !== key));
+      const marker = JSON.stringify({ v: 1, hosting });
+      const edits = [
+        ["stateRetentionDays=60"],
+        ["watchScope=this-account"],
+        // On ECS a new zone beside the last missing answer goes on to a session.
+        ...(hosting === "eks" ? [["zone=new.example.com"]] : []),
+      ];
+      // EKS edits a complete file only. ECS starts a file from --set, so there an unanswered question is no refusal.
+      const incomplete = [
+        without("watchScope"),
+        ...(hosting === "eks"
+          ? [without("stateRetentionDays"), without("watchScope", { ...held, v: 3, hosting: "eks" })]
+          : []),
+      ];
+      for (const raw of [undefined, ...incomplete])
+        for (const edit of [...edits, edits.flat()]) {
+          const args = ["answers", "--hosting", hosting, ...edit.flatMap((set) => ["--set", set])];
+          if (hosting === "eks")
+            await attempts(args, raw, (h, code, before, label) => {
+              expect(code, label).toBe(64);
+              expect(h.text(), label).toContain("There is nothing to change yet");
+              expect(h.files[pin], label).toBe(before);
+              expect(Object.hasOwn(h.files, pin), label).toBe(before !== undefined);
+              expect(h.files[answersPath("/j")], label).toBe(raw === undefined ? undefined : JSON.stringify(raw));
+              expect(h.write, label).not.toHaveBeenCalled();
+              expect(h.io.mkdir, label).not.toHaveBeenCalled();
+              expect(h.loader, label).not.toHaveBeenCalled();
+            });
+          else
+            await attempts(args, raw, (h, code, _before, label) => {
+              expect([0, 65], label).toContain(code);
+              expect(h.files[pin], label).toBe(`${release}\n`);
+            });
+        }
+      // The saved choice alone, with no answers beside it, is no file to edit either.
+      if (hosting === "eks")
+        for (const dispatch of [releaseSetupCommand, setupDispatch]) {
+          const h = harness();
+          Object.assign(h.files, { [hostingPath("/j")]: marker, [pin]: "v0.0.9\n" });
+          h.deps.releaseDir = () => ({
+            release: withEksHosting({ verified: verifiedWith({}), read: () => null }),
+            bytes: { text: new Uint8Array(), json: new Uint8Array(), sigs: [], roots: [], indexes: [] },
+          });
+          const args = ["setup", "answers", "--set", "stateRetentionDays=60", "--to", release, "--journal", "/j"];
+          expect(await dispatch(args, h.deps), h.text()).toBe(64);
+          expect(h.files[pin]).toBe("v0.0.9\n");
+          expect(h.write).not.toHaveBeenCalled();
+        }
+    });
+
+    it("refuses two different --region values, whichever came first", async () => {
+      const regions = (...values: string[]) => values.flatMap((value) => ["--region", value]);
+      const answered = { ...held, region: "us-west-2" };
+      for (const typed of [
+        regions("us-west-2", "bad"),
+        regions("bad", "us-west-2"),
+        regions("us-west-2", "eu-west-1"),
+        regions("eu-west-1", "us-west-2"),
+        regions("us-west-2", "eu-west-1", "us-west-2"),
+        [...regions("us-west-2", "eu-west-1"), "--set", "stateRetentionDays=60"],
+      ])
+        for (const [args, raw] of [
+          [["answers", ...typed], answered],
+          [["answers", "--hosting", hosting, ...typed], answered],
+          [
+            [...fresh.filter((arg) => arg !== "--region" && arg !== "eu-central-1"), ...flags(good), ...typed],
+            undefined,
+          ],
+        ] as const)
+          await attempts(args, raw, (h, code, before, label) => {
+            expect(code, label).toBe(64);
+            expect(h.text(), label).toContain("--region was given two values. Give it once.");
+            expect(h.files[pin], label).toBe(before);
+            expect(h.files[answersPath("/j")], label).toBe(raw === undefined ? undefined : JSON.stringify(raw));
+            expect(h.write, label).not.toHaveBeenCalled();
+            expect(h.io.mkdir, label).not.toHaveBeenCalled();
+            expect(h.loader, label).not.toHaveBeenCalled();
+          });
+      // One value typed twice is one answer, held to the same rule as any other.
+      await attempts(["answers", ...regions("us-west-2", "us-west-2")], answered, (h, code, _before, label) => {
+        expect(code, label).toBe(0);
+        expect(h.files[pin], label).toBe(`${release}\n`);
+      });
+      await refusesUnrecorded(["answers", ...regions("bad", "bad")], answered);
+    });
+
+    it("decides before the session on the launcher's local pass", async () => {
+      // Without a cluster EKS needs a session to finish, so the malformed zone is refused only after this pass.
+      const local = [...base, "--state-retention-days", "30", ...where, "--launcher-local-only"];
+      await attempts([...local, ...flags("example", good)], undefined, (h, code, before, label) => {
+        expect(code, label).not.toBe(0);
+        expect(h.files[pin], label).toBe(before);
+        expect(h.write, label).not.toHaveBeenCalled();
+      });
+      await attempts([...local, ...flags(good)], undefined, (h, _code, _before, label) => {
+        expect(h.files[pin], label).toBe(`${release}\n`);
+      });
+    });
+  });
+  it("normalizes a zone typed twice once", () => {
+    const parse = (zone: string) =>
+      parseEcsAnswersDraft(
+        ecs,
+        { zone },
+        [
+          { key: "zone", value: zone },
+          { key: "zone", value: zone },
+        ],
+        false,
+      );
+    expect(parse("security.example.com.")).toMatchObject({ ok: true, data: { zone: "security.example.com" } });
+    expect(parse("security.example.com..")).toMatchObject({ ok: false });
   });
   it("refuses changing saved hosting rather than implying migration", async () => {
     const h = harness(ecs);

@@ -17,6 +17,7 @@ import {
 } from "./display-reads.js";
 import { shell } from "./html.js";
 import { html } from "./http.js";
+import { sentenceText } from "./model/cases.js";
 import { captureRead, readCauseOf, readFailedBadge, readFailureSentence } from "./model/read-model.js";
 import { run as foldLedger, K1, twoKeepers } from "./pages/__fixtures__/authority.js";
 import { ROUTES } from "./routes/index.js";
@@ -27,7 +28,7 @@ import { CASE_ALERT_WORDS } from "./words/case-notices.js";
 import { OBSERVED_ACTS, OBSERVED_WORDS } from "./words/install.js";
 import { destinations, type ReadDestination, recovery } from "./words/read-failures.js";
 import { NOT_READ_LABEL, STATUS_WORDS } from "./words/status.js";
-import { VERDICT_GAPS, VERDICT_LABELS, VERDICT_STRIP_LABELS, VERDICT_SUMMARIES } from "./words/verdict.js";
+import { STATE_LINES, VERDICT_GAPS, VERDICT_STRIP_LABELS } from "./words/verdict.js";
 
 describe("display-reads banner coverage (M3) and per-id failure tracking (L3)", () => {
   it.each(["f", "findings"])(
@@ -43,7 +44,7 @@ describe("display-reads banner coverage (M3) and per-id failure tracking (L3)", 
       const posted = await h.post(ALICE, recheck, {}, form);
       for (const res of [detail, posted]) {
         expect(res.status).toBe(503);
-        expect(res.body).toContain("Scan board read failed.");
+        expect(res.body).toContain("Scan results read failed.");
         expect(res.body).not.toContain("No board yet");
         expect(res.body).not.toContain("dashboard unavailable");
       }
@@ -77,7 +78,7 @@ describe("display-reads banner coverage (M3) and per-id failure tracking (L3)", 
       const res = await h.get(ALICE, path);
       expect(res.status, path).toBe(200);
       expect(res.body, path).toContain(live ? 'data-sect="posture"' : 'data-sect="vulns"');
-      expect(res.body, path).toContain("Scan board read failed.");
+      expect(res.body, path).toContain("Scan results read failed.");
       expect(res.body, path).toContain("The latest findings are unknown.");
       expect(res.body, path).toContain('href="/posture">Retry this page</a>');
       expect(res.body, path).not.toContain("dashboard unavailable");
@@ -325,6 +326,7 @@ function readStatus(text: string) {
   return (
     text === STATUS_WORDS.unknown ||
     text.toLowerCase() === NOT_READ_LABEL.toLowerCase() ||
+    text === "Recent use not read" ||
     /^Not read by this (?:environment|install)'s policy$/.test(text)
   );
 }
@@ -413,9 +415,18 @@ function readMessages(file: string, source: string) {
   return messages;
 }
 
+// Warden's one state while its records do not load. The link beside it is the next step, and the list of failed reads on
+// the same page names each source with its cause.
+const unknownState = [null, "…"].flatMap((at) => {
+  const { lead, rest } = STATE_LINES.unknown(at);
+  return [lead, sentenceText(rest)];
+});
+const isUnknownState = (words: string) => unknownState.some((said) => words.startsWith(said.split("…")[0] ?? said));
+const unknownAct = STATE_LINES.unknown(null).act?.label;
+
 it("rejects a bare read failure even with a Help keyword, split text or a check noun", () => {
   // Status chips have no subject. Full messages, including the same words with punctuation, still need both parts.
-  expect(readMessages("status.ts", 'const states = ["Not read","Cannot tell"];')).toEqual([]);
+  expect(readMessages("status.ts", 'const states = ["Not read","Not checked"];')).toEqual([]);
   expect(readStatus("Not read by this install's policy")).toBe(true);
   for (const statement of ["This format is one Warden does not read.", "The hourly scan did not read clusters."])
     expect(readGap.test(statement)).toBe(false);
@@ -456,7 +467,7 @@ it("walks every console word source and rejects read gaps without specific recov
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.includes("__fixtures__/"))
     .flatMap((file) => readMessages(file, readFileSync(new URL(file, root), "utf8")).map((m) => ({ file, ...m })));
   expect(messages.length).toBeGreaterThan(160);
-  expect(messages.filter(({ words }) => bareRead(words))).toEqual([]);
+  expect(messages.filter(({ words }) => bareRead(words) && !isUnknownState(words))).toEqual([]);
 });
 
 it("requires a cause and action in each Install read message before page guidance is added", async () => {
@@ -473,7 +484,7 @@ it("requires a cause and action in each Install read message before page guidanc
       readMessages(file, readFileSync(new URL(file, root), "utf8")).map((m) => ({ file, text: m.words })),
     );
   expect(messages.length).toBeGreaterThan(30);
-  expect(messages.filter(({ text }) => bareRead(text))).toEqual([]);
+  expect(messages.filter(({ text }) => bareRead(text) && !isUnknownState(text))).toEqual([]);
   for (const sample of [
     "The enabled Region list could not be read.",
     "The console cannot tell whether a release is newer because the bucket is missing.",
@@ -525,8 +536,10 @@ it.each(["eks", "ecs"] as const)("checks copied commands in the real %s runbooks
     if (entry.id === "R-upkeep") expect(main).toContain("aws cloudwatch set-alarm-state");
     if (entry.id === "R-authority-stray")
       expect(main).toContain(`warden authority verify --from &quot;\${WARDEN_FILE:?Set WARDEN_FILE}&quot;`);
-    if (entry.id === "R-09" && hosting === "eks")
-      expect(prose).toMatch(/Never .*kubectl edit.* or .*kubectl delete.* a live binding/);
+    if (entry.id === "R-09" && hosting === "eks") {
+      expect(prose).toContain("change it in the GitOps repository that owns it, not on the cluster");
+      expect(blocks.some((block) => block.includes("kubectl delete clusterrolebinding"))).toBe(true);
+    }
     if (entry.id === "R-01" && hosting === "eks") expect(prose).toContain("aws s3 rm");
     if (entry.id === "R-console-edge") {
       expect(blocks.some((block) => block.includes("warden edge stop</code>"))).toBe(true);
@@ -640,11 +653,12 @@ it.each(["denied", "null", "partial"])(
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
           .trim();
-        if (readGap.test(text) && !readStatus(text) && !/^Self checks · [\d\w ·]+$/.test(text)) lines.add(text);
+        if (readGap.test(text) && !readStatus(text) && !/^\d+ health checks? needs? attention$/.test(text))
+          lines.add(text);
       }
     }
     expect(lines.size).toBeGreaterThan(3);
-    expect([...lines].filter(bareRead)).toEqual([]);
+    expect([...lines].filter((line) => bareRead(line) && !isUnknownState(line))).toEqual([]);
   },
 );
 
@@ -669,11 +683,14 @@ it.each([
     laneReceipts: refused,
     installTopics: refused,
   });
-  for (const path of ["/", "/install", "/install/reference/health", "/settings"]) {
+  // Settings opens as an index now, so each reading is asked of its section page.
+  for (const path of ["/", "/install", "/install/reference/health", "/settings?tab=watching"]) {
     const { body } = await h.get(ALICE, path);
     if (path === "/") {
-      const delay = body.match(/Reader delay[^<]+/)?.[0];
-      expect(delay, path).toContain(`Reader delay unavailable. ${reason} Check the live-event reader in Health.`);
+      expect(body).toContain('data-warden-state="unknown"');
+      const reads = body.match(/<aside[^>]*aria-label="Read failures"[\s\S]*?<\/aside>/)?.[0] ?? "";
+      expect(reads).toContain(reason);
+      expect(reads).toContain('href="/">Retry this page</a>');
     }
     if (path !== "/") {
       const line = body.match(/Live-event reader: Read failed at [^<]+/)?.[0] ?? "";
@@ -684,7 +701,6 @@ it.each([
       expect(body).toContain(`Alert subscriptions read failed. ${reason}`);
       expect(body).toContain("SNS subscription read failed");
     }
-    if (path === "/") expect(body).toContain("Check the live-event reader in Health");
   }
 });
 
@@ -770,8 +786,6 @@ it.each(faults)(
     Object.assign(h.deps, failures);
     const newText = new Set<string>();
     const presentation = new Set<string>([
-      ...Object.values(VERDICT_LABELS),
-      ...Object.values(VERDICT_SUMMARIES),
       ...Object.values(VERDICT_STRIP_LABELS),
       ...Object.values(STATUS_WORDS),
       ...Object.values(OBSERVED_ACTS).map((x) => escHtml(x.text)),
@@ -823,9 +837,13 @@ it.each(faults)(
         const otherwise = new Set(text(normal.body));
         for (const part of text(res.body)) {
           if (otherwise.has(part) || presentation.has(part)) continue;
+          // The one state of Warden, with its button. The rows checked above name each source and its cause.
+          if (part === unknownAct || isUnknownState(part.replaceAll("&#39;", "'"))) continue;
+          // The last known state stands for a quarter of an hour, with the time of its last read.
+          if (/[ ,](?:Last read|read) at \d\d:\d\d UTC\.?$/.test(part)) continue;
           // Counts, scope rows and provenance change with the observed
           // state. Check the source's recovery in the same render.
-          if (/^Self checks · \d+ open(?: · \d+ (?:Failing|Look|Cannot tell))+$/.test(part)) continue;
+          if (/^\d+ health checks? needs? attention$/.test(part)) continue;
           if (
             /^(?:SNS,|Live event receipts · .+ UTC|The tiles read: full scan record from \d+ days? ago\.)$/.test(part)
           )
@@ -887,7 +905,7 @@ it("separates an unknown setting from a failed ledger read", async () => {
   h.deps.authority.fold = () => Promise.reject(Object.assign(new Error("denied"), { name: "AccessDenied" }));
   const denied = await h.get(ALICE, "/settings/change/scan.interval_seconds");
   expect(denied.status).toBe(503);
-  expect(denied.body).toContain("Cannot read the ledger");
+  expect(denied.body).toContain("Cannot read the signed record");
   expect(denied.body).toContain("The console role lacks permission.");
 });
 it.each([
@@ -947,9 +965,10 @@ it("treats missing forwarding and case notice replies as gaps instead of empty s
   };
   Object.assign(h.deps, { regionalAudit: async () => null, caseNotices: async () => null });
   const home = await h.get(ALICE, "/");
-  const settings = await h.get(ALICE, "/settings");
+  const settings = await h.get(ALICE, "/settings?tab=alerts");
   expect(home.status).toBe(200);
-  expect(home.body).toContain("The records of live-event forwarding by Region could not be read.");
+  expect(home.body).toContain('data-warden-state="unknown"');
+  expect(home.body).not.toContain("Warden is working");
   expect(settings.status).toBe(200);
   expect(settings.body).toContain(
     "Warden could not read its record of case alerts. The result is incomplete. Check the notification sender’s delivery records.",
@@ -992,9 +1011,10 @@ it.each(faults)(
         .replace(/\s+/g, " ");
       const target = blocked || path === "/settings" || path.endsWith("/health") ? body : main;
       expect(target, path).toContain(explanation + " " + step);
-      if (blocked || path.endsWith("/health")) expect(body, path).toMatch(/ledger[^.]*\./i);
+      if (blocked || path.endsWith("/health")) expect(body, path).toMatch(/signed record[^.]*\./i);
       if (path.endsWith("/health")) expect(main, path).toContain("data-ledger-read");
-      if (path === "/settings") expect(main.match(/Cannot read the ledger: changes wait\./g), path).toHaveLength(1);
+      if (path === "/settings")
+        expect(main.match(/Cannot read the signed record: changes wait\./g), path).toHaveLength(1);
       expect(res.body, path).not.toContain("Reload the Ledger");
       expect(body, path).not.toMatch(
         /(?:check|open|review) (?:the signed records on )?Ledger\b|Signing passkey required|internal detail/i,
@@ -1030,7 +1050,7 @@ it("does not infer a missing trail value from working or rejected journal reads"
   };
   for (const failed of [false, true]) {
     if (failed) h.deps.gateJournal = () => Promise.reject(Object.assign(new Error("opaque"), { name: "AccessDenied" }));
-    const { body } = await h.get(ALICE, "/settings");
+    const { body } = await h.get(ALICE, "/settings?tab=watching");
     expect(body).toContain("The current trail log group is unconfirmed.");
     expect(body).not.toContain("because the trail settings are incomplete");
   }
@@ -1051,10 +1071,10 @@ it.each(faults)(
       `The console could not read the license this time. Warden keeps watching. ${why} Check the license status in Install.`,
     );
     expect(LEDGER_WORDS.failed_read).toBe(
-      "The console could not read the ledger, so it cannot say what it holds. The request failed without a specific reason. Retry after checking the console log.",
+      "The console could not read the signed record, so it cannot say what it holds. The request failed without a specific reason. Retry after checking the console log.",
     );
     expect(RULE_WORDS.unreachable).toBe(
-      "This console cannot read the ledger, so no rule can be written now. The request failed without a specific reason. Retry after checking the console log.",
+      "This console cannot read the signed record, so no rule can be written now. The request failed without a specific reason. Retry after checking the console log.",
     );
     for (const n of [1, 2, 12])
       expect(RULE_WORDS.preview_unread(n)).toBe(
@@ -1082,12 +1102,12 @@ it.each(faults)("names the actual %s source on the next-scan line and licence pi
       const next = body.match(/data-live="next_run">([^<]+)/)?.[1] ?? "";
       const pill = body.match(/class="license-pill"[^>]*>([^<]+)/)?.[1] ?? "";
       expect(next, mode + " " + path).toContain(why);
-      expect(next, mode + " " + path).toContain(mode === "ledger" ? "ledger" : "CronJob");
+      expect(next, mode + " " + path).toContain(mode === "ledger" ? "signed record" : "scan schedule");
       const recoveryStep =
         name === "AccessDenied"
           ? mode === "ledger"
-            ? "Check the console role’s read access to the signed ledger."
-            : "Check CronJob read access in the Warden namespace."
+            ? "Check the console role’s read access to the signed record."
+            : "Check scan-schedule read permissions for the console role."
           : recovery[_cause][1];
       expect(next, path).toContain(recoveryStep);
       expect(next, path).not.toContain("scan interval in Settings");

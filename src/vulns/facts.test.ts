@@ -55,6 +55,14 @@ describe("facts", () => {
     expect(factsOf(input({ running: "stopped", graph: lb })).exposure).toBe("not_running");
   });
 
+  it("a function whose running version was not read is on the internet, with the reason beside it", () => {
+    const graph = { complete: true as const, internet: ["public_api_stage" as const], version_unread: true as const };
+    expect(factsOf(input({ graph }))).toMatchObject({ exposure: "internet", exposure_reason: "targets_unread" });
+    // The note is about the path: nothing to say where the flaw is not reached over a network, or nothing runs.
+    for (const f of [input({ graph, advisory: adv({ cvss: { v3: LOCAL } }) }), input({ graph, running: "stopped" })])
+      expect(factsOf(f).exposure_reason).toBeUndefined();
+  });
+
   it("power: admin or jewel paths, privileged workloads, data stores, little", () => {
     const p = (x: Partial<ReturnType<typeof input>["power"]>) =>
       factsOf(input({ power: { admin_paths: 0, jewels: 0, data_stores: 0, privileged_workload: false, ...x } })).power;

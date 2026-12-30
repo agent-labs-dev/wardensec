@@ -46,7 +46,7 @@ beforeAll(() => {
   const verified = verifyRelease(text, signatures, roots.state, readFileSync(join(dir, "release.json")));
   if (!verified.ok) throw new Error(verified.code);
   release = verified.release;
-  chart = readFileSync(join(dir, "warden-0.1.0.tgz"));
+  chart = readFileSync(join(dir, "warden-0.1.1.tgz"));
   templateSha256 = ecsPlanSha256(requireEcsNetworkTemplate(chart, release));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

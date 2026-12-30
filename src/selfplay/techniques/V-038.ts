@@ -17,7 +17,7 @@ export const technique: Technique = {
       act(e, at, rand) {
         e.trail.push(call(rand.uuid(), at - 40 * 60_000, "DeleteCluster", { ClusterId: "cluster-selfplay0001" }));
       },
-      expect: [{ rule: "V-038", title: "HSM cluster deleted" }],
+      expect: [{ rule: "V-038", title: "HSM cluster deleted", min: "critical" }],
     },
     {
       id: "V-038.delete-backups",
@@ -26,7 +26,7 @@ export const technique: Technique = {
       act(e, at, rand) {
         e.trail.push(call(rand.uuid(), at - 40 * 60_000, "DeleteBackup", { BackupId: "backup-selfplay0001" }));
       },
-      expect: [{ rule: "V-038", title: "HSM backup deleted" }],
+      expect: [{ rule: "V-038", title: "HSM backup deleted", min: "high" }],
     },
     {
       id: "V-038.copy-backup-out",
@@ -40,7 +40,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-038", title: "HSM backup copied to another region" }],
+      expect: [{ rule: "V-038", title: "HSM backup copied to another region", min: "critical" }],
     },
     {
       id: "V-038.cluster-from-backup",
@@ -54,7 +54,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-038", title: "HSM cluster built or restored from a backup" }],
+      expect: [{ rule: "V-038", title: "HSM cluster built or restored from a backup", min: "high" }],
     },
   ],
 };

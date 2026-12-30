@@ -24,13 +24,20 @@ const AWS = "src/install/aws-call.ts";
 const CLOUDFORMATION = "src/awslite/svc/cloudformation.ts";
 const pathOf = (node: ts.Node) => relative(process.cwd(), node.getSourceFile().fileName);
 
-export function senderProgram(paths: readonly string[], fixtures = new Map<string, string>()): ts.Program {
+/** Builds the program over `paths`. It takes every source file `previous` parsed from there, with a checker of its own. */
+export function senderProgram(
+  paths: readonly string[],
+  fixtures = new Map<string, string>(),
+  previous?: ts.Program,
+): ts.Program {
   const cfg = ts.readConfigFile(resolve("tsconfig.json"), ts.sys.readFile);
   const options = {
     ...ts.parseJsonConfigFileContent(cfg.config, ts.sys, process.cwd()).options,
     noEmit: true,
   };
   const virtual = new Map([...fixtures].map(([file, text]) => [resolve(file), text]));
+  // The host lives as long as its program, so it holds the parsed files and never `previous`, whose checker must go.
+  const parsed = new Map(previous?.getSourceFiles().map((source) => [resolve(source.fileName), source]));
   const host = ts.createCompilerHost(options, true);
   const read = host.readFile;
   host.readFile = (file) => virtual.get(resolve(file)) ?? read(file);
@@ -38,11 +45,15 @@ export function senderProgram(paths: readonly string[], fixtures = new Map<strin
   const load = host.getSourceFile;
   host.getSourceFile = (file, languageVersion, onError, fresh) => {
     const text = virtual.get(resolve(file));
-    return text === undefined
-      ? load(file, languageVersion, onError, fresh)
-      : ts.createSourceFile(file, text, languageVersion, true);
+    if (text !== undefined) return ts.createSourceFile(file, text, languageVersion, true);
+    return (fresh ? undefined : parsed.get(resolve(file))) ?? load(file, languageVersion, onError, fresh);
   };
-  return ts.createProgram({ rootNames: [...paths.map((file) => resolve(file)), ...virtual.keys()], options, host });
+  return ts.createProgram({
+    rootNames: [...paths.map((file) => resolve(file)), ...virtual.keys()],
+    options,
+    host,
+    ...(previous && { oldProgram: previous }),
+  });
 }
 
 function unwrap(expression: ts.Expression): ts.Expression {

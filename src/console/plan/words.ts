@@ -1,5 +1,13 @@
 import { DISPLAY_SWAPS, displayWords } from "../../defend/display-words.js";
 import {
+  ADMIN_WORDS,
+  CONSUMER_WORDS,
+  IMPACT_WORDS,
+  NOT_SELF_UNDONE,
+  STOPS_IDENTITY,
+  TARGET_NOUNS,
+} from "../../defend/impact-words.js";
+import {
   actionWords,
   describeTarget,
   HELD_HEADING,
@@ -26,6 +34,9 @@ export const STEP_STATUS_WORDS: Readonly<Record<PlanStepStatus, string>> = Objec
   undone: "Undone",
   stopped: "Stopped",
 });
+
+/** How long every step of a group lasts. */
+export const eachUndoes = (box: string): string => `Each undoes itself after ${box}.`;
 
 export const PLAN_STATE_WORDS: Readonly<Record<PlanState, string>> = Object.freeze({
   drafted: "Waiting for a signature",
@@ -87,9 +98,45 @@ export function actorHandle(steps: readonly Step[], id: string): string {
   return describeTarget(best.target, null);
 }
 
+/** The steps that turn the leaked key off: a key step of the case that nothing in the case created. */
+export function leakedKeySteps(steps: readonly Step[]): readonly Step[] {
+  return steps.filter((s) => isKey(s.target) && s.facts.created === undefined && s.entry === "lineage");
+}
+
 export function originHandle(steps: readonly Step[]): string {
-  const origin = steps.find((s) => isKey(s.target) && s.facts.created === undefined && s.entry === "lineage");
-  return origin === undefined ? "the attacker" : "the leaked key";
+  return leakedKeySteps(steps).length === 0 ? "the attacker" : "the leaked key";
+}
+
+/** "In use by pods. After release they need a restart": the first thing the plan records about the target's use. */
+export interface UseLine {
+  readonly text: string;
+  readonly tone: "plain" | "amber" | "muted";
+}
+
+type UseSource = "created" | "consumers" | "outside_use" | "role_used_last_hour" | "workload_sessions_fail" | null;
+
+function useOf(body: Pick<PlanBody, "steps" | "created">, s: Step): readonly [UseLine, UseSource] {
+  const f = s.facts;
+  const amber = (text: string, from: UseSource) => [{ text, tone: "amber" }, from] as const;
+  if (f.created !== undefined) {
+    const mins = Math.floor((utcMs(body.created) - utcMs(f.created.at)) / 60_000);
+    const text = `Made ${mins < 1 ? "under a minute" : `${mins} min`} ago by ${actorHandle(body.steps, f.created.by)}`;
+    return [{ text, tone: "plain" }, "created"];
+  }
+  if (f.consumers !== undefined) {
+    const kinds = [...new Set(f.consumers.kinds.map((k) => CONSUMER_WORDS[k]))];
+    return amber(`In use by ${listed(kinds)}. After release they need a restart`, "consumers");
+  }
+  if (f.outside_use !== undefined) {
+    const { addresses, last_at } = f.outside_use;
+    return amber(
+      `Used from ${many(addresses, "address", "addresses")} outside your network in the last 30 days, last at ${last_at.slice(0, 10)} ${hm(last_at)}`,
+      "outside_use",
+    );
+  }
+  if (s.caveats.includes("role_used_last_hour")) return amber("Used in the last hour", "role_used_last_hour");
+  if (s.caveats.includes("workload_sessions_fail")) return amber("Workloads use this target", "workload_sessions_fail");
+  return [{ text: "Recent use not read", tone: "muted" }, null];
 }
 
 function createdWords(steps: readonly Step[], created: NonNullable<Step["facts"]["created"]>): string {
@@ -110,6 +157,8 @@ export function previewLines(plan: Pick<PlanBody, "steps"> & { preview: readonly
 const utcMs = (iso: string): number => Date.parse(iso);
 const hm = (iso: string): string => `${iso.slice(11, 16)} UTC`;
 const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`;
+const listed = (xs: readonly string[]): string =>
+  xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 function boxWords(s: number): string {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -125,17 +174,44 @@ export interface StepBlock {
   readonly held: boolean;
   readonly critical: boolean;
   readonly does: string;
-  /** Who created it, look-alikes, consumers, caveats, the dry run: muted lines under the target. */
+  /** What the customer loses while the step is in place. */
+  readonly impact: string;
+  readonly use: UseLine;
+  /** False for a step whose end puts nothing back. */
+  readonly self_undo: boolean;
+  /** Look-alikes, consumers, caveats, the dry run: muted lines under the target. Nothing the use line says already. */
   readonly notes: readonly string[];
   readonly box: string;
   readonly undo: string;
 }
 
+/** What breaks if this plan is signed, in the order a person asks: what runs, what stops, who is left, how it ends. */
+export interface PlanDecision {
+  readonly when: string;
+  /** At most four steps: critical ones first, then those with a sign of use, then the plan's order. */
+  readonly stops: readonly {
+    readonly n: number;
+    readonly target: string;
+    readonly impact: string;
+    readonly use: UseLine;
+  }[];
+  readonly more: number;
+  readonly admin: { readonly state: "found" | "not_confirmed" | "checked"; readonly text: string };
+  /** Empty when no step undoes itself. */
+  readonly ends: string;
+  readonly not_self_undone: readonly number[];
+  /** The same in one paragraph, beside the button on the case. */
+  readonly one_line: string;
+}
+
 export interface PlanBlocks {
+  readonly decision: PlanDecision;
   readonly counts: string;
   readonly steps: readonly StepBlock[];
   /** "After you sign, anything new the leaked key or what it created makes is contained as it appears (…)." */
   readonly follow: string | null;
+  /** The same clause once the plan is signed. */
+  readonly follow_signed: string | null;
   /** "It follows 3 keys, 3 users and 2 roles that created others." */
   readonly follow_from: string | null;
   readonly tasks: readonly string[];
@@ -161,12 +237,7 @@ export function stepBlock(body: Pick<PlanBody, "steps" | "created">, s: Step, al
   const policy = cutoffPolicyWords(s.binding.forward);
   if (policy !== null) notes.push(policy);
   const f = s.facts;
-  if (f.created !== undefined) {
-    const mins = Math.floor((utcMs(body.created) - utcMs(f.created.at)) / 60_000);
-    notes.push(
-      `Created ${mins < 1 ? "under a minute" : `${mins} min`} ago by ${actorHandle(body.steps, f.created.by)}.`,
-    );
-  }
+  const [use, from] = useOf(body, s);
   if (f.look_alike_of !== undefined) {
     const id = arnAccount(f.look_alike_of);
     notes.push(
@@ -174,15 +245,10 @@ export function stepBlock(body: Pick<PlanBody, "steps" | "created">, s: Step, al
     );
   }
   if (s.entry === "linked") notes.push(displayWords("Linked by behaviour, not by lineage: confirm."));
-  if (s.act === "aws.iam.role.fence" && f.consumers !== undefined) {
+  if (s.act === "aws.iam.role.fence" && f.consumers !== undefined && from !== "consumers") {
     notes.push(SESSION_CUTOFF_WORDS.workload);
   }
-  if (s.act === "aws.iam.role.perimeter" && f.outside_use !== undefined) {
-    notes.push(
-      `This role was used from ${many(f.outside_use.addresses, "address", "addresses")} outside your network in the last 30 days, most recently at ${f.outside_use.last_at}; whoever calls from there loses AWS access while the perimeter lasts.`,
-    );
-  }
-  for (const c of s.caveats) notes.push(caveatDisplay(c, s.target, aliasOf));
+  for (const c of s.caveats) if (c !== from) notes.push(caveatDisplay(c, s.target, aliasOf));
   if (s.effective === "partial") notes.push("This step takes effect only in part.");
   if (s.dry_run.outcome === "already") notes.push("The dry run found it already in place.");
   if (s.dry_run.code !== undefined) {
@@ -200,6 +266,9 @@ export function stepBlock(body: Pick<PlanBody, "steps" | "created">, s: Step, al
     held: s.tranche === "held",
     critical: s.class === "critical",
     does: displayWords(w.does),
+    impact: IMPACT_WORDS[s.act],
+    use,
+    self_undo: !NOT_SELF_UNDONE.includes(s.act),
     notes,
     box: boxWords(s.time_box_s),
     undo: displayWords(w.undo),
@@ -217,8 +286,86 @@ function followFrom(src: NonNullable<PlanBody["follow"]>["sources"]): string | n
   ] as const;
   const said = parts.filter(([n]) => n > 0).map(([n, one, more]) => many(n, one, more));
   if (said.length === 0) return null;
-  const list = said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
-  return `It follows ${list}.`;
+  return `It follows ${listed(said)}.`;
+}
+
+function endsWords(steps: readonly Step[]): string {
+  const own = steps.filter((s) => !NOT_SELF_UNDONE.includes(s.act)).map((s) => s.time_box_s);
+  if (own.length === 0) return "";
+  const [first, last] = [Math.min(...own), Math.max(...own)].map(boxWords);
+  const what =
+    own.length === steps.length
+      ? steps.length === 1
+        ? "It"
+        : "Each step"
+      : own.length === 1
+        ? "The other step"
+        : "Every other step";
+  return first === last
+    ? `${what} undoes itself after ${first}.`
+    : `${what} undoes itself: the first after ${first}, the last after ${last}.`;
+}
+
+const stepsWords = (ns: readonly number[]): string => `${ns.length === 1 ? "step" : "steps"} ${listed(ns.map(String))}`;
+/** The line that names the steps whose end puts nothing back. */
+export const notUndoneWords = (ns: readonly number[]): string => `Not undone automatically: ${stepsWords(ns)}.`;
+
+function adminOf(steps: readonly Step[], named: (steps: readonly Step[]) => string): PlanDecision["admin"] {
+  const last = steps.filter((s) => s.caveats.includes("last_admin_path"));
+  if (last.length > 0) return { state: "found", text: ADMIN_WORDS.found.replace("{accounts}", () => named(last)) };
+  const stopped = steps.filter((s) => STOPS_IDENTITY.includes(s.act));
+  if (stopped.length > 0)
+    return { state: "not_confirmed", text: ADMIN_WORDS.not_confirmed.replace("{accounts}", () => named(stopped)) };
+  const keys = steps.some((s) => s.act === "aws.iam.access_key.deactivate") ? ` ${ADMIN_WORDS.keys}` : "";
+  return { state: "checked", text: `${ADMIN_WORDS.checked}${keys}` };
+}
+
+const MOST_STOPS = 4;
+
+/** The decision card, from the plan's own body alone. The passkey page ports it (decisionOf). */
+function decisionOf(body: PlanBody, blocks: readonly StepBlock[], aliasOf: AliasOf): PlanDecision {
+  const steps = body.steps;
+  const named = (of: readonly Step[]) =>
+    listed([...new Set(of.map((s) => targetAccount(s.target)))].map((id) => accountWords(id, aliasOf(id))));
+  const now = steps.filter((s) => s.tranche === "now");
+  const held = steps.length - now.length;
+  const waits = `${held === 1 ? "waits" : "wait"} for one more check.`;
+  const when =
+    now.length === 0
+      ? `Nothing runs at once. ${many(held, "step", "steps")} ${waits}`
+      : `${many(now.length, "step runs", "steps run")} at once in ${named(now)}.${held === 0 ? "" : ` ${held} more ${waits}`}`;
+  const accounts = new Set(steps.map((s) => targetAccount(s.target)));
+  const shared = accounts.size === 1 ? [...accounts][0] : undefined;
+  const byN = new Map(blocks.map((b) => [b.n, b]));
+  const rank = (b: StepBlock) => (b.critical ? 0 : b.use.tone === "muted" ? 2 : 1);
+  const stops = steps
+    .flatMap((s) => {
+      const b = byN.get(s.n);
+      return b === undefined ? [] : [{ b, target: targetDisplay(s.target, aliasOf, shared) }];
+    })
+    .sort((x, y) => rank(x.b) - rank(y.b) || x.b.n - y.b.n)
+    .slice(0, MOST_STOPS)
+    .map(({ b, target }) => ({ n: b.n, target, impact: b.impact, use: b.use }));
+  const admin = adminOf(steps, named);
+  const not_self_undone = steps.filter((s) => NOT_SELF_UNDONE.includes(s.act)).map((s) => s.n);
+  const nouns = new Map<string, { n: number; more: string }>();
+  for (const s of steps) {
+    const [one, more] = TARGET_NOUNS[s.act];
+    nouns.set(one, { n: (nouns.get(one)?.n ?? 0) + 1, more });
+  }
+  const used = stops.find((x) => x.use.tone === "amber");
+  const longest = boxWords(Math.max(...steps.map((s) => s.time_box_s)));
+  const one_line = [
+    `Acts on ${listed([...nouns].map(([one, { n, more }]) => many(n, one, more)))} in ${named(steps)}.`,
+    ...(admin.state === "found" ? [admin.text] : []),
+    ...(used === undefined
+      ? []
+      : [`${used.target}: ${used.use.text.charAt(0).toLowerCase()}${used.use.text.slice(1)}.`]),
+    not_self_undone.length > 0 ? notUndoneWords(not_self_undone) : `Everything undoes itself within ${longest}.`,
+  ]
+    .map((x) => `${x.charAt(0).toUpperCase()}${x.slice(1)}`)
+    .join(" ");
+  return { when, stops, more: steps.length - stops.length, admin, ends: endsWords(steps), not_self_undone, one_line };
 }
 
 /** The plan as blocks: the counts line, every step in order (now, then held), the follow clause and the tasks. */
@@ -227,7 +374,7 @@ export function planBlocks(body: PlanBody, aliasOf: AliasOf = NO_ALIAS): PlanBlo
   const held = body.steps.filter((s) => s.tranche === "held");
   // What the one signature does, plainly: every step it starts, now, each with its own undo. The signer draws the same.
   const total = body.steps.length;
-  const waiting = `${held.length} ${held.length === 1 ? "waits" : "wait"} for a second approver`;
+  const waiting = `${held.length} ${held.length === 1 ? "waits" : "wait"} for one more check`;
   const counts =
     held.length === 0
       ? total === 1
@@ -236,13 +383,17 @@ export function planBlocks(body: PlanBody, aliasOf: AliasOf = NO_ALIAS): PlanBlo
       : `Signing runs ${now.length} of this plan's ${total} steps now, each one undoable; ${waiting}.`;
   const f = body.follow;
   const src = f?.sources;
+  const followed =
+    f === null
+      ? null
+      : `nything new ${originHandle(body.steps)} or what it created makes is contained as it appears (up to ${many(f.max_targets, "thing", "things")}, until ${hm(f.until)}).`;
+  const steps = [...now, ...held].map((s) => stepBlock(body, s, aliasOf));
   return {
+    decision: decisionOf(body, steps, aliasOf),
     counts,
-    steps: [...now, ...held].map((s) => stepBlock(body, s, aliasOf)),
-    follow:
-      f === null
-        ? null
-        : `After you sign, anything new ${originHandle(body.steps)} or what it created makes is contained as it appears (up to ${many(f.max_targets, "thing", "things")}, until ${hm(f.until)}).`,
+    steps,
+    follow: followed === null ? null : `After you sign, a${followed}`,
+    follow_signed: followed === null ? null : `A${followed}`,
     follow_from: src === undefined ? null : followFrom(src),
     tasks: body.keeper_tasks.map((t) =>
       displayWords(KEEPER_TASK_TEMPLATES[t.code](t.target === undefined ? null : targetDisplay(t.target, aliasOf))),

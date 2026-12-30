@@ -58,10 +58,14 @@ export function layerOf(file: string, cfg: LayersFile = CONFIG): Layer | null {
 
 const posix = (p: string): string => p.split(sep).join("/");
 
-/** Every module specifier a source file names: imports, re-exports, import types and import() calls. */
-export function specifiers(sf: ts.SourceFile): string[] {
+/**
+ * Every module specifier a source file names: imports, re-exports, import types and import() calls. `each` sees every
+ * node of the same walk.
+ */
+export function specifiers(sf: ts.SourceFile, each?: (node: ts.Node) => void): string[] {
   const out: string[] = [];
   const visit = (n: ts.Node): void => {
+    each?.(n);
     if (
       (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
       n.moduleSpecifier &&

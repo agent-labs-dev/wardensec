@@ -21,7 +21,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-052", title: "Numbered intent marker in a CloudTrail name" }],
+      expect: [{ rule: "V-052", title: "Numbered intent marker in a CloudTrail name", min: "low" }],
     },
   ],
 };

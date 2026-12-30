@@ -26,7 +26,7 @@
 // cannot derive) and refuses a body whose lines, `from`, `rollback` or declared hashes disagree (`wrong_class`).
 //
 // `TRUST_PATH_FILES` is the kernel's own data (data/trust-paths.json), so a release cannot shorten the list it is
-// judged by without changing the kernel, which itself waits 72 hours.
+// judged by without changing the kernel, which itself waits `root.long`.
 //
 // Every input is attacker-controlled. Nothing here throws. This file imports only sibling kernel files and kernel data.
 

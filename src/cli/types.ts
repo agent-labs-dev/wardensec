@@ -20,10 +20,16 @@ export interface CommandContext {
   paths?: ConfigPaths;
   env?: NodeJS.ProcessEnv;
   stdout?: (text: string) => void;
+  // Where a failure is said, so a piped report holds the report alone.
+  stderr?: (text: string) => void;
   // On ECS, the task evidence the ECS start read (runtime/ecs-boot.ts), so a command that loads another config (the
   // scanner's log profile) asserts the namespace as dispatch did. Absent everywhere else.
   ecsTask?: { readonly clusterArn: string };
   ecsWriter?: EcsWriter;
+  // On ECS, aborted when the scan must stop: ECS ends the task, the one-hour limit passed or the run lease was lost.
+  signal?: AbortSignal;
+  /** Called by a run that returns with work it could not stop in time, so its lease is not given up. */
+  undrained?: () => void;
   webhookAllowed?: (host: string) => Promise<boolean>;
 }
 

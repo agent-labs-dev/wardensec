@@ -5,6 +5,7 @@ import {
   type ClassAcceptance,
   type EvidenceRecord,
   type Finding,
+  Finding as FindingSchema,
   type JsonValue,
   Suppression,
   type Suppression as SuppressionT,
@@ -94,6 +95,31 @@ describe("I8 suppression binding", () => {
     expect(report.orphans).toEqual([]);
   });
 
+  it("leaves the changes behind when it silences a CHANGED finding, so the board can be stored", () => {
+    const [from_hash, to_hash] = ["a".repeat(64), "b".repeat(64)];
+    const cited = { path: "event_name", from_hash, to_hash };
+    const rise = { path: "severity.assigned", from: "medium", to: "high", from_hash, to_hash };
+    for (const target of [
+      f({ state: "CHANGED", change: [cited], change_elided: 3 }),
+      f({ state: "CHANGED", change: [rise] }),
+    ]) {
+      expect(FindingSchema.safeParse(target).success).toBe(true);
+      const cls: ClassAcceptance = {
+        id: "K-1",
+        rule_id: target.rule_id,
+        facts: target.facts,
+        max_severity: "high",
+        expires: "2026-10-01T00:00:00Z",
+      };
+      const single = applySuppressions([target], [s(target)], NOW).findings[0];
+      const byClass = applyClassAcceptances([target], [cls], NOW).findings[0];
+      for (const silenced of [single, byClass]) {
+        expect(silenced?.state).toBe("SUPPRESSED");
+        expect(FindingSchema.safeParse(silenced).error).toBeUndefined();
+      }
+    }
+  });
+
   it("ignores an expired entry (NEW on expiry) and reports those expiring within 7 d", () => {
     const target = f();
     const expired = s(target, { created: "2026-06-01T00:00:00Z", expires: "2026-08-01T00:00:00Z" });
@@ -110,6 +136,42 @@ describe("I8 suppression binding", () => {
     expect(applySuppressions([critical], [s(critical)], NOW).decisions[0]?.outcome).toBe("severity_exceeds");
     const other = s(critical, { rule_id: "V-003" });
     expect(applySuppressions([critical], [other], NOW).decisions[0]?.outcome).toBe("rule_mismatch");
+  });
+
+  describe("a silenced finding that rose above its cap", () => {
+    const band = (assigned: Finding["severity"]["assigned"]): Finding["severity"] => ({
+      floor: "medium",
+      ceiling: "critical",
+      assigned,
+      reasons: [],
+    });
+    const risen = f({ state: "PERSISTING", severity: band("critical") });
+    const suppression = s(risen, { max_severity: "medium" });
+    const back = (before: Partial<Finding>): Finding => {
+      const was = f({ severity: band("medium"), ...before });
+      const [out] = applySuppressions([risen], [suppression], NOW, {
+        baseline: new Map([[risen.fingerprint, was]]),
+      }).findings;
+      expect(FindingSchema.safeParse(out).success).toBe(true);
+      return out as Finding;
+    };
+    const held = { id: suppression.id, expires: suppression.expires };
+
+    it("comes back as CHANGED, naming the rise", () => {
+      for (const state of ["SUPPRESSED", "UNOBSERVED"] as const) {
+        const out = back({ state, suppression: held });
+        expect(out).toMatchObject({
+          state: "CHANGED",
+          change: [{ path: "severity.assigned", from: "medium", to: "critical" }],
+        });
+        expect(out.suppression).toBeUndefined();
+      }
+    });
+
+    it("is told once: a row already back on the board is left in its state", () => {
+      expect(back({ state: "CHANGED", severity: band("critical") }).state).toBe("PERSISTING");
+      expect(back({ state: "PERSISTING" }).state).toBe("PERSISTING");
+    });
   });
 
   it("never silences a coverage finding or a RESOLVED one", () => {
@@ -185,6 +247,33 @@ describe("applyClassAcceptances", () => {
     const out = applyClassAcceptances([moved, extra, critical], [cls()], NOW);
     expect(out.applied).toBe(0);
     expect(out.findings.map((x) => x.state)).toEqual(["PERSISTING", "PERSISTING", "PERSISTING"]);
+  });
+
+  it("returns a finding that left the class it was silenced under as CHANGED, naming what moved", () => {
+    const suppression = { id: cls().id, expires: cls().expires };
+    const was = f({ state: "SUPPRESSED", suppression });
+    const back = (over: Partial<Finding>, classes = [cls()], before = was): Finding => {
+      const now = f({ state: "PERSISTING", ...over });
+      const [out] = applyClassAcceptances([now], classes, NOW, new Map([[now.fingerprint, before]])).findings;
+      expect(FindingSchema.safeParse(out).success).toBe(true);
+      return out as Finding;
+    };
+    const users = finding().facts.users as number;
+    expect(back({ facts: { ...finding().facts, users: users + 1 } })).toMatchObject({
+      state: "CHANGED",
+      change: [{ path: "facts.users", from: users, to: users + 1 }],
+    });
+    expect(back({ severity: { floor: "high", ceiling: "critical", assigned: "critical", reasons: [] } })).toMatchObject(
+      { state: "CHANGED", change: [{ path: "severity.assigned", from: "high", to: "critical" }] },
+    );
+    // A text fact is told by its hashes alone.
+    const [text] = back({ facts: { ...finding().facts, feature: "other" } }).change ?? [];
+    expect(Object.keys(text ?? {}).sort()).toEqual(["from_hash", "path", "to_hash"]);
+    // Still in the class, silenced under another decision, or already back on the board.
+    expect(back({}).state).toBe("SUPPRESSED");
+    const moved = { facts: { ...finding().facts, users: users + 1 } };
+    expect(back(moved, [cls({ id: "D-01J9Q7YYYYYYYYYYYYYYYYYYYY" })]).state).toBe("PERSISTING");
+    expect(back(moved, [cls()], f({ state: "CHANGED" })).state).toBe("PERSISTING");
   });
 
   it("does nothing once expired, for another rule, for a meta finding, or for one a suppression already holds", () => {

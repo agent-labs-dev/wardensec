@@ -22,8 +22,8 @@ import {
 } from "../../install/contract.js";
 import { settleLeftWindow, WindowJournalHold, windowDeployRoleName } from "../../install/deploy-window.js";
 import {
+  proposalBudgetMs,
   requireSetupStackBudget,
-  SETUP_PROPOSAL_ESTIMATE_MS,
   SetupWindowSessionEnded,
   WindowCleanupError,
 } from "../../install/deploy-window-caller.js";
@@ -101,6 +101,7 @@ import {
   readEdgeCertificate,
   settleCertificate,
 } from "./console-certificate.js";
+import { stoppedDecoyGuard } from "./decoys.js";
 import { defendReferences } from "./defend.js";
 import { edgeProtectionToken } from "./edge-load-balancer.js";
 import {
@@ -112,10 +113,10 @@ import {
   params,
   planRemovalsLine,
   type Removable,
-  STOPPED_LEAVES,
   type StoppedDeps,
   type StoppedResult,
   staysLines,
+  stoppedLeaves,
   waitForHub,
 } from "./kept.js";
 import { bucketOwner, finishLeftovers, stoppedAt, stoppedStorageReads, verifyRows } from "./leftovers.js";
@@ -309,7 +310,7 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
         retained: [],
       };
     }
-    d.print([`No Warden stack of an install is in ${d.region}. Nothing to remove.`, ...STOPPED_LEAVES.slice(0, 1)]);
+    d.print([`No Warden stack of an install is in ${d.region}. Nothing to remove.`, ...stoppedLeaves(false, true)]);
     return { state: "nothing" };
   }
   // The gate's GenesisHash is set only after genesis is signed; the ledger holds it from the signature on.
@@ -630,6 +631,9 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
     params(found.get(STACK_NAMES.base) ?? null).Hosting === "ecs";
 
   const hubFound = found.has(STACK_NAMES.hub);
+  const decoys = stoppedDecoyGuard(d, scope, found.get(STACK_NAMES.hub), deleting.has(STACK_NAMES.hub));
+  const decoysHeld = await decoys.refusal(unconfirmed);
+  if (decoysHeld) return decoysHeld;
   const failedRelease =
     store !== null &&
     ["ROLLBACK_FAILED", "DELETE_FAILED"].includes(store.StackStatus ?? "") &&
@@ -1098,12 +1102,7 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
       error instanceof AwsWriterUnverified && memberAuditRegion(error.writer) ? localRetry(detail) : AGAIN,
     );
   }
-  const leaves =
-    kubeWriters.length > 0
-      ? ["For Warden stacks in other accounts, run warden uninstall in the account where each install was approved."]
-      : ecs
-        ? STOPPED_LEAVES.slice(0, 1)
-        : STOPPED_LEAVES;
+  const leaves = stoppedLeaves(kubeWriters.length > 0, ecs);
   const recoverySession = found.has(STACK_NAMES.base) && found.has(RELEASE_STACK) ? d.recoveringSession : undefined;
   const windows = stoppedWindows(found, scope, reviewShells, deleting, read.protect);
   const serialRelease = !!foundation && scope.deployRoleSuffix === "V2";
@@ -1394,6 +1393,8 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
       return unconfirmed(detail, localRetry(detail));
     }
     if (liveHub !== null) {
+      const recorded = await decoys.refusal(unconfirmed);
+      if (recorded) return recorded;
       const reread = await gateGenesis(d.gateStatus);
       const final = typeof reread === "object" ? await ledgerGenesis(d.fold) : reread;
       if (final === "genesis") return { state: "genesis" };
@@ -1659,7 +1660,7 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
           try {
             // The foundation proposes and executes one update. Execution checks its own margin again.
             if (stack === RELEASE_FOUNDATION_STACK && params(s).ReleaseCustodyStage !== "drain")
-              requireSetupStackBudget(0, SETUP_PROPOSAL_ESTIMATE_MS + A02_STORE_UPDATE_ESTIMATE_MS);
+              requireSetupStackBudget(0, proposalBudgetMs() + A02_STORE_UPDATE_ESTIMATE_MS);
             await prepareStoppedFoundation(d, scope, journal.read(), stack, s.StackId, bucket);
           } catch (error) {
             if (error instanceof SetupWindowSessionEnded || error instanceof WindowCleanupError) throw error;
@@ -1781,8 +1782,8 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
             ? defendReferences
             : stack === STACK_NAMES.cluster
               ? nodeTraffic
-              : stack === STACK_NAMES.hub && !ecs
-                ? sharedPrivateDns
+              : stack === STACK_NAMES.hub
+                ? decoys.beforeHub(ecs ? null : sharedPrivateDns)
                 : stack === SIGN_IN_STACK
                   ? podIdentityCheck
                   : null;
@@ -1833,7 +1834,7 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
                     "The hub appeared during removal. Check the installation and run warden uninstall.",
                   );
               }
-            : undefined,
+            : decoys.beforeDelete(stack),
           reviewShells.has(s.StackId ?? ""),
           stack === RELEASE_STACK && (failedRelease || releaseDeleteRetry) ? retainAbsentReleaseChildren : undefined,
           certJournal,
@@ -1938,7 +1939,7 @@ export async function stoppedUninstall(source: StoppedDeps): Promise<StoppedResu
         )
       : null;
   if (storage?.unread) {
-    d.print(storage.lines);
+    d.print([...storage.lines, ...storage.failures]);
     if (keptCerts.size > 0) d.print(keptCertificateLines(keptCerts));
     return stoppedAt(d, kept, [], done, "The retained storage could not be verified.", {
       removed: [...removed, ...removedCerts],

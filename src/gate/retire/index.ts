@@ -1,4 +1,5 @@
 import type { DecommissionView } from "../../authority/kernel/fold.js";
+import { heldFirst, keepControllersFor } from "../../footprint/uninstall-controllers.js";
 import { decommissionRunId } from "../../footprint/uninstall-id.js";
 import { isNamespaceInventory, type NamespaceInventory } from "../../footprint/uninstall-namespace.js";
 import {
@@ -455,11 +456,12 @@ function namespaceInventory(
     warden: objects.filter(ours).length,
     role: grants.some((o) => o.plural === "roles"),
     binding: grants.some((o) => o.plural === "rolebindings"),
-    others: objects
-      .filter((o) => !grants.includes(o))
-      .map((o) => `${o.plural}/${redactString(o.name) === o.name ? o.name : "withheld"}`)
-      .sort()
-      .slice(0, 16),
+    others: heldFirst(
+      objects
+        .filter((o) => !grants.includes(o))
+        .map((o) => `${o.plural}/${redactString(o.name) === o.name ? o.name : "withheld"}`),
+      16,
+    ),
   };
 }
 
@@ -592,7 +594,46 @@ function replacedSentence(r: KubeRef): string {
 }
 
 class ReplacedObject extends Error {}
-class CleanupTimeout extends Error {}
+class CleanupTimeout extends Error {
+  constructor(readonly pending: readonly string[]) {
+    super("Kubernetes cleanup timed out");
+  }
+}
+// The timeout's detail crosses two readers that accept only letters, digits and "., /-" (readKubeAnswer and
+// install/uninstall-ports-model.ts), so these words keep to that.
+const HELD_BY = " held by finalizer ";
+
+/** An object the cluster still holds, and the finalizers it waits on once its deletion was asked for. */
+export const pendingObject = (o: Pick<NamespacedObject, "plural" | "name" | "terminating" | "finalizers">): string =>
+  `${o.plural}/${o.name}${o.terminating && o.finalizers?.length ? `${HELD_BY}${o.finalizers.join(" and ")}` : ""}`;
+
+// Both readers refuse a timeout's detail over 32,768 characters, and with it everything the detail says. These two
+// lists are its only parts that grow with the cluster, so each is cut to a length that leaves the rest ample room.
+const PENDING_MAX = 16_000;
+const UNVERIFIED_MAX = 8_000;
+
+/** The items that fit in `max` characters, in order, then how many were left out. */
+function listed(items: readonly string[], max: number): string {
+  let length = 0;
+  const shown: string[] = [];
+  for (const item of items) {
+    length += item.length + 2;
+    if (length > max) break;
+    shown.push(item);
+  }
+  const left = items.length - shown.length;
+  return left ? [...shown, `and ${left} more ${left === 1 ? "object" : "objects"}`].join(", ") : shown.join(", ");
+}
+
+export function cleanupTimeoutDetail(pending: readonly string[], unverified: readonly string[]): string {
+  const held = pending.filter((o) => o.includes(HELD_BY));
+  const finalizers = held.flatMap((o) => o.slice(o.indexOf(HELD_BY) + HELD_BY.length).split(" and "));
+  // Objects a finalizer holds are the ones a person can act on, so a cut list keeps them first.
+  const objects = listed([...held, ...pending.filter((o) => !o.includes(HELD_BY))], PENDING_MAX);
+  const parents = unverified.length ? `. Parent could not be verified for ${listed(unverified, UNVERIFIED_MAX)}.` : "";
+  const guidance = held.length ? `${parents ? "" : "."} ${keepControllersFor(finalizers)}.` : "";
+  return `Kubernetes cleanup timed out after 3 minutes. Still present: ${objects}${parents}${guidance}`;
+}
 
 function readFailure(e: unknown, fallback: string) {
   if (e instanceof RetireReadError) {
@@ -631,7 +672,7 @@ async function retireCluster(
       beforeWrite();
       if (!pending.length) return;
       if (now() >= deadline || poll >= (deps.maxPolls ?? (freezeOnly ? WRITER_FREEZE_MS / 2000 : 90)))
-        throw new CleanupTimeout(pending.map((name) => (redactString(name) === name ? name : "withheld")).join(", "));
+        throw new CleanupTimeout(pending.map((name) => (redactString(name) === name ? name : "withheld")));
       await deps.sleep(Math.min(2000, deadline - now()));
     }
   };
@@ -682,7 +723,7 @@ async function retireCluster(
             const name = `${ref.kind}/${ref.name}`;
             const check = () => {
               beforeWrite();
-              if (now() >= deadline) throw new CleanupTimeout(name);
+              if (now() >= deadline) throw new CleanupTimeout([name]);
             };
             try {
               return (await deps.kube.freeze(ref, live.uid, deps.install, check)) ? null : name;
@@ -722,7 +763,7 @@ async function retireCluster(
       if (error instanceof RemovalWindowEnded) throw error;
       const pending =
         error instanceof CleanupTimeout
-          ? (error.message.split(", ")[0] ?? writer)
+          ? (error.pending[0] ?? writer)
           : error instanceof RetireReadError
             ? error.subject
             : writer;
@@ -758,7 +799,7 @@ async function retireCluster(
         const pending = new Set(
           workloadPending(remaining, roots, sets, hasCronJob, unverified).filter((o) => !o.terminal),
         );
-        return remaining.filter((o) => pending.has(o) || requested.has(o.uid)).map((o) => `${o.plural}/${o.name}`);
+        return remaining.filter((o) => pending.has(o) || requested.has(o.uid)).map(pendingObject);
       });
     };
     if (roots.size) await waitForNamespace(new Set());
@@ -804,10 +845,7 @@ async function retireCluster(
   } catch (e) {
     if (e instanceof RemovalWindowEnded) return fail("RETIRE_NOT_DECOMMISSIONED", "The signed removal window ended.");
     if (e instanceof CleanupTimeout)
-      return fail(
-        "RETIRE_KUBE_TIMEOUT",
-        `Kubernetes cleanup timed out after 3 minutes. Still present: ${e.message}${unverified.size ? `. Parent could not be verified for ${[...unverified].sort().join(", ")}.` : ""}`,
-      );
+      return fail("RETIRE_KUBE_TIMEOUT", cleanupTimeoutDetail(e.pending, [...unverified].sort()));
     if (e instanceof ReplacedObject) return fail("RETIRE_INCOMPLETE", e.message);
     return fail(
       "RETIRE_DELETE_FAILED",

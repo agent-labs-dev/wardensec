@@ -28,7 +28,7 @@ const IMPORT_META_BANNER = `const ${IMPORT_META_URL} = require("node:url").pathT
 // The trust-path zips: functions on the trust paths that import no package.
 export const BUNDLE_ENTRIES = {
   applier: {
-    entry: "src/applier/handler.ts",
+    entry: "src/applier/entry.ts",
     export: ["handler", "handlerEcs", "handlerEks", "fuseHandlerEcs", "fuseHandlerEks"],
     zip: "wardensec-applier.zip",
     files: [LAMBDA_BUILD.bundle],

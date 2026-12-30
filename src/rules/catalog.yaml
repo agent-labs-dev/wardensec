@@ -88,12 +88,12 @@ rules:
       ev_trail_insights: "Catches a trail's insight selectors being changed."
       ev_cmk: "Catches a trail's encryption key being disabled or scheduled for deletion."
       ev_cmk_unresolved: "Says when a key changed but the trails it affects could not be read."
-      ev_bucket: "Catches a trail bucket's lifecycle or policy being changed."
+      ev_bucket: "Catches a trail bucket's lifecycle, policy or access settings being changed."
       ev_bucket_unresolved: "Says when a bucket changed but whether it holds a trail could not be read."
       ev_eks_logging: "Catches a cluster's control-plane logging being changed."
       ev_detector: "Catches a GuardDuty detector being changed."
       ev_filter: "Catches a GuardDuty finding filter being created or changed."
-      ev_ipset: "Catches a GuardDuty trusted address list being created or changed."
+      ev_ipset: "Catches a GuardDuty list of trusted addresses or domains being created or changed."
       ev_threatintel: "Catches a GuardDuty threat list being deleted."
       ev_destination: "Catches a GuardDuty publishing destination being deleted."
       ev_disassociate: "Catches an account leaving its GuardDuty administrator."
@@ -144,6 +144,7 @@ rules:
       post_revocation_unobserved: "Says when use after a key revocation could not be read."
       mint: "Finds an access key minted on another user, or on a user whose existing key is old or idle."
       multi_active: "Finds users with more than one active access key, or an old key still active more than seven days after rotation."
+      quarantined: "Finds a user AWS quarantined for an exposed access key while that user still has an active key."
     thresholds:
       burst_keys: { value: 3, unit: keys, check: burst, says: "A burst is at least this many keys minted by the same principal inside the window." }
       burst_window_seconds: { value: 60, unit: seconds, check: burst, says: "Three consecutive mints must fit in this window, and gaps up to this long keep later mints in the same burst." }
@@ -193,6 +194,7 @@ rules:
       web_identity_unbound: "Finds web-identity trust without a subject or audience condition."
       web_identity_unbound_unobserved: "Says when the identity provider behind a web-identity trust could not be read."
       web_identity_wildcard_sub: "Finds web-identity trust with a wildcard subject."
+      web_identity_repo_scoped_sub: "Finds web-identity trust with a wildcard subject limited to source repositories named in full."
       oidc_provider_dangling: "Finds identity providers that match no cluster issuer."
       pod_identity_default_sa: "Finds Pod Identity associations on a default service account."
       pod_identity_assoc_diff: "Finds Pod Identity associations added or changed since the last run."
@@ -251,10 +253,10 @@ rules:
       ROOT_MFA_OFF: "Finds a root account with credentials and no MFA."
       ROOT_ACTIVITY: "Finds root credentials used in the events read for the run, including refused calls, except calls an AWS service made for root."
       CONSOLE_USER_NO_MFA: "Finds console users with a password and no MFA."
-      LOGIN_PROFILE_EXISTING_USER: "Catches a password set unless the same run created that user or an unknown target follows the same caller creating a user within 15 minutes."
+      LOGIN_PROFILE_EXISTING_USER: "Catches a password set unless the same run created that user or a first password for an unknown target follows the caller creating a user within 15 minutes."
       IAM_USER_CONSOLE_LOGIN: "Finds an IAM user signing in with no console passwords on record or a trusted SAML provider, counting any registered provider if roles could not be fully read."
       CONSOLE_LOGIN_NO_MFA: "Finds IAM user sign-ins without MFA, leaving out federated sign-ins."
-      MFA_DEVICE_DEACTIVATED: "Catches an MFA device being deactivated or deleted."
+      MFA_DEVICE_DEACTIVATED: "Catches an MFA device taken off a user, and notes a virtual device deleted on its own."
     pack: core
     phase: 1
     milestone: M1
@@ -263,10 +265,10 @@ rules:
     band: [info, critical]
     severity:
       critical: "Critical for a root access key, root credentials without MFA, or observed root activity other than calls made by a service."
-      high: "High for an existing-user password, an MFA device removed, or a successful or five or more refused IAM user sign-in meeting federation or no-MFA."
+      high: "High for an existing-user password, an MFA device taken off a user, or a successful or five or more refused IAM user sign-in meeting federation or no-MFA."
       medium: "Medium for a console user with a password and no MFA, or two to four refused IAM user sign-ins meeting federation or no-MFA."
       low: "Low for one refused IAM user sign-in meeting the federation or missing MFA check."
-      info: "Info when Warden could not check whether the root credentials are protected by MFA."
+      info: "Info when Warden could not check the root account for MFA, or when a virtual MFA device is deleted with no matching deactivation in the events read."
     sources: [aws ID-02, aws ID-03, aws ID-06, aws ID-07, aws ID-08, CIS 1.3, CIS 1.4, CIS 1.5, CIS 4.2, CIS 4.3]
     remediation: R-10
   - id: V-011a
@@ -450,12 +452,12 @@ rules:
     remediation: R-13
   - id: V-015
     title: S3 public exposure
-    what: "Finds buckets that anyone can read, whose public access block is off, or whose policy trusts a Referer header."
+    what: "Finds buckets that anyone can read, lack a full public access block or trust a Referer header, reading up to 200 per account a day."
     checks:
       bucket_pab: "Checks that each bucket blocks all public access."
       public_read: "Finds buckets that anyone can read."
       referer_only: "Finds bucket policies that admit anyone who sends a chosen Referer header."
-      bucket_detail_unread: "Says when a bucket's public exposure could not be read."
+      bucket_detail_unread: "Says when a bucket's public exposure was not read: refused, past the daily limit, or in a Region out of reach."
     pack: core
     phase: 2
     mode: [state]
@@ -739,7 +741,7 @@ rules:
       ADMISSION_MANAGER_IMPERSONATED: "Flags a request that acted as the deployer's service account or as one of Warden's own."
       TOKEN_FOR_SYSTEM_SA: "Flags a token minted for a system or deployer service account by anyone but the control plane."
       SELF_NAMESPACE_WRITE_BY_NON_DEPLOYER: "Flags a write into Warden's own namespace by anyone other than the deployer."
-      EXEC_OR_ATTACH: "Flags a shell opened in, or an attach to, a running pod."
+      EXEC_OR_ATTACH: "Flags a shell opened in, an attach to, or a port-forward or proxy into a running pod."
       SECRET_LIST_BY_NON_CONTROL_PLANE: "Flags a person listing or watching Secrets in a cluster."
       LEGACY_TOKEN_USE: "Flags a long-lived service-account token used to call the cluster."
       DENIED_BURST: "Flags one identity refused many times across many kinds of request."
@@ -1120,7 +1122,8 @@ rules:
 # Event families and the rules that watch them. Every family is listed; a registered rule may
 # watch only names of families it owns, and a family whose owners are all phase 1 or all registered must be
 # watched whole (src/rules/catalog.ts eventWatchGaps, tools/gen-catalog.ts). A family nobody watches yet has no
-# owners; each rule registers here with its eventWatch (alert_cut and alarm_path belong to V-024). exposure is V-008's (EXPOSED_THEN_REVERTED).
+# owners; each rule registers here with its eventWatch (alert_cut and alarm_path belong to V-024). exposure is V-008's (EXPOSED_THEN_REVERTED);
+# V-002 reads the trail bucket's names in it and V-024 the pager topic's.
 event_families:
   tamper: [V-002, V-006]
   identity: [V-003, V-017a, V-022]
@@ -1134,7 +1137,7 @@ event_families:
   deploy: [V-003]
   alert_cut: [V-024]
   alarm_path: [V-024]
-  exposure: [V-008, V-006]
+  exposure: [V-008, V-006, V-002, V-024]
   ember_probe: [V-045, V-018]
   session_mint: [V-016, V-018]
   host_exec: [V-032]

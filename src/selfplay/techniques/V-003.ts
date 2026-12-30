@@ -37,7 +37,7 @@ export const technique: Technique = {
           InstanceProfileList: [],
         });
       },
-      expect: [{ rule: "V-003", title: "IAM role created" }],
+      expect: [{ rule: "V-003", title: "IAM role created", min: "critical" }],
     },
   ],
 };

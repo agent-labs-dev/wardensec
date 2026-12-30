@@ -17,7 +17,14 @@ import { makeTempDir } from "../src/testing/__fixtures__/temp.js";
 import { createBsdShims } from "./bsd-shims.js";
 import { buildLauncher } from "./launcher.js";
 import { harvestProductCommands } from "./printed-commands.js";
-import { LICENSING_CLAIMS, renderSiteFacts, SITE_FACTS, setupCallsModelProbe, sitePath } from "./site-facts.js";
+import {
+  LICENSING_CLAIMS,
+  placeholderProblems,
+  renderSiteFacts,
+  SITE_FACTS,
+  setupCallsModelProbe,
+  sitePath,
+} from "./site-facts.js";
 
 // The website states these facts; this repository holds what they are. Each data/site/<name>.json is exactly what
 // tools/site-facts.ts renders from the build, so a changed default, failure name, state, constant, command, exit code,
@@ -114,6 +121,21 @@ describe("data/site facts", () => {
       );
     });
   }
+
+  it("renders no raw placeholder or unresolved template token", () => {
+    expect(Object.entries(rendered).flatMap(([name, facts]) => placeholderProblems(name, facts))).toEqual([]);
+  });
+
+  it.each([
+    ["TODO", "raw placeholder"],
+    ["{pending}", "unresolved template token"],
+  ])("names a rendered fact that holds %s while the committed file does not", (planted, problem) => {
+    const facts = { ...(rendered["vendor.json"] as object), nested: [{ statement: `Support is ${planted}.` }] };
+    expect(placeholderProblems("vendor.json", facts)).toEqual([
+      `data/site/vendor.json: ${problem}: Support is ${planted}.`,
+    ]);
+    expect(placeholderProblems("vendor.json", read("vendor.json"))).toEqual([]);
+  });
 });
 
 describe("the agents' cadence", () => {

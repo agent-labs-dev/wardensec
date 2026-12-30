@@ -37,6 +37,7 @@ import {
   effectiveFloor,
   type PolicyReader,
 } from "../authority/kernel/assurance.js";
+import { lockSeconds } from "../authority/kernel/classes.js";
 import type { Now } from "../authority/kernel/clock.js";
 import {
   admitsDefendDecision,
@@ -44,13 +45,14 @@ import {
   defendStanddownStands,
   pauseStands,
 } from "../authority/kernel/defend-on.js";
-import type { DefendOrderView, FoldState } from "../authority/kernel/fold.js";
+import type { DecisionView, DefendOrderView, FoldState } from "../authority/kernel/fold.js";
 import type { DefendClass as ActionClass } from "../authority/kernel/genesiscarry.js";
 import { signedDeployAssumers } from "../authority/kernel/kinds/defend.js";
 import { NIGHT_WATCH_BOUNDS } from "../authority/kernel/kinds/order.js";
 import type { LicenseStatus } from "../authority/kernel/licstate.js";
 import { POLICY_DEFAULTS } from "../authority/kernel/policykeys.js";
 import type { CredentialState } from "../authority/kernel/quorum.js";
+import { soloLockSeconds } from "../authority/kernel/solo.js";
 import type { Json } from "../authority/kernel/strictjson.js";
 import type { CounterMark } from "../authority/kernel/webauthn.js";
 import type { Enablement } from "./judge/checks.js";
@@ -196,6 +198,30 @@ export function ordersInForce(state: FoldState, now: Now): readonly DefendOrderV
 }
 
 const ORDER_MAX_LIFE_MS = NIGHT_WATCH_BOUNDS.max_life_s * 1000;
+
+/** How long a resume of the verifier's own pause waits after it is signed, in seconds. */
+export function verifierPauseLock(state: FoldState, solo: boolean): number {
+  const row = "defend.resume.after_verifier_pause";
+  return solo ? soloLockSeconds(row, readerOf(state)("assurance.solo_locks")) : lockSeconds(row, false);
+}
+
+/**
+ * When a signed `defend.resume` ends the verifier's own pause, epoch ms, or null while none in effect does. Only one
+ * signed after `wrong_ms`, the newest wrong write, counts, and it waits the longer lock such a resume has. The verifier
+ * counts applied ones; the console's `counts` adds one still in its ordinary lock, to say when it will.
+ */
+export function verifierPauseEnds(
+  state: FoldState,
+  wrong_ms: number,
+  counts: (d: DecisionView) => boolean = admitsDefendDecision,
+): number | null {
+  const ends = state.decisions.flatMap((d) => {
+    if (d.kind !== "defend.resume" || !counts(d) || d.lm <= wrong_ms) return [];
+    const lock = verifierPauseLock(state, d.solo);
+    return [(d.effective_at ?? d.apply_at ?? d.lm) + Math.max(0, lock - d.lock_s) * 1000];
+  });
+  return ends.length === 0 ? null : Math.min(...ends);
+}
 
 /**
  * When a keeper last opened this order's rehearsal report (its latest applied `defend.order_review`), or null. The

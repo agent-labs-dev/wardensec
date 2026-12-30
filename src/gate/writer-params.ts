@@ -233,7 +233,7 @@ export async function signedRecordWriterParams(
 }
 
 const gateCodeKeys = ["GateZipKey", "GateZipVersion", "GateZipSha256"] as const;
-const gateCodeNames = new Set<string>(gateCodeKeys);
+export const gateCodeNames: ReadonlySet<string> = new Set<string>(gateCodeKeys);
 type GateCodeParams = Readonly<Record<(typeof gateCodeKeys)[number], string>>;
 
 export function hasReleaseAdoption(state: FoldState): boolean {

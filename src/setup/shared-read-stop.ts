@@ -6,6 +6,7 @@ import { KubeClientError } from "../install/kube/client.js";
 import { KubeTokenError } from "../install/kube/token.js";
 import { VENDOR_CONTACT } from "../install/vendor-contact.js";
 import type { DnsEnv } from "../launch/dns.js";
+import { zoneIssue } from "./answers.js";
 import { awsReadFailure } from "./aws-failure-words.js";
 import { classifyExpiry, refreshCommand } from "./session.js";
 import { identity, SharedReadError, SharedSessionUnavailable } from "./shared-baseline.js";
@@ -81,10 +82,14 @@ function delegationWords(e: DelegationReadError): string[] {
  * before approval, so a network that cannot reach them on port 53 is named before the administrator applies any
  * prerequisite. Only a parent the resolvers cannot find, or whose name servers cannot be resolved or reached, stops
  * here; a delegation that does not exist yet or is still spreading is go's to judge, as is any other failure.
+ * `zone` is the normalized answer. The DNS client drops a trailing dot itself, so a name that still has one is refused
+ * before it is looked up.
  */
 export async function answersDelegationStop(zone: string, dns: DnsEnv): Promise<string[] | null> {
+  const issue = zoneIssue(zone);
+  if (issue !== undefined) return [`zone: ${issue}. Nothing was written.`];
   try {
-    await externalRecords(zone.toLowerCase().replace(/\.$/, ""), dns);
+    await externalRecords(zone.toLowerCase(), dns);
     return null;
   } catch (e) {
     if (!(e instanceof DelegationReadError) || !["unreachable", "no-address", "no-parent"].includes(e.reason))

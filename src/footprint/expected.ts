@@ -317,12 +317,14 @@ export function expectedFromListing(input: ListingInput): ExpectedRow[] {
 const STACKSET_INSTANCE =
   /^StackSet-(wardensec-member(?:-defend)?)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The StackSet a stack's physical name says it is an instance of; null for a stack launched under its own name. */
+export const stackSetOf = (name: string): string | null => STACKSET_INSTANCE.exec(name)?.[1] ?? null;
+
 /** The template a stack is launched from, by the one name it is launched under; null for any stack that is not ours. */
 export function templateOfStack(name: string): TemplateName | null {
   if (memberAuditRegion(name) !== null) return "member";
   if (isDefendClusterStack(name)) return "defend-cluster";
-  const set = STACKSET_INSTANCE.exec(name)?.[1];
-  const base = set ?? name;
+  const base = stackSetOf(name) ?? name;
   if (!base.startsWith("wardensec-")) return null;
   const template = base.slice("wardensec-".length);
   return (TEMPLATE_NAMES as readonly string[]).includes(template) ? (template as TemplateName) : null;
@@ -379,8 +381,5 @@ export function expectedFromChart(input: ChartInput): ExpectedRow[] {
   });
 }
 
-/**
- * The kinds of object Defend creates on demand and records in its ledger, aligned with the hands that make them: the
- * per-VPC `wardensec-isolation` security group (src/verifier/hands/ec2.ts), the `wd-quarantine` network policy
- * (src/verifier/judge/plan.ts), a fence policy, and a block set's address set.
- */
+// Defend's isolation groups get no row here: no template declares them and nothing reads them back, so the removal
+// names them with the commands that find and delete them (uninstall-words.ts defendLeftovers).

@@ -28,7 +28,16 @@ import {
   whereFromRun,
 } from "../vulns/detail.js";
 import { vulnPageModel } from "../vulns/page-model.js";
-import { readFeedState, readOpenMatches, readVulnView, VulnInventoryDoc, type VulnViewDoc } from "../vulns/read.js";
+import {
+  type FirstMatch,
+  isDated,
+  readFeedState,
+  readFirstMatch,
+  readOpenMatches,
+  readVulnView,
+  VulnInventoryDoc,
+  type VulnViewDoc,
+} from "../vulns/read.js";
 import type { SelfVulnView } from "../vulns/self.js";
 import type { VulnItem } from "../vulns/view.js";
 import { classMatches } from "./authority/exceptions.js";
@@ -57,7 +66,15 @@ class NotRead extends Error {}
 
 type Newest =
   | { readonly kind: "none" }
-  | { readonly kind: "view"; readonly run: RunId; readonly manifest: SnapshotManifest; readonly view: VulnViewDoc }
+  | {
+      readonly kind: "view";
+      readonly run: RunId;
+      readonly manifest: SnapshotManifest;
+      readonly view: VulnViewDoc;
+      readonly knowledge: KnowledgeRecord | undefined;
+      /** A 5-minute check matched what the run recorded, after a run that could match nothing: no finding is filed yet. */
+      readonly first_match: boolean;
+    }
   | {
       readonly kind: "unmatched";
       readonly run: RunId;
@@ -94,9 +111,35 @@ const startedMs = (m: SnapshotManifest): number | null => {
   return Number.isFinite(t) ? t : null;
 };
 
+/** What a first match stood on, as a run would have recorded it; null when its state does not date its list. */
+function firstMatchKnowledge(
+  { view, knowledge }: FirstMatch,
+  run: KnowledgeRecord | undefined,
+): KnowledgeRecord | null {
+  if (!isDated(knowledge)) return null;
+  return {
+    source: "feed",
+    watermark: {
+      feed_seq: knowledge.held.feedSeq,
+      head_sha256: knowledge.chain.last.sha256,
+      delegation_serial: knowledge.held.delegation?.serial ?? null,
+      issued: knowledge.chain.lastIssued,
+      baseline_release: null,
+      source: "feed",
+      age_ms: 0,
+    },
+    fallback: null,
+    inventory: run?.inventory ?? { resources: 0, identities: 0 },
+    records: 0,
+    matches: view.view.items.length,
+    held: knowledge.guard.length,
+  };
+}
+
 /**
  * The newest full run (the ledger head) and its view. A run that stood on no knowledge wrote no view, and one that never
- * ran its match step wrote none either: each is a state of that run, not a failed read and never "none found".
+ * ran its match step wrote none either: each is a state of that run, not a failed read and never "none found". Once a
+ * 5-minute check has matched what such a run recorded (run/first-match.ts), that match is the view.
  */
 async function newest(state: State): Promise<Newest> {
   let head: Awaited<ReturnType<State["getLedgerHead"]>>;
@@ -110,8 +153,16 @@ async function newest(state: State): Promise<Newest> {
   }
   if (manifest === null) return { kind: "unread", part: "scan_record", error: new NotRead("manifest missing") };
   const run = head.run_id as RunId;
+  if (manifest.run_id !== run || manifest.report_hash !== head.report_hash)
+    return { kind: "unread", part: "results", error: new NotRead("scan record mismatch") };
   const k = manifest.knowledge;
   if (k === undefined || k.source === "none") {
+    const first = await readFirstMatch(state, state.scope, run);
+    if (!first.read && first.reason === "unreadable")
+      return { kind: "unread", part: "results", error: new NotRead("first match unreadable") };
+    const knowledge = first.read ? firstMatchKnowledge(first.value, k) : null;
+    if (first.read && knowledge !== null)
+      return { kind: "view", run, manifest, view: first.value.view, knowledge, first_match: true };
     return {
       kind: "unmatched",
       run,
@@ -121,9 +172,19 @@ async function newest(state: State): Promise<Newest> {
   }
   const view = await readVulnView(state, state.scope, run);
   if (!view.read) return { kind: "unread", part: "results", error: new NotRead(`view ${view.reason}`) };
-  if (view.value.run_id !== run || manifest.run_id !== run || manifest.report_hash !== head.report_hash)
-    return { kind: "unread", part: "results", error: new NotRead("scan record mismatch") };
-  return { kind: "view", run, manifest, view: view.value };
+  if (view.value.run_id !== run) return { kind: "unread", part: "results", error: new NotRead("scan record mismatch") };
+  return { kind: "view", run, manifest, view: view.value, knowledge: k, first_match: false };
+}
+
+// The check runs every 5 minutes. A first match not there an hour after the first signature is not "now" any more.
+const MATCHING_NOW_MS = 60 * 60_000;
+
+/** The run could match nothing before the first signature, and that signature is now there and recent. */
+async function matchingNow(fold: ReadFold | undefined, now_ms: number): Promise<boolean> {
+  const ledger = await fold?.().catch(() => null);
+  if (ledger?.status !== "folded" || ledger.degraded !== null) return false;
+  const signed = ledger.install?.genesis_lm;
+  return signed !== undefined && now_ms - signed < MATCHING_NOW_MS;
 }
 
 async function newestView(state: State) {
@@ -164,17 +225,19 @@ export function vulnStateReader(
     let read: VulnReadState;
     if (n.kind === "none") read = { kind: "first_run" };
     else if (n.kind === "unmatched") {
-      const [next, inventory] = await Promise.all([
+      const [next, inventory, matching] = await Promise.all([
         (nextFull?.() ?? Promise.resolve(null)).catch((e: unknown) => {
           log?.debug("console.read.failed", { read: "vulns.next_scan", error: errorInfo(e) });
           return null;
         }),
         readInventory(state, n.run),
+        n.reason === "before_first_signature" ? matchingNow(fold, now()) : false,
       ]);
       const source_reads = sourceReads(inventory);
       read = {
         kind: "unmatched",
-        reason: n.reason,
+        // The check matches the inventory the scan stored: with none to read, only the next full scan can match.
+        reason: !matching ? n.reason : inventory === null ? "not_matched" : "matching_now",
         scan_ms: n.scan_ms,
         next_scan_ms: next,
         ...(source_reads === undefined ? {} : { source_reads }),
@@ -209,7 +272,13 @@ async function decisions(
   now: number,
   fold?: ReadFold,
   resource?: string,
-) {
+): Promise<{
+  findings: Map<VulnItem["match"], string | null>;
+  accepted: AcceptedRow[];
+  exceptions_unread: boolean;
+}> {
+  // Nothing is filed for a first match yet, so there is no finding to link and none an exception could name.
+  if (n.first_match) return { findings: new Map(), accepted: [], exceptions_unread: false };
   const [board, ledger] = await Promise.all([state.getFindings?.(n.run).catch(() => null), fold?.().catch(() => null)]);
   const findings = new Map<VulnItem["match"], string | null>();
   const accepted: AcceptedRow[] = [];
@@ -338,7 +407,8 @@ async function modelOf(
     view: n.view,
     inventory,
     open: open.read ? open.value : null,
-    knowledge: n.manifest.knowledge,
+    knowledge: n.knowledge,
+    first_match: n.first_match,
     mode,
     now_ms,
   });

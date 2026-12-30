@@ -30,15 +30,56 @@ const reason = {
   fields: "Enter distinct policies supported by the listener type and list each tested client protocol and cipher.",
 } as const;
 
-export function listenerPolicyForm(intent: string): string {
-  const options = [...new Set([...LISTENER_POLICIES.application, ...LISTENER_POLICIES.network])];
+/** What a finding's link fills in. A person still reads both fields, tests the clients and signs the plan. */
+export interface ListenerPrefill {
+  readonly listener: string;
+  readonly current: string;
+}
+
+const isPolicy = (name: string): boolean =>
+  name.startsWith("ELBSecurityPolicy-") && /^[A-Za-z0-9_-]{1,128}$/.test(name);
+
+/**
+ * The form's address for one listener. A saved report names its listener by a keyed reference, not an ARN, so either
+ * field may be missing; null when neither is a value the form accepts.
+ */
+export function listenerPolicyHref(arn: string, current: string | null = null): string | null {
+  const q = new URLSearchParams();
+  if (listenerKind(arn) !== undefined) q.set("listener", arn);
+  if (current !== null && isPolicy(current)) q.set("current", current);
+  if (q.size === 0) return null;
+  return `${LISTENER_POLICY_PATH}?${q.toString()}`;
+}
+
+/** The address's own words, kept only when each is a value the form accepts. */
+export function listenerPrefill(query: URLSearchParams): ListenerPrefill {
+  const arn = query.get("listener") ?? "";
+  const current = query.get("current") ?? "";
+  const known = arn.length <= 256 && listenerKind(arn) !== undefined;
+  return { listener: known ? arn : "", current: isPolicy(current) ? current : "" };
+}
+
+export function listenerPolicyForm(intent: string, from: ListenerPrefill = { listener: "", current: "" }): string {
+  const kind = listenerKind(from.listener);
+  const options =
+    kind === undefined
+      ? [...new Set([...LISTENER_POLICIES.application, ...LISTENER_POLICIES.network])]
+      : LISTENER_POLICIES[kind].filter((p) => p !== from.current);
+  const value = (v: string): string => (v === "" ? "" : ` value="${escHtml(v)}"`);
+  const lead =
+    from.listener !== ""
+      ? "Filled in from the finding. Check both before you continue."
+      : from.current !== ""
+        ? "The current policy is filled in. Copy the listener ARN from AWS."
+        : "Copy the listener ARN and its current policy from AWS.";
   return `<h1>${LISTENER_POLICY_ROUTE.name}</h1>
-<p>Use the listener ARN and current policy from your Watch report. Confirm the listener has no infrastructure or controller owner, then add the tag <code>${UNMANAGED_LISTENER_TAG}=unmanaged</code> to the listener. For a managed listener, change the policy in its owning configuration.</p>
+<p>${lead}</p>
+<ul><li>If nothing else manages this listener, add the tag <code>${UNMANAGED_LISTENER_TAG}=unmanaged</code> to it.</li><li>If a template or controller manages it, change the policy there instead.</li></ul>
 ${draftPostForm(
   LISTENER_POLICY_REQUEST,
   `<input type="hidden" name="intent" value="${escHtml(intent)}">
-<label for="listener">Listener ARN</label><input type="text" id="listener" name="listener" maxlength="256" required>
-<label for="current">Current policy</label><input type="text" id="current" name="current" maxlength="128" required>
+<label for="listener">Listener ARN</label><input type="text" id="listener" name="listener" maxlength="256"${value(from.listener)} required>
+<label for="current">Current policy</label><input type="text" id="current" name="current" maxlength="128"${value(from.current)} required>
 <label for="policy">Proposed policy</label><select id="policy" name="policy" required>
 <option value="">Choose a policy</option>${options.map((p) => `<option>${escHtml(p)}</option>`).join("")}</select>
 <label for="clients">Tested client profiles, one protocol/cipher pair per line</label>
@@ -122,7 +163,10 @@ export function listenerPolicyRoutes(
             ctx,
             200,
             LISTENER_POLICY_ROUTE.name,
-            listenerPolicyForm(ctx.deps.intents.issue(ctx.identity.key, FORM, ctx.now.getTime())),
+            listenerPolicyForm(
+              ctx.deps.intents.issue(ctx.identity.key, FORM, ctx.now.getTime()),
+              listenerPrefill(ctx.req.query),
+            ),
             LISTENER_POLICY_ROUTE.key,
           )
         );

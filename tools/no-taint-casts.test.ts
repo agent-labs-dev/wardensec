@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { DecisionBody } from "../src/model/decision.js";
 import { AcctHandle, Handle, ResHandle, StrHandle, UserHandle } from "../src/model/primitives.js";
@@ -267,7 +267,8 @@ function productProgram(): { program: ts.Program; files: Set<string> } {
   return { program, files: new Set([...roots].map(rel)) };
 }
 
-// Share the compiler options. Each probe owns its parsed files and their checker state.
+// The probes share the compiler options and the files read from disk; each owns its program, its probe file and its
+// checker. Probe files are never kept, so a probe standing in for a product file is seen by that probe alone.
 const probeOptions = {
   ...ts.getParsedCommandLineOfConfigFile(
     join(ROOT, "tsconfig.json"),
@@ -276,23 +277,39 @@ const probeOptions = {
   )?.options,
   noEmit: true,
 };
-function probe(source: string, at = "src/probe/bad.ts"): Finding[] {
+const diskFiles = new Map<string, ts.SourceFile>();
+// The first program over the usual probe path. It is never checked, so no checker outlives its probe.
+let firstProgram: ts.Program | undefined;
+function probeProgram(source: string, at: string): ts.Program {
   const abs = join(ROOT, at);
   const probeHost = ts.createCompilerHost(probeOptions);
   const host: ts.CompilerHost = {
     ...probeHost,
     getSourceFile(name, lang, onError, shouldCreateNewSourceFile) {
       if (posix(name) === posix(abs)) return ts.createSourceFile(name, source, lang, true);
-      return probeHost.getSourceFile(name, lang, onError, shouldCreateNewSourceFile);
+      const kept = diskFiles.get(name);
+      if (kept !== undefined) return kept;
+      const file = probeHost.getSourceFile(name, lang, onError, shouldCreateNewSourceFile);
+      if (file !== undefined) diskFiles.set(name, file);
+      return file;
     },
     fileExists(name) {
       return posix(name) === posix(abs) || probeHost.fileExists(name);
     },
   };
-  const program = ts.createProgram({ rootNames: [abs], options: probeOptions, host });
-  return scan(program, new Set([at]));
+  return ts.createProgram({
+    rootNames: [abs],
+    options: probeOptions,
+    host,
+    ...(firstProgram === undefined ? {} : { oldProgram: firstProgram }),
+  });
+}
+function probe(source: string, at = PROBE_AT): Finding[] {
+  firstProgram ??= probeProgram(IMPORTS, PROBE_AT);
+  return scan(probeProgram(source, at), new Set([at]));
 }
 
+const PROBE_AT = "src/probe/bad.ts";
 const IMPORTS = `
 import type { Tainted, SealedPayload, StaticPrompt, VocabToken, ModelVisible } from "../quarantine/types.js";
 import { SealedPayload as SP, StaticPrompt as PR } from "../quarantine/types.js";
@@ -305,6 +322,12 @@ const DOOR_ONE = `import { sealProjection } from "../llm/project.js";`;
 const DOOR_NS = `import * as P from "../llm/project.js";`;
 
 describe("the checker refuses each shape it names", () => {
+  // The product program below is large, so the probes' files go before it is built.
+  afterAll(() => {
+    diskFiles.clear();
+    firstProgram = undefined;
+  });
+
   const cases: Array<[string, string]> = [
     ["as Tainted", "export const t = s as Tainted;"],
     ["as Untrusted", "export const u = {} as Untrusted;"],

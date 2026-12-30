@@ -45,6 +45,7 @@ import {
   recoverStoppedSerialWindow,
   serialAdminRemovalWindow,
   settleRetirementWindow,
+  windowDiagnosticMessage,
 } from "./serial-removal.js";
 import { targetsJournal, UNINSTALL_STACKS } from "./targets.js";
 import { detachSerialFuseForBaseDeletion, freezeRemovalWindow } from "./window-freeze.js";
@@ -491,6 +492,7 @@ async function heldAfterBaseDeploy(
 async function signedDeletion(phase: "active" | "closing" | "sample1", fault = "", stack: string = STACK_NAMES.gate) {
   const lease = fault === "foreign lease" ? LEASE.replace("admin", "gate") : LEASE;
   const f = await heldAfterBaseDeploy("ecs", 10 * MINUTE, lease);
+  const own = lease.slice(lease.lastIndexOf(":") + 1);
   const plan = "5".repeat(64);
   const tokenRef = "approved removal window";
   const id = stackArn(stack);
@@ -551,7 +553,8 @@ async function signedDeletion(phase: "active" | "closing" | "sample1", fault = "
     Buffer.from(
       canon({
         id: claim,
-        ref: deletion,
+        // A verified open saves its lease's identifier in the reference. The role's tag never shows it.
+        ref: fault === "handoff" ? deletion : { ...deletion, owner: fault === "foreign owner" ? "0".repeat(16) : own },
         request: serialStackRequestBytes(REGION, "DeleteStack", {
           StackName: id,
           ClientRequestToken: fault === "foreign request" ? "other" : token,
@@ -592,7 +595,7 @@ async function signedDeletion(phase: "active" | "closing" | "sample1", fault = "
     },
     () => "run",
     () => undefined,
-    { ref: plan, until },
+    () => ({ ref: plan, until }),
   );
   if (phase === "sample1") {
     f.bindFuse();
@@ -661,6 +664,34 @@ describe("signed administrator window after hub deletion", () => {
     expect((await f.head())?.phase).toBe("released");
   });
 
+  // Live: every rerun after the 60-minute session hand-off refused its own gate deletion, and named no next command.
+  it.each(["", "handoff"])(
+    "matches the claim a window opened for the stack saved, and one handed to it (%s)",
+    async (how) => {
+      const f = await signedDeletion("active", how);
+      await expect(f.settle()).rejects.toMatchObject({ retryAt: f.until + 1000 });
+      f.clock.now = f.until + MINUTE;
+      await f.settle();
+      expect((await f.head())?.phase).toBe("released");
+    },
+  );
+
+  it.each([-MINUTE, MINUTE])(
+    "names the time and the recovery command when it cannot settle the window (%d ms)",
+    async (past) => {
+      const f = await signedDeletion("active", "foreign event");
+      f.clock.now = f.until + past;
+      const at = new Date(f.until + 1000).toISOString();
+      const error = await f.settle().catch((e: Error) => e);
+      const said = windowDiagnosticMessage(error as WindowDiagnostic);
+      expect(said).toContain("The administrator window does not prove the approved stack deletion.");
+      expect(said).toContain(past < 0 ? `ends at ${at}. At or after that time, run` : `ended at ${at}. Run`);
+      expect(said).toContain("warden setup recover --window in the administrator session, then warden uninstall.");
+      expect(said).toContain("warden setup window-status shows what holds it.");
+      expect(f.writes).toEqual([]);
+    },
+  );
+
   it("resumes the independent empty observation after interruption without repeating grant removal", async () => {
     const f = await signedDeletion("closing");
     f.clock.now = f.until + MINUTE;
@@ -707,6 +738,7 @@ describe("signed administrator window after hub deletion", () => {
         { credentials: { sessionToken: "session" }, sessionEnds: new Date(f.clock.now + 60 * MINUTE) },
         () => "run",
         () => undefined,
+        null,
       );
       await window.recoverExpired(window);
       if (state === "expired") {
@@ -746,6 +778,7 @@ describe("signed administrator window after hub deletion", () => {
     "missing submission",
     "foreign event",
     "foreign request",
+    "foreign owner",
     "missing marker",
     "running",
   ])("refuses %s before a recovery write", async (fault) => {

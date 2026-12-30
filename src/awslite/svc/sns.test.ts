@@ -128,6 +128,8 @@ describe("a Subscribe that names the record it applies", () => {
       ).rejects.toThrow();
     }
     expect(seen).toHaveLength(1);
+    await snsClient(serviceOptions(fake.transport)).subscribe(TOPIC, "email", "keeper@example.com");
+    expect(seen).toEqual([ua, "wardensec"]);
   });
 });
 

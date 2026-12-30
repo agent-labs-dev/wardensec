@@ -16,7 +16,7 @@ npm test
 ```
 
 `npm run build:setup` builds the setup tree and `npm run format` applies the formatter.
-The test script runs the exported suites under `src/`. Pass a test path after `npm test --` to run an individual suite.
+The test script runs the exported suites under `src/`. Run an individual suite with `npx vitest run <path>`.
 
 ## Capability manifests
 
@@ -24,8 +24,8 @@ Pass the required release name to print a capability manifest. The first command
 The second includes Defend.
 
 ```
-npm run capabilities -- --release v0.1.0
-npm run capabilities -- --release v0.1.0 --defend
+npm run capabilities -- --release v0.1.1
+npm run capabilities -- --release v0.1.1 --defend
 ```
 
 ## Fixtures and replay

@@ -36,7 +36,7 @@ export const CONSOLE_FONTS: readonly ConsoleFont[] = Object.freeze([
   },
 ]);
 
-// Source for the face embedded on the separate signing host (src/signer/fontdata.ts).
+// In the release files with its licence. No page draws with it now: the signing page sets its titles in Inter 600.
 export const SIGNER_SERIF_FONT = {
   file: "newsreader-latin-600-normal.woff2",
   sha256: "05c91a26d19a61eafe7ce8e0b77eff3fd279ce994dc89f432f4cd06784935e84",

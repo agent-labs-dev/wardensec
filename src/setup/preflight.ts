@@ -30,7 +30,7 @@ import {
   type ServedApis,
 } from "../install/kube/prerequisites.js";
 import { KubeTokenError } from "../install/kube/token.js";
-import { discoverController, discoverNetwork } from "../launch/address.js";
+import { discoverController } from "../launch/address.js";
 import { Refusal } from "../launch/respond.js";
 import { isStopCode } from "../model/exit.js";
 import { sha256Hex } from "../model/primitives.js";
@@ -97,6 +97,7 @@ export function defendConcurrencyNote(quota: PreflightFacts["lambda"]): string |
 export { readLambdaQuota };
 
 import { buildNetworkQuotaRows, DEFAULT_VPC_QUOTA } from "./dns-handoff.js";
+import { edgeNetworkRead, nodeSubnetsOf, type SetupAdvice } from "./edge-network.js";
 
 export { DEFAULT_VPC_QUOTA };
 
@@ -118,6 +119,7 @@ export const PREFLIGHT_SENTENCES = {
   DEFEND_CONTROL_PLANE_SUBNETS: { refuses: false },
   CONTROLLER_SERVICE_ACCOUNT: { refuses: true },
   EDGE_NETWORK: { refuses: true },
+  SUBNET_ADDRESSES_LOW: { refuses: false },
   PARTITION_NOT_AWS: { refuses: true },
   CLOCK_SKEW: { refuses: true },
   LAUNCHER_TOO_OLD: { refuses: true },
@@ -158,6 +160,7 @@ export const PREFLIGHT_SENTENCES = {
   AUDIT_LOG: { refuses: false },
   AUDIT_LOG_OFF: { refuses: false },
   PARENT_ZONE: { refuses: false },
+  PRIVATE_ZONE_SHADOW: { refuses: false },
   DNS_ANSWER_CONFLICT: { refuses: true },
   NO_WITNESS: { refuses: false },
   SINGLE_ACCOUNT_FENCES: { refuses: false },
@@ -420,6 +423,10 @@ export interface PreflightFacts {
   peopleRoleProblem?: string | null;
   controller?: { serviceAccount: string; roleArn: string } | { problem: string } | null;
   edgeNetworkProblem?: string | null;
+  /** What to know of the addresses left where Warden's nodes run. */
+  nodeAddresses?: SetupAdvice;
+  /** The private zones that cover the console's names. */
+  privateZoneShadow?: SetupAdvice;
   caller: { account: string; arn: string; partition: string; auth?: SessionAuth } | null;
   clockSkewMs: number | null;
   // The workstation setup runs on (process.platform), so a workstation fix names its own command.
@@ -464,6 +471,9 @@ export interface PreflightRow {
   id: PreflightId;
   status: PreflightStatus;
   sentence: string;
+  /** What the approval screen says of a row to check first; the saved plan carries the sentence. */
+  brief?: string;
+  short?: string;
   command?: string;
   conditionalDelete?: string;
   example?: string;
@@ -502,6 +512,9 @@ export function approvalPreflight(screen: PreflightScreen) {
         "REVIEW_IN_PROGRESS",
         "SOURCE_READ_DENIED",
         "SOURCE_READ_UNREAD",
+        // Advice about the account around Warden, which changes by itself: it never voids an approval.
+        "PRIVATE_ZONE_SHADOW",
+        "SUBNET_ADDRESSES_LOW",
       ].includes(row.id)
     )
       continue;
@@ -882,6 +895,7 @@ export function preflightScreen(f: PreflightFacts): PreflightScreen {
   } else clusterRows(f, add);
 
   for (const row of [...buildParentZoneRows(f), ...modelPreflightRows(f)]) add(row);
+  if (f.privateZoneShadow !== undefined) add({ id: "PRIVATE_ZONE_SHADOW", status: "posture", ...f.privateZoneShadow });
 
   add({
     id: "NO_WITNESS",
@@ -1031,6 +1045,7 @@ function clusterRows(f: PreflightFacts, add: (row: PreflightRow) => void): void 
     return;
   }
   add({ id: "CLUSTER", status: "ok", sentence: `Cluster ${c.name}. ${kube.sentence}` });
+  if (f.nodeAddresses) add({ id: "SUBNET_ADDRESSES_LOW", status: "posture", ...f.nodeAddresses });
   prerequisiteRows(f.clusterApis ?? null, c.name, add);
   if (c.podIdentityAgent === false) {
     add({
@@ -1106,7 +1121,8 @@ function prerequisiteRows(apis: ClusterApisFact | null, cluster: string, add: (r
     add({
       id: "CLUSTER_APIS",
       status: "unread",
-      sentence: `What the cluster serves for External Secrets v1 and TargetGroupBinding was not read: ${apis === null ? "this workstation has no Kubernetes reader" : apis.why}. Nothing is claimed about it; A11's plan names either one if it is missing.`,
+      brief: "Kubernetes APIs were not read.",
+      sentence: `What the cluster serves for External Secrets v1 and TargetGroupBinding was not read: ${apis === null ? "this workstation has no Kubernetes reader" : apis.why}. Nothing is claimed about it; the later step that deploys Warden to the cluster names either one if it is missing, after the other stacks exist. Before you approve, check from a machine that reaches the cluster: \`kubectl get --raw /apis/external-secrets.io/v1\` must list both externalsecrets and secretstores, and \`kubectl get --raw /apis/elbv2.k8s.aws/v1beta1\` must list targetgroupbindings. If either answers Error from server (NotFound), the cluster does not serve that version: install or upgrade that controller first. Any other error, such as Forbidden, Unauthorized or a timeout, means the check was not made and says nothing about the version: use a session and a network that can read it, then check again.`,
     });
     return;
   }
@@ -1427,7 +1443,7 @@ type CreatingReceipt = {
   readonly state?: "pending" | "declined" | "settled";
 };
 
-async function liveStack(aws: SetupAws, name: string, onReview: (stack: PreflightStack) => Promise<void>) {
+async function liveStack(aws: SetupAws, name: string, onReview?: (stack: PreflightStack) => Promise<void>) {
   try {
     const out = await aws.call(
       "cloudformation",
@@ -1443,7 +1459,7 @@ async function liveStack(aws: SetupAws, name: string, onReview: (stack: Prefligh
     );
     const stack = out.Stacks?.[0];
     if (stack === undefined) return null;
-    if (stack.StackStatus === "REVIEW_IN_PROGRESS") await onReview(stack);
+    if (stack.StackStatus === "REVIEW_IN_PROGRESS") await onReview?.(stack);
     return stack.StackStatus === "DELETE_COMPLETE" || stack.StackStatus === "REVIEW_IN_PROGRESS" ? false : stack;
   } catch (e) {
     if (e instanceof z.ZodError) return null;
@@ -1482,6 +1498,8 @@ export async function readPreflight(
     } | null>;
     installImage?: boolean;
     nodeRoleArn?: string;
+    /** NodeSubnetIds as typed for this run. */
+    nodeSubnetIds?: string;
     installId?: string;
     kube?: ClusterApiReader;
     env?: Readonly<Record<string, string | undefined>>;
@@ -1697,6 +1715,7 @@ export async function readPreflight(
   let controller: PreflightFacts["controller"] = null;
   let vpcId: string | null = null;
   let edgeNetworkProblem: string | null = null;
+  let nodeAddresses: SetupAdvice | null = null;
   if (opts.hosting !== "ecs")
     try {
       const out = await aws.call("eks", "DescribeCluster", { name: opts.cluster }, Cluster);
@@ -1728,14 +1747,25 @@ export async function readPreflight(
               );
       }
       if (opts.controller !== undefined) {
-        [controller, edgeNetworkProblem] = await Promise.all([
+        let edge: Awaited<ReturnType<typeof edgeNetworkRead>>;
+        [controller, edge] = await Promise.all([
           clusterApis?.read && !clusterApis.served["load-balancer-controller"]
             ? null
             : "running" in opts.controller
               ? readControllerBinding(aws, opts.cluster, c, access, opts.controller)
               : opts.controller,
-          edgeNetworkRefusal(aws, opts.cluster, c.resourcesVpcConfig),
+          edgeNetworkRead(
+            aws,
+            opts.cluster,
+            c.resourcesVpcConfig,
+            nodeSubnetsOf(
+              opts.nodeSubnetIds,
+              await (stackReads.get(STACK_NAMES.cluster) ?? liveStack(aws, STACK_NAMES.cluster)),
+            ),
+          ),
         ]);
+        edgeNetworkProblem = edge.problem;
+        nodeAddresses = edge.advice;
       }
       cluster = {
         found: true,
@@ -1807,6 +1837,7 @@ export async function readPreflight(
     peopleRoleProblem,
     controller,
     edgeNetworkProblem,
+    ...(nodeAddresses === null ? {} : { nodeAddresses }),
     repositoryWarnings,
     region: opts.region,
     caller: caller === null ? null : { account: caller.Account, arn: caller.Arn, partition: partition ?? "" },
@@ -1848,37 +1879,6 @@ export async function readPreflight(
     ...(opts.defendLicensed === true ? { defendLicensed: true as const } : {}),
     ...(natCidr === undefined ? {} : { ecsNatExpected: true as const }),
   };
-}
-
-async function edgeNetworkRefusal(
-  aws: SetupAws,
-  name: string,
-  config: NonNullable<z.infer<typeof Cluster>["cluster"]>["resourcesVpcConfig"],
-): Promise<string | null> {
-  if (!config?.vpcId || !config.subnetIds?.length) {
-    return "A10 could not read the cluster’s VPC and control-plane subnets. Check the cluster, then run setup again.";
-  }
-  try {
-    await discoverNetwork(
-      { aws },
-      {
-        name,
-        resourcesVpcConfig: {
-          vpcId: config.vpcId,
-          subnetIds: config.subnetIds,
-          ...(config.clusterSecurityGroupId === undefined
-            ? {}
-            : { clusterSecurityGroupId: config.clusterSecurityGroupId }),
-        },
-      },
-    );
-    return null;
-  } catch (e) {
-    if (e instanceof Refusal) return `A10: ${e.sentence.replace("launch again", "run warden setup again")}`;
-    if (e instanceof AwsCallError)
-      return `A10 could not read the cluster’s network (${e.service}:${e.action}, ${e.code}). Use a session that can read it, then run setup again.`;
-    throw e;
-  }
 }
 
 async function readControllerBinding(

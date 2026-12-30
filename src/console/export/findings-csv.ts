@@ -1,7 +1,8 @@
-import { markerReason } from "../../fieldpolicy/finding-value.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
-import { projectAccount, projectScope, safeResourceName } from "../../rules/evidence-view.js";
+import { isWithheldText, projectAccount, projectScope, safeResourceName } from "../../rules/evidence-view.js";
 import { findingRegionOf, findingSourceKind } from "../findings-query.js";
+import { sentenceText } from "../model/cases.js";
+import { findingSays, hiddenThingWords, nameOf } from "../words/row.js";
 import { type Cell, toCsv } from "./csv.js";
 
 type BoardFinding = DashboardInput["findings"][number];
@@ -27,10 +28,14 @@ export const FINDINGS_CSV_HEADER = Object.freeze([
   "suppression_id",
   "suppression_expires",
   "permalink",
+  // New columns go at the end, so a sheet that reads the file by position keeps working.
+  "what",
 ]);
 
 export interface FindingsCsvOptions {
   readonly hostname?: string | null;
+  /** How many accounts the board holds, as every page counts them for the sentence. */
+  readonly accounts?: number;
   readonly maxRows?: number;
   readonly boardTruncated?: number;
 }
@@ -46,8 +51,11 @@ export interface FindingsCsvResult {
 function resourceNameCell(f: BoardFinding): string | null {
   const first = f.resources[0];
   if (first === undefined || first.name === undefined || first.name.trim() === "") return null;
-  if (markerReason(first.name) !== undefined) return "Value withheld";
-  return safeResourceName(first.name, first.type);
+  const known = nameOf(first);
+  if (known === null) return hiddenThingWords(first);
+  const name = safeResourceName(first.name, first.type);
+  // The secret check hides an account's number. The column says it as every page does.
+  return typeof known === "string" && isWithheldText(name) ? known : name;
 }
 
 export function findingPermalink(fid: string, hostname?: string | null): string {
@@ -91,6 +99,7 @@ export function exportFindingsCsv(rows: readonly BoardFinding[], opts: FindingsC
       f.suppression?.id ?? null,
       f.suppression?.expires ?? null,
       findingPermalink(f.fid, opts.hostname),
+      sentenceText(findingSays(f, opts.accounts)),
     ];
   });
 

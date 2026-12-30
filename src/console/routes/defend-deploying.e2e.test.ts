@@ -29,6 +29,7 @@ import { liveSourceOf } from "../live-source.js";
 import { consoleHeadline, selfCodeWords } from "../pages/health.js";
 import { consoleReaders } from "../readers.js";
 import { HEALTH_ROW_WORDS } from "../words/install.js";
+import { PART_WORDS } from "../words/verdict.js";
 import { isoDateTimeWords } from "../words/when.js";
 
 vi.mock("../../authority/kernel/licstate.js", async (importOriginal) => {
@@ -159,18 +160,20 @@ async function consoleView(
   h.deps.healthDetail = readers.healthDetail;
   h.deps.live = liveSourceOf(h.state);
   const health = await readers.health();
-  if (health === null) throw new Error("no health verdict");
+  if (health === null) throw new Error("no health result");
   const self = health.full.checks.find((c) => c.id === "self.critical");
   const words = (body: string) =>
     body
       .replace(/<[^>]+>/g, " ")
       .replace(/&#39;/g, "'")
       .replace(/\s+/g, " ");
-  const text = words((await h.get(ALICE, "/")).body);
+  const home = (await h.get(ALICE, "/")).body;
+  const text = words(home);
+  const state = home.match(/data-warden-state="([^"]+)"/)?.[1];
   // Warden's own self codes are Install's: Needs a person names each in a reader's words.
   const install = words((await h.get(ALICE, "/install")).body);
   const findings = words((await h.get(ALICE, "/findings")).body);
-  return { health, self, headline: consoleHeadline(health), text, install, findings };
+  return { health, self, headline: consoleHeadline(health), text, state, install, findings };
 }
 
 /** The estate's alarms with Defend's dead-man alarm in the given state since the given time. */
@@ -281,10 +284,13 @@ describe("Defend's self checks while Defend is being deployed, through the run a
       expect(c1.health.paging?.map((a) => a.alarm)).toEqual(["defend_deadman"]);
       expect(c1.health.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("unknown");
       expect(c1.health.full.verdict).not.toBe("failing");
-      expect(c1.text).not.toContain("was firing");
-      expect(c1.text).toContain("Defend is still being set up: when Warden read it at");
-      expect(c1.install).not.toContain("A paging alarm was firing");
-      expect(c1.install).toContain("Defend is still being set up");
+      expect(c1.install).not.toContain("was firing");
+      expect(c1.install).toContain("Defend is still being set up: when Warden read it at");
+      expect(c1.install).not.toContain(PART_WORDS.alarm_rang);
+      // A Defend that is still being set up is no fault: Home is not red and names no alarm. Health says it.
+      expect(c1.state).toBe("gaps");
+      expect(c1.text).not.toContain("wardensec-defend-deadman");
+      expect(c1.text).not.toContain("Defend is still being set up");
 
       // Past the window: the verifier never ticked, the alarm is still in alarm since the same minute.
       w.estate.clock.advance(2 * 3_600_000 + 5 * 60_000);
@@ -293,7 +299,9 @@ describe("Defend's self checks while Defend is being deployed, through the run a
       const c2 = await consoleView(w.estate, setup);
       expect(c2.health.full.checks.find((c) => c.id === "alarms.pager")?.status).toBe("fail");
       expect(c2.health.full.verdict).toBe("failing");
-      expect(c2.text).toContain("the paging alarm wardensec-defend-deadman was firing");
+      expect(c2.install).toContain("wardensec-defend-deadman was firing");
+      expect(c2.install).toContain(PART_WORDS.alarm_rang);
+      expect(c2.install).not.toContain("Defend is still being set up");
       expect(c2.text).not.toContain("Defend is still being set up");
     },
     TIMEOUT,
@@ -311,7 +319,9 @@ describe("Defend's self checks while Defend is being deployed, through the run a
       // Defend came on minutes ago and its verifier has written a heartbeat: it has reported.
       const c = await consoleView(w.estate, { since: started - 9 * 60_000, heartbeat: true });
       expect(c.health.full.checks.find((x) => x.id === "alarms.pager")?.status).toBe("fail");
-      expect(c.text).toContain("the paging alarm wardensec-defend-deadman was firing");
+      expect(c.install).toContain("wardensec-defend-deadman was firing");
+      expect(c.install).toContain(PART_WORDS.alarm_rang);
+      expect(c.install).not.toContain("Defend is still being set up");
       expect(c.text).not.toContain("Defend is still being set up");
     },
     TIMEOUT,

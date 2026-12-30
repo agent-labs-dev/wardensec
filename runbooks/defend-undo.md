@@ -9,7 +9,7 @@ The codes that send you here, on the verifier's pager mail, the `/defend` page a
 | Code | What it claims |
 |---|---|
 | `DEFEND_REVERT_HELD` (high) | someone changed the target after Warden did, so the verifier will not write over it. The action page offers "revert anyway" as a fresh critical action |
-| `DEFEND_REVERT_STUCK` (critical) | an item is still in force 60 minutes after its box ended: an inverse failed, the target was unreadable, or the trail was throttled. The verifier stops retrying; the remaining undo is a person's |
+| `DEFEND_REVERT_STUCK` (critical) | an item is still in force 60 minutes after its box ended: an inverse failed, the target was unreadable, or the trail was throttled. The mail says whether the verifier is still trying or has stopped; once it has stopped, the remaining undo is a person's |
 | the `/defend` tile says **Revert overdue** | an action is more than ten minutes past its end and the verifier has not undone it |
 | `DEFEND_VERIFIER_SILENT` (critical) | the verifier stopped checking in. Nothing new is acted on, and nothing in force is undone, until it is back |
 

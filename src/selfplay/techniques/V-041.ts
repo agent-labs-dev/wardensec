@@ -44,7 +44,11 @@ export const technique: Technique = {
           ];
       },
       expect: [
-        { rule: "V-041", title: "Customer-managed policy keeps a non-default version broader than its default" },
+        {
+          rule: "V-041",
+          title: "Customer-managed policy keeps a non-default version broader than its default",
+          min: "high",
+        },
       ],
     },
   ],

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TITLES as IAM_TITLES, NARROWER_TITLES } from "../rules/core/V-010.js";
 import { TITLES as IDENTITY_TITLES } from "../rules/core/V-041.js";
 import { RULES } from "../rules/index.js";
 import { TITLES as NETWORK_TITLES } from "../rules/posture/V-014b.js";
@@ -101,6 +102,11 @@ describe("check labels", () => {
       if (/\b(?:OIDC|SAML|ARN|IMDS|PAB|CIDR|MFA)\b/.test(copy.label)) bad.push(`${key}: bare acronym`);
     }
     expect(bad).toEqual([]);
+  });
+
+  it("claims no more than AWS can tell: a day of last use, never that something is dormant, unused or removable", () => {
+    const claims = Object.entries(CHECK_COPY).filter(([, c]) => /\b(?:dormant|unused|removable)\b/i.test(c.label));
+    expect(claims.map(([key]) => key)).toEqual([]);
   });
 
   it("keeps every label inside a bound a parent row can carry", () => {
@@ -268,6 +274,22 @@ describe("check labels", () => {
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  it("claims no single key action of a broad grant, which a Deny may have taken back", () => {
+    for (const title of [IAM_TITLES.KMS_STAR, NARROWER_TITLES.KMS_STAR?.kind ?? ""]) {
+      const { label, what, why, fix } = copyFor({ rule_id: "V-010", title, remediation_template: "R-08" });
+      const text = [label, what, why, fix].join(" ");
+      expect(text, title).not.toMatch(/decrypt|disabl|delet|unreadable/i);
+      expect(what, title).toMatch(/a Deny or a permissions boundary may take some actions back/i);
+      // The grant may itself be of all but some actions, with no boundary and no Deny beside it.
+      expect(what, title).toMatch(/all KMS actions, or all but the ones it leaves out/);
+      expect(text, title).not.toMatch(/as a whole/i);
+      // The template speaks of a grant with nothing narrowing it, which a boundary may do here.
+      expect(why, title).not.toBe(REPLY_COPY["R-08"].why);
+      expect(text, title).not.toMatch(/any ?time|anywhere/i);
+      expect(why, title).toMatch(/a Deny or a boundary leaves/i);
+    }
   });
 
   it("falls back to the template label for a title it does not know", () => {

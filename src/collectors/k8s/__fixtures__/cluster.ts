@@ -62,6 +62,7 @@ export class FakeTransport implements K8sTransport {
       e.name = "AbortError";
       return Promise.reject(e);
     }
+    opts.onDispatch?.();
     const fault = this.faults.get(path);
     if (fault?.status !== undefined) return Promise.resolve(status(fault.status, "Forbidden"));
     if (path === "/apis") return Promise.resolve(json(200, this.discovery));

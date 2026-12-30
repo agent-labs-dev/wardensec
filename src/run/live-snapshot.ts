@@ -20,6 +20,7 @@ import {
   type PlanView,
   type PreviewView,
   readSnapshot,
+  readStoredSnapshot,
   SEVERITIES,
   type Sentence,
   type SnapshotRead,
@@ -70,6 +71,7 @@ import {
   hourlyCasesWin,
   MODEL_FOUND_CASE_WORDS,
 } from "../model/case-index.js";
+import { aboutDecoy, DECOY } from "../model/decoy-words.js";
 import type { EventRecord } from "../model/event.js";
 import { evidenceIdOf } from "../model/evidence.js";
 import type { RunLedgerRecord } from "../model/ledger.js";
@@ -81,7 +83,7 @@ import { errorInfo } from "../obs/errors.js";
 import type { ObsLog } from "../obs/log.js";
 import { untrusted } from "../obs/untrusted.js";
 import { copyFor } from "../render/templates.js";
-import { changedCitedRefs, verifiedTrailEvent } from "../rules/evidence-view.js";
+import { changedCitedRefs, nameable, touchesDecoy, verifiedTrailEvent } from "../rules/evidence-view.js";
 import { canonicalJson } from "../state/chain.js";
 import { JSON_WRITE_VERSION_BYTES, jsonWriteVersion } from "../state/conditional-json.js";
 import { isStateError } from "../state/errors.js";
@@ -106,6 +108,7 @@ import {
   projectedEvidence,
   restoreEvidence,
 } from "./case-review.js";
+import { caseNames, caseWithoutDecoys, previewWithoutDecoys } from "./decoy-names.js";
 import { blastViewOf, caseReach, objectReadsChecked, unionBy } from "./live-snapshot-reach.js";
 import {
   FULL_SNAPSHOT_MAX_BYTES,
@@ -695,6 +698,8 @@ function timelineLines(c: Case, store: EvidenceStore, actorsByRef: ReadonlyMap<s
   return lines.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+const ON_DECOY = ` It was made on ${DECOY}.`;
+
 function consoleCaseHeadline(c: Case, p: CaseProjection): Sentence {
   const head = refSentence(c.headline, p.handles, say`A case code opened from this run's findings.`, p.store);
   if (c.headline.id !== "headline.finding_only") return titleOf(head);
@@ -715,9 +720,11 @@ function consoleCaseHeadline(c: Case, p: CaseProjection): Sentence {
 }
 
 /** The intel case as the console draws it. Estate names are Estate parts; ids and times are code's. */
-export function consoleCaseOf(r: CaseRecord, p: CaseProjection): ConsoleCase {
-  const objectReads = !r.evidence_unread && objectReadsChecked(r.case, p.store);
+export function consoleCaseOf(r: CaseRecord, input: CaseProjection): ConsoleCase {
   const c = r.case;
+  const speaksOfDecoys = c.findings.some((id) => aboutDecoy(input.store.findings.get(id) ?? { rule_id: "" }));
+  const p = { ...input, handles: caseNames(c.findings, input.store, input.handles) };
+  const objectReads = !r.evidence_unread && objectReadsChecked(c, p.store);
   const evidence = new Map<string, Evidence>();
   const audit = citedAuditGroups(c.findings, p.store, p.handles);
   const actorsByRef = new Map<string, string[]>();
@@ -803,6 +810,8 @@ export function consoleCaseOf(r: CaseRecord, p: CaseProjection): ConsoleCase {
       evidence: ev,
     });
   }
+  const onDecoy = (refs: readonly string[]) =>
+    refs.some((ref) => touchesDecoy(p.store.events.get(ref as Tid) ?? {}, "target"));
   const timeline = timelineLines(c, p.store, actorsByRef).flatMap((t: CaseEvent, i: number) => {
     if (t.cites.some((ref) => rejected.has(ref))) return [];
     const ev = cites(t.cites, 16);
@@ -811,7 +820,10 @@ export function consoleCaseOf(r: CaseRecord, p: CaseProjection): ConsoleCase {
       {
         id: `t/${i + 1}`,
         at: t.at,
-        sentence: refSentence(t.sentence, p.handles, say`A recorded call this case rests on.`, p.store),
+        sentence: [
+          ...refSentence(t.sentence, p.handles, say`A recorded call this case rests on.`, p.store).slice(0, 39),
+          ...(speaksOfDecoys && onDecoy(t.cites) ? [ON_DECOY] : []),
+        ],
         cites: ev,
         actor_ids: lineChips(actors, t.actor_ids, shownBase).slice(0, 40),
         proposed_by: t.proposed_by === "t4" ? ("agent" as const) : ("code" as const),
@@ -1053,7 +1065,9 @@ export function hardenViewOf(h: HardenRecord, store: EvidenceStore, handles: Exp
   const first =
     h.kind === "posture.fix" ? h.findings.map((f) => store.findings.get(f)).find((f) => f !== undefined) : undefined;
   const copy = first === undefined ? null : copyFor(first);
-  const subjectRef = h.findings.map((f) => store.findings.get(f)?.resources[0]?.handle).find((x) => x !== undefined);
+  const subjectRef = h.findings
+    .map((id) => store.findings.get(id))
+    .flatMap((f) => (f === undefined ? [] : (nameable(f, f.resources)[0]?.handle ?? [])))[0];
   const view = {
     id: h.id,
     kind: h.kind as HardenView["kind"],
@@ -1370,7 +1384,9 @@ export function buildLiveSnapshot(i: LiveSnapshotInput, archives?: Map<string, E
   );
   const views = withMended([...raised, ...carried], i.cases.mended, (tid) => restartStepOf(tid, i.store, i.handles));
   const ranked = carried.length === 0 ? views : byUrgency(views).slice(0, MAX_CASES);
-  const cases = i.cases.prior_unread ? ranked.map((c) => ({ ...c, evidence_review: undefined })) : ranked;
+  const cases = ranked
+    .map((c) => caseWithoutDecoys(c, i.store, i.handles))
+    .map((c) => (i.cases.prior_unread ? { ...c, evidence_review: undefined } : c));
   const plans = cases.flatMap((c) => {
     const p = i.plans.get(c.case_id);
     return p === undefined ? [] : [p];
@@ -1379,9 +1395,11 @@ export function buildLiveSnapshot(i: LiveSnapshotInput, archives?: Map<string, E
   const previews =
     mode === "defend"
       ? []
-      : snapshotPreviewsOf(i.cases).filter(
-          (p) => cases.some((c) => c.case_id === p.case_id) && !plans.some((plan) => plan.case_id === p.case_id),
-        );
+      : snapshotPreviewsOf(i.cases).flatMap((p) => {
+          const shown = cases.find((c) => c.case_id === p.case_id);
+          if (shown === undefined || plans.some((plan) => plan.case_id === p.case_id)) return [];
+          return [previewWithoutDecoys(p, shown, i.store, i.handles)];
+        });
   const { state, open } = nowStateOf(cases);
   const receipts = i.store.coverage.receipts;
   const lastEvent = [...i.store.events.values()].reduce<string | null>(
@@ -1490,7 +1508,7 @@ export async function writeAdvisorySnapshot(
   const key = store.liveSnapshotKey();
   const got = await scanReadPass("cases_and_render_state", () => store.getBytesWithEtag(key, FULL_SNAPSHOT_MAX_BYTES));
   if (got === null) return;
-  const parsed = readSnapshot(JSON.parse(Buffer.from(got.bytes).toString("utf8")));
+  const parsed = readStoredSnapshot(JSON.parse(Buffer.from(got.bytes).toString("utf8")));
   if (!parsed.ok || parsed.value.version !== `${run}.code`) return;
   const advisory = records.slice(0, ADVISORY_CASE_MAX).map((r) => ({
     ...consoleCaseOf(r, {
@@ -1510,7 +1528,7 @@ export async function writeAdvisorySnapshot(
     const rows = fullRows(view);
     if (rows) await archiveEvidence(store, rows, review.digest);
   }
-  const next = readSnapshot(
+  const next = readStoredSnapshot(
     withAdvisoryCases(
       { ...parsed.value, version: `${run}.advisory`, advisory_cases: advisory },
       parsed.value.advisory_cases,
@@ -1903,10 +1921,8 @@ async function mergeCasesIntoFull(
     deadline,
     { pqExpected: got.pq === true, skipPq: own.pq_readiness !== undefined },
   );
-  const combined = withCasesOf(restored, own);
-  const merged = readSnapshot(
-    withAdvisoryCases({ ...combined, advisory_cases: own.advisory_cases }, restored.advisory_cases),
-  );
+  const combined = { ...withCasesOf(restored, own), advisory_cases: own.advisory_cases };
+  const merged = readStoredSnapshot(withAdvisoryCases(combined, restored.advisory_cases));
   if (!merged.ok) {
     log.error("live.snapshot.refused", { code: "LIVE_SNAPSHOT_REFUSED", path: untrusted(merged.path) });
     return false;

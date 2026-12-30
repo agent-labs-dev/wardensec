@@ -121,7 +121,7 @@ fresh_home="$workdir/fresh-home"
 mkdir -p "$fresh_home"
 ver_flag_out="$workdir/version-flag.out"
 HOME="$fresh_home" XDG_DATA_HOME="$fresh_home/data" "$shell_bin" "$launcher" --version >"$ver_flag_out"
-grep -q 'warden launcher ' "$ver_flag_out" || {
+grep -Eqx 'Warden \(no release installed, launcher [0-9]+\)' "$ver_flag_out" || {
   printf 'macos-replay: warden --version did not print launcher version\n' >&2
   exit 1
 }

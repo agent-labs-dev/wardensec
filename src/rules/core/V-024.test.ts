@@ -258,6 +258,31 @@ describe("V-024 SELF_ALARM_PATH_CUT", () => {
     expect(byCheck(runEvents([byHand]), "SELF_ALARM_PATH_CUT")).toHaveLength(1);
   });
 
+  it("judges a new policy or key on Warden's own topic, and no other attribute, topic or author", () => {
+    const set = (attributeName: string, topic = OWN.topic, opts: Parameters<typeof call>[3] = {}) =>
+      call("sns.amazonaws.com", "SetTopicAttributes", minutesAgo(30), {
+        request: { attributeName, "topicArn.topic_h": topic },
+        ...opts,
+      });
+    const cuts = (...events: ReturnType<typeof set>[]) => byCheck(runEvents(events), "SELF_ALARM_PATH_CUT");
+    for (const name of ["Policy", "KmsMasterKeyId"]) {
+      expect(cuts(set(name)), name).toMatchObject([
+        { severity: { floor: "critical" }, facts: { targets: 1, topics: 1, calls: 1 } },
+      ]);
+      expect(cuts(set(name, h("customer-topic"))), name).toEqual([]);
+      expect(cuts(set(name, OWN.topic, { wd_own: true })), name).toEqual([]);
+      expect(cuts(set(name, OWN.topic, { error_code: "AuthorizationError" })), name).toEqual([]);
+    }
+    for (const name of ["DisplayName", "DeliveryPolicy", "TracingConfig"]) expect(cuts(set(name)), name).toEqual([]);
+  });
+
+  it("does not hold the rest of the alarm path on the read of topic attributes", () => {
+    expect(V024.checks?.find((c) => c.id === "SELF_ALARM_PATH_CUT")).toMatchObject({
+      needs: ["ev:alarm_path"],
+      optional: ["ev:exposure/SetTopicAttributes"],
+    });
+  });
+
   it("leaves the deploy role's own alarm path writes alone and still judges any silencing by the same session", () => {
     const own = { principal_h: INSTALL_ROLE_H, type: "AssumedRole", wd_own: true } as const;
     const cfn = { ...own, invoked_by: "cloudformation.amazonaws.com" };

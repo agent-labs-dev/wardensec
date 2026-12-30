@@ -120,7 +120,7 @@ export function planSimulation(principalArn: string, jewels: readonly Jewel[]): 
 
 export type SimDecision = "allowed" | "possible";
 
-/** One (action, resource) pair the simulator did not deny, of matching kinds. */
+/** One (action, resource) pair the simulator allowed, or could not decide (`possible`), of matching kinds. */
 export interface SimPair {
   readonly action: string;
   readonly resource: string;
@@ -170,7 +170,9 @@ export function readPairs(
     if (d.resource === plan.principal_arn) continue;
     if (!["allowed", "implicitDeny", "explicitDeny"].includes(d.decision)) continue;
     checked.add(stripObjects(d.resource));
-    if (d.decision !== "allowed") continue;
+    // An implicit denial with context missing may be an Allow whose condition could not be judged: undecided, never a
+    // denial. An explicit denial stands whatever was missing.
+    if (d.decision !== "allowed" && !(d.decision === "implicitDeny" && d.missing_context)) continue;
     if (d.missing_context) missing = true;
     const decision: SimDecision = d.missing_context ? "possible" : "allowed";
     const key = `${d.action}\0${d.resource}`;
@@ -503,7 +505,7 @@ function stripObjects(resource: string): string {
   return kindOfArn(resource) === "s3_object" ? resource.slice(0, -2) : resource;
 }
 
-/** The access tests behind a radius: the jewels the simulator was asked about, and how many no answer allowed. */
+/** The access tests behind a radius: the jewels the simulator was asked about, and how many it denied outright. */
 export interface ReachTests {
   readonly evaluations: Record<string, boolean>;
   readonly tested: number;

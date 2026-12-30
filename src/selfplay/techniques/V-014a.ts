@@ -17,7 +17,7 @@ export const technique: Technique = {
             publicAccessCidrs: ["0.0.0.0/0"],
           };
       },
-      expect: [{ rule: "V-014a", title: "EKS API endpoint public to any address" }],
+      expect: [{ rule: "V-014a", title: "EKS API endpoint public to any address", min: "high" }],
     },
   ],
 };

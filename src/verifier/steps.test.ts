@@ -9,7 +9,7 @@ import type { ObsLine } from "../obs/line.js";
 import { hex, keeperId, Ledger, MIN, newKey } from "../testing/authority-ledger.js";
 import { ledgerSources } from "../testing/authority-run.js";
 import { actHash } from "./challenge.js";
-import type { PagerTopic } from "./echo.js";
+import { mailContext, type PagerTopic } from "./echo.js";
 import type { DefendEntry } from "./ledger.js";
 import { bucketFacts } from "./ports.js";
 import {
@@ -39,7 +39,6 @@ import { actBody } from "./testing/judge.js";
 // The sweep publishes Defend act mail through the verifier's own pager topic, once per ledger event, in fixed words; a
 // failed publish is logged and changes nothing.
 
-const CTX = { console_origin: "https://console.wd.example.test" };
 const K1 = "k_01J9ZK3Q8V5W2X7Y4N6M0P1R2S";
 const PLAN_ID = "01J9ZK3Q8V5W2X7Y4N6M0P1R2T";
 
@@ -137,7 +136,7 @@ function world(entries: readonly DefendEntry[], cursor: number | null = 0): Worl
           return Promise.resolve();
         },
       } satisfies PagerTopic,
-      mail: CTX,
+      mail: {},
       log,
     },
   };
@@ -220,18 +219,77 @@ describe("Defend act mail from the sweep", () => {
     expect(w.sent.filter((m) => m.text.includes("Warden is applying it."))).toHaveLength(1);
   });
 
+  it("sends the failed-undo alert when the authority ledger is unread", async () => {
+    const w = world(
+      ledgerRows([{ kind: "revert_failed", act_hash: A.hash, call: { op: "detach_role_policy", outcome: "failed" } }]),
+    );
+    const unread = { ...w.ports, mail: mailContext(null) };
+    expect(await publishActMail(unread)).toEqual({ sent: 1, failed: 0, unworded: 0 });
+    expect(first(w.sent[0] as { text: string })).toBe("ALERT");
+    expect(w.sent[0]?.text).toContain("Install check words not read.");
+    expect(w.cursor).toBe(1);
+  });
+
   it("logs and passes an event it cannot word, so one bad entry never stops the others", async () => {
     const entries = ledger().filter((e) => e.kind !== "accepted");
     const w = world(entries);
     // reasserted, held_contested and revert_held have no accepted entry to read the body from.
     const r = await publishActMail(w.ports);
-    expect(r).toEqual({ sent: 3, failed: 0, unworded: 3 });
+    expect(r).toEqual({ sent: 5, failed: 0, unworded: 3 });
+    // The two that need a person page with fixed words; the action put back does not ask for one.
+    const fixed = w.sent.filter((m) => m.subject === "Warden ALERT Defend needs a person");
+    expect(fixed).toHaveLength(2);
     expect(w.logged.filter((l) => l.event === "defend.mail.unworded").map((l) => l.fields)).toEqual([
       { kind: "reasserted", seq: 6 },
       { kind: "held_contested", seq: 7 },
       { kind: "revert_held", seq: 8 },
     ]);
     expect(w.cursor).toBe(entries.at(-1)?.seq);
+  });
+
+  it("sends a fixed alert for an event it cannot word, and tries it again when the publish fails", async () => {
+    const w = world(ledgerRows([{ kind: "keeper_task", act_hash: A.hash, task: { op: "unknown_op" } }]));
+    w.down = true;
+    expect(await publishActMail(w.ports)).toEqual({ sent: 0, failed: 1, unworded: 1 });
+    expect(w.cursor).toBe(0);
+    w.down = false;
+    expect(await publishActMail(w.ports)).toEqual({ sent: 1, failed: 0, unworded: 1 });
+    expect(await publishActMail(w.ports)).toEqual({ sent: 0, failed: 0, unworded: 0 });
+    expect(w.sent.map((m) => m.subject)).toEqual(["Warden ALERT Defend needs a person"]);
+    expect(first(w.sent[0] as { text: string })).toBe("ALERT");
+    expect(w.sent[0]?.text).toContain("Defend recorded an event that needs a person.");
+  });
+
+  // A hash and counts the mail refuses stand for any entry whose details cannot be worded.
+  const NO_HASH = "not-a-hash";
+  const follow = (outcome: string, more: Obj) => ({
+    kind: "follow_fired",
+    act_hash: NO_HASH,
+    follow: { outcome, n: 1, ...more },
+  });
+  it.each<[string, Obj[]]>([
+    ["a step that failed", [{ kind: "step_failed", act_hash: NO_HASH }]],
+    ["a result Warden could not verify", [{ kind: "read_back_failed", act_hash: NO_HASH }]],
+    ["an action put back", [{ kind: "compensated", act_hash: NO_HASH }]],
+    ["a step that failed and names no action", [{ kind: "step_failed" }]],
+    ["a held match that names no order", [{ kind: "held_firing" }]],
+    ["a held follow firing", [follow("follow_held", { page: true, held: 1 })]],
+    ["a follow firing at its limit", [follow("follow_cap", { page: true })]],
+    ["a contradicted follow firing", [follow("follow_contradicted", {})]],
+  ])("sends the fixed alert for %s when it cannot be worded", async (_, last) => {
+    const fired = { kind: "standing_fired", act_hash: NO_HASH, firing: {} };
+    const w = world(ledgerRows([fired, ...last]), 1);
+    expect(await publishActMail(w.ports)).toEqual({ sent: 1, failed: 0, unworded: 1 });
+    expect(w.sent.map((m) => m.subject)).toEqual(["Warden ALERT Defend needs a person"]);
+    expect(w.cursor).toBe(2);
+  });
+
+  it("passes an unworded follow firing that contained its targets, and a failed step of an act with no firing", async () => {
+    const contained = world(ledgerRows([follow("followed", { items: [1], held: 0 })]));
+    expect(await publishActMail(contained.ports)).toEqual({ sent: 0, failed: 0, unworded: 1 });
+    const step = world(ledgerRows([{ kind: "step_failed", act_hash: A.hash }]));
+    expect(await publishActMail(step.ports)).toEqual({ sent: 0, failed: 0, unworded: 0 });
+    expect(step.logged).toEqual([]);
   });
 
   it("publishes at most MAILS_PER_SWEEP in one sweep and the rest on the next", async () => {

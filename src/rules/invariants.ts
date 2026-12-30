@@ -14,6 +14,7 @@ import type {
 import {
   ACCOUNT_GRANULAR_COLLECTORS,
   approvalHeld,
+  ClusterName,
   ControlId as ControlIdSchema,
   EVENT_FAMILIES,
   EventNeed,
@@ -422,7 +423,10 @@ export function checkInvariants(f: Finding, ctx: InvariantCtx): InvariantViolati
   // I5 attacker strings never discriminate.
   if (HANDLE_RE.test(f.title)) add("I5", "title carries a side-table handle");
   if (f.coverage_note !== undefined && HANDLE_RE.test(f.coverage_note)) add("I5", "coverage note carries a handle");
-  for (const val of Object.values(f.facts)) {
+  for (const [key, val] of Object.entries(f.facts)) {
+    // The finding's own cluster by name, as the read was planned for: EKS accepts `payments-user-1`. Any other text
+    // under this key is judged as every fact is.
+    if (key === "cluster_key" && val === f.cluster && ClusterName.safeParse(val).success) continue;
     if (typeof val === "string" && HANDLE_RE.test(val)) {
       add("I5", "a fact keys on a side-table handle");
       break;

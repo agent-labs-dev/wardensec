@@ -235,7 +235,7 @@ describe("V-002 tamper events on the normaliser's output", () => {
     expect(serialised).not.toContain("ignore previous");
   });
 
-  it("names the bucket unresolved, never clean, when the s3 slice was not complete", () => {
+  const unlisted = (partial: readonly string[]): Finding[] => {
     const handles = new HandleTable({ rng: seededRng(3) });
     const input = baseInput({
       evidence: evidence(handles).filter((r) => r.kind !== "s3.bucket"),
@@ -243,11 +243,23 @@ describe("V-002 tamper events on the normaliser's output", () => {
       controls: absenceControls(),
     });
     input.receipts = (input.receipts ?? []).map((r) =>
-      r.collector === "s3" ? { ...r, status: "PARTIAL" as const, reason: "Throttled" as const } : r,
+      partial.includes(r.collector) ? { ...r, status: "PARTIAL" as const, reason: "Throttled" as const } : r,
     );
-    const out = runEngine([V002], buildRuleCtx(RuleCtxInput.parse(input)), "detect");
-    const unresolved = out.findings.filter((f) => f.facts.check === "ev_bucket_unresolved");
-    expect(unresolved).toHaveLength(2);
+    return runEngine([V002], buildRuleCtx(RuleCtxInput.parse(input)), "detect").findings.filter(
+      (f) => f.facts.target === "trail_bucket" || f.facts.check === "ev_bucket_unresolved",
+    );
+  };
+
+  it("places a bucket the s3 slice missed by the name its trail delivers to", () => {
+    const found = unlisted(["s3"]);
+    expect(found.map((f) => [f.facts.event, f.facts.check, f.severity.assigned])).toEqual([
+      ["PutBucketLifecycleConfiguration", "ev_bucket", "high"],
+    ]);
+  });
+
+  it("names the bucket unresolved, never clean, when neither the buckets nor the trails were read in full", () => {
+    const unresolved = unlisted(["s3", "cloudtrail-posture"]).filter((f) => f.facts.check === "ev_bucket_unresolved");
+    expect(unresolved.map((f) => f.facts.event)).toEqual(["DeleteBucketPolicy"]);
     expect(unresolved.every((f) => f.state === "UNOBSERVED" && f.facts.unobserved_collector === "s3")).toBe(true);
   });
 

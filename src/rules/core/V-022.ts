@@ -459,6 +459,8 @@ interface LogSpec {
   events: EventRecord[];
   conditionKeys: readonly string[];
   facts: Facts;
+  // The grade before any raise; the check's floor unless given.
+  base?: Sev;
   coverage_note?: string;
 }
 
@@ -489,7 +491,7 @@ function logFinding(rule: Rule, ctx: RuleCtx, spec: LogSpec): Finding {
   const outsideFact = ctx.facts.reach.callerOutsideOrgAny(events);
   const graded = ctx.facts.grade({
     ruleId: RULE_ID,
-    base: signIn ? signInBase(events, check.floor) : check.floor,
+    base: spec.base ?? (signIn ? signInBase(events, check.floor) : check.floor),
     ceiling: check.ceiling,
     band: rule.band,
     externalPrincipal: outsideFact,
@@ -601,14 +603,20 @@ function consoleLogins(rule: Rule, ctx: RuleCtx): Finding[] {
   return out;
 }
 
-// V-003's chain: the same user created in the window, or — when either event names no target — a CreateUser by the same
-// actor in the 15 min before.
+// V-003's chain: the same user created in the window. An event that names no target still carries the user name as a
+// handle, and handles from one run and one account are equal only for the same name; they never enter a fingerprint.
+// With neither, a first password follows a CreateUser by the same actor in the 15 min before. A password reset never
+// does: the user it names existed already.
 function newUserChain(e: EventRecord, target: KeyedHash | undefined, createUsers: readonly EventRecord[]): boolean {
   const t = Date.parse(e.time);
   return createUsers.some((c) => {
     if (c.account !== e.account) return false;
     const created = targetOf(c);
     if (target !== undefined && created !== undefined) return created === target;
+    const name = e.request.userName;
+    const createdName = c.request.userName;
+    if (name !== undefined && createdName !== undefined) return name === createdName;
+    if (e.event_name === "UpdateLoginProfile") return false;
     const dt = t - Date.parse(c.time);
     return c.principal.arn_h === e.principal.arn_h && dt >= 0 && dt <= NEW_USER_CHAIN_MS;
   });
@@ -676,16 +684,39 @@ function loginProfiles(rule: Rule, ctx: RuleCtx): Finding[] {
   );
 }
 
-// aws ID-08: an MFA device taken off a user or deleted.
+const same = (a: unknown, b: unknown): boolean => a !== undefined && a === b;
+
+// A device must be deactivated before it can be deleted: the delete is the second half of one change when the same
+// actor names the same user or the same device.
+function finishes(deleted: EventRecord, deactivated: EventRecord): boolean {
+  return (
+    deleted.account === deactivated.account &&
+    deleted.principal.arn_h === deactivated.principal.arn_h &&
+    deactivated.time <= deleted.time &&
+    (same(targetOf(deleted), targetOf(deactivated)) ||
+      same(deleted.request.serialNumber, deactivated.request.serialNumber))
+  );
+}
+
+// An MFA device taken off a user. A delete on its own removed a device that protected nobody. A new device
+// enrolled afterwards lowers nothing: somebody taking the account over enrols their own.
 function mfaDeactivations(rule: Rule, ctx: RuleCtx): Finding[] {
   const users = usersInSnapshot(ctx);
   const events = ctx.events.filter((e) => MFA_DEVICE_EVENTS.has(e.event_name) && e.error_code === undefined);
-  return groupByTarget(events).map((g) =>
+  const groups = groupByTarget(events.filter((e) => e.event_name === "DeactivateMFADevice"));
+  const alone: EventRecord[] = [];
+  for (const e of events.filter((x) => x.event_name === "DeleteVirtualMFADevice")) {
+    const change = groups.find((g) => g.events.some((d) => d.event_name !== e.event_name && finishes(e, d)));
+    if (change === undefined) alone.push(e);
+    else change.events = [...change.events, e].sort(byTid);
+  }
+  return [...groups, ...groupByTarget(alone)].map((g) =>
     logFinding(rule, ctx, {
       code: "MFA_DEVICE_DEACTIVATED",
       account: (g.events[0] as EventRecord).account,
       events: g.events,
       conditionKeys: targetKeys("MFA_DEVICE_DEACTIVATED", g),
+      ...(g.events.some((e) => e.event_name === "DeactivateMFADevice") ? {} : { base: "info" }),
       facts: {
         ...targetFacts(g, users),
         deactivated: g.events.filter((e) => e.event_name === "DeactivateMFADevice").length,

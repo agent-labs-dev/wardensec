@@ -4,7 +4,7 @@ import { ChangeRecord, CollectorReceipt, ControlResult, type EventRecord, type J
 import { keyedHasher } from "../normalise/__fixtures__/ctx.js";
 import { withRekey } from "../normalise/handles.js";
 import { fnd, rcpt, rec } from "./__fixtures__/records.js";
-import { applyMassGone, changedPaths, diffEvidence } from "./evidence.js";
+import { applyMassGone, type C4Result, changedPaths, diffEvidence } from "./evidence.js";
 
 const iamOk = rcpt({ collector: "iam", region: "global", status: "OK" });
 const ec2Ok = rcpt({ collector: "ec2", region: "us-west-2", status: "OK" });
@@ -357,6 +357,20 @@ describe("diffEvidence", () => {
     expect(diff.byEid.get(x.eid)?.kind).toBe("NEW");
   });
 
+  it("holds the Inspector status against the run before with no collector receipt, and never calls it gone", () => {
+    const region = { region: "us-west-2" };
+    const before = rec("insp.status", "status", { ec2: "ENABLED" }, region);
+    const after = rec("insp.status", "status", { ec2: "DISABLED" }, region);
+    const receipts = [iamOk, ec2Ok];
+    const changed = diffEvidence({ current: [after], baseline: [before], receipts, baselineReceipts: receipts });
+    expect(changed.byEid.get(after.eid)).toMatchObject({
+      kind: "CHANGED",
+      changed_paths: [expect.objectContaining({ path: "material.ec2" })],
+    });
+    const missing = diffEvidence({ current: [], baseline: [before], receipts, baselineReceipts: receipts });
+    expect(missing.counts.gone).toBe(0);
+  });
+
   it("a fingerprint-key rotation is churn, not change: reason fingerprint_key_rotated; a real change alongside wins", () => {
     const oldKey = keyedHasher("old");
     const newKey = keyedHasher("new");
@@ -597,6 +611,23 @@ describe("derived leaves", () => {
     ]);
   });
 
+  it("a policy that gains what its entries name is no change, even where that is nothing", () => {
+    const held = (beside: Record<string, JsonValue>): Record<string, JsonValue> => ({
+      RolePolicyList: [
+        { PolicyDocument: { Statement: [{ Effect: "Allow", Resource: [`wild:${"a".repeat(32)}`], ...beside }] } },
+      ],
+    });
+    const before = rec("iam.role", "R", held({}));
+    const key = { some_kind: "kms:key", some_partition: "aws", some_region: "eu-west-3" };
+    const gains: Record<string, JsonValue>[] = [
+      { ResourceSome: [] },
+      { ResourceSome: [key] },
+      { NotResourceEvery: [] },
+    ];
+    for (const beside of gains)
+      expect(changedPaths(before, rec("iam.role", "R", held(beside))).real, JSON.stringify(beside)).toEqual([]);
+  });
+
   it("a role principal that gains its keyed role name is no change in a bucket policy or a role trust policy", () => {
     const rolePrincipal = { h: "a".repeat(32), kind: "role", account: ACCOUNT };
     const named = { ...rolePrincipal, role_name_h: "b".repeat(32) };
@@ -663,6 +694,86 @@ describe("applyMassGone", () => {
       status: "OK",
       controls: [expect.anything(), expect.objectContaining({ control_id: "C4", status: "PASS" })],
     });
+  });
+
+  // The rule itself, one receipt against every verdict: what the index must agree with.
+  function byScan(receipts: readonly CollectorReceipt[], c4: readonly C4Result[]): CollectorReceipt[] {
+    return receipts.map((r) => {
+      const mine = c4.filter(
+        (c) =>
+          c.collector === r.collector && c.account === r.account && (c.cluster ?? c.region) === (r.cluster ?? r.region),
+      );
+      if (mine.length === 0) return r;
+      const controls = [...r.controls, ...mine.map((c) => c.result)];
+      if (r.status !== "OK" || !mine.some((c) => c.result.status === "FAIL")) return { ...r, controls };
+      return { ...r, status: "SUSPECT_ZERO", reason: "MassGone", controls };
+    });
+  }
+  const diffOf = (c4: C4Result[]) => ({ ...diffEvidence({ current: [], baseline: [], receipts: [] }), c4 });
+  const verdict = (status: "PASS" | "FAIL" | "NA", n: number): C4Result["result"] => ({
+    control_id: "C4",
+    scope: { account: "111111111111", region: "global" },
+    status,
+    observed: { n },
+    expected: null,
+  });
+
+  it("matches a verdict to a receipt on collector, account and scope exactly, absent fields included", () => {
+    const collectors = ["ec2", "iam", null] as const;
+    const accounts = ["111111111111", "222222222222"];
+    const scopes: { region?: string; cluster?: string }[] = [
+      {},
+      { region: "global" },
+      { region: "us-west-2" },
+      { region: "us-west-2", cluster: "prod" },
+      { cluster: "prod" },
+      // A region that reads as a cluster's name is the same scope, as it always was.
+      { region: "prod" },
+    ];
+    const statuses = ["PASS", "FAIL", "NA"] as const;
+    const all = collectors.flatMap((collector) =>
+      accounts.flatMap((account) => scopes.map((scope) => ({ collector, account, ...scope }))),
+    );
+    const c4 = [0, 1].flatMap((round) =>
+      all
+        .filter((_, i) => i % 5 !== 0 && (i + round) % 3 !== 0)
+        .map((s, i): C4Result => ({ ...s, result: verdict(statuses[(i + round) % 3] ?? "NA", i) })),
+    );
+    const receipts = all.flatMap((s) =>
+      (["OK", "PARTIAL"] as const).map((status) => ({ ...ec2Ok, region: undefined, ...s, status })),
+    ) as unknown as CollectorReceipt[];
+    const got = applyMassGone(receipts, diffOf(c4));
+    expect(got).toEqual(byScan(receipts, c4));
+    expect(new Set(got.map((r) => r.status))).toEqual(new Set(["OK", "PARTIAL", "SUSPECT_ZERO"]));
+    // A receipt no verdict is about is returned as it was.
+    expect(got.some((r, i) => r === receipts[i])).toBe(true);
+  });
+
+  it("reads each verdict once, not once per receipt, over thousands of scopes", () => {
+    let reads = 0;
+    const accounts = Array.from({ length: 400 }, (_, i) => String(100_000_000_000 + i));
+    const regions = Array.from({ length: 15 }, (_, i) => `r-${i}`);
+    const scopes = accounts.flatMap((account) => regions.map((region) => ({ account, region })));
+    const receipts = scopes.map((s) => ({ ...ec2Ok, ...s })) as CollectorReceipt[];
+    const c4 = scopes.flatMap((s, i) =>
+      [0, 1].map((k): C4Result => {
+        const result = verdict(i % 50 === 0 && k === 1 ? "FAIL" : "PASS", k);
+        return {
+          ...s,
+          get collector() {
+            reads++;
+            return "ec2" as const;
+          },
+          result,
+        };
+      }),
+    );
+    const got = applyMassGone(receipts, diffOf(c4));
+    expect(receipts).toHaveLength(6_000);
+    expect(c4).toHaveLength(12_000);
+    expect(reads).toBeLessThanOrEqual(c4.length * 3);
+    expect(got.filter((r) => r.status === "SUSPECT_ZERO")).toHaveLength(120);
+    expect(got.every((r) => r.controls.length === ec2Ok.controls.length + 2)).toBe(true);
   });
 
   it("evidence fixture helper produces fingerprints the lifecycle can cite", () => {

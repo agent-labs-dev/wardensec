@@ -87,6 +87,58 @@ function withNetworkSettings(previous: Json | undefined, name: string): Json {
   return task;
 }
 
+const healthCheck = (line: string): Json => ({
+  Command: ["CMD", "/nodejs/bin/node", "--max-old-space-size=32", "-e", line],
+  Interval: 30,
+  Timeout: 10,
+  Retries: 3,
+  StartPeriod: 60,
+});
+const beatCheck = healthCheck(
+  'process.exit(Date.now()-require("node:fs").statSync("/tmp/warden-health").mtimeMs<180000?0:1)',
+);
+const checkedTasks: Readonly<Record<string, Record<string, Json>>> = {
+  ConsoleTaskDefinition: { StopTimeout: 110 },
+  EgressTaskDefinition: {
+    HealthCheck: healthCheck(
+      'const s=require("node:net").connect(3128,"127.0.0.1",()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),3000)',
+    ),
+  },
+  [LANE_TASK]: { HealthCheck: beatCheck },
+  PreviewTaskDefinition: { HealthCheck: beatCheck },
+};
+
+/** A task stays in its existing family. It gains its health check or stop time, and the preview its larger size. */
+function withChecks(previous: Json | undefined, name: string): Json {
+  const task = mapping(structuredClone(previous));
+  expect(task.Type).toBe("AWS::ECS::TaskDefinition");
+  expect(task.UpdateReplacePolicy).toBe("Retain");
+  const props = mapping(task.Properties);
+  const containers = props.ContainerDefinitions;
+  if (!Array.isArray(containers) || containers.length !== 1) throw new Error("Expected one task container");
+  const container = Object.assign(mapping(containers[0]), checkedTasks[name]);
+  if (name === "PreviewTaskDefinition") {
+    expect([props.Cpu, props.Memory]).toEqual(["512", "1024"]);
+    props.Memory = "2048";
+    const command = container.Command;
+    if (!Array.isArray(command)) throw new Error("Expected the preview's command");
+    expect(command.filter((word) => word === "--max-old-space-size=384")).toHaveLength(1);
+    container.Command = command.map((word) =>
+      word === "--max-old-space-size=384" ? "--max-old-space-size=768" : word,
+    );
+  }
+  return task;
+}
+
+const checkedTask = (name: string, before: Json | undefined, after: Json | undefined) => {
+  const added = Object.entries(checkedTasks[name] ?? {});
+  const container = (task: Json | undefined) => {
+    const containers = mapping(mapping(task).Properties).ContainerDefinitions;
+    return mapping(Array.isArray(containers) ? containers[0] : undefined);
+  };
+  return added.some(([key, value]) => container(before)[key] === undefined && equal(container(after)[key], value));
+};
+
 function expectApprovedUpgrade(file: string, previous: Uint8Array, next: Uint8Array) {
   for (const row of templateResourceChanges(previous, next)) {
     expect(row.action, `${row.id} (${row.type})`).not.toBe("Remove");
@@ -103,6 +155,12 @@ function expectApprovedUpgrade(file: string, previous: Uint8Array, next: Uint8Ar
         const reference =
           row.id === SCANNER_TASK ? mapping(mapping(target).EcsParameters).TaskDefinitionArn : service.TaskDefinition;
         expect(reference).toEqual({ Ref: row.id });
+        continue;
+      }
+      if (checkedTask(row.id, before, after[row.id])) {
+        expect(after[row.id]).toEqual(withChecks(before, row.id));
+        const service = mapping(mapping(after[row.id.replace("TaskDefinition", "Service")]).Properties);
+        expect(service.TaskDefinition).toEqual({ Ref: row.id });
         continue;
       }
     }
@@ -214,6 +272,11 @@ describe.skipIf(withoutHistory)("carried resource changes on published alpha.4",
       if (file === ECS_TEMPLATE && routedTask(name, base, candidate)) {
         expect(candidate).toEqual(withNetworkSettings(base, name));
         projected[name] = withNetworkSettings(old, name);
+        continue;
+      }
+      if (file === ECS_TEMPLATE && checkedTask(name, base, candidate)) {
+        expect(candidate).toEqual(withChecks(base, name));
+        projected[name] = withChecks(old, name);
         continue;
       }
       if (file === ECS_TEMPLATE && (name === SCANNER_TASK || name === LANE_TASK)) {

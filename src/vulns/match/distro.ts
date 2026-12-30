@@ -4,8 +4,10 @@ import { isOsEcosystem, normaliseName, type PurlIdentity } from "../purl.js";
 import { versionsFor } from "../versions/index.js";
 import type { Basis } from "./confidence.js";
 import { underDistroPath } from "./distro-paths.js";
-import type { Component, Ctx, PackageComponent } from "./index.js";
-import { evaluateAll, matchKey, type Order, type Verdict } from "./osv.js";
+import { builtForExtended, type FeedDistro, feedDistroOf } from "./distro-release.js";
+import type { Component, Ctx, Hit, PackageComponent } from "./index.js";
+import { evaluateAll, type FeedRecord, matchKey, type Order, type Verdict } from "./osv.js";
+import { feedNameOf } from "./source-names.js";
 
 // purl name encoding, the feed builder's (infra/vendor/feed/sources/osv.ts `encode`): what the purl grammar takes
 // stays, every other UTF-8 byte is %XX in upper-case hex.
@@ -45,8 +47,12 @@ export function packageIdentity(p: Pick<PurlIdentity, "ecosystem" | "distro" | "
     case "rpm":
     case "apk": {
       if (p.distro === undefined) return null;
-      const ns = p.distro.slice(0, p.distro.indexOf("-"));
-      return matchKey(`purl:pkg:${p.ecosystem}/${ns}/${encodePart(p.name)}?distro=${p.distro}`);
+      const { ns, release } = feedDistroOf(p.distro);
+      // The feed names Debian, Ubuntu and Alpine packages by source, and rpm packages as they install.
+      const name = p.ecosystem === "rpm" ? p.name : feedNameOf(release, p.name);
+      // The builder's distro sources escape a plus sign (infra/vendor/feed/sources/common.ts `distroPurl`).
+      const part = encodePart(name).replaceAll("+", "%2B");
+      return matchKey(`purl:pkg:${p.ecosystem}/${ns}/${part}?distro=${release}`);
     }
     case "npm": {
       const slash = p.name.indexOf("/");
@@ -109,11 +115,13 @@ export function upstreamBasis(
   return path !== undefined && underDistroPath(path) ? "distro_path_upstream_only" : unowned;
 }
 
+type Affects = FeedRecord["advisory"]["affects"];
+
 /** A distro record's verdict, with the distro's own word where it gives one. */
 function distroVerdict(
   order: Order,
   version: string,
-  affects: Parameters<typeof evaluateAll>[2],
+  affects: Affects,
 ): { verdict: Verdict; status?: "not_affected" | "will_not_fix" } {
   for (const a of affects) {
     if (a.distro_status === "not_affected") return { verdict: { verdict: "affected" }, status: "not_affected" };
@@ -127,6 +135,68 @@ function distroVerdict(
   return { verdict: v };
 }
 
+/** The ids an identity's records carry a fixed version for, each with its aliases. */
+function fixedIds(records: readonly FeedRecord[]): Set<string> {
+  const out = new Set<string>();
+  for (const { advisory } of records) {
+    if (!advisory.affects.some((a) => a.ranges.some((r) => r.fixed !== undefined))) continue;
+    out.add(advisory.id);
+    for (const x of advisory.aliases) out.add(x.id);
+  }
+  return out;
+}
+
+const isBottlerocketKernel = (name: string): boolean =>
+  name.startsWith("bottlerocket-kernel-") || name.startsWith("kmod-");
+
+/**
+ * The records of one distro package that can be compared with it, each with the affects that still speak:
+ * - Bottlerocket: only its own advisories, since the others state the version of the whole OS as the fix, and no kernel,
+ *   which is not matched as a package.
+ * - Red Hat: "pending" is dropped once a record of the same flaw carries the fix, since the feed keeps the older word.
+ * - A rebuild: Red Hat's "not affected" is about Red Hat's own build.
+ */
+function* comparable(
+  records: readonly FeedRecord[],
+  distro: FeedDistro,
+  name: string,
+): Generator<{ record: FeedRecord; affects: Affects }> {
+  if (distro.ns === "bottlerocket" && isBottlerocketKernel(name)) return;
+  const fixed = distro.ns === "redhat" ? fixedIds(records) : null;
+  for (const record of records) {
+    const { advisory } = record;
+    if (advisory.kind !== "vuln") continue;
+    if (distro.ns === "bottlerocket" && !advisory.id.startsWith("BRSA-")) continue;
+    const retired = fixed !== null && (fixed.has(advisory.id) || advisory.aliases.some((x) => fixed.has(x.id)));
+    const affects = advisory.affects.filter(
+      (a) => !(retired && a.distro_status === "pending") && !(distro.rebuild && a.distro_status === "not_affected"),
+    );
+    if (affects.length > 0) yield { record, affects };
+  }
+}
+
+/** Matches a distro package against its distro's advisories: that distro's own word, or evidence where it is not. */
+function matchDistroPackage(
+  ctx: Ctx,
+  p: PurlIdentity & { distro: string },
+  order: Order,
+  common: Omit<Hit, "record" | "basis" | "verdict">,
+): void {
+  const distro = feedDistroOf(p.distro);
+  // An extended-support build carries its fix at a lower version than the main stream the feed describes.
+  const otherStream = distro.extended !== undefined && builtForExtended(p.version, distro.extended);
+  for (const { record, affects } of comparable(ctx.index.records(common.identity), distro, p.name)) {
+    const { verdict, status } = distroVerdict(order, p.version, affects);
+    if (status !== undefined && !distro.rebuild) {
+      ctx.hit({ ...common, record, basis: "distro_advisory", verdict, status });
+      continue;
+    }
+    const pending = distro.ns === "redhat" && affects.some((a) => a.distro_status === "pending");
+    const own = !(distro.rebuild || otherStream || pending);
+    ctx.hit({ ...common, record, basis: own ? "distro_advisory" : "owned_upstream_only", verdict, printFixed: own });
+  }
+}
+
 export function matchPackage(ctx: Ctx, c: PackageComponent): void {
   const p = c.purl;
   const identity = packageIdentity(p);
@@ -135,17 +205,7 @@ export function matchPackage(ctx: Ctx, c: PackageComponent): void {
   const installed = order.canonical(p.version);
   const common = { identity, target: "package" as const, installed, reported_by: c.reported_by, source: c.source };
   if (isOsEcosystem(p.ecosystem)) {
-    for (const record of ctx.index.records(identity)) {
-      if (record.advisory.kind !== "vuln") continue;
-      const d = distroVerdict(order, p.version, record.advisory.affects);
-      ctx.hit({
-        ...common,
-        record,
-        basis: "distro_advisory",
-        verdict: d.verdict,
-        ...(d.status ? { status: d.status } : {}),
-      });
-    }
+    if (p.distro !== undefined) matchDistroPackage(ctx, { ...p, distro: p.distro }, order, common);
     return;
   }
   const owner = ownerIdentity(ctx, p.file_owner);

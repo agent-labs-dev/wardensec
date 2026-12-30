@@ -225,7 +225,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "81c69164f76b525f70aecf995c13debc",
-          "handle": "res-40"
+          "handle": "res-43"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -269,7 +269,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "5c0669504c5949be95e591a1f2455a33",
-          "handle": "res-41"
+          "handle": "res-44"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -313,7 +313,7 @@
         "resource": {
           "type": "AWS::IAM::User",
           "stable_id_h": "e1509e9cfcaff36226871116fb91d05b",
-          "handle": "res-42"
+          "handle": "res-45"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -357,7 +357,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "55d4fccb4de9679eaeb2ae115896f1f0",
-          "handle": "res-43"
+          "handle": "res-46"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -398,7 +398,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "9bb2dbe9e1472128f72f36a43c58f581",
-          "handle": "res-44"
+          "handle": "res-47"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -439,7 +439,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "53ebee23de512777ab134c0d00f4c508",
-          "handle": "res-45"
+          "handle": "res-48"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -479,7 +479,7 @@
         "resource": {
           "type": "AWS::IAM::AccessKey",
           "stable_id_h": "035b9f985228aed4bae8d63c64b480bb",
-          "handle": "res-46"
+          "handle": "res-49"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -505,7 +505,7 @@
     ],
     "events": [
       {
-        "tid": "t/00000017-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000019-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T05:00:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -538,7 +538,7 @@
         }
       },
       {
-        "tid": "t/00000018-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000020-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T02:00:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -569,7 +569,7 @@
         "resources": []
       },
       {
-        "tid": "t/00000019-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000021-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T03:00:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -603,7 +603,7 @@
         "resources": []
       },
       {
-        "tid": "t/00000020-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000022-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T04:00:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -636,7 +636,7 @@
         "resources": []
       },
       {
-        "tid": "t/00000021-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000023-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T04:00:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -670,7 +670,7 @@
         "error_code": "AccessDenied"
       },
       {
-        "tid": "t/00000022-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000024-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T05:30:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -703,7 +703,7 @@
         }
       },
       {
-        "tid": "t/00000023-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000025-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T05:30:10.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -736,7 +736,7 @@
         }
       },
       {
-        "tid": "t/00000024-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000026-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T05:40:00.000Z",
         "account": "123456789012",
         "region": "us-east-1",
@@ -769,7 +769,7 @@
         "resources": []
       },
       {
-        "tid": "t/00000025-1234-4abc-8def-0123456789ab",
+        "tid": "t/00000027-1234-4abc-8def-0123456789ab",
         "time": "2026-09-08T05:40:01.000Z",
         "account": "123456789012",
         "region": "us-east-1",

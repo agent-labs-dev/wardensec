@@ -95,6 +95,8 @@ export const POWER_USER_DOC = doc(
 );
 export const S3_READ_DOC = doc(statement(["s3:Get*", "s3:List*"]));
 export const READ_ONLY_DOC = doc(statement(["ec2:Describe*", "iam:Get*", "iam:List*", "s3:Get*", "s3:List*"]));
+// A boundary that leaves nothing any clause reports: it lists, and reads no object.
+export const LIST_ONLY_DOC = doc(statement(["ec2:Describe*", "iam:Get*", "iam:List*", "s3:List*"]));
 
 export interface TrustOpts {
   service?: string[];
@@ -184,13 +186,16 @@ function record(o: RecordOpts): EvidenceRecord {
     resource: { type: o.type, stable_id_h: o.stableIdH ?? h(o.stableId), handle: nextHandle() },
     observed_at: NOW,
     material: o.material,
-    volatile: o.volatile ?? {},
+    volatile: { ...o.volatile, ...(HOLDS_POLICIES.has(o.kind) ? { PolicyEntriesRead: true } : {}) },
     untrusted: o.untrusted ?? {},
     fingerprints: {},
     asset_class: o.asset_class ?? "identity",
     collector_run_id: RUN_ID,
   };
 }
+
+// The kinds whose records say their policies' entries were read before they were hashed.
+const HOLDS_POLICIES: ReadonlySet<EvidenceKind> = new Set(["iam.user", "iam.role", "iam.group", "iam.policy"]);
 
 // An attachment entry as the normaliser keeps it: AWS-owned ARNs literal, customer ARNs keyed-hashed.
 export function attachment(arn: string): Tree {
@@ -287,7 +292,7 @@ export function userRecord(name: string, opts: UserOpts = {}): EvidenceRecord {
   };
   if (opts.console === true) material.LoginProfile = { CreateDate: CREATED, PasswordResetRequired: false };
   if (opts.boundary !== undefined) material.PermissionsBoundary = boundaryEntry(opts.boundary);
-  const volatile: Tree = {};
+  const volatile: Tree = { AtRootPath: !name.includes("/") };
   if (opts.passwordLastUsed !== undefined) volatile.PasswordLastUsed = opts.passwordLastUsed;
   const untrusted: Record<string, string> = {
     "material.UserName": nextStr(),
@@ -391,6 +396,8 @@ export function managedPolicyRecord(arn: string, document: Tree, opts: ManagedPo
     api: "iam:GetAccountAuthorizationDetails",
     type: "AWS::IAM::Policy",
     material,
+    // Every version above carries its document, so the normaliser would mark the record whole.
+    volatile: { PolicyDocumentsComplete: true },
     untrusted: { "material.PolicyName": nextStr(), "material.Path": nextStr(), ...opts.untrusted },
     asset_class: "none",
   });
@@ -636,7 +643,7 @@ export function cleanEstate(): { evidence: EvidenceRecord[] } {
       ),
       managedPolicyRecord(ADMIN_ARN, WILDCARD_ADMIN_DOC),
       managedPolicyRecord(POWER_USER_ARN, POWER_USER_DOC),
-      managedPolicyRecord(READ_ONLY_ARN, READ_ONLY_DOC),
+      managedPolicyRecord(READ_ONLY_ARN, LIST_ONLY_DOC),
     ],
   };
 }

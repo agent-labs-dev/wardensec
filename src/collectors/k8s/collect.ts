@@ -1,11 +1,13 @@
 import type { z } from "zod";
 import { type FieldPolicy, FieldPolicyError } from "../../fieldpolicy/index.js";
 import type { ApiName, AssetClass, IsoDateTime, Sha256Hex } from "../../model/index.js";
-import { K8sByteBudgetError, type K8sTransport, listAll } from "./client.js";
+import type { Clock } from "../aws/clock.js";
+import { K8sByteBudgetError, type K8sTransport, listAll, type RetryOptions } from "./client.js";
 import type { Reduction } from "./meta.js";
 import {
   type ByteBudget,
   countError,
+  DROPPED_IDS_MAX,
   emptyStats,
   K8sItem,
   type K8sKind,
@@ -25,6 +27,10 @@ export interface RunCtx {
   cluster_ca: string | undefined;
   budget: ByteBudget;
   page_limit: number;
+  // The waits between retried requests; the system clock when absent.
+  clock?: Pick<Clock, "sleep">;
+  // What the stage's own wall has left.
+  remaining_ms?: () => number;
   signal: AbortSignal;
   now: () => Date;
   emit: (item: K8sItem) => void;
@@ -32,6 +38,7 @@ export interface RunCtx {
 
 export interface PageCtx {
   page: number;
+  limit?: number;
   sha256: Sha256Hex;
   observed_at: IsoDateTime;
 }
@@ -41,7 +48,7 @@ export interface KindSpec<T> {
   api: ApiName;
   path: string;
   schema: z.ZodType<T>;
-  // Optional groups (CRDs): a 404 is absence, not an error.
+  // Optional groups (CRDs): a 404 to the first page is absence, not an error.
   optional?: boolean;
   // Items to emit for one object; nothing to skip it. A reducer may also keep state and flush in `finish`.
   reduce(obj: T, page: PageCtx, ctx: RunCtx): ItemDraft | ItemDraft[] | undefined;
@@ -61,7 +68,7 @@ export function buildItem(spec: Pick<KindSpec<unknown>, "api">, page: PageCtx, c
     api: spec.api,
     page: page.page,
     response_sha256: page.sha256,
-    request: { limit: ctx.page_limit },
+    request: { limit: page.limit ?? ctx.page_limit },
     resource_type: d.resource_type,
     stable_id: d.stable_id,
     observed_at: page.observed_at,
@@ -80,12 +87,29 @@ function emitDrafts(spec: KindSpec<unknown>, page: PageCtx, ctx: RunCtx, drafts:
     } catch {
       stats.dropped += 1;
       countError(stats.errors, spec.api, "InvalidItem");
+      if (stats.dropped_ids.length < DROPPED_IDS_MAX) stats.dropped_ids.push(d.stable_id);
     }
   }
 }
 
 function isAbort(e: unknown): boolean {
   return e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
+}
+
+/** How a list or a single read of this run is asked again, each request and its bytes counted on `stats` as they come. */
+export function retryOf(ctx: RunCtx, stats: ListStats): RetryOptions {
+  return {
+    clock: ctx.clock,
+    remainingMs: ctx.remaining_ms,
+    onRequest: () => {
+      stats.api_calls += 1;
+    },
+    budget: ctx.budget,
+    onBytes: (bytes) => {
+      stats.bytes += bytes;
+      if (ctx.budget.exhausted) stats.capped = "ByteBudget";
+    },
+  };
 }
 
 export async function collectKind<T>(spec: KindSpec<T>, ctx: RunCtx): Promise<ListStats> {
@@ -96,14 +120,19 @@ export async function collectKind<T>(spec: KindSpec<T>, ctx: RunCtx): Promise<Li
     const outcome = await listAll(ctx.transport, spec.path, {
       limit: ctx.page_limit,
       signal: ctx.signal,
-      maxBytes: Math.max(1, ctx.budget.limit - ctx.budget.used),
+      ...retryOf(ctx, stats),
       onPage: (p) => {
-        const page: PageCtx = { page: p.page, sha256: p.sha256, observed_at: ctx.now().toISOString() };
+        const page: PageCtx = {
+          page: p.page,
+          limit: p.limit,
+          sha256: p.sha256,
+          observed_at: ctx.now().toISOString(),
+        };
         last = page;
-        if (!ctx.budget.charge(p.bytes)) {
-          stats.capped = "ByteBudget";
-          return false;
-        }
+        // Counted as they arrive, so a later page that fails takes nothing back.
+        stats.pages += 1;
+        stats.items += p.items.length;
+        if (stats.capped !== undefined) return false;
         for (const raw of p.items) {
           const parsed = spec.schema.safeParse(raw);
           if (!parsed.success) {
@@ -125,14 +154,10 @@ export async function collectKind<T>(spec: KindSpec<T>, ctx: RunCtx): Promise<Li
         return true;
       },
     });
-    stats.pages = outcome.pages;
-    stats.items = outcome.items;
-    stats.bytes = outcome.bytes;
-    stats.api_calls = outcome.api_calls;
     stats.exhausted = outcome.exhausted;
     const e = outcome.error;
     if (e !== undefined) {
-      if (e.status === 404 && spec.optional === true) {
+      if (e.status === 404 && spec.optional === true && outcome.pages === 0) {
         stats.exhausted = true;
         stats.absent = true;
       } else {

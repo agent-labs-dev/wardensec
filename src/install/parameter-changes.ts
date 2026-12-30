@@ -127,7 +127,7 @@ export function supportsParameterValue(stack: string, name: string, value: strin
 // The global DNS watcher's pattern as EventBridge counts it, at the longest partition, Region, account and V2 deploy
 // role suffix: its fixed part and each zone id with its quotes and comma (tools/alarms.test.ts holds this to the
 // template's own rendering).
-export const WATCHER_PATTERN_FIXED_CHARS = 480;
+export const WATCHER_PATTERN_FIXED_CHARS = 511;
 export const EVENT_PATTERN_MAX_CHARS = 2048;
 
 export function watcherPatternChars(ids: readonly string[]): number {

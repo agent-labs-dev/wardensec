@@ -7,13 +7,16 @@
 //   1. it reads as a trail record and is one of `trigger.events`, a successful call;
 //   2. its caller is not on the order's `exclude` list (by the caller's ARN or its session's role ARN): those calls
 //      never fire;
-//   3. `trigger.where`, when the template has one (WDP1, predicate.ts);
+//   3. `trigger.where`, when the template has one (WDP1, predicate.ts). A record that misses it only because
+//      CloudFormation made the call for its caller never fires: a person reads it (`clause_unknown`), unless the caller
+//      has history, so a team's usual stacks stay quiet. A call CloudFormation makes as itself is a plain miss;
 //   4. with neither clause nor burst, that is the trigger; otherwise the clause holds on the record, or the burst holds
 //      in the index (either is enough; both are reported). A clause that cannot say (clauses.ts `CLAUSE_UNKNOWN`)
 //      with no proved burst is held for a person (`clause_unknown`), never silent and never acting;
 //   5. `creator: unusual`: the caller must look unusual, otherwise the match is held for a person (`creator_usual`, or
 //      `creator_unknown` when history cannot answer). An offspring template uses the IAM event history generation.
-//      A caller template needs a new call kind plus the additional signals its signed rule names.
+//      A caller template needs a new call kind plus the additional signals its signed rule names, and never fires on a
+//      call CloudFormation made for its caller: a person reads that one too (`clause_unknown`).
 //
 // A burst counts the template's own events (1 and 3, never the clause) from the trigger's origin, the principal the
 // creator rule reads (`creatorOf`: the role behind a session, else the caller), within `window_s` up to and including
@@ -35,6 +38,7 @@ import {
   refOf,
 } from "../intake/event-index.js";
 import { decisionDigest } from "./accept.js";
+import { STACK } from "./caller-clauses.js";
 import { type CallerBaselines, type CallerVerdict, judgeCaller } from "./caller-history.js";
 import { CLAUSE_UNKNOWN, type ClauseContext, type ClauseVerdict, runClause } from "./clauses.js";
 import type { Delivered } from "./firing.js";
@@ -322,6 +326,17 @@ export function sameIdentity(excluded: string, arn: unknown): boolean {
   return a !== null && b !== null && a.slice(1).join(":") === b.slice(1).join(":");
 }
 
+/**
+ * Whether a record that misses the template's `where` would match had its caller made the call without a stack. An
+ * `AWSService` identity names no caller: that call is the service's own.
+ */
+function viaStack(t: Template, raw: unknown, inventory: Inventory): boolean {
+  const identity = own(raw, "userIdentity");
+  if (own(identity, "type") === "AWSService" || own(identity, "invokedBy") !== STACK) return false;
+  const { invokedBy: _, ...caller } = identity as Record<string, unknown>;
+  return matchesEvent(t, { ...(raw as Record<string, unknown>), userIdentity: caller }, inventory);
+}
+
 /** Judge one AWS-delivered record against a template's trigger. Pure and total. */
 export function judgeTrigger(t: Template, trigger: Delivered, ctx: TriggerContext): TriggerVerdict {
   const miss = (why: TriggerMiss, clause: ClauseVerdict | null = null): TriggerVerdict => ({
@@ -337,7 +352,8 @@ export function judgeTrigger(t: Template, trigger: Delivered, ctx: TriggerContex
   const callerArn = own(identity, "arn");
   const issuerArn = own(own(own(identity, "sessionContext"), "sessionIssuer"), "arn");
   if (ctx.exclude.some((a) => sameIdentity(a, callerArn) || sameIdentity(a, issuerArn))) return miss("excluded");
-  if (!matchesEvent(t, raw, ctx.inventory)) return miss("where_false");
+  const direct = matchesEvent(t, raw, ctx.inventory);
+  if (!direct && !viaStack(t, raw, ctx.inventory)) return miss("where_false");
 
   const by: ("event" | "clause" | "burst")[] = [];
   let clause: ClauseVerdict | null = null;
@@ -370,9 +386,19 @@ export function judgeTrigger(t: Template, trigger: Delivered, ctx: TriggerContex
         why: reason === "seen" ? "has_history" : "history_unknown",
       };
   }
-  // The clause could not say: a person reads it, whatever the caller's history.
-  if (by.length === 0) return { outcome: "hold", by, hold: "clause_unknown", creator, burst_count };
-  if (creator === null || creator.unusual) return { outcome: "match", by, hold: null, creator, burst_count };
-  const hold = creator.why === "history_unknown" ? "creator_unknown" : "creator_usual";
-  return { outcome: "hold", by, hold, creator, burst_count };
+  if (!direct && creator?.unusual === false && creator.why === "has_history") return miss("where_false", clause);
+  const held = (hold: "clause_unknown" | "creator_unknown" | "creator_usual"): TriggerVerdict => ({
+    outcome: "hold",
+    by,
+    hold,
+    creator,
+    burst_count,
+  });
+  // The clause could not say, or a stack made the call: a person reads it, and nothing acts.
+  if (by.length === 0 || !direct) return held("clause_unknown");
+  if (creator === null || creator.unusual) {
+    if (t.reach === "caller" && own(identity, "invokedBy") === STACK) return held("clause_unknown");
+    return { outcome: "match", by, hold: null, creator, burst_count };
+  }
+  return held(creator.why === "history_unknown" ? "creator_unknown" : "creator_usual");
 }

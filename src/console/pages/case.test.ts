@@ -109,8 +109,8 @@ describe("the case page", () => {
     });
     const before = (await h.get(ALICE, `/c/${id}`)).body;
     expect(reads).toBe(1);
-    expect(before).toMatch(/<p class="cc-status">Attack in progress · [^<]+ · .*Critical.* · 0 of \d+ contained/);
-    const main = before.slice(before.indexOf('data-part="headline"'), before.indexOf('data-part="bar"'));
+    expect(before).toMatch(/<p class="cc-status">Attack in progress · 0 of \d+ contained<\/p>/);
+    const main = before.slice(before.indexOf('data-part="headline"'), before.indexOf('data-part="lineage"'));
     expect(main.match(/class="button primary"/g)).toHaveLength(1);
     expect(main).toContain('href="#actors">Contain manually</a>');
     expect(main).toMatch(/Preparing as of \d{2}:\d{2}:\d{2} UTC\./);
@@ -133,9 +133,12 @@ describe("the case page", () => {
     expect(b).toContain("data-live-clock");
     expect(b).toContain("data-live-ago");
     expect(unchip(b)).toMatch(/<h1>A leaked key ending V2KD is breaking in\.<\/h1>/);
-    const lead = b.slice(b.indexOf('data-part="headline"'), b.indexOf('data-part="response"'));
-    expect(lead).toMatch(/0 of \d+ contained/);
-    expect(lead).toMatch(/Attack in progress · .+ · .+Critical.+ · 0 of \d+ contained/);
+    const lead = b.slice(b.indexOf('data-part="headline"'), b.indexOf('data-part="bar"'));
+    // The title says what the bar right under it does not; each other fact stands there, once.
+    expect(lead).toMatch(/<p class="cc-status">Attack in progress · 0 of \d+ contained<\/p>/);
+    const bar = b.slice(b.indexOf('data-part="bar"'), b.indexOf('data-part="clock"'));
+    for (const fact of [/case-bar-age">[^<]*\d+ (?:s|min|h)\b/, />Critical</, /Rotation: \d+ items? to rotate/])
+      expect(bar).toMatch(fact);
     expect(lead).not.toMatch(/k\/[0-9a-f]{12}|lineage|generation|proven:|records|Verified events/);
     // The background keeps the counts, case reference and confidence basis.
     const figures = b.slice(b.indexOf('data-part="details"'), b.indexOf('id="more-head"'));

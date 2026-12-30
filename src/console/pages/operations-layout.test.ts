@@ -171,7 +171,7 @@ describe("Health read-meter eligibility, omission and scoped CSS", () => {
         null,
         scan,
       );
-      expect(mixed).toContain("Cannot tell");
+      expect(mixed).toContain("Not checked");
       expect(mixed).toContain(`${scan.made} of ${scan.tried}`);
       expect(mixed).not.toContain("<meter");
     }
@@ -241,16 +241,17 @@ describe("Install & Health structure, tile order and metadata facts", () => {
 });
 
 describe("Settings single-track layout, sticky jump disclosure, search and role boundaries", () => {
-  it("puts Jump to section beside search on All sections with all section hashes and zero nested disclosures", async () => {
+  // The page with all sections is gone: Settings opens as an index, and each section is a page of its own.
+  it("opens as an index with search and a link to every section page, and no disclosure inside a disclosure", async () => {
     const h = await settingsHarness(signedLedger());
     const res = await h.get(ALICE, "/settings");
     expect(res.status).toBe(200);
     expect(res.body).toContain('<div class="settings-head">');
     expect(res.body).toContain('<div class="settings-toolbar">');
-    expect(res.body).toContain('<details class="settings-jump" data-settings-jump><summary>Jump to section</summary>');
-    expect(res.body).toContain('<nav class="toc settings-sections"');
-    for (const hash of ["#watching", "#agents", "#defend", "#people", "#alerts", "#exceptions", "#licence"]) {
-      expect(res.body).toContain(`href="${hash}"`);
+    expect(res.body).toContain("data-settings-index");
+    expect(res.body).not.toContain("All sections");
+    for (const tab of ["watching", "agents", "defend", "people", "alerts", "waits", "licence"]) {
+      expect(res.body).toContain(`href="/settings?tab=${tab}"`);
     }
     expect(dumpViolations(res.body)).toEqual([]);
   });
@@ -296,7 +297,6 @@ describe("Settings single-track layout, sticky jump disclosure, search and role 
     );
     expect(FIRST_CSS).toContain("max-width:560px");
     expect(FIRST_CSS).toContain("main .settings-toolbar{position:sticky;");
-    expect(FIRST_CSS).toContain("main .settings-toolbar:has(details.settings-jump[open]){position:static}");
     expect(FIRST_CSS).toContain(
       "scroll-margin-top:calc(var(--sticky-header) + var(--banner-h,0px) + var(--s-12) + var(--s-8))",
     );

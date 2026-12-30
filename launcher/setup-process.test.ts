@@ -272,7 +272,7 @@ for (const shell of SHELLS)
         digest,
       ]);
       expect(malformed.status).not.toBe(0);
-      expect(malformed.stderr).toContain("SETUP_RECORD: the stopped release record is not well formed.");
+      expect(malformed.stderr).toContain("SETUP_RECORD: The stopped release record is damaged or incomplete.");
       expect(malformed.stdout + malformed.stderr).not.toContain("is installable from");
       expect(y.requests().length).toBe(reqsBeforeMalformed);
       expect(existsSync(join(y.data, "releases", STABLE.name))).toBe(false);
@@ -289,7 +289,7 @@ for (const shell of SHELLS)
         digest,
       ]);
       expect(dangling.status).not.toBe(0);
-      expect(dangling.stderr).toContain("SETUP_RECORD: the stopped release record is not well formed.");
+      expect(dangling.stderr).toContain("SETUP_RECORD: The stopped release record is damaged or incomplete.");
       expect(dangling.stdout + dangling.stderr).not.toContain("is installable from");
       expect(y.requests().length).toBe(reqsBeforeDangling);
       expect(existsSync(join(y.data, "releases", STABLE.name))).toBe(false);
@@ -302,7 +302,7 @@ for (const shell of SHELLS)
       const reqsBeforeSymlink = y.requests().length;
       const linked = run(y, shell, [`--root-sha256=${sha(ROOT1)}`, "setup", "eks-access-remove", "--plan-sha", digest]);
       expect(linked.status).not.toBe(0);
-      expect(linked.stderr).toContain("SETUP_RECORD: the stopped release record is not well formed.");
+      expect(linked.stderr).toContain("SETUP_RECORD: The stopped release record is damaged or incomplete.");
       expect(linked.stdout + linked.stderr).not.toContain("is installable from");
       expect(y.requests().length).toBe(reqsBeforeSymlink);
       expect(existsSync(join(y.data, "releases", STABLE.name))).toBe(false);

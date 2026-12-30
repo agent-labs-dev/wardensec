@@ -1,12 +1,12 @@
 import { type PairingInstall, reviewPairing } from "../authority/genesis-pairing.js";
 import { parseEnvelope } from "../authority/kernel/record.js";
 import { sha256Hex } from "../model/primitives.js";
-import { storedBytes } from "../notary/place.js";
+import { MIN_SIGN_BY_LEFT_MS, storedBytes } from "../notary/place.js";
 
 export interface FirstSignaturePort {
   readonly challenge: string;
   readonly candidate: () => Promise<Uint8Array | null>;
-  readonly confirm: (words: string, signBy: number, reading: readonly string[]) => Promise<boolean>;
+  readonly confirm: (words: string, confirmBy: number, reading: readonly string[]) => Promise<boolean>;
   readonly submit: (
     record: string,
     body: string,
@@ -35,19 +35,18 @@ export async function pairFirstSignature(
       await p.sleep(Math.min(2_000, Math.max(0, at.deadline - p.now())));
       continue;
     }
-    if (
-      !(await p.confirm(reviewed.words, reviewed.signBy, reviewed.reading)) ||
-      p.now() > reviewed.signBy ||
-      p.now() >= at.deadline
-    )
-      return "closed";
+    // The notary refuses a record with less time left than this, so a later confirmation could only be refused.
+    const confirmBy = reviewed.signBy - MIN_SIGN_BY_LEFT_MS;
+    const late = () => p.now() > confirmBy;
+    if (late() || !(await p.confirm(reviewed.words, confirmBy, reviewed.reading)) || late()) return "closed";
     // A single frozen record is submitted even if another candidate arrived while the check words were visible.
     const result = await p
       .submit(reviewed.record, reviewed.body, reviewed.digest, ...(reviewed.door ? [reviewed.door] : []))
       .catch(() => "unread" as const);
     const actual = await p.recordedHash();
     if (actual === "unread") return "unread";
-    if (actual === null) return result === "landed" ? "unread" : result;
+    // A refusal that comes back after that moment may be the time running out on the way, not a mismatch.
+    if (actual === null) return result === "landed" ? "unread" : result === "refused" && late() ? "closed" : result;
     const envelope = parseEnvelope(Buffer.from(reviewed.record), { source: "mailbox" });
     return envelope.ok && sha256Hex(storedBytes(envelope.record, 0)) === actual ? "landed" : "occupied";
   }

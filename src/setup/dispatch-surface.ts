@@ -45,6 +45,7 @@ import { INSTALLER_MFA_WINDOW_SECONDS } from "./session-budget.js";
 import type { SigningCustody } from "./signing-evidence.js";
 import type { ReleaseRef, UpgradePort } from "./upgrade.js";
 import type { BootstrapWalk } from "./walk-proof.js";
+import { laterAnswer } from "./zone-answer.js";
 
 // The setup entry's command surface: its usage words, flags, commands and the ports it is given.
 
@@ -134,6 +135,8 @@ commands
                                         release's templates: IAM only, every value kept, each change list shown first
   edge stop | start                     the console endpoint's emergency stop, and opening it again: every Warden
                                         address answers a fixed 503 while stopped. start asks for a typed confirm
+  edge stop --during-upgrade            close the console although an upgrade is not finished, once the endpoint holds
+                                        the approved release. An earlier console can sign nothing after this
   edge remove [--address]               remove the console endpoint (stop first), then, once public DNS no longer delegates
                                         its name, the address and its zone
   footprint [--json | --uninstall-plan | --after-uninstall | --plain]
@@ -403,6 +406,7 @@ export interface Parsed {
   // The words after `org`, as typed.
   orgTargets: string[];
   edge?: EdgeVerb;
+  edgeDuringUpgrade?: boolean;
   address?: string;
   footprint?: FootprintView;
   // `defend undo --print <act12>` and `defend confirm <token>`.
@@ -573,6 +577,7 @@ export function parseArgs(argv: readonly string[]): Parsed | { error: string } {
     } else if (parsed.command === "edge" && parsed.edge === undefined && /^(?:stop|start|remove)$/.test(arg)) {
       parsed.edge = arg as EdgeVerb;
     } else if (parsed.edge === "remove" && arg === "--address") parsed.edge = "remove-address";
+    else if (parsed.edge === "stop" && arg === "--during-upgrade") parsed.edgeDuringUpgrade = true;
     else if (SETUP_COMMANDS.has(arg)) parsed.command = arg as Command;
     else if (arg === "--defend" && parsed.command === "reader" && !parsed.defendReader) parsed.defendReader = true;
     else if (arg === "--launcher-local-only") parsed.localOnly = true;
@@ -636,12 +641,14 @@ export function parseArgs(argv: readonly string[]): Parsed | { error: string } {
     else if (arg === "--region") {
       const v = value(++i, arg);
       if (typeof v !== "string") return v;
+      if (parsed.region !== undefined && parsed.region !== v)
+        return { error: "--region was given two values. Give it once. Nothing was changed." };
       parsed.region = v;
-      parsed.answers.region ??= v;
+      parsed.answers.region = v;
     } else if (answerKey !== undefined) {
       const v = value(++i, arg);
       if (typeof v !== "string") return v;
-      parsed.answers[answerKey] = v;
+      parsed.answers[answerKey] = laterAnswer(answerKey, parsed.answers[answerKey], v);
     } else if (arg === "--parameter") {
       const v = value(++i, arg);
       if (typeof v !== "string") return v;

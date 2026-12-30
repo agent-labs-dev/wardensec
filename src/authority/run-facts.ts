@@ -23,6 +23,8 @@ export const RUN_FACTS_PAGE_SIZE = 50;
 export const RUN_FACTS_SLACK_MS = 24 * 3600 * 1000;
 /** How long a fold waits for the facts before it folds without them. */
 export const RUN_FACTS_DEADLINE_MS = 5_000;
+/** Nothing is proven, so every change waits its normal wait: a proven first week only ever shortens one. */
+export const NO_RUN_FACTS: RunFacts = Object.freeze({ first_complete_ms: null, runs: Object.freeze([]) });
 /** A ledger record is about 2 KB; anything far larger is not one. */
 const MAX_RECORD_CHARS = 256 * 1024;
 
@@ -30,6 +32,34 @@ const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const STATES = new Set(["COMPLETE", "PARTIAL", "DEGRADED", "FAILED", "FAILED_POST"]);
+
+/** Empty pages can still advance. A repeated forward token is the service's end marker. */
+export async function firstRunEvent(
+  read: (token: string | null) => Promise<{
+    events?: readonly { message?: string | undefined; ingestionTime?: number | undefined }[] | undefined;
+    nextForwardToken?: string | null | undefined;
+  }>,
+  signal?: AbortSignal,
+): ReturnType<RunLedgerPort["first"]> {
+  const seen = new Set<string>();
+  let token: string | null = null;
+  for (let page = 0; page < RUN_FACTS_PAGES; page++) {
+    signal?.throwIfAborted();
+    const { events, nextForwardToken: next } = await read(token);
+    signal?.throwIfAborted();
+    if (events?.length) {
+      const [event] = events;
+      if (events.length !== 1 || typeof event?.message !== "string" || typeof event.ingestionTime !== "number")
+        throw new Error("the first run event was incomplete");
+      return { message: event.message, ingested_at: event.ingestionTime };
+    }
+    if (next === undefined || next === null || next === "" || next === token) return null;
+    if (seen.has(next)) throw new Error("run event listing repeated a page");
+    seen.add(next);
+    token = next;
+  }
+  throw new Error("run event listing was incomplete");
+}
 
 /** The ULID's time, epoch milliseconds. */
 export function ulidMs(id: string): number {
@@ -124,7 +154,16 @@ export function runFactsOf(chain: readonly ChainedRun[], rule: BaselineRule = ba
   return Object.freeze({ first_complete_ms: first, runs: Object.freeze(runs) });
 }
 
-/** Reads the run facts through `port`. */
+/**
+ * Reads the run facts through `port`. With `complete`, the answer is what the whole history proves or NO_RUN_FACTS, and
+ * only a call that fails or comes too late throws. The history proves nothing when:
+ * - its first record is gone (the log group keeps its records for a fixed time),
+ * - it is too long to read to the end of the first week,
+ * - a record it holds is outside the one chain from genesis, or
+ * - a stream holds something other than its own run's record. Events come back in the order of the time their writer
+ *   gave them, so the first one may stand before the record, and the record may not be passed over unseen.
+ * A stream that holds nothing is skipped: a scan that stopped between making its stream and writing to it leaves one.
+ */
 export async function readRunFacts(
   port: RunLedgerPort,
   instanceId: string,
@@ -136,45 +175,36 @@ export async function readRunFacts(
   const read: ChainedRun[] = [];
   let token: string | null = null;
   let stopAt = Number.POSITIVE_INFINITY;
-  const incomplete = (key: string): never => {
-    throw new Error(key);
-  };
+  const call = <T>(work: () => Promise<T>): Promise<T> =>
+    complete
+      ? retryEvidence(() => {
+          if (!timeLeft()) throw new Error("the run history was not read in time");
+          return work();
+        })
+      : work();
   const seen = new Set<string>();
+  let streams = 0;
   for (let page = 0; page < RUN_FACTS_PAGES; page += 1) {
     const after = token;
-    const out: Awaited<ReturnType<RunLedgerPort["streams"]>> = complete
-      ? await retryEvidence(async () => {
-          if (!timeLeft()) incomplete(prefix);
-          const listed = await port.streams(prefix, after);
-          if (listed.names.length > RUN_FACTS_PAGE_SIZE) incomplete(prefix);
-          return listed;
-        })
-      : await port.streams(prefix, after);
+    const out: Awaited<ReturnType<RunLedgerPort["streams"]>> = await call(() => port.streams(prefix, after));
+    if (complete && out.names.length > RUN_FACTS_PAGE_SIZE) return NO_RUN_FACTS;
     let past = false;
     for (const name of out.names) {
-      if (!name.startsWith(`${instanceId}/`)) {
-        if (complete) incomplete(prefix);
-        continue;
-      }
+      if (!name.startsWith(`${instanceId}/`)) continue;
       const id = name.slice(instanceId.length + 1);
-      if (!ULID.test(id)) {
-        if (complete) incomplete(prefix);
-        continue;
-      }
+      if (!ULID.test(id)) continue;
       if (ulidMs(id) > stopAt) {
         past = true;
         break;
       }
-      const ev = complete
-        ? await retryEvidence(async () => {
-            if (!timeLeft()) incomplete(name);
-            const first = await port.first(name);
-            if (first === null || chainedRunOf(first.message, first.ingested_at)?.run_id !== id) incomplete(name);
-            return first;
-          })
-        : await port.first(name);
-      const r = ev === null ? null : chainedRunOf(ev.message, ev.ingested_at);
-      if (r === null || r.run_id !== id) continue;
+      const ev = await call(() => port.first(name));
+      streams += 1;
+      if (ev === null) continue;
+      const r = chainedRunOf(ev.message, ev.ingested_at);
+      if (r === null || r.run_id !== id) {
+        if (complete) return NO_RUN_FACTS;
+        continue;
+      }
       read.push(r);
       if (r.state === "COMPLETE" && stopAt === Number.POSITIVE_INFINITY) {
         const first = provenChain(read).find((x) => x.state === "COMPLETE");
@@ -182,20 +212,25 @@ export async function readRunFacts(
       }
     }
     if (past || out.next === null) break;
-    if (complete && (page + 1 === RUN_FACTS_PAGES || seen.has(out.next))) incomplete(prefix);
+    if (complete) {
+      if (page + 1 === RUN_FACTS_PAGES || seen.has(out.next)) return NO_RUN_FACTS;
+      // No first record among the oldest streams: nothing after them can be proven, so the other pages are not read.
+      if (streams >= RUN_FACTS_PAGE_SIZE && !read.some((r) => r.prev_chain_hash === GENESIS_CHAIN_HASH))
+        return NO_RUN_FACTS;
+    }
     seen.add(out.next);
     token = out.next;
   }
   const chain = provenChain(read);
-  if (complete && chain.length !== read.length) incomplete(prefix);
+  if (complete && chain.length !== read.length) return NO_RUN_FACTS;
   const result = runFactsOf(chain, rule);
   const until =
     result.first_complete_ms === null ? Number.POSITIVE_INFINITY : result.first_complete_ms + rule.window_s * 1000;
-  if (complete && chain.filter((row) => row.ingested_at < until).length > MAX_RUN_FACTS) incomplete(prefix);
+  if (complete && chain.filter((row) => row.ingested_at < until).length > MAX_RUN_FACTS) return NO_RUN_FACTS;
   return result;
 }
 
-/** The facts, or null when they could not be read in time: a fold never waits on them or fails for them. */
+/** The facts, or null when a call failed or came too late: a fold never waits on them or fails for them. */
 export async function readRunFactsOrNone(
   port: RunLedgerPort,
   instanceId: string,

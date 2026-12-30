@@ -143,7 +143,7 @@ describe("the page names what is missing and what the agent state does (A3.4)", 
     expect(text(rules.res.body)).toContain("The agents are off (rules-only), so there are no proposals.");
     const down = await page([suppressionRow([FID]), contested([FID])], ALICE, "refuter_unavailable");
     const t = text(down.res.body);
-    expect(t).toContain("Not cross-checked: the review returned no verdict.");
+    expect(t).toContain("Not cross-checked: the review returned no result.");
     expect(t).toContain("Contested: code found evidence against this proposal.");
     expect(t).not.toContain("Checked: code confirmed");
     const tripped = await page([suppressionRow([FID])], ALICE, "tripped");

@@ -36,6 +36,8 @@ import {
   isBase64Url,
   KIND_CLASSES,
   type KindClass,
+  type LinkKind,
+  linkKindFor,
   readBody,
 } from "./body.js";
 import { hasHiddenChar, parseCanonical, tryCanon } from "./canon.js";
@@ -897,8 +899,8 @@ const KINDS: Readonly<Partial<Record<AuthorityKind, KindWords>>> = {
     ],
   },
   "license.install": {
-    sentence: "Install a licence.",
-    fields: [{ path: "license", label: "Licence", as: "licence" }],
+    sentence: "Install a license.",
+    fields: [{ path: "license", label: "License", as: "licence" }],
   },
   approve: { sentence: "Approve record {ref.seq}.", heading: "You are approving", fields: REF },
   withdraw: {
@@ -986,7 +988,7 @@ const KINDS: Readonly<Partial<Record<AuthorityKind, KindWords>>> = {
         max: MAX_GENESIS_RECORD_BYTES,
       },
       { path: "signing.notice_hold", label: "Hold every notice for review", as: "bool" },
-      { path: "license", label: "Licence", as: "licence", nullable: true },
+      { path: "license", label: "License", as: "licence", nullable: true },
       {
         path: "baseline",
         label: "Starting policy",
@@ -1095,7 +1097,7 @@ const KINDS: Readonly<Partial<Record<AuthorityKind, KindWords>>> = {
         notes: { label: "What this rule does", by: FOLD_RULE_WORDS },
       },
       { path: "trust.roots", label: "Hardware roots (hash)", as: "hex" },
-      { path: "trust.license_keys", label: "Licence keys (hash)", as: "hex" },
+      { path: "trust.license_keys", label: "License keys (hash)", as: "hex" },
       { path: "trust.never_quiet", label: "Never-quiet list (hash)", as: "hex" },
       { path: "trust.defaults", label: "Defaults (hash)", as: "hex" },
       { path: "trust.floors", label: "Floors (hash)", as: "hex" },
@@ -1246,6 +1248,23 @@ const CLASS_WORDS: Readonly<Record<AuthorityClass, string>> = {
   countermand: "This undoes one change that lowered a defense.",
 };
 
+// Kinds whose class words would mislead: what the record does to a signed order, said in place of its class's words.
+const KIND_CLASS_WORDS: Readonly<Partial<Record<AuthorityKind, string>>> = {
+  "defend.order_review": "This lets a signed order act without asking.",
+  "defend.order_end": "This stops a signed order from acting, which lowers Warden's own defense at once.",
+};
+
+// The class each effect of an `install.params` change asks for (kinds/install-params.ts), and those classes, weakest
+// first. The effects are signed, so a class weaker than the strongest of them is never the record's.
+const PARAM_CLASSES: Readonly<Record<string, AuthorityClass>> = {
+  narrows: "restraint",
+  neutral: "loud",
+  louder: "loud",
+  quiets: "quiet",
+  widens: "root",
+};
+const PARAM_RANK: readonly AuthorityClass[] = ["restraint", "loud", "quiet", "root"];
+
 const FLOATS: readonly AuthorityClass[] = AUTHORITY_CLASSES.filter((c) => FLOORS.classes[c].floats);
 const VETOABLE: readonly AuthorityClass[] = AUTHORITY_CLASSES.filter((c) => FLOORS.classes[c].veto);
 
@@ -1346,7 +1365,7 @@ export const SETTING_FORMATS = Object.freeze([
 ] as const);
 
 const SW_MAX_ITEMS = 6;
-const SW_ARN_NAME = /^arn:[^:]+:eks:[^:]*:[0-9]*:cluster\/(.+)$/;
+const SW_ARN_NAME = /^arn:[^:]+:eks:([^:]*):([0-9]*):cluster\/(.+)$/;
 const SW_UTC = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):[0-9]{2}Z$/;
 
 function swW(name: string): string {
@@ -1527,7 +1546,12 @@ function swFormat(fmt: SettingFormat, v: SwJson, policy: Readonly<Record<string,
     case "scope": {
       const list = swOpt(fmt, "list");
       const f = swFields(v);
-      const items = swStrings(f[list]).map((x) => SW_ARN_NAME.exec(x)?.[1] ?? x);
+      const items = swStrings(f[list]).map((x) => {
+        const arn = SW_ARN_NAME.exec(x);
+        if (arn === null) return x;
+        // The warrant names the account and Region too: two clusters may share a name.
+        return full ? `${arn[3]} (${arn[2]}, ${arn[1]})` : (arn[3] ?? x);
+      });
       const said = settingListWords(items, swW("none"), full);
       if (f.mode === "only") return swTpl(swW("only_scope"), { items: said });
       if (f.mode === "except") return swTpl(swW("except_scope"), { list, items: said });
@@ -1981,6 +2005,9 @@ export const WARRANT_DATA = deepFreeze({
   custom_rule: { key: "rules.custom", max_bytes: CUSTOM_BODY_MAX_BYTES, size_label: "Rule body size" },
   kind_classes: Object.fromEntries(RENDERED_KINDS.map((k) => [k, [...KIND_CLASSES[k]]])),
   class_words: CLASS_WORDS,
+  kind_class_words: KIND_CLASS_WORDS,
+  param_classes: PARAM_CLASSES,
+  param_rank: PARAM_RANK,
   key_class_words: KEY_CLASS_WORDS,
   floats: FLOATS,
   vetoable: VETOABLE,
@@ -2044,7 +2071,7 @@ export const WARRANT_DATA = deepFreeze({
     solo: ", a waiting period because you are the only approver",
     cancel: ", and any approver may cancel it in that time",
     narrow_blast: "At most one finding is quieted.",
-    licence: "Your licence does not cover this. It will not take effect until a licence that does is installed.",
+    licence: "Your license does not cover this. It will not take effect until a license that does is installed.",
     // The name `witness` stays (the warrant's `witness_line`); with no Witness at launch, the line says what this release
     // does.
     witness:
@@ -2082,6 +2109,8 @@ export interface Warrant extends WarrantPart {
   readonly install_seal: Seal;
   readonly decision_seal: Seal;
   readonly class_words: string;
+  /** The signed body itself settles the class. False: the class is what the console says, and is shown as that. */
+  readonly class_signed: boolean;
   readonly quorum_line: string;
   readonly lock_line: string;
   readonly blast_line: string | null;
@@ -2564,12 +2593,47 @@ function sentenceOf(w: KindWords, cls: KindClass | null, body: JsonObject, enrol
   const s = w.sentence;
   if (typeof s === "string") return s;
   let key: string;
-  if (s.by === "@class") key = cls ?? "_";
+  if (s.by === "@class")
+    key = cls !== null && (body.kind === "install.params" || classOfBody(body) === cls) ? cls : "_";
   else {
     const v = resolve(body, s.by)?.[0]?.v;
     key = typeof v === "string" ? v : "";
   }
   return Object.hasOwn(s.cases, key) ? (s.cases[key] ?? no("bad_field")) : no("bad_field");
+}
+
+/** The link the signed header carries. */
+function linkOf(body: JsonObject): LinkKind {
+  if (!isObject(body.link ?? null)) return "none";
+  return Object.hasOwn(body.link as JsonObject, "anchor") ? "anchor" : "prev";
+}
+
+/** The class an `install.params` body's own signed effects ask for, or null when they name none. */
+function paramClassOf(body: JsonObject): AuthorityClass | null {
+  let rank = -1;
+  for (const c of Array.isArray(body.changes) ? body.changes : []) {
+    const effect = isObject(c) && typeof c.effect === "string" ? c.effect : "";
+    const cls = Object.hasOwn(PARAM_CLASSES, effect) ? PARAM_CLASSES[effect] : undefined;
+    if (cls === undefined) return null;
+    rank = Math.max(rank, PARAM_RANK.indexOf(cls));
+  }
+  return PARAM_RANK[rank] ?? null;
+}
+
+/**
+ * The one class a signed body can have, or null when the body alone does not settle it: the class its effect signs,
+ * the class of the record it approves, or the only class of its kind that takes the link its header carries.
+ */
+function classOfBody(body: JsonObject): KindClass | null {
+  const kind = body.kind as AuthorityKind;
+  if (isObject(body.effect ?? null)) return (body.effect as JsonObject).class as KindClass;
+  if (kind === "approve" && typeof body.ref_body_c14n === "string") {
+    const ref = parseCanonical(body.ref_body_c14n);
+    return ref.ok && isObject(ref.value) ? classOfBody(ref.value) : null;
+  }
+  if (kind === "install.params") return paramClassOf(body) === "root" ? "root" : null;
+  const fits = KIND_CLASSES[kind].filter((c) => linkKindFor(kind, c) === linkOf(body));
+  return fits.length === 1 ? (fits[0] ?? null) : null;
 }
 
 function headerRows(body: JsonObject): WarrantRow[] {
@@ -2994,6 +3058,13 @@ function checkFacts(part: WarrantPart, body: JsonObject, f: WarrantFacts): void 
   if (typeof f.class !== "string" || !classes.includes(f.class)) no("bad_facts");
   const effect = body.effect;
   if (isObject(effect) && effect.class !== f.class) no("bad_facts");
+  // The class is the console's word; the signed body can refute it. Its link must be the kind the class takes, a body
+  // that settles its own class must agree, and an install change is never weaker than the effects it signs.
+  if (linkKindFor(kind, f.class) !== linkOf(body)) no("bad_facts");
+  const settled = classOfBody(body);
+  if (settled !== null && settled !== f.class) no("bad_facts");
+  const asked = kind === "install.params" ? paramClassOf(body) : null;
+  if (asked !== null && PARAM_RANK.indexOf(f.class as AuthorityClass) < PARAM_RANK.indexOf(asked)) no("bad_facts");
   const k = f.keepers;
   if (typeof k !== "number" || !Number.isSafeInteger(k) || k < 1 || k > WARRANT_DATA.max_keepers) no("bad_facts");
   const q = f.quorum;
@@ -3071,7 +3142,7 @@ function lines(kind: AuthorityKind, f: WarrantFacts) {
     };
   }
   const cls = f.class;
-  let class_words = WARRANT_DATA.class_words[cls];
+  let class_words = WARRANT_DATA.kind_class_words[kind] ?? WARRANT_DATA.class_words[cls];
   if (cls === "standdown" && f.keepers > 1) class_words = `${class_words} ${L.standdown_undo}`;
   const q = f.quorum;
   const others = q - 1;
@@ -3208,6 +3279,7 @@ export function describeWarrant(
       install_seal: install,
       decision_seal: decision,
       ...l,
+      class_signed: classOfBody(top.body) === facts.class,
       blast_line: blastOf(top.part.kind, top.body, facts.class),
       license_line: facts.license_blocks ? WARRANT_DATA.lines.licence : null,
       key_class_line:

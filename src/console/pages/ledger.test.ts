@@ -49,7 +49,7 @@ describe("the Ledger page", () => {
     expect(records).toBeGreaterThanOrEqual(0);
     expect(actions).toBeGreaterThan(records);
     expect(body.slice(actions)).toContain('href="/defend">See Defend');
-    expect(body.slice(actions)).toContain("kept by Warden's verifier apart from this ledger");
+    expect(body.slice(actions)).toContain("kept by Warden's verifier apart from this signed record");
   });
   it("names every kind in action and result language", () => {
     for (const kind of AUTHORITY_KINDS) {
@@ -232,7 +232,7 @@ describe("the Ledger page", () => {
   it("says so when it could only read part of the ledger, and never says 'no record' over a degraded fold", () => {
     const t = twoKeepers();
     const s: FoldState = { ...run(t.L), degraded: "unread" as FoldState["degraded"] };
-    expect(ledgerBody(s, t.L.t)).toContain("could not read the whole ledger");
+    expect(ledgerBody(s, t.L.t)).toContain("could not read the whole signed record");
   });
 });
 
@@ -324,7 +324,7 @@ describe("the Ledger routes", () => {
     const h = await consoleHarness();
     const res = await h.get(VIEWER, "/ledger");
     expect(res.status).toBe(503);
-    expect(res.body).toContain("could not read the ledger");
+    expect(res.body).toContain("could not read the signed record");
     expect(res.body).not.toContain("No record beyond first signature");
   });
 
@@ -373,7 +373,7 @@ describe("the Ledger routes", () => {
     const heads = [...main.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1]);
     expect(heads[0]).toBe("Records");
     expect(heads[1]).toBe("Defend's actions");
-    expect(heads.at(-1)).toBe("Policy values set by the ledger");
+    expect(heads.at(-1)).toBe("Policy values set by the signed record");
     expect(main.indexOf('id="defend-record"')).toBeGreaterThan(main.indexOf("<h2>Records</h2>"));
     expect(main).toContain("assurance.critical_hold");
   });
@@ -445,7 +445,7 @@ describe("one ledger: the decision ledger retired", () => {
     expect(record.body).not.toContain("warden authority export");
     expect(record.body).toContain("No AWS permissions needed.");
     const verification = record.body.split('id="check-record"')[1]?.split("</section>")[0] ?? "";
-    expect(verification).toContain("Ask your auditor for the signed ledger export");
+    expect(verification).toContain("Ask your auditor for the signed record export");
     expect(verification).not.toContain("wardensec-auditor");
     expect(verification).not.toContain("For the first command");
     const offline = verification.match(/<span class="terminal-command">[\s\S]*?<\/button><\/span>/g) ?? [];
@@ -513,7 +513,7 @@ describe("one ledger: the decision ledger retired", () => {
     expect(isAuthorityKind("policy.change")).toBe(true);
     const page = recordCheck(12, Date.UTC(2026, 9, 1, 8, 30, 15, 250), "policy.change");
     expect(page).toContain(
-      '<code class="mono">warden authority show --at 2026-10-01T08:30:16Z --from ledger.export</code> <button type="button" data-copy>Copy</button></span>. This record is its line that starts <code>decision: 12 policy.change</code>.',
+      '<code class="mono">warden authority show --at 2026-10-01T08:30:16Z --from ledger.export</code> <button type="button" data-copy>Copy</button></span> This record is its line that starts <code>decision: 12 policy.change</code>.',
     );
     // A real folded policy.change record prints the exact decision line prefix that `authority show` emits.
     const t = twoKeepers();
@@ -545,7 +545,7 @@ describe("one ledger: the decision ledger retired", () => {
     for (const bad of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
       const fallback = recordCheck(4, bad, "keeper.confirm");
       expect(fallback).toContain(
-        '<code class="mono">warden authority show --from ledger.export</code> <button type="button" data-copy>Copy</button></span>. This record is its line that starts <code>decision: 4 keeper.confirm</code>.',
+        '<code class="mono">warden authority show --from ledger.export</code> <button type="button" data-copy>Copy</button></span> This record is its line that starts <code>decision: 4 keeper.confirm</code>.',
       );
       expect(fallback).not.toContain("--at ");
     }

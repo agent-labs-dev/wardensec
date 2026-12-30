@@ -4,12 +4,13 @@ import { autoScalingClient } from "../../awslite/svc/autoscaling.js";
 import { ec2Client } from "../../awslite/svc/ec2.js";
 import { DEFEND_ACTIONS } from "../actions/table.js";
 import { ACT12_MARK } from "../judge/plan.js";
-import { executeAccepted } from "../reconcile.js";
-import { actLedger } from "../testing/__fixtures__/act-ledger.js";
-import { type Caller, FakeAws } from "../testing/fake-aws.js";
+import { executeAccepted, type Hands, reconcile } from "../reconcile.js";
+import { revertDue } from "../revert.js";
+import { ACT_START, actLedger } from "../testing/__fixtures__/act-ledger.js";
+import { type Caller, FakeAws, type HttpResponse } from "../testing/fake-aws.js";
 import { type Binding, observeCaller, sessionGate, stepCaller } from "../testing/session-gate.js";
 import { ASG_OPS, type AsgApi, asgHand, isolationCaveats } from "./asg.js";
-import { routeHands } from "./common.js";
+import { READ_BACK_MS, routeHands } from "./common.js";
 import { EC2_OPS, type Ec2Api, ec2Hand, ISOLATED_KEY, ISOLATION_KEY } from "./ec2.js";
 
 // Part 2 of instance isolation: Auto Scaling standby (decrement above the minimum, a replacement at it), its revert
@@ -63,7 +64,13 @@ function world() {
     autoScalingClient(UNBOUND.includes(String(c.op)) ? opts : as(stepCaller(itemOf(String(c.resource_arn), act), c)));
   const ec2Writer = (c: Obj): Ec2Api =>
     ec2Client(UNBOUND.includes(String(c.op)) ? opts : as(stepCaller(itemOf(String(c.resource_arn), act), c)));
-  const hand = asgHand({ reader: asg, writer: asgWriter, now: () => 0, sleep: () => Promise.resolve() });
+  const hand = asgHand({
+    host: async () => "ready",
+    reader: asg,
+    writer: asgWriter,
+    now: () => 0,
+    sleep: () => Promise.resolve(),
+  });
   const web = fake.addSecurityGroup(VPC, "web");
   const box = () => fake.addInstance({ vpcId: VPC, subnetId: "subnet-0123abcd4567ef890", interfaces: [[web.id]] });
   const arnOf = (id: string) => `arn:aws:ec2:${fake.region}:${ACCOUNT}:instance/${id}`;
@@ -142,6 +149,23 @@ describe("Auto Scaling standby", () => {
     expect(fake.calls.some((c) => /Standby$/.test(c.operation))).toBe(false);
   });
 
+  it("an instance still entering Standby is in place forward, and not yet undone back", async () => {
+    const { fake, hand, box, standby } = world();
+    const i = box();
+    const g = fake.addAsg("web", { min: 0, max: 3, instances: [i.id] });
+    const fwd = { ...standby(i.id), recorded_prior: { AutoScalingGroupName: "web", LifecycleState: "InService" } };
+    g.instances.set(i.id, "EnteringStandby");
+    expect(await hand.observe(ACT, fwd)).toBe("effect");
+    expect(await hand.readBack(ACT, [fwd])).toBe(true);
+    expect(await hand.call(ACT, fwd)).toEqual({ outcome: "already" });
+    const exit = { ...hand.inverse(ACT, fwd), session: SESSION } as Obj;
+    expect(await hand.call(ACT, exit)).toEqual({ outcome: "StandbyPending" });
+    // One someone else was already moving out is not Warden's to bring back.
+    const theirs = { AutoScalingGroupName: "web", LifecycleState: "EnteringStandby" };
+    expect(await hand.call(ACT, { ...exit, recorded_prior: theirs })).toEqual({ outcome: "already" });
+    expect(fake.calls.some((c) => /Standby$/.test(c.operation))).toBe(false);
+  });
+
   it("an answer AWS gave is the outcome", async () => {
     const { fake, hand, box, standby } = world();
     const i = box();
@@ -151,6 +175,14 @@ describe("Auto Scaling standby", () => {
       ...standby(i.id),
       op: "exit_standby",
       recorded_prior: { AutoScalingGroupName: "web", LifecycleState: "InService" },
+    };
+    expect(await hand.call(ACT, exit)).toEqual({ outcome: "AsgAtMaxSize" });
+    expect(fake.calls.some((c) => c.operation === "ExitStandby")).toBe(false);
+    // The group filled after it was read: AWS's own refusal is the outcome.
+    g.max = 2;
+    fake.intercept = (call, run) => {
+      if (call.operation === "ExitStandby") g.max = 1;
+      return run();
     };
     expect(await hand.call(ACT, exit)).toEqual({ outcome: "ValidationError" });
     expect(await hand.call(ACT, { ...exit, resource_arn: "arn:aws:ec2:x" })).toEqual({ outcome: "BadResource" });
@@ -201,15 +233,20 @@ describe("reclaim caveats", () => {
 });
 
 describe("the whole isolation, through the ledger, and its revert", () => {
-  it("isolates in order, reads back, and the inverses newest first restore exactly what was recorded", async () => {
+  const EXPIRY = ACT_START + 3_600_000;
+  // Newest first, but the host leaves standby after its network and metadata, and its hold tag comes off last.
+  const SERVICE_LAST = [
+    "revert_intent:restore_metadata",
+    "revert_intent:restore_eni_groups",
+    "revert_intent:exit_standby",
+    "revert_intent:untag_instance",
+  ];
+
+  /** One instance in a group of the given bounds, and its isolation accepted but not yet run. */
+  async function isolation(o: { min: number; max: number; others?: string[]; lost?: boolean }) {
     const { fake, ec2, asg, asgWriter, ec2Writer, bindTo, web, box, arnOf } = world();
     const i = box();
-    const g = fake.addAsg("web", { min: 1, max: 4, instances: [i.id, "i-0aaaaaaaaaaaaaaaa"] });
-    const before = {
-      groups: fake.enis.get(i.enis[0] as string)?.groups,
-      metadata: { ...i.metadata },
-      asg: [g.instances.get(i.id), g.desired],
-    };
+    const g = fake.addAsg("web", { min: o.min, max: o.max, instances: [i.id, ...(o.others ?? [])] });
     const arn = arnOf(i.id);
     const forward = (
       [
@@ -220,18 +257,59 @@ describe("the whole isolation, through the ledger, and its revert", () => {
         ["enter_standby", {}],
       ] as const
     ).map(([op, params], n) => ({ i: n, op, account: ACCOUNT, region: fake.region, resource_arn: arn, params }));
+    let hostOf: Hands["host"];
     const L = await actLedger(
       forward as unknown as Obj[],
-      (clock) =>
-        routeHands([
-          [EC2_OPS, ec2Hand({ reader: ec2, writer: ec2Writer, ...clock })],
-          [ASG_OPS, asgHand({ reader: asg, writer: asgWriter, ...clock })],
-        ]),
+      (clock) => {
+        const network = ec2Hand({ install: "prod", reader: ec2, writer: ec2Writer, ...clock });
+        const host = async (h: string, n: number) => (await hostOf?.(h, n)) ?? null;
+        const routes = routeHands([
+          [EC2_OPS, network],
+          [ASG_OPS, asgHand({ host, reader: asg, writer: asgWriter, ...clock })],
+        ]);
+        return { ...routes, host: network.host };
+      },
       { inverse_rule: "restore_recorded_groups", session: SESSION },
     );
+    hostOf = L.hands.host;
     bindTo(L.act_hash);
-    const ctx = { ledger: await L.open(), hands: L.hands, now: L.clock.now, mayStartEffect: () => true };
-    await executeAccepted(ctx, L.accepted);
+    // `lost`: the standby call lands, its answer never comes and the trail does not show it.
+    const lost: Partial<Hands> = {
+      call: async (h, c) => {
+        const answer = await L.hands.call(h, c);
+        if (c.op === "enter_standby") throw new Error("the answer was lost");
+        return answer;
+      },
+      trail: () => Promise.resolve("not_seen"),
+    };
+    const hands: Hands = { ...L.hands, ...(o.lost === true ? lost : {}) };
+    const ctx = {
+      ledger: await L.open(),
+      hands,
+      now: L.clock.now,
+      mayStartEffect: () => true,
+      renewalPending: () => Promise.resolve(false),
+      foreignWrites: () => Promise.resolve("none" as const),
+    };
+    const isolate = () => executeAccepted(ctx, L.accepted);
+    const reconciled = () => reconcile(ctx, L.entries() as never);
+    const undo = () => revertDue(ctx, L.entries() as never);
+    const undone = () => L.kinds().filter((k) => k.startsWith("revert_intent"));
+    return { fake, web, i, g, L, isolate, reconciled, undo, undone, ctx };
+  }
+
+  it("isolates in order, reads back, and the inverses restore exactly what was recorded, service last", async () => {
+    const { fake, web, i, g, L, isolate, undo, undone } = await isolation({
+      min: 1,
+      max: 4,
+      others: ["i-0aaaaaaaaaaaaaaaa"],
+    });
+    const before = {
+      groups: fake.enis.get(i.enis[0] as string)?.groups,
+      metadata: { ...i.metadata },
+      asg: [g.instances.get(i.id), g.desired],
+    };
+    await isolate();
     expect(L.kinds().slice(-3)).toEqual([
       "intent:enter_standby",
       "applied:enter_standby",
@@ -244,7 +322,7 @@ describe("the whole isolation, through the ledger, and its revert", () => {
       "Standby",
     ]);
 
-    // The revert: every forward intent's inverse, newest step first, from the prior its first intent recorded.
+    // Each inverse restores the prior its forward step's first intent recorded.
     const intents = L.entries().filter((e) => e.kind === "intent");
     expect(intents.map((e) => (e.call as Obj).recorded_prior ?? null)).toEqual([
       null,
@@ -253,19 +331,10 @@ describe("the whole isolation, through the ledger, and its revert", () => {
       { HttpEndpoint: "enabled" },
       { AutoScalingGroupName: "web", LifecycleState: "InService" },
     ]);
-    const inverses = intents
-      .reverse()
-      .map((e) => L.hands.inverse(L.act_hash, e.call as Obj))
-      .filter((d) => d !== null);
-    expect(inverses.map((d) => d.op)).toEqual([
-      "exit_standby",
-      "restore_metadata",
-      "restore_eni_groups",
-      "untag_instance",
-    ]);
-    for (const d of inverses) {
-      expect(await L.hands.call(L.act_hash, { ...d, session: SESSION } as Obj), d.op).toEqual({ outcome: "ok" });
-    }
+    // The host is back in service only once its network and metadata are.
+    L.clock.set(EXPIRY);
+    expect(await undo()).toMatchObject({ reverted: 1 });
+    expect(undone()).toEqual(SERVICE_LAST);
     expect({
       groups: fake.enis.get(i.enis[0] as string)?.groups,
       metadata: { ...i.metadata },
@@ -274,6 +343,150 @@ describe("the whole isolation, through the ledger, and its revert", () => {
     expect([i.tags.has(ISOLATED_KEY), fake.enis.get(i.enis[0] as string)?.tags.size]).toEqual([false, 0]);
     expect(iso).toBeDefined();
     expect(fake.groups.has(iso as string)).toBe(true);
+  });
+
+  it("rechecks one stale metadata read before leaving Standby under the same undo intent", async () => {
+    const { fake, i, g, L, isolate, undo } = await isolation({ min: 0, max: 3 });
+    await isolate();
+    L.clock.set(EXPIRY);
+    let disabled: HttpResponse | undefined;
+    const checks: number[] = [];
+    fake.intercept = ({ operation }, run) => {
+      const response = run();
+      if (operation !== "DescribeInstances") return response;
+      if (i.metadata.httpEndpoint === "disabled") disabled = response;
+      // The host check reads metadata after checking the interfaces. Replay the old answer just once.
+      if (
+        fake.calls.at(-1)?.operation === "DescribeNetworkInterfaces" &&
+        L.kinds().at(-1) === "revert_intent:exit_standby"
+      ) {
+        checks.push(L.clock.now() - EXPIRY);
+        if (checks.length === 1 && disabled) return disabled;
+      }
+      return response;
+    };
+    expect(await undo()).toMatchObject({ reverted: 1, failed: 0, findings: [] });
+    expect(checks).toEqual([0, 2_000]);
+    expect(L.kinds().slice(-5)).toEqual([
+      "revert_intent:exit_standby",
+      "applied:exit_standby",
+      "revert_intent:untag_instance",
+      "applied:untag_instance",
+      "reverted:untag_instance",
+    ]);
+    expect(fake.calls.filter((c) => c.operation === "ExitStandby")).toHaveLength(1);
+    expect([i.metadata.httpEndpoint, g.instances.get(i.id), i.tags.has(ISOLATED_KEY)]).toEqual([
+      "enabled",
+      "InService",
+      false,
+    ]);
+  });
+
+  it("a group at its maximum still gets its network back, and its host once there is room", async () => {
+    const { fake, web, i, g, L, isolate, undo } = await isolation({ min: 1, max: 1 });
+    await isolate();
+    expect(g.instances.get(i.id)).toBe("Standby");
+    L.clock.set(EXPIRY);
+    expect(await undo()).toMatchObject({ reverted: 0, waiting: 1 });
+    expect(fake.enis.get(i.enis[0] as string)?.groups).toEqual([web.id]);
+    expect([i.metadata.httpEndpoint, g.instances.get(i.id)]).toEqual(["enabled", "Standby"]);
+    // The ledger names why the host is still out of service.
+    expect(L.entries().at(-1)).toMatchObject({
+      kind: "step_failed",
+      call: { op: "exit_standby", outcome: "AsgAtMaxSize" },
+    });
+    g.max = 2;
+    L.clock.advance(60_000);
+    expect(await undo()).toMatchObject({ reverted: 1 });
+    expect([g.instances.get(i.id), i.tags.has(ISOLATED_KEY)]).toEqual(["InService", false]);
+  });
+
+  it.each([
+    ["its interface is isolated again", "RestoreUnverified"],
+    ["its metadata endpoint is off again", "RestoreUnverified"],
+    ["it is stopped", "HostNotRunning"],
+    ["it is still starting", "HostNotRunning"],
+  ])("does not put a waiting host back in service while %s", async (what, outcome) => {
+    const { fake, web, i, g, L, isolate, undo, reconciled, ctx } = await isolation({ min: 1, max: 1 });
+    await isolate();
+    const isolated = [...(fake.enis.get(i.enis[0] as string)?.groups ?? [])];
+    L.clock.set(EXPIRY);
+    expect(await undo()).toMatchObject({ reverted: 0, waiting: 1 });
+    g.max = 2;
+    const eni = fake.enis.get(i.enis[0] as string) as { groups: string[] };
+    if (outcome === "HostNotRunning") i.state = what === "it is stopped" ? "stopped" : "pending";
+    else if (what.includes("interface")) eni.groups = isolated;
+    else i.metadata.httpEndpoint = "disabled";
+    L.clock.advance(60_000);
+    const before = fake.calls.filter((c) => c.operation === "ExitStandby").length;
+    const changed = outcome === "RestoreUnverified";
+    const started = L.clock.now();
+    const report = await undo();
+    expect(L.clock.now() - started).toBe(changed ? READ_BACK_MS : 0);
+    expect(report).toMatchObject({ reverted: 0, waiting: 1, failed: changed ? 1 : 0 });
+    expect(L.entries().at(-1)).toMatchObject({
+      kind: changed ? "revert_failed" : "step_failed",
+      call: { op: "exit_standby", outcome },
+    });
+    if (changed) {
+      expect(report.findings).toMatchObject([{ code: "DEFEND_REVERT_STUCK" }]);
+      expect(L.kinds().at(-2)).toBe("revert_intent:exit_standby");
+      expect(L.kinds()).toContain("applied:restore_metadata");
+      expect(L.kinds()).toContain("applied:restore_eni_groups");
+      L.clock.advance(60_000);
+      await reconciled();
+      expect(await undo()).toMatchObject({ due: 0, reverted: 0 });
+      expect((await L.open()).state.active.size).toBe(1);
+      if (what.includes("metadata")) expect(i.metadata.httpEndpoint).toBe("disabled");
+    }
+    expect(fake.calls.filter((c) => c.operation === "ExitStandby")).toHaveLength(before);
+    expect([g.instances.get(i.id), i.tags.has(ISOLATED_KEY)]).toEqual(["Standby", true]);
+    // A changed restore needs a person's retry even after the host is ready.
+    i.state = "running";
+    eni.groups = [web.id];
+    i.metadata.httpEndpoint = "enabled";
+    L.clock.advance(60_000);
+    if (changed) {
+      expect(await undo()).toMatchObject({ due: 0 });
+      expect(
+        await ctx.ledger.append({
+          kind: "revert_accepted",
+          act_hash: L.act_hash,
+          request_hash: "a".repeat(64),
+        }),
+      ).toMatchObject({ ok: true });
+    }
+    expect(await undo()).toMatchObject({ reverted: 1 });
+    expect(i.tags.has(ISOLATED_KEY)).toBe(false);
+    expect(g.instances.get(i.id)).toBe("InService");
+  });
+
+  it("a compensated isolation restores the network before it leaves standby", async () => {
+    const { fake, web, i, g, L, isolate, reconciled, undone } = await isolation({ min: 0, max: 3, lost: true });
+    await isolate();
+    expect([L.kinds().at(-1), g.instances.get(i.id)]).toEqual(["intent:enter_standby", "Standby"]);
+    // Too old to go forward, and the trail does not show the call: the whole item goes back.
+    L.clock.advance(11 * 60_000);
+    await reconciled();
+    expect(undone()).toEqual(SERVICE_LAST);
+    expect(L.kinds().at(-1)).toBe("compensated:enter_standby");
+    expect(fake.enis.get(i.enis[0] as string)?.groups).toEqual([web.id]);
+    expect(g.instances.get(i.id)).toBe("InService");
+  });
+
+  it("a host still draining reads as isolated, and an early undo waits for it instead of stranding it", async () => {
+    const { i, g, L, isolate, undo } = await isolation({ min: 0, max: 3 });
+    g.draining = true;
+    await isolate();
+    expect(g.instances.get(i.id)).toBe("EnteringStandby");
+    expect(L.kinds().at(-1)).toBe("read_back_ok:enter_standby");
+    L.clock.set(EXPIRY);
+    expect(await undo()).toMatchObject({ reverted: 0, waiting: 1 });
+    expect(L.entries().at(-1)).toMatchObject({ kind: "step_failed", call: { outcome: "StandbyPending" } });
+    g.instances.set(i.id, "Standby");
+    L.clock.advance(60_000);
+    expect(await undo()).toMatchObject({ reverted: 1 });
+    expect(g.instances.get(i.id)).toBe("InService");
   });
 
   it("exhausts paginated membership reads and verifies the full Auto Scaling group ARN on execution and readback", async () => {
@@ -290,6 +503,7 @@ describe("the whole isolation, through the ledger, and its revert", () => {
     };
     let now = 0;
     const hand = asgHand({
+      host: async () => "ready",
       reader: pagedReader,
       writer: asgWriter,
       instanceId: i.id,

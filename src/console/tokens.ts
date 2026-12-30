@@ -28,8 +28,8 @@ export const SEMANTIC_COLOR_TOKENS: readonly SemanticColorToken[] = Object.freez
   Object.freeze({
     meaning: "severity.critical",
     token: "--sev-critical",
-    value: "var(--wd-caution)",
-    textToken: "var(--wd-caution)",
+    value: "var(--wd-critical)",
+    textToken: "var(--wd-critical)",
     summary: "Critical finding severity only",
     selectors: [".sev-critical", ".sev.sev-critical", ".tag.tag-critical", ".stat .n.sev-critical"],
   }),

@@ -232,7 +232,15 @@ describe("the launcher's run line", () => {
     // Explicit MFA discovery and the separated authentication paths add 54 lines.
     // The restored source key check and exact resume command for in-flight session expiry add 21 lines.
     // Private reader inputs, separate MFA input and verified offline release selection add 125 lines.
-    expect(own.length).toBeLessThan(1478);
+    // Naming the recovery step for a damaged file, suggesting the closest command, reading options before stored trust
+    // and naming the console address add 47 lines.
+    // Closing the console on a release revoked as broken, with its own word for the signed file, adds 6 lines.
+    // Reading that the signed file closes the console, before the revoked release runs, adds 33 lines.
+    // Following a newer root's signed reset, only to the index its root names by a well-formed serial and hash, adds 7 lines.
+    // Distinguishing unlisted AWS Regions from disabled Regions in wd_region_refusal adds 10 lines.
+    // Closing the console during an upgrade with the approved release adds 1 line.
+    // Running the newer installed setup for a return to an older release, once it verifies offline, adds 16 lines.
+    expect(own.length).toBeLessThan(1597);
   });
 });
 

@@ -306,7 +306,7 @@ describe("a resource no run could name", () => {
     expect(row.observed).not.toMatch(/res-999|user-7|res-12/);
     const cell = findingRow(dashboardFinding(f, args(handles, new Set(), resolve0(handles))));
     expect(cell.replace(/<[^>]*>/g, " ")).not.toMatch(/user-7|res-12/);
-    expect(cell).toContain("Role session (name not read)");
+    expect(cell).toContain("A role session with a hidden name");
   });
 });
 

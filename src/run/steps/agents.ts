@@ -31,10 +31,12 @@ import { iamEntityReader } from "../agents/iam-read.js";
 import { installedLanesOf, installedModelConverse } from "../agents/installed-models.js";
 import { type AgentGrant, openAgentModel, readAgentGrant, runFollowupPorts, takeFlight } from "../agents/ports.js";
 import {
+  hitsOwed,
   markStarted,
   type PreviousStepRead,
   readPreviousStep,
   sealResult,
+  stoppedResult,
   writeAgentsAddendum,
   writeAgentsResult,
 } from "../agents/result.js";
@@ -60,7 +62,7 @@ import { agentsLoggingFor } from "../posture-live.js";
 import { recordedPqReadiness } from "../pq-readiness-record.js";
 import { recordedRiskRanking } from "../risk-ranking.js";
 import { scanReadPass } from "../scan-read.js";
-import { casePublicationHeld, casesOf, investigationOf, runSeeds, type StageDeps } from "./common.js";
+import { casePublicationHeld, casesOf, investigationOf, priorAgentsOf, runSeeds, type StageDeps } from "./common.js";
 
 // The agents step.
 export * from "../agents/followup.js";
@@ -73,38 +75,6 @@ function pricesOrNull(): ModelPrices | null {
   } catch {
     return null;
   }
-}
-
-// A record of a step that called no model: empty block, no spend, the codes it raises.
-function stoppedResult(
-  runId: AgentsResult["run_id"],
-  codes: AgentsResult["self_codes"],
-  trip?: AgentsResult["trip"],
-): Omit<AgentsResult, "mac"> {
-  return {
-    v: 1,
-    run_id: runId,
-    block: {
-      jobs: [],
-      roles: [],
-      drops: {},
-      stops: {},
-      decoy_outcome: "not_planted",
-      followups: {},
-      transcripts: [],
-      transcripts_elided: 0,
-    },
-    spend: { usd: 0, gb: 0 },
-    canary_hits: [],
-    self_codes: [...codes],
-    memory: null,
-    narratives: [],
-    plans_extended: [],
-    lane_watch: null,
-    leads: [],
-    harden: [],
-    ...(trip === undefined ? {} : { trip }),
-  };
 }
 
 // the trip as this record says it: time-boxed, resuming by itself at `until`.
@@ -121,6 +91,22 @@ async function agents(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promi
   const inv = investigationOf(c);
   const cases = casesOf(c);
   if (store === null || inv === null || cases === null || config.config.scan.profile !== "full") return {};
+  const now = (): number => ctx.run.clock.now();
+  const startMs = now();
+  const keyed = c.keyed;
+  const leave = async (body: Omit<AgentsResult, "mac">): Promise<void> => {
+    try {
+      await writeAgentsResult(store, sealResult(body, keyed));
+    } catch (e) {
+      ctx.log.error("agents.write_failed", { code: "AGENTS_RESULT", error: errorInfo(e) });
+    }
+  };
+  // Before any way out of this step, agents off included: every stop below carries them. A write that fails loses
+  // nothing, because the next run finds the unread record again from the ledger (result.ts readUnchainedAgents).
+  const owed = await hitsOwed(
+    { store, ledger: c.ledger, head: c.heads?.head ?? null, keyed, nowMs: startMs },
+    priorAgentsOf(c),
+  );
   const basePolicy = agentPolicyOf(config, ctx.run.home_region);
   const installed =
     config.installedScanner && config.installedModelLock !== undefined && a.hub !== undefined && c.authority !== null
@@ -129,18 +115,20 @@ async function agents(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promi
   const lock = installed?.lock ?? config.models;
   const policy = installed?.policy ?? basePolicy;
   if (lock === undefined || (!ROLES.some((r) => modelFor(policy, lock, r) !== null) && !installed?.pauses.size)) {
+    // With no model to stop, a record that still cannot be read stays unread for the next run, never a guessed hit.
+    if (owed !== null && !owed.assumed) {
+      ctx.log.warn("agents.tripped", { code: "AGENT_CANARY_HIT" });
+      await leave(stoppedResult(ctx.run.run_id, [], owed));
+    }
     ctx.log.info("agents.finished", { ran: false, jobs: 0, investigated: 0, triaged: 0, steps_added: 0 });
     return { note: "agents_off" };
   }
   const seams = deps.agents ?? {};
-  const now = (): number => ctx.run.clock.now();
-  const startMs = now();
   const flight = await (seams.flight?.(ctx, a) ?? takeFlight(store, ctx.run.run_id, startMs));
   const day = utcDayKey(new Date(startMs));
-  const keyed = c.keyed;
   if (!flight.ok) {
     ctx.log.warn("agents.skipped", { code: "AGENT_STEP_SKIPPED" });
-    const skipped = stoppedResult(ctx.run.run_id, ["AGENT_STEP_SKIPPED"]);
+    const skipped = stoppedResult(ctx.run.run_id, ["AGENT_STEP_SKIPPED"], owed);
     await writeAgentsResult(store, sealResult(skipped, keyed)).catch(() => undefined);
     return { note: "AGENT_STEP_SKIPPED" };
   }
@@ -209,10 +197,8 @@ async function agents(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promi
   if (granted?.ok === false) ctx.log.warn("agents.grant.unread", { reason: "not_read" });
   if (granted?.ok === true && granted.value.models.length === 0) {
     ctx.log.warn("agents.no_access", { code: "AGENT_NO_MODEL_GRANTED" });
-    const body = stoppedResult(ctx.run.run_id, ["AGENT_NO_MODEL_GRANTED"]);
-    await writeAgentsResult(store, sealResult(body, keyed)).catch((e: unknown) =>
-      ctx.log.error("agents.write_failed", { code: "AGENTS_RESULT", error: errorInfo(e) }),
-    );
+    const body = stoppedResult(ctx.run.run_id, ["AGENT_NO_MODEL_GRANTED"], owed);
+    await leave(body);
     await writeAgentsSnapshot(ctx, a, { result: body, narratives: [], triage: [] });
     return { note: "AGENT_NO_MODEL_GRANTED" };
   }
@@ -225,12 +211,19 @@ async function agents(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promi
   if (trip.kind !== "clear") {
     const tripped = trip.kind === "tripped";
     ctx.log.warn("agents.tripped", { code: tripped ? "LLM_TRIPPED" : "LLM_TRIP_UNKNOWN" });
-    const body = stoppedResult(ctx.run.run_id, tripped ? ["LLM_TRIPPED"] : [], tripRecord(trip));
-    await writeAgentsResult(store, sealResult(body, keyed)).catch((e: unknown) =>
-      ctx.log.error("agents.write_failed", { code: "AGENTS_RESULT", error: errorInfo(e) }),
-    );
+    const body = stoppedResult(ctx.run.run_id, tripped ? ["LLM_TRIPPED"] : [], owed, tripRecord(trip));
+    await leave(body);
     await writeAgentsSnapshot(ctx, a, { result: body, narratives: [], triage: [] });
     return { note: tripped ? "LLM_TRIPPED" : "LLM_TRIP_UNKNOWN" };
+  }
+
+  if (owed !== null) {
+    ctx.log.warn("agents.tripped", { code: "AGENT_CANARY_HIT" });
+    // The ledger does not hold these hits yet, so no trip has a date: the next run chains them and names it.
+    const body = stoppedResult(ctx.run.run_id, [], owed, { kind: "unknown" });
+    await leave(body);
+    await writeAgentsSnapshot(ctx, a, { result: body, narratives: [], triage: [] });
+    return { note: "AGENT_CANARY_HIT" };
   }
 
   const ids = [...new Set(ROLES.flatMap((r) => modelFor(policy, lock, r) ?? []))];
@@ -360,11 +353,7 @@ async function agents(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promi
       evidence: out.addendum.evidence,
     }).catch((e: unknown) => ctx.log.error("agents.write_failed", { code: "AGENTS_ADDENDUM", error: errorInfo(e) }));
   }
-  try {
-    await writeAgentsResult(store, sealResult(out.result, keyed));
-  } catch (e) {
-    ctx.log.error("agents.write_failed", { code: "AGENTS_RESULT", error: errorInfo(e) });
-  }
+  await leave(out.result);
   const laneModels =
     installed === null
       ? undefined

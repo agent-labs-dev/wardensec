@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { CaseStatus } from "../intel/casefile.js";
+import { AGENT_PROMPT } from "../llm/prompts.js";
 import { NARRATIVE_COPY, renderNarrativeSentence } from "../render/templates.js";
 import {
   FORBIDDEN_WORDS,
@@ -230,6 +231,31 @@ describe("one slot sentence through the gate", () => {
     expect(closed.ok && closed.sentence.kind).toBe("context");
     const mixed = gateSentence(s("{user-3} created a key, then was quiet.", ["s1", "s3"]), ctx("active_attack"));
     expect(mixed.ok && mixed.sentence.kind).toBe("context");
+  });
+});
+
+// The prompt's own examples go through the gate, so the format it teaches is always the format the gate takes.
+describe("the sentences the agent prompt shows as good", () => {
+  const shown = [...AGENT_PROMPT.matchAll(/^- Good, citing (s[0-9]+): (.+)$/gm)].map((m) => ({
+    cite: m[1] as string,
+    text: m[2] as string,
+  }));
+
+  it("are two, one with identifiers and one with a number, and each passes the gate", () => {
+    expect(shown.map((x) => x.cite)).toEqual(["s7", "s2"]);
+    for (const x of shown) expect(reason(x.text, [x.cite]), x.text).toBeNull();
+  });
+
+  it("names as usable or refused only words the gate treats that way", () => {
+    const line =
+      /for what happened: ([a-z, ]+)\. Leave out words for people \(([a-z, ]+)\), judgements \(([a-z, ]+)\) and advice \(([a-z, ]+)\)/.exec(
+        AGENT_PROMPT,
+      );
+    const [use = [], ...refuse] = (line ?? []).slice(1).map((x) => x.split(", "));
+    expect(use.length).toBeGreaterThan(0);
+    expect(refuse).toHaveLength(3);
+    for (const w of use) expect(reason(`{user-3} ${w} {res-7}.`, ["s1"]), w).toBeNull();
+    for (const w of refuse.flat()) expect(reason(`{user-3} ${w} {res-7}.`, ["s1"]), w).not.toBeNull();
   });
 });
 

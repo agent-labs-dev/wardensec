@@ -1,5 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { Json } from "../authority/kernel/strictjson.js";
 import { FoldClock } from "../authority/time.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
@@ -9,7 +10,13 @@ import { Finding, type LoadedConfig } from "../model/index.js";
 import { rule } from "../rules/custom/__fixtures__/estate.js";
 import type { Wdc1Rule } from "../rules/custom/types.js";
 import { HOUR, type Key, keeperId, Ledger, newKey } from "../testing/authority-ledger.js";
-import { ledgerSources, TEST_LICENSE_KEY_FILE, TEST_LICENSE_KEYS, testLicense } from "../testing/authority-run.js";
+import {
+  type LedgerFaults,
+  ledgerSources,
+  TEST_LICENSE_KEY_FILE,
+  TEST_LICENSE_KEYS,
+  testLicense,
+} from "../testing/authority-run.js";
 import { signPolicy } from "../testing/policy-change.js";
 import {
   deterministicRandom,
@@ -68,7 +75,7 @@ function world(): World {
   return { estate, config, paths, L, a };
 }
 
-function runOnce(w: World, index: number): Promise<RunResult> {
+function runOnce(w: World, index: number, faults: () => LedgerFaults = () => ({})): Promise<RunResult> {
   installAwsMocks(w.estate.clock, w.estate.scenario);
   return runLifecycle({
     config: w.config,
@@ -79,9 +86,9 @@ function runOnce(w: World, index: number): Promise<RunResult> {
     random: deterministicRandom(`custom-rules-${index}`),
     ...buildStages({
       ...w.estate.deps(index),
-      authority: () => ledgerSources(w.L, () => ({})),
+      authority: () => ledgerSources(w.L, faults),
       authorityClock: () => new FoldClock({ wall: () => w.estate.clock.now(), mono: () => 0 }),
-      gateAuthority: () => ledgerSources(w.L, () => ({})),
+      gateAuthority: () => ledgerSources(w.L, faults),
       gateClock: () => new FoldClock({ wall: () => w.estate.clock.now(), mono: () => 0 }),
     }),
   });
@@ -99,14 +106,12 @@ const IMDS1: Wdc1Rule = rule(
   },
 );
 
-function sign(w: World, body: Wdc1Rule, status: "shadow" | "live"): void {
+// `before` is the rule set the ledger already holds: a change signed over another one is refused as stale.
+function sign(w: World, body: Wdc1Rule, status: "shadow" | "live", before: Json = {}): Json {
   w.L.t = w.estate.clock.now();
-  signPolicy(w.L, w.a, {
-    key: "rules.custom",
-    op: "set",
-    subject: body.id,
-    value: entryOf(body, status, "c".repeat(64)).entry,
-  });
+  const value = entryOf(body, status, "c".repeat(64)).entry as unknown as Json;
+  signPolicy(w.L, w.a, { key: "rules.custom", op: "set", subject: body.id, value }, { before });
+  return { [body.id]: value };
 }
 
 /** Every finding the run stored on its board (findings/<run_id>.json.gz). */
@@ -128,15 +133,24 @@ describe("customer rules in the sweep", () => {
   let unsigned: RunResult;
   let first: RunResult;
   let second: RunResult;
+  let edited: RunResult;
+  let off: RunResult;
   beforeAll(async () => {
     // Run 1: the rule exists only as a draft (never signed): nothing runs it.
     unsigned = await runOnce(w, 1);
-    sign(w, IMDS1, "live");
+    const signed = sign(w, IMDS1, "live");
     w.estate.clock.advance(2 * day);
     first = await runOnce(w, 2);
     w.estate.clock.advance(2 * day);
     second = await runOnce(w, 3);
-  }, TIMEOUT * 3);
+    const replaced = sign(w, { ...IMDS1, version: 2 }, "live", signed);
+    w.estate.clock.advance(2 * day);
+    edited = await runOnce(w, 4);
+    w.L.t = w.estate.clock.now();
+    signPolicy(w.L, w.a, { key: "rules.custom", op: "unset", subject: IMDS1.id }, { before: replaced });
+    w.estate.clock.advance(2 * day);
+    off = await runOnce(w, 5);
+  }, TIMEOUT * 5);
 
   it("never runs a rule nobody signed", () => {
     expect(unsigned.state).not.toBe("FAILED");
@@ -163,5 +177,57 @@ describe("customer rules in the sweep", () => {
     expect(upgrades(w)).toHaveLength(1);
     expect(changed(second).map((f) => f.state)).toEqual(["RESOLVED"]);
     expect(second.artifacts.findings.some((f) => f.rule_id === "CR-001")).toBe(true);
+  });
+
+  it("drops the open rows of the rule as it was once it is edited, and all of them once it is turned off", () => {
+    const rows = (r: RunResult) => storedBoard(w, r).filter((f) => f.rule_id === "CR-001");
+    const failed = (r: RunResult) =>
+      r.artifacts.findings.filter((f) => f.rule_id === "V-025" && f.facts.code === "RULE_ERROR");
+    expect(rows(second).map((f) => f.rule_version)).toContain("1.0");
+    expect(rows(edited).length).toBeGreaterThan(0);
+    expect(new Set(rows(edited).map((f) => `${f.rule_version} ${f.state}`))).toEqual(new Set(["2.0 NEW"]));
+    expect(off.state).not.toBe("FAILED");
+    expect(rows(off)).toEqual([]);
+    expect([...failed(edited), ...failed(off)]).toEqual([]);
+  });
+});
+
+describe("the open rows of a customer rule over a ledger that was not read, and after an edit in place", () => {
+  const w = world();
+  // The same rule and version, looking for the opposite.
+  const OTHER: Wdc1Rule = {
+    ...IMDS1,
+    match: { over: "asset", kind: "ec2.instance", where: { eq: ["MetadataOptions.HttpTokens", "optional"] } },
+  } as Wdc1Rule;
+  let first: RunResult;
+  let unread: RunResult;
+  let edited: RunResult;
+  beforeAll(async () => {
+    const signed = sign(w, IMDS1, "live");
+    w.estate.clock.advance(2 * day);
+    first = await runOnce(w, 1);
+    // The ledger is refused and there is no last known good to hold in its place: the fold is empty, and says nothing.
+    for (const key of [...w.estate.bucket.objects.keys()])
+      if (key.includes("/authority-lkg/")) w.estate.bucket.objects.delete(key);
+    w.estate.clock.advance(2 * day);
+    unread = await runOnce(w, 2, () => ({ hub: "fail" }));
+    sign(w, OTHER, "live", signed);
+    w.estate.clock.advance(2 * day);
+    edited = await runOnce(w, 3);
+  }, TIMEOUT * 3);
+  const rows = (r: RunResult) =>
+    storedBoard(w, r)
+      .filter((f) => f.rule_id === "CR-001")
+      .map((f) => `${f.rule_version} ${f.state}`);
+
+  it("holds them while the ledger is not read", () => {
+    expect(rows(first).length).toBeGreaterThan(0);
+    expect(unread.state).not.toBe("FAILED");
+    expect(rows(unread)).toEqual(rows(first).map(() => "1.0 UNOBSERVED"));
+  });
+
+  it("closes the ones the new match does not make, under the version it kept, and calls none of them fixed", () => {
+    expect(edited.state).not.toBe("FAILED");
+    expect(rows(edited)).toEqual([]);
   });
 });

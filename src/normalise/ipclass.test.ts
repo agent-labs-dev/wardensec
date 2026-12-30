@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OUTSIDE_CLASSES } from "../rules/clauses/V-017a.js";
 import { IpClassifier, inCidr, isPrivateAddress, netPrefix, parseCidr, parseIp } from "./ipclass.js";
 
 describe("ip parsing", () => {
@@ -110,6 +111,58 @@ describe("IpClassifier", () => {
     expect(c.classify("10.0.12.7", undefined, "vpce-0def")).toBe("unknown");
     expect(c.classify("10.0.12.7")).toBe("unknown");
     expect(c.endpoints).toBe(1);
+  });
+
+  describe("a source address inside the estate's egress that came through a VPC endpoint", () => {
+    const OWN = "111122223333";
+    const OUTSIDE = "444455556666";
+    const own = IpClassifier.from(
+      ["198.51.100.0/24", "10.20.0.0/16"],
+      ["203.0.113.9"],
+      ["2001:db8:aa::1"],
+      ["vpce-0abc"],
+      ["203.0.113.0/25"],
+      ["198.51.100.66"],
+      ["198.51.100.99"],
+      [OWN],
+    );
+    const copied = ["198.51.100.42", "10.20.3.4", "203.0.113.9", "2001:db8:aa::1"];
+
+    it("is outside when somebody else owns the endpoint, whatever range their VPC copied", () => {
+      for (const ip of copied) {
+        expect(own.classify(ip, undefined, "vpce-0evil", OUTSIDE), ip).toBe("unknown");
+        expect(OUTSIDE_CLASSES.has(own.classify(ip, undefined, "vpce-0evil", OUTSIDE)), ip).toBe(true);
+        // The owner absent or not an account id leaves the endpoint unplaced.
+        expect(own.classify(ip, undefined, "vpce-0evil"), ip).toBe("unknown");
+        expect(own.classify(ip, undefined, "vpce-0evil", `${OWN} `), ip).toBe("unknown");
+        // A call one of the caller's own services forwards keeps the address, and is no nearer.
+        expect(own.classify(ip, "lambda.amazonaws.com", "vpce-0evil", OUTSIDE), ip).toBe("unknown");
+      }
+      // An address picked inside a VPC says nothing about AWS's published ranges either.
+      expect(own.classify("203.0.113.50", undefined, "vpce-0evil", OUTSIDE)).toBe("unknown");
+    });
+
+    it("still names a listed address", () => {
+      expect(own.classify("198.51.100.66", undefined, "vpce-0evil", OUTSIDE)).toBe("tor_exit");
+      expect(own.classify("198.51.100.99", undefined, "vpce-0evil", OUTSIDE)).toBe("known_bad");
+    });
+
+    it("stays the estate's own over the internet, through a listed endpoint, or through a watched account's new one", () => {
+      for (const ip of copied) {
+        expect(own.classify(ip), ip).toBe("org_egress");
+        expect(own.classify(ip, undefined, ""), ip).toBe("org_egress");
+        expect(own.classify(ip, undefined, "vpce-0abc"), ip).toBe("org_egress");
+        expect(own.classify(ip, undefined, "vpce-0abc", OWN), ip).toBe("org_egress");
+        expect(own.classify(ip, undefined, "vpce-0new", OWN), ip).toBe("org_egress");
+      }
+      expect(own.classify("172.16.0.9", undefined, "vpce-0new", OWN)).toBe("org_egress");
+      // A VPC may number its hosts from public space, as every dual-stack one does; the endpoint still says whose it is.
+      for (const ip of ["192.0.2.8", "2600:1f18:1234:5600::10"]) {
+        expect(own.classify(ip, undefined, "vpce-0new", OWN), ip).toBe("org_egress");
+        expect(own.classify(ip, undefined, "vpce-0new", OUTSIDE), ip).toBe("unknown");
+      }
+      expect(own.classify("cloudformation.amazonaws.com", undefined, "vpce-0evil", OUTSIDE)).toBe("aws_service");
+    });
   });
 
   it("classifies the configured NAT/EIP inventory as org_egress and everything else unknown", () => {

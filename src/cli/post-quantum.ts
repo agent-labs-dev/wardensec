@@ -14,7 +14,7 @@ import { ownStdout } from "../obs/stdio-guard.js";
 import { renderPostQuantumReport } from "../render/post-quantum.js";
 import { ulid } from "../run/lifecycle.js";
 import { collectAlbPostQuantum } from "../run/pq-alb.js";
-import { albPolicyReadsFrom } from "../run/pq-alb-reads.js";
+import { albPolicyReadsFrom, inventoryReadOptions } from "../run/pq-alb-reads.js";
 import { addApiEndpointSurfaces, apiEndpointReadsFrom } from "../run/pq-api-endpoints.js";
 import { addCloudFrontSurfaces, cloudFrontReadsFrom } from "../run/pq-cloudfront.js";
 import { addLoadBalancerSurfaces, classicElbReadsFrom } from "../run/pq-load-balancers.js";
@@ -55,24 +55,25 @@ export const postQuantumCommand: CommandHandler = async (ctx) => {
         ...(target.startsWith("cn-") ? { dnsSuffix: "amazonaws.com.cn" } : {}),
       });
       const { account, date } = await stsClient(options(region)).getCallerIdentity();
+      const inventory = (target: string) => inventoryReadOptions(options(target));
       const ready = () => binding.ready();
       const input = {
         account,
         timestamp: date.toISOString(),
         regions: command.regions,
-        client: (target: string) => albPolicyReadsFrom(albPolicyClient(options(target)), ready),
+        client: (target: string) => albPolicyReadsFrom(albPolicyClient(inventory(target)), ready),
       };
       const alb = await collectAlbPostQuantum(input);
       const nlb = await collectAlbPostQuantum({ ...input, kind: "network" });
       const loadBalancers = await addLoadBalancerSurfaces(alb, nlb, (target) =>
-        classicElbReadsFrom(classicElbClient(options(target)), ready),
+        classicElbReadsFrom(classicElbClient(inventory(target)), ready),
       );
       const cloudFront = await addCloudFrontSurfaces(
         loadBalancers,
-        cloudFrontReadsFrom(cloudFrontInventoryClient(options(region)), ready),
+        cloudFrontReadsFrom(cloudFrontInventoryClient(inventory(region)), ready),
       );
       return await addApiEndpointSurfaces(cloudFront, (target) =>
-        apiEndpointReadsFrom(apiGatewayEndpointsClient(options(target)), appSyncClient(options(target)), ready),
+        apiEndpointReadsFrom(apiGatewayEndpointsClient(inventory(target)), appSyncClient(inventory(target)), ready),
       );
     } finally {
       clients.destroy();

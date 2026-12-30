@@ -24,6 +24,8 @@ import {
 import { clockOnWords } from "../now.js";
 import { severityBadge } from "../severity.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
+import { START_WORDS } from "../words/start.js";
+import { WHERE_WORDS } from "../words/vuln-detail.js";
 import { vulnStateSentence } from "../words/vuln-state.js";
 import {
   ACCEPTED_REASON_WORD,
@@ -47,7 +49,7 @@ import { isoDateTimeWords } from "../words/when.js";
 import { hardenAnchor } from "./harden.js";
 import { rowId } from "./settings/row.js";
 import { enableBody } from "./vuln-enable.js";
-import { searchForm } from "./vuln-inventory.js";
+import { SEARCH_PATH, WHERE_PATH } from "./vuln-inventory.js";
 import { advLink, resLink, shortSubject, subjectHtml } from "./vuln-links.js";
 import { heldBy, readCanonicalAdvisory, readVulnState } from "./vuln-read.js";
 import { vulnRepairTemplates, vulnUnitRepairs } from "./vuln-repairs.js";
@@ -59,7 +61,10 @@ export { shortSubject } from "./vuln-links.js";
 
 export const FIX_NOW_CARDS = 10;
 const TABLE_ROWS = 100;
+// Lower priority is the last thing to read: ten rows, and the rest behind its fold.
 const SIDE_ROWS = 50;
+const GROUPING_ROWS = 10;
+export const LONG_TAIL_PAGE = 25;
 
 export const BAND_ANCHOR: Readonly<Record<Band, string>> = {
   fix_now: "fix-now",
@@ -120,6 +125,11 @@ export function readFilters(q: URLSearchParams): LongTailFilters {
   const fix = yesNo(q.get("fix"));
   if (fix !== undefined) out.fix = fix;
   return out;
+}
+
+/** The page a request asks for; anything that is not a plain number is the first. */
+export function pageOf(v: string | null): number {
+  return v !== null && /^[1-9]\d{0,5}$/.test(v) ? Number(v) : 1;
 }
 
 export function applyFilters(rows: readonly LongTailRow[], f: LongTailFilters): LongTailRow[] {
@@ -256,7 +266,7 @@ function matchesList(u: VulnUnitView, keeper: boolean): string {
             ? ""
             : m.finding != null && FINDING_ID.test(m.finding)
               ? `<a class="button" href="/${escHtml(m.finding)}#decide">${escHtml(CARD_WORDS.accept)}</a>`
-              : `<span class="muted">${escHtml(m.finding === null ? CARD_WORDS.no_finding : CARD_WORDS.finding_unread)}</span>`;
+              : `<span class="muted">${escHtml(m.finding === null ? CARD_WORDS.no_finding : m.finding_next_scan ? CARD_WORDS.finding_next_scan : CARD_WORDS.finding_unread)}</span>`;
           return `<tr><td data-label="Advisory">${advLink(m.advisory)}</td><td data-label="What">${resLink(m.handle, subjectHtml(m.name ?? u.subject))}</td><td data-label="Confidence">${escHtml(CONFIDENCE_WORD[m.confidence])}${m.confidence === "name_only" ? ` <span class="muted">${escHtml(CARD_WORDS.name_only_note)}</span>` : ""}</td><td data-label="Decision">${accept}</td></tr>`;
         })
         .join("")}</tbody></table>`,
@@ -359,6 +369,11 @@ function strip(
   return `<p class="vstrip">${parts.join(" · ")}</p>${stale}`;
 }
 
+function advisorySearch(): string {
+  const W = WHERE_WORDS;
+  return `<form method="get" action="${SEARCH_PATH}" class="settings-find" role="search"><label for="advisory-q">${escHtml(W.search_label)}</label><input id="advisory-q" type="text" name="q" maxlength="64" autocomplete="off" spellcheck="false" placeholder="CVE-2026-12345"><button type="submit">${escHtml(W.go)}</button></form><p><a href="${WHERE_PATH}">${escHtml(W.title)}</a></p>`;
+}
+
 function subnav(): string {
   const items: [string, string][] = [
     ["#fixes", SECTION_WORDS.fixes],
@@ -426,7 +441,49 @@ function yn(f: boolean | undefined): string | undefined {
   return f === undefined ? undefined : f ? "yes" : "no";
 }
 
-function longTailSection(m: VulnPageModel, f: LongTailFilters): string {
+/** The matches of one resource, in the order the list holds them. */
+function byResource(rows: readonly LongTailRow[]): (readonly [LongTailRow, ...LongTailRow[]])[] {
+  const groups = new Map<string, [LongTailRow, ...LongTailRow[]]>();
+  for (const r of rows) {
+    const key = [r.handle, r.account, r.region, r.kind].join("\u0000");
+    const had = groups.get(key);
+    if (had === undefined) groups.set(key, [r]);
+    else had.push(r);
+  }
+  return [...groups.values()];
+}
+
+/** One match: its advisory, then only what differs from the list's usual answer, which the list states once above. */
+function matchLine(r: LongTailRow): string {
+  const notes: (string | null)[] = [
+    r.exploited === "none" ? null : EXPLOITED_WORD[r.exploited],
+    r.internet ? FILTER_WORDS.note_internet : null,
+    r.confidence === "confirmed" ? null : CONFIDENCE_WORD[r.confidence],
+    r.fix_available ? null : FILTER_WORDS.note_no_fix,
+  ];
+  const said = notes.filter((n) => n !== null);
+  return `${advLink(r.advisory)}${said.length === 0 ? "" : ` ${escHtml(said.join(", "))}`}`;
+}
+
+function resourceRow(rows: readonly [LongTailRow, ...LongTailRow[]]): string {
+  const r = rows[0];
+  const matches =
+    rows.length === 1
+      ? matchLine(r)
+      : `<details class="fold"><summary>${escHtml(FILTER_WORDS.advisories(rows.length))}</summary><ul>${rows
+          .map((x) => `<li>${matchLine(x)}</li>`)
+          .join("")}</ul></details>`;
+  return `<tr><td data-label="What">${resLink(r.handle, untrustedHtml(shortSubject(r.name).name))}</td><td data-label="Kind">${escHtml(KIND_WORD[r.kind])}</td><td data-label="Account">${escHtml(r.account_label || r.account || FILTER_WORDS.no_account)}</td><td data-label="Region">${escHtml(r.region === "" ? FILTER_WORDS.no_region : r.region)}</td><td data-label="Advisory">${matches}</td></tr>`;
+}
+
+function longTailPager(f: LongTailFilters, page: number, pages: number): string {
+  if (pages < 2) return "";
+  const link = (n: number, label: string, rel: string): string =>
+    `<a class="button" rel="${rel}" href="${escHtml(`/vulnerabilities${filterQuery(f, { page: String(n) })}#long-tail`)}">${escHtml(label)}</a>`;
+  return `<nav class="button-row" aria-label="${escHtml(FILTER_WORDS.pages)}" data-pagination>${page > 1 ? link(page - 1, FILTER_WORDS.previous, "prev") : ""}<span class="muted">${escHtml(FILTER_WORDS.page(page, pages))}</span>${page < pages ? link(page + 1, FILTER_WORDS.next, "next") : ""}</nav>`;
+}
+
+function longTailSection(m: VulnPageModel, f: LongTailFilters, asked: number): string {
   const all = m.long_tail;
   const shown = applyFilters(all, f);
   const pairs = (xs: readonly string[]): [string, string][] => distinct(xs).map((x) => [x, x]);
@@ -475,26 +532,22 @@ function longTailSection(m: VulnPageModel, f: LongTailFilters): string {
   ].join(
     " ",
   )} <button type="submit">${escHtml(FILTER_WORDS.apply)}</button> <a href="/vulnerabilities#long-tail">${escHtml(FILTER_WORDS.clear)}</a></fieldset></form>`;
-  const row = (r: (typeof shown)[number]): string =>
-    `<tr><td data-label="Band">${escHtml(BAND_NAME[r.band])}</td><td data-label="Advisory">${advLink(r.advisory)}</td><td data-label="What">${resLink(r.handle, subjectHtml(r.name))}</td><td data-label="Kind">${escHtml(KIND_WORD[r.kind])}</td><td data-label="Account">${escHtml(r.account_label || r.account || FILTER_WORDS.no_account)}</td><td data-label="Region">${escHtml(r.region === "" ? FILTER_WORDS.no_region : r.region)}</td><td data-label="Exploited">${escHtml(EXPLOITED_WORD[r.exploited])}</td><td data-label="Internet">${r.internet ? escHtml(FILTER_WORDS.yes) : escHtml(FILTER_WORDS.no)}</td><td data-label="Confidence">${escHtml(CONFIDENCE_WORD[r.confidence])}</td><td data-label="Fix">${r.fix_available ? escHtml(FILTER_WORDS.yes) : escHtml(FILTER_WORDS.no)}</td></tr>`;
-  const head = `<thead><tr><th>Band</th><th>Advisory</th><th>What</th><th>Kind</th><th>Account</th><th>Region</th><th>Exploited</th><th>Internet</th><th>Confidence</th><th>Fix</th></tr></thead>`;
+  const groups = byResource(shown);
+  const pages = Math.max(1, Math.ceil(groups.length / LONG_TAIL_PAGE));
+  const page = Math.min(pages, Math.max(1, asked));
   const table =
-    shown.length === 0
+    groups.length === 0
       ? `<p class="empty-line">${escHtml(SECTION_WORDS.long_tail_none)}</p>`
-      : `<div class="vscroll"><table class="vtbl vlong">${head}<tbody>${shown.slice(0, TABLE_ROWS).map(row).join("")}</tbody></table></div>`;
-  // Every matching row is on the page: past the first hundred, behind one fold, so the count above is what the page
-  // holds and nothing is reachable only through a download.
-  const rest = shown.slice(TABLE_ROWS);
-  const more =
-    rest.length === 0
-      ? ""
-      : `<details class="fold"><summary>${escHtml(FILTER_WORDS.rest(rest.length))}</summary><div class="vscroll"><table class="vtbl vlong">${head}<tbody>${rest.map(row).join("")}</tbody></table></div></details>`;
+      : `<p class="muted">${escHtml(FILTER_WORDS.usual)}</p><div class="vscroll"><table class="vtbl vlong"><thead><tr><th>What</th><th>Kind</th><th>Account</th><th>Region</th><th>Advisories</th></tr></thead><tbody>${groups
+          .slice((page - 1) * LONG_TAIL_PAGE, page * LONG_TAIL_PAGE)
+          .map(resourceRow)
+          .join("")}</tbody></table></div>${longTailPager(f, page, pages)}`;
   const csv = `/vulnerabilities/long-tail.csv${filterQuery(f)}`;
   const json = `/vulnerabilities/long-tail.json${filterQuery(f)}`;
   const rawCsv = `/vulnerabilities/long-tail.csv${filterQuery(f, { raw: "1" })}`;
   const rawJson = `/vulnerabilities/long-tail.json${filterQuery(f, { raw: "1" })}`;
   const downloads = `<p class="vdl"><a class="button" href="${escHtml(csv)}">${escHtml(FILTER_WORDS.csv)}</a> <a class="button" href="${escHtml(json)}">${escHtml(FILTER_WORDS.json)}</a></p><p class="muted">${escHtml(FILTER_WORDS.handles_note)} <a href="${escHtml(rawCsv)}">${escHtml(FILTER_WORDS.csv)} with names</a> · <a href="${escHtml(rawJson)}">${escHtml(FILTER_WORDS.json)} with names</a></p>`;
-  return `<section class="card" id="long-tail"><h2>${escHtml(SECTION_WORDS.long_tail)}</h2><p class="lede">${escHtml(SECTION_WORDS.long_tail_lede)}</p>${form}<p class="muted">${escHtml(shown.length > TABLE_ROWS ? FILTER_WORDS.split(shown.length, TABLE_ROWS) : FILTER_WORDS.shown(shown.length, all.length))}</p>${table}${more}${downloads}</section>`;
+  return `<section class="card" id="long-tail"><h2>${escHtml(SECTION_WORDS.long_tail)}</h2><p class="lede">${escHtml(SECTION_WORDS.long_tail_lede)}</p>${form}<p>${escHtml(FILTER_WORDS.matched(shown.length, all.length, groups.length))}</p>${table}${downloads}</section>`;
 }
 
 function acceptedRow(r: AcceptedRow, now: number): string {
@@ -571,12 +624,12 @@ function sideSection(id: string, title: string, lede: string, rows: readonly Sid
       ? `<p class="empty-line">${escHtml(SECTION_WORDS.tables_none)}</p>`
       : expandable(
           rows,
-          SIDE_ROWS,
+          GROUPING_ROWS,
           (part) =>
-            `<table class="vtbl"><thead><tr><th>${escHtml(head)}</th><th>Band</th><th>Matches</th></tr></thead><tbody>${part
+            `<table class="vtbl"><thead><tr><th>${escHtml(head)}</th><th>Priority</th><th>Matches</th></tr></thead><tbody>${part
               .map(
                 (r) =>
-                  `<tr><td data-label="${escHtml(head)}">${r.html}</td><td data-label="Band">${escHtml(BAND_NAME[BANDS[r.worst] ?? "long_tail"])}</td><td data-label="Matches">${fmt(r.count)}</td></tr>`,
+                  `<tr><td data-label="${escHtml(head)}">${r.html}</td><td data-label="Priority">${escHtml(BAND_NAME[BANDS[r.worst] ?? "long_tail"])}</td><td data-label="Matches">${fmt(r.count)}</td></tr>`,
               )
               .join("")}</tbody></table>`,
         );
@@ -622,6 +675,8 @@ export interface VulnPageOptions {
   readonly now_ms: number;
   readonly filters: LongTailFilters;
   readonly unit: string | null;
+  /** The page of the lower-priority list, from 1. */
+  readonly page?: number;
   readonly keeper: boolean;
   /** Harden's proposal rows (the live snapshot's `harden`), for each Fix-now card's link to its fix proposal. */
   readonly harden?: readonly { readonly id: string; readonly findings: readonly string[] }[];
@@ -645,7 +700,7 @@ function sourcesSection(read: VulnSourceReads | undefined): string {
     .map(([source, label]) => {
       const receipts = read.receipts.filter((r) => r.source === source);
       if (receipts.length === 0) {
-        return `<tr><th scope="row">${escHtml(label ?? source)}</th><td>${escHtml(unread)}</td></tr>`;
+        return `<tr><th scope="row">${escHtml(label ?? source)}</th><td data-label="${escHtml(W.result)}">${escHtml(unread)}</td></tr>`;
       }
       if (receipts.length <= 2) {
         const inline = receipts
@@ -655,7 +710,7 @@ function sourcesSection(read: VulnSourceReads | undefined): string {
             return r.state === "read" ? W.read(scope, r.resources_seen) : W.answer(states[r.state], scope);
           })
           .join(" · ");
-        return `<tr><th scope="row">${escHtml(label ?? source)}</th><td>${escHtml(inline)}</td></tr>`;
+        return `<tr><th scope="row">${escHtml(label ?? source)}</th><td data-label="${escHtml(W.result)}">${escHtml(inline)}</td></tr>`;
       }
       const readReceipts = receipts.filter((r) => r.state === "read");
       const totalResources = readReceipts.reduce((sum, r) => sum + r.resources_seen, 0);
@@ -686,11 +741,11 @@ function sourcesSection(read: VulnSourceReads | undefined): string {
           const place = "region" in r.scope ? r.scope.region : r.scope.cluster;
           const scope = accounts.size > 1 ? `${place} (${r.scope.account})` : place;
           const answer = r.state === "read" ? `${fmt(r.resources_seen)}` : states[r.state];
-          return `<tr><td>${escHtml(scope)}</td><td>${escHtml(answer)}</td></tr>`;
+          return `<tr><td data-label="Scope">${escHtml(scope)}</td><td data-label="Result">${escHtml(answer)}</td></tr>`;
         })
         .join("");
       const fold = `<details class="fold" data-source-regions><summary>${escHtml(W.breakdown(receipts.length))}</summary><table class="vtbl"><thead><tr><th>Scope</th><th>Result</th></tr></thead><tbody>${detailRows}</tbody></table></details>`;
-      return `<tr><th scope="row">${escHtml(label ?? source)}</th><td><p data-source-summary>${escHtml(summaryLine)}</p>${fold}</td></tr>`;
+      return `<tr><th scope="row">${escHtml(label ?? source)}</th><td data-label="${escHtml(W.result)}"><p data-source-summary>${escHtml(summaryLine)}</p>${fold}</td></tr>`;
     })
     .join("");
   return `<section class="card" id="source-reads"><h2>${escHtml(W.title)}</h2><p>${escHtml(isoDateTimeWords(read.at))}</p><table class="vtbl"><thead><tr><th>${escHtml(W.source)}</th><th>${escHtml(W.result)}</th></tr></thead><tbody>${rows}</tbody></table></section>`;
@@ -716,7 +771,7 @@ export function vulnsBody(state: VulnPageState, o: VulnPageOptions): string {
   const head = `${pageShellHeader(W.title)}<p class="lede">${escHtml(W.lede)}</p>${bandFilter}`;
   if (state.kind === "first_run") {
     const said = state.running === undefined ? W.first_run : W.first_running(state.running);
-    return `${head}<section class="card" id="fixes">${advisoryLine}<p class="empty-line">${escHtml(said)}</p></section>`;
+    return `${head}<section class="card" id="fixes">${advisoryLine}<p class="empty-line">${escHtml(said)} <a href="/runs">${escHtml(START_WORDS.see_scan)}</a></p></section>`;
   }
   if (state.kind === "unread")
     return `${head}<section class="card" id="fixes">${advisoryLine}${noticeBox({
@@ -728,7 +783,7 @@ export function vulnsBody(state: VulnPageState, o: VulnPageOptions): string {
       className: "warn",
       exactClass: true,
       tag: "p",
-    })}</section>${sourcesSection(state.source_reads)}`;
+    })}${state.sentence === undefined ? "" : `<p><a href="/runs">Open Runs</a></p>`}</section>${sourcesSection(state.source_reads)}`;
   const m = state.model;
   const unit = o.unit !== null && UNIT_ID.test(o.unit) ? o.unit : null;
   const byBand = (b: Band): VulnUnitView[] => m.units.filter((u) => u.band === b);
@@ -747,14 +802,14 @@ export function vulnsBody(state: VulnPageState, o: VulnPageOptions): string {
     head,
     advisoryLine,
     strip(m, countsOf(m), o.now_ms, state.fetch ?? null),
-    searchForm(),
+    advisorySearch(),
     empty,
     subnav(),
     `<div id="fixes">${fixNowSection(byBand("fix_now"), unit, o.keeper, unitProposals(m.units, o.harden))}</div>`,
     newTodaySection(m),
     unitTable(SECTION_WORDS.this_week, BAND_ANCHOR.this_week, byBand("this_week"), unit, o.keeper),
     unitTable(SECTION_WORDS.plan, BAND_ANCHOR.plan, byBand("plan"), unit, o.keeper),
-    longTailSection(m, o.filters),
+    longTailSection(m, o.filters, o.page ?? 1),
     acceptedSection(m, o.now_ms),
     sideSection("by-resource", SECTION_WORDS.by_resource, SECTION_WORDS.by_resource_lede, g.resources, "What"),
     sideSection("by-advisory", SECTION_WORDS.by_advisory, SECTION_WORDS.by_advisory_lede, g.advisories, "Advisory"),
@@ -834,6 +889,7 @@ async function pageRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     now_ms: ctx.now.getTime(),
     filters: readFilters(ctx.req.query),
     unit: ctx.req.query.get("unit"),
+    page: pageOf(ctx.req.query.get("page")),
     keeper,
     ...hardenRows(live, ctx.deps.config.installedScanner),
     ...(advisory === undefined ? {} : { advisory }),

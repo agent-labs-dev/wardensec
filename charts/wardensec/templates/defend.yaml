@@ -116,7 +116,7 @@ metadata:
   labels: {app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
 rules:
 - {apiGroups: [""], resources: [pods, nodes], verbs: [get, patch]}
-- {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, create, delete]}
+- {apiGroups: ["networking.k8s.io"], resources: [networkpolicies], verbs: [get, list, create, delete]}
 - {apiGroups: ["batch"], resources: [cronjobs], verbs: [get, patch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

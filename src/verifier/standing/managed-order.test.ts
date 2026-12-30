@@ -13,6 +13,7 @@ import { ACCOUNT, DAY, HOUR, keeperId, Ledger, MIN, newKey } from "../../testing
 import { defendTestLicense } from "../../testing/license-keys.js";
 import { defendAuthority, ordersInForce } from "../authority.js";
 import { DEFEND_HARD_LIMITS } from "../judge/limits.js";
+import { EMPTY_STATE, type LedgerState } from "../ledger.js";
 import { nightScope } from "../main.js";
 import { newFacts } from "../steps.js";
 import { rehearsalEnd, rehearsing } from "./night-watch.js";
@@ -171,7 +172,7 @@ function twoOrders() {
       now,
     );
   };
-  const scopeAt = (now = L.now()) => {
+  const scopeAt = (now = L.now(), ledger: LedgerState | null = null, firing = true) => {
     const state = foldAt(now);
     const authority = defendAuthority({
       fold: state,
@@ -181,7 +182,7 @@ function twoOrders() {
       defend_marks: new Map(),
       now,
     });
-    return { state, scope: nightScope({ ...newFacts(), served: state, authority }, now.late) };
+    return { state, scope: nightScope({ ...newFacts(), served: state, authority, ledger }, now.late, null, firing) };
   };
   return { L, a, K1, night, order, scopeAt };
 }
@@ -195,6 +196,17 @@ describe("step 9, beside a managed order in force", () => {
       [night.body_sha256, "night_watch"],
       [order.body_sha256, "managed"],
     ]);
+  });
+
+  it("is handed no order while the pause the verifier recorded after a wrong write stands", () => {
+    const { L, scopeAt } = twoOrders();
+    expect(scopeAt(L.now(), EMPTY_STATE).scope?.orders).toHaveLength(2);
+    const paused = scopeAt(L.now(), { ...EMPTY_STATE, paused: { by: "deviation" } });
+    expect(paused.scope?.orders).toEqual([]);
+    // What an order already did is still put back and finished under it.
+    expect(scopeAt(L.now(), { ...EMPTY_STATE, paused: { by: "deviation" } }, false).scope?.orders).toHaveLength(2);
+    // Nothing a keeper signed says so: the pause is the ledger's alone.
+    expect(ordersInForce(paused.state, L.now())).toHaveLength(2);
   });
 
   // The uninstall card asks for no defend.disable: once the signed removal is in force for the running release, no

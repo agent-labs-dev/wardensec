@@ -1,3 +1,4 @@
+import { ORG_POLICIES_STAY } from "../../footprint/organization-words.js";
 import type { SurvivorReason } from "../../footprint/survivors.js";
 import { staysRendered } from "../../footprint/uninstall-plan.js";
 import { BUCKET_CONTENTS } from "../../footprint/uninstall-words.js";
@@ -160,10 +161,21 @@ export const doneRemovalsLine = (
 ): string[] => (rows.length === 0 ? [] : [`Removed after their stacks: ${namedRemovals(rows, scheduledKeys, false)}.`]);
 
 export const STOPPED_LEAVES = [
-  "What this does not reach, and you remove yourself if it exists: Warden stacks in other accounts (wardensec-org in the management account, member StackSets). This machine keeps its journal and answers until you run warden uninstall --cleanup after removal finishes.",
+  `What this does not reach, and you remove yourself if it exists: Warden stacks in other accounts (wardensec-org in the management account, member StackSets). ${ORG_POLICIES_STAY} This machine keeps its journal and answers until you run warden uninstall --cleanup after removal finishes.`,
   "If setup applied the chart before its first signature, this stopped removal has no approved Kubernetes inventory. Inspect its ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding, ClusterRole and ClusterRoleBinding objects with your own cluster access.",
   "Inspect namespace wardensec and what it holds the same way before removing anything in it: kubectl get all,roles,rolebindings -n wardensec",
 ];
+
+/** What the stopped uninstall does not reach. The organization's part is said whatever the cluster still holds. */
+export const stoppedLeaves = (kubeWriters: boolean, ecs: boolean): string[] =>
+  kubeWriters
+    ? [
+        "For Warden stacks in other accounts, run warden uninstall in the account where each install was approved.",
+        ORG_POLICIES_STAY,
+      ]
+    : ecs
+      ? STOPPED_LEAVES.slice(0, 1)
+      : STOPPED_LEAVES;
 
 export {
   ecsAwsKeepsLines,

@@ -24,6 +24,7 @@ import type { ApprovedChannelSettings, DeploymentApproval } from "./approval.js"
 import type { ClosingCode } from "./closure.js";
 import { defendStageTarget } from "./defend-stage.js";
 import type { ApplierReleaseCheck } from "./release.js";
+import type { StackResult } from "./stack.js";
 
 type PagerRefusal = "APPLIER_PAGER_ROUTE_REQUIRED" | "APPLIER_PAGER_ROUTE_UNREAD";
 
@@ -132,6 +133,25 @@ export async function authorityManifests(input: FoldInput, foundingParams: (hash
   return { release, hashes };
 }
 
+/**
+ * What a change asks of the release index. A move to a release asks everything, and that the index has not ended. A
+ * change on the running release asks that the index lists it, does not withdraw it and does not put it below the
+ * minimum. Closing the console asks only the signatures: it must work on every release, first of all a withdrawn one.
+ */
+export type ReleaseUse = "move" | "change" | "close";
+
+/** `settingsMatch` proves later that a "close" changes this one parameter and nothing else on the live stack. */
+function releaseUse(approved: DeploymentApproval, intent: DeploymentIntent): ReleaseUse {
+  if (approved.releaseDeployment === true) return "move";
+  const only = approved.settings?.length === 1 ? approved.settings[0] : undefined;
+  return only?.stack === "edge" &&
+    only.name === "EdgeEnabled" &&
+    intent.target.name === STACK_NAMES.edge &&
+    intent.parameters.EdgeEnabled === "no"
+    ? "close"
+    : "change";
+}
+
 export interface ApplierPorts {
   readonly accountRole?: () => Promise<AccountRole>;
   readonly installId: string;
@@ -140,8 +160,8 @@ export interface ApplierPorts {
   readonly approvedIntents: (
     planSha256: string,
   ) => Promise<(DeploymentApproval & { readonly authorityGeneration: number }) | null>;
-  /** Accepts only signed releases that meet the current index and age requirements. */
-  readonly verifiedRelease: (releaseSha256: string) => Promise<ApplierReleaseCheck>;
+  /** Accepts only signed releases that meet the index requirements of this use. */
+  readonly verifiedRelease: (releaseSha256: string, use: ReleaseUse) => Promise<ApplierReleaseCheck>;
   /** Only for unprotecting and detaching on the existing signed Edge template. */
   readonly installedEdge?: (
     intent: DeploymentIntent,
@@ -202,7 +222,7 @@ export interface ApplierPorts {
     template: TemplateObject & { readonly file: string; readonly installedEdge?: VerifiedRelease },
     stillApproved: () => Promise<boolean>,
     approval: DeploymentApproval,
-  ) => Promise<"applied" | "unchanged" | "refused">;
+  ) => Promise<StackResult>;
 }
 
 /** Before replacing the load balancer, keep the installed code, template and every unrelated value.
@@ -280,7 +300,8 @@ export async function applySignedDeployment(
   };
   if (!generationMatches(authorityGeneration)) return refused("APPLIER_GENERATION_UNAVAILABLE");
 
-  const checkedRelease = await ports.verifiedRelease(intent.release_sha256);
+  const use = releaseUse(approved, intent);
+  const checkedRelease = await ports.verifiedRelease(intent.release_sha256, use);
   if (checkedRelease !== null && "state" in checkedRelease)
     return {
       ok: false,
@@ -400,7 +421,7 @@ export async function applySignedDeployment(
         await ports.closeApproval(intent, latePagerRefusal);
       return false;
     }
-    const eligible = await ports.verifiedRelease(intent.release_sha256);
+    const eligible = await ports.verifiedRelease(intent.release_sha256, use);
     if (eligible === null || "state" in eligible || eligible.release_sha256 !== intent.release_sha256) return false;
     const current = await ports.approvedIntents(approvalSha256);
     if (

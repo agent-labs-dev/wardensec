@@ -69,6 +69,7 @@ export type PostQuantumReads = {
       readonly port: number | null;
       readonly protocol: Text;
       readonly sslPolicy: Text;
+      readonly redirectsToHttps?: boolean | null;
       readonly certificates: readonly string[];
       readonly mutualAuthentication: {
         readonly mode: Text;

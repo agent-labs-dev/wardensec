@@ -14,8 +14,10 @@ import { matchOf, normaliseCtx, vulnInput } from "../rules/__fixtures__/vulns.js
 import { buildRuleCtx, RuleCtxInput } from "../rules/ctx.js";
 import { V050 } from "../rules/vulns/V-050.js";
 import { Fake, jsonAnswer, serviceOptions, xmlAnswer } from "../testing/__fixtures__/awslite-fake.js";
+import { factsOf } from "../vulns/facts.js";
 import { packageRaw } from "../vulns/inventory.js";
 import type { VulnMatch } from "../vulns/match/index.js";
+import { rank } from "../vulns/rank.js";
 import type { Composition } from "./composition.js";
 import { apiGatewayReadsFrom, elbReadsFrom } from "./lite-reads.js";
 import { type InspectorSeen, type ReachInput, reachIndexOf } from "./vulns-reach.js";
@@ -366,16 +368,31 @@ const balancer = (arn: string, over: Record<string, JsonValue> = {}): EvidenceRe
     instanceTargets_h: [keyed(INSTANCE)],
     ...over,
   });
-const api = (key: string, over: Record<string, JsonValue> = {}): EvidenceRecord =>
-  record("apigw.api", key, {
-    apiType: "rest",
-    endpointType: "REGIONAL",
-    stageCount: 1,
-    stagesRead: true,
-    targetsRead: true,
-    openLambdaTargets_h: [keyed(FUNCTION)],
-    ...over,
-  });
+// Each function an open method names, by its version or alias where one follows the name.
+const routeTo = (target: string): Record<string, JsonValue> => {
+  const [, fn = target, text] = /^(arn:.*:function:[^:]+)(?::(.+))?$/.exec(target) ?? [];
+  const qualifier = text === undefined || text === "$LATEST" ? "latest" : /^[0-9]+$/.test(text) ? "version" : "alias";
+  return { function_h: keyed(fn), qualifier, target_h: keyed(qualifier === "latest" ? fn : target) };
+};
+const api = (
+  key: string,
+  over: Record<string, JsonValue> = {},
+  targets: readonly string[] = over.openLambdaTargets_h === undefined ? [FUNCTION] : [],
+): EvidenceRecord => {
+  const routes = targets.map(routeTo);
+  return {
+    ...record("apigw.api", key, {
+      apiType: "rest",
+      endpointType: "REGIONAL",
+      stageCount: 1,
+      stagesRead: true,
+      targetsRead: true,
+      openLambdaTargets_h: routes.map((r) => r.function_h as string),
+      ...over,
+    }),
+    volatile: routes.length === 0 ? {} : { openLambdaRoutes: routes },
+  };
+};
 const world = (id: string, port = 443) =>
   record("ec2.security_group", id, {
     GroupId_h: keyed(id),
@@ -473,6 +490,57 @@ describe("an EC2 instance behind a load balancer", () => {
       complete: true,
       internet: ["public_address_open_sg", "load_balancer"],
     });
+  });
+});
+
+describe("many workloads behind the same balancers", () => {
+  it("works out what stands in front of a balancer once, not once for each workload", () => {
+    const NLB_LISTENER = LISTENER.replace("/app/web/", "/net/edge/");
+    // How often one field of a record is read. The group is read for the way in, the API for what hands the balancer
+    // traffic, and the balancer's own id for the network balancers in front of it.
+    const counted = (r: EvidenceRecord, field: "material" | "source" | "resource", tally: Record<string, number>) => {
+      const value = r[field];
+      tally[field] = 0;
+      return Object.defineProperty(r, field, {
+        enumerable: true,
+        get: () => {
+          tally[field] = (tally[field] ?? 0) + 1;
+          return value;
+        },
+      });
+    };
+    const reads = (count: number) => {
+      const tally: Record<string, number> = {};
+      const ids = Array.from({ length: count }, (_, i) => `i-${String(i).padStart(17, "0")}`);
+      const relay = {
+        ...balancer(NLB, {
+          type: "network",
+          instanceTargets_h: [],
+          listeners: [{ arn_h: keyed(NLB_LISTENER), port: 443, protocol: "TCP" }],
+          balancerTargets_h: [keyed(ALB)],
+        }),
+        volatile: { balancerTargetPaths: [{ balancer_h: keyed(ALB), port: 443, listener_h: keyed(NLB_LISTENER) }] },
+      };
+      const idx = reach([
+        ...ids.map((id) => record("ec2.instance", id, { SecurityGroups: [{ GroupId_h: keyed(GROUP) }] })),
+        group(GROUP, false),
+        counted(world(FRONT), "material", tally),
+        counted(
+          api("http/h1", { apiType: "http", openLambdaTargets_h: [], openListenerTargets_h: [keyed(NLB_LISTENER)] }),
+          "source",
+          tally,
+        ),
+        relay,
+        counted(balancer(ALB, { scheme: "internal", instanceTargets_h: ids.map(keyed) }), "resource", tally),
+      ]);
+      const before = { ...tally };
+      for (const id of ids)
+        expect(idx.of(match(id))?.graph).toEqual({ complete: true, internet: ["load_balancer", "public_api_stage"] });
+      return Object.fromEntries(Object.entries(tally).map(([field, n]) => [field, n - (before[field] ?? 0)]));
+    };
+    const one = reads(1);
+    for (const field of ["material", "source", "resource"]) expect(one[field]).toBeGreaterThan(0);
+    expect(reads(40)).toEqual(one);
   });
 });
 
@@ -1157,4 +1225,660 @@ it("L1 prefers the incomplete pod graph over an unresolved ECS target", () => {
       image,
     )?.graph,
   ).toEqual({ complete: false, reason: "graph_incomplete" });
+});
+
+describe("what the ranking must not call inside, and what it must call open", () => {
+  const PUBLIC = { PublicIpAddress_h: keyed("203.0.113.9") };
+  const inside = { complete: true, internet: [] };
+  const unread = (reason: string) => ({ complete: false, reason });
+  const opens = (id: string, permission: Record<string, JsonValue>) =>
+    record("ec2.security_group", id, { GroupId_h: keyed(id), VpcId_h: keyed(TASK_VPC), IpPermissions: [permission] });
+  const listed = (id: string, over: Record<string, JsonValue> = {}) =>
+    opens(id, {
+      IpProtocol: "tcp",
+      FromPort: 443,
+      ToPort: 443,
+      PrefixListIds: [{ PrefixListId_h: keyed("pl-3b927c52") }],
+      ...over,
+    });
+  const graphOf = (resource: string, ...evidence: EvidenceRecord[]) => reach(evidence).of(match(resource))?.graph;
+
+  it("joins what Inspector says of $LATEST to the function, and places the finding on it", () => {
+    const latest = `${FUNCTION}:$LATEST`;
+    const idx = reach([record("lambda.function", FUNCTION, { PolicyRead: "absent" }), api("rest/r1")], {
+      inspector: [{ resource: latest, type: "flaw", vuln_id: adv.id, exploit_available: "YES" }],
+    });
+    expect(idx.inspector(match(FUNCTION), adv)?.exploit_available).toBe("YES");
+    expect(idx.inspector(match(latest), adv)?.exploit_available).toBe("YES");
+    expect(idx.of(match(latest))?.graph).toEqual({ complete: true, internet: ["public_api_stage"] });
+    // No other unqualified word is a version.
+    expect(idx.of(match(`${FUNCTION}:$OLDEST`))).toBeUndefined();
+  });
+
+  describe("a function an API names by version or alias", () => {
+    const fn = record("lambda.function", FUNCTION, { PolicyRead: "absent" });
+    const on = (resource: string, ...targets: string[]) => graphOf(resource, fn, api("rest/r1", {}, targets));
+    const open = { complete: true, internet: ["public_api_stage"] };
+    const latest = [FUNCTION, `${FUNCTION}:$LATEST`];
+
+    const versionUnread = { ...open, version_unread: true };
+
+    it("is open in the version the API runs, and a match on another published version is inside", () => {
+      expect(on(`${FUNCTION}:7`, `${FUNCTION}:7`)).toEqual(open);
+      for (const target of [...latest, `${FUNCTION}:8`]) expect(on(`${FUNCTION}:7`, target)).toEqual(inside);
+    });
+
+    it("stays open for a match on the function alone when the API runs a published version, and says so", () => {
+      const seven = `${FUNCTION}:7`;
+      for (const resource of latest) {
+        for (const target of latest) expect(on(resource, target)).toEqual(open);
+        expect(on(resource, seven)).toEqual(versionUnread);
+        // A route to the code deployed now settles it, in the same API or in another.
+        expect(on(resource, seven, FUNCTION)).toEqual(open);
+        const both = [api("rest/r1", {}, [seven]), api("rest/r2", {}, [FUNCTION])];
+        expect(graphOf(resource, fn, ...both)).toEqual(open);
+        // Nobody outside can call an API with no stage, or one that names another function's version.
+        expect(graphOf(resource, fn, api("rest/r1", { stageCount: 0 }, [seven]))).toEqual(inside);
+        expect(on(resource, `${FUNCTION}-other:7`)).toEqual(inside);
+      }
+    });
+
+    it("is open behind an alias in every version, and says that the version the alias runs was not read", () => {
+      for (const resource of [...latest, `${FUNCTION}:7`]) {
+        expect(on(resource, `${FUNCTION}:live`)).toEqual(versionUnread);
+        // A route that names the version itself settles it, whichever is read first.
+        expect(on(resource, resource, `${FUNCTION}:live`)).toEqual(open);
+        expect(on(resource, `${FUNCTION}:live`, resource)).toEqual(open);
+        // An alias of an API nobody can call reaches nothing.
+        expect(graphOf(resource, fn, api("rest/r1", { stageCount: 0 }, [`${FUNCTION}:live`]))).toEqual(inside);
+        expect(on(resource, `${FUNCTION}-other:live`)).toEqual(inside);
+        // Whether anybody can call the API at all is another question, and that one is still open.
+        const domainOnly = api("rest/r1", { executeApiDisabled: true }, [`${FUNCTION}:live`]);
+        expect(graphOf(resource, fn, domainOnly)).toEqual(unread("targets_unread"));
+      }
+    });
+
+    it("drops the note only where a path settles the version", () => {
+      const alias = api("rest/r1", {}, [`${FUNCTION}:live`]);
+      const url = record("ai.endpoint", FUNCTION, { AuthType: "NONE" });
+      const both = { complete: true, internet: ["lambda_url_auth_none", "public_api_stage"] };
+      // The function's own URL runs the code deployed now, so it says nothing of a published version.
+      expect(graphOf(FUNCTION, fn, alias, url)).toEqual(both);
+      expect(graphOf(`${FUNCTION}:7`, fn, alias, url)).toEqual({ ...both, version_unread: true });
+      // The function's record also holds what the policies of its aliases grant, so a grant names no version.
+      const granted = record("lambda.function", FUNCTION, {
+        PolicyRead: "present",
+        Policy: {
+          Statement: [
+            { Effect: "Allow", Action: ["lambda:InvokeFunctionUrl"], Principal: { Any: true }, Condition: [] },
+          ],
+        },
+      });
+      expect(graphOf(FUNCTION, granted, alias)).toEqual({ ...both, version_unread: true });
+      // A balancer's target is kept without its version. Alone it says nothing of one.
+      const lb = balancer(ALB, { instanceTargets_h: [], lambdaTargets_h: [keyed(FUNCTION)] });
+      expect(graphOf(FUNCTION, fn, alias, lb, world(FRONT))).toEqual({
+        complete: true,
+        internet: ["load_balancer", "public_api_stage"],
+        version_unread: true,
+      });
+      expect(graphOf(FUNCTION, fn, lb, world(FRONT))).toEqual({ complete: true, internet: ["load_balancer"] });
+    });
+
+    it("is open on a record that names the function and not which code of it", () => {
+      for (const resource of [...latest, `${FUNCTION}:7`])
+        expect(graphOf(resource, fn, api("rest/r1", { openLambdaTargets_h: [keyed(FUNCTION)] }))).toEqual(
+          versionUnread,
+        );
+    });
+
+    describe("ranks", () => {
+      const role = (admin: boolean) =>
+        roleRecord("lambda-app", { trust: EC2_TRUST, inline: [admin ? WILDCARD_ADMIN_DOC : READ_ONLY_DOC] });
+      const ranked = (target: string, admin: boolean, exploit = true, resource = `${FUNCTION}:7`) => {
+        const held = role(admin);
+        const holder = record("lambda.function", FUNCTION, {
+          PolicyRead: "absent",
+          Role_h: held.material.Arn_h ?? "",
+        });
+        const m = matchOf({ resource, advisory: adv.id });
+        const r = reach([holder, held, api("rest/r1", {}, [target])], { iam: R2_IAM }).of(m);
+        if (r === undefined) throw new Error("the function was not placed");
+        const f = factsOf({
+          match: m,
+          advisory: {
+            ...adv,
+            impact: "takeover",
+            exploitation: { refs: exploit ? [{ source: "metasploit", date: "2026-01-01" }] : [] },
+          },
+          running: "running",
+          evidence: [],
+          graph: r.graph,
+          power: r.power,
+        });
+        const { band, row, exposure_unknown } = rank(f, { confidence: "confirmed", basis: "ecosystem_advisory" });
+        return { band, row, exposure_unknown, exposure: f.exposure, reason: f.exposure_reason };
+      };
+
+      it.each([
+        [true, true, "fix_now", "F3_public_takeover_internet_admin"],
+        [false, true, "this_week", "W2_public_takeover_reach"],
+        [false, false, "plan", "P1_public_or_takeover_internet"],
+      ] as const)(
+        "with an admin role %s and a public exploit %s: %s, by alias as by version",
+        (admin, exploit, band, row) => {
+          const internet = { band, row, exposure_unknown: undefined, exposure: "internet" };
+          expect(ranked(`${FUNCTION}:7`, admin, exploit)).toEqual({ ...internet, reason: undefined });
+          expect(ranked(`${FUNCTION}:live`, admin, exploit)).toEqual({ ...internet, reason: "targets_unread" });
+        },
+      );
+
+      it("keeps an exploitable flaw with an admin role at fix_now when the API runs a published version", () => {
+        for (const resource of latest)
+          expect(ranked(`${FUNCTION}:7`, true, true, resource)).toEqual({
+            band: "fix_now",
+            row: "F3_public_takeover_internet_admin",
+            exposure_unknown: undefined,
+            exposure: "internet",
+            reason: "targets_unread",
+          });
+        // A match on a published version keeps its exact version: the API runs another one.
+        expect(ranked(`${FUNCTION}:8`, true)).toMatchObject({ band: "this_week", exposure: "inside" });
+      });
+    });
+  });
+
+  describe("a group that admits CloudFront's own prefix list", () => {
+    const named = (id: string, family = "IPv4", over: Record<string, JsonValue> = {}) => ({
+      ...listed(id, over),
+      volatile: { CloudFrontPrefixLists: [{ PrefixListId_h: keyed("pl-3b927c52"), AddressFamily: family }] },
+    });
+    const direct = { complete: true, internet: ["public_address_open_sg"] };
+
+    it("opens a public instance to whoever puts a distribution in front of it, and no private one", () => {
+      const guard = named(GROUP);
+      expect(graphOf(INSTANCE, instance(PUBLIC), guard)).toEqual(direct);
+      expect(reach([instance(PUBLIC), guard]).of(match(INSTANCE))?.path).toContain(guard.eid);
+      expect(graphOf(INSTANCE, instance(), guard)).toEqual(inside);
+      // Each list holds one family of addresses.
+      expect(graphOf(INSTANCE, instance(PUBLIC), named(GROUP, "IPv6"))).toEqual(inside);
+      expect(graphOf(INSTANCE, instance({ has_public_ipv6: true }), named(GROUP, "IPv6"))).toEqual(direct);
+    });
+
+    it("opens a balancer on the listener's port alone", () => {
+      const behind = (guard: EvidenceRecord, scheme = "internet-facing") =>
+        graphOf(INSTANCE, instance(), group(GROUP, false), balancer(ALB, { scheme }), guard);
+      expect(behind(named(FRONT))).toEqual({ complete: true, internet: ["load_balancer"] });
+      expect(behind(named(FRONT, "IPv4", { FromPort: 8443, ToPort: 8443 }))).toEqual(inside);
+      expect(behind(named(FRONT), "internal")).toEqual(inside);
+    });
+
+    it("opens a task with a public address the subnet routes to, or leaves it unknown, and never calls it inside", () => {
+      const eni = taskEni();
+      const own = { ...eni, material: { ...eni.material, Association: { PublicIp_h: keyed("203.0.113.10") } } };
+      const image = taskImage();
+      const graph = (guard: EvidenceRecord) => reach([image, own, guard]).of(match(DIGEST), image)?.graph;
+      const anywhere = opens(GROUP, {
+        IpProtocol: "tcp",
+        FromPort: 443,
+        ToPort: 443,
+        IpRanges: [{ CidrIp: "0.0.0.0/0" }],
+      });
+      expect(graph(named(GROUP))).toEqual(graph(anywhere));
+      expect(graph(named(GROUP))).not.toEqual(inside);
+    });
+
+    it("says nothing of another list on the same group", () => {
+      const both = named(GROUP, "IPv4", {
+        PrefixListIds: [{ PrefixListId_h: keyed("pl-0fedcba9876543210") }],
+      });
+      expect(graphOf(INSTANCE, instance(PUBLIC), both)).toEqual(unread("network_unread"));
+    });
+  });
+
+  describe("a group that admits a prefix list", () => {
+    it("leaves a public instance unknown on any port, and changes nothing for a private one", () => {
+      expect(graphOf(INSTANCE, instance(PUBLIC), listed(GROUP))).toEqual(unread("network_unread"));
+      expect(graphOf(INSTANCE, instance(PUBLIC), listed(GROUP, { IpProtocol: "-1" }))).toEqual(
+        unread("network_unread"),
+      );
+      expect(graphOf(INSTANCE, instance(), listed(GROUP))).toEqual(inside);
+      // ICMP has no port to reach.
+      expect(
+        graphOf(INSTANCE, instance(PUBLIC), listed(GROUP, { IpProtocol: "icmp", FromPort: -1, ToPort: -1 })),
+      ).toEqual(inside);
+    });
+
+    it("leaves what stands behind a balancer unknown when the list covers a listener's port, and only then", () => {
+      const behind = (guard: EvidenceRecord) =>
+        graphOf(INSTANCE, instance(), group(GROUP, false), balancer(ALB), guard);
+      expect(behind(listed(FRONT))).toEqual(unread("network_unread"));
+      expect(behind(listed(FRONT, { FromPort: 8443, ToPort: 8443 }))).toEqual(inside);
+      expect(behind(listed(FRONT, { IpProtocol: "udp" }))).toEqual(inside);
+      expect(behind(world(FRONT))).toEqual({ complete: true, internet: ["load_balancer"] });
+      // An internal balancer has no address on the internet for the list to admit.
+      expect(
+        graphOf(INSTANCE, instance(), group(GROUP, false), balancer(ALB, { scheme: "internal" }), listed(FRONT)),
+      ).toEqual(inside);
+    });
+
+    it("leaves a task with a public address unknown", () => {
+      const eni = taskEni();
+      const task = (association: boolean) => {
+        const image = taskImage();
+        const own = association
+          ? { ...eni, material: { ...eni.material, Association: { PublicIp_h: keyed("203.0.113.10") } } }
+          : eni;
+        return reach([image, own, listed(GROUP)]).of(match(DIGEST), image)?.graph;
+      };
+      expect(task(true)).toEqual(unread("network_unread"));
+      expect(task(false)).toEqual(inside);
+    });
+  });
+
+  describe("an instance's address family", () => {
+    const v6 = { IpProtocol: "tcp", FromPort: 443, ToPort: 443, Ipv6Ranges: [{ CidrIpv6: "::/0" }] };
+    const v4 = { IpProtocol: "tcp", FromPort: 443, ToPort: 443, IpRanges: [{ CidrIp: "0.0.0.0/0" }] };
+    const open = { complete: true, internet: ["public_address_open_sg"] };
+
+    it.each<[string, Record<string, JsonValue>, Record<string, JsonValue>, unknown]>([
+      ["IPv6 only, open to IPv6", { has_public_ipv6: true }, v6, open],
+      ["IPv6 only, open to IPv4", { has_public_ipv6: true }, v4, inside],
+      ["IPv4 only, open to IPv6", PUBLIC, v6, inside],
+      ["IPv4 only, open to IPv4", PUBLIC, v4, open],
+      ["both, open to IPv6", { ...PUBLIC, has_public_ipv6: true }, v6, open],
+    ])("%s", (_name, address, permission, want) => {
+      expect(graphOf(INSTANCE, instance(address), opens(GROUP, permission))).toEqual(want);
+    });
+  });
+
+  describe("an internal application balancer behind a network balancer", () => {
+    const EDGE = "sg-0aaaaaaaaaaaaaaaa";
+    const inner = balancer(ALB, { scheme: "internal" });
+    // Each relay: a listener of the front, and the port of the inner balancer it sends to.
+    const edge = (over: Record<string, JsonValue> = {}, relays: [string, number][] = [["edge-listener", 443]]) => ({
+      ...balancer(NLB, {
+        type: "network",
+        securityGroups_h: [],
+        listeners: [{ arn_h: keyed("edge-listener"), port: 443, protocol: "TCP" }],
+        instanceTargets_h: [],
+        balancerTargets_h: [keyed(ALB)],
+        ...over,
+      }),
+      volatile: {
+        balancerTargetPaths: relays.map(([listener, port]) => ({
+          balancer_h: keyed(ALB),
+          port,
+          listener_h: keyed(listener),
+        })),
+      },
+    });
+    const host = [instance(), group(GROUP, false)];
+
+    it("is open when the front is and its own group admits the world, with both balancers cited", () => {
+      const n = edge();
+      const r = reach([...host, inner, n, world(FRONT)]).of(match(INSTANCE));
+      expect(r?.graph).toEqual({ complete: true, internet: ["load_balancer"] });
+      expect(r?.path).toEqual(expect.arrayContaining([inner.eid, n.eid]));
+    });
+
+    it("is open when its own group admits the front's group", () => {
+      const admits = opens(FRONT, {
+        IpProtocol: "tcp",
+        FromPort: 443,
+        ToPort: 443,
+        UserIdGroupPairs: [{ GroupId_h: keyed(EDGE) }],
+      });
+      const n = edge({ securityGroups_h: [keyed(EDGE)] });
+      expect(graphOf(INSTANCE, ...host, inner, n, world(EDGE), admits)).toEqual({
+        complete: true,
+        internet: ["load_balancer"],
+      });
+      expect(graphOf(INSTANCE, ...host, inner, n, group(EDGE, false), admits)).toEqual(inside);
+    });
+
+    it("is inside when the front is internal, leads elsewhere, or its own group admits only the office", () => {
+      expect(graphOf(INSTANCE, ...host, inner, edge({ scheme: "internal" }), world(FRONT))).toEqual(inside);
+      expect(graphOf(INSTANCE, ...host, inner, edge({ balancerTargets_h: [keyed("other")] }), world(FRONT))).toEqual(
+        inside,
+      );
+      expect(graphOf(INSTANCE, ...host, inner, edge(), group(FRONT, false))).toEqual(inside);
+    });
+
+    it("is unknown when the front's listeners or targets, or its own group, were not read", () => {
+      expect(graphOf(INSTANCE, ...host, inner, edge({ listenersRead: false }), world(FRONT))).toEqual(
+        unread("network_unread"),
+      );
+      expect(
+        graphOf(INSTANCE, ...host, inner, edge({ balancerTargets_h: [], targetsRead: false }), world(FRONT)),
+      ).toEqual(unread("targets_unread"));
+      expect(graphOf(INSTANCE, ...host, inner, edge())).toEqual(unread("network_unread"));
+    });
+
+    describe("with listeners that lead to different places", () => {
+      const TWO = [
+        { arn_h: keyed("edge-listener"), port: 443, protocol: "TCP" },
+        { arn_h: keyed("admin-listener"), port: 8443, protocol: "TCP" },
+      ];
+      const open = { complete: true, internet: ["load_balancer"] };
+
+      it("needs one open listener that leads on to a port the inner balancer listens on", () => {
+        const graph = (n: EvidenceRecord, ...more: EvidenceRecord[]) =>
+          graphOf(INSTANCE, ...host, inner, n, world(FRONT), ...more);
+        expect(graph(edge({ listeners: TWO }))).toEqual(open);
+        // The front sends to a port nothing listens on.
+        expect(graph(edge({ listeners: TWO }, [["edge-listener", 8080]]))).toEqual(inside);
+        // The world reaches one listener, and the other is the one that leads here.
+        const guarded = { listeners: TWO, securityGroups_h: [keyed(EDGE)] };
+        expect(graph(edge(guarded, [["edge-listener", 443]]), world(EDGE, 443))).toEqual(open);
+        expect(graph(edge(guarded, [["admin-listener", 443]]), world(EDGE, 443))).toEqual(inside);
+        expect(graph(edge(guarded, [["admin-listener", 443]]), world(EDGE, 8443))).toEqual(open);
+      });
+
+      it("is unknown when the front names the inner balancer and not which listener leads to it", () => {
+        expect(graphOf(INSTANCE, ...host, inner, edge({}, []), world(FRONT))).toEqual(unread("network_unread"));
+        expect(graphOf(INSTANCE, ...host, inner, edge({ scheme: "internal" }, []), world(FRONT))).toEqual(inside);
+      });
+
+      it("carries an API only through the listener it enters by", () => {
+        const into = (over: Record<string, JsonValue>) =>
+          graphOf(
+            INSTANCE,
+            ...host,
+            inner,
+            edge({ scheme: "internal", listeners: TWO }),
+            group(FRONT, false),
+            api("http/h1", { apiType: "http", openLambdaTargets_h: [], ...over }),
+          );
+        const served = { complete: true, internet: ["public_api_stage"] };
+        expect(into({ openListenerTargets_h: [keyed("edge-listener")] })).toEqual(served);
+        expect(into({ openListenerTargets_h: [keyed("admin-listener")] })).toEqual(inside);
+        // It names the front alone, which leads elsewhere as well.
+        expect(into({ openBalancerTargets_h: [keyed(NLB)] })).toEqual(unread("targets_unread"));
+      });
+    });
+
+    it("carries an API that hands traffic to the front", () => {
+      const a = api("http/h1", {
+        apiType: "http",
+        openLambdaTargets_h: [],
+        openListenerTargets_h: [keyed("edge-listener")],
+      });
+      expect(graphOf(INSTANCE, ...host, inner, edge({ scheme: "internal" }), group(FRONT, false), a)).toEqual({
+        complete: true,
+        internet: ["public_api_stage"],
+      });
+    });
+
+    it("reaches a task the inner balancer hands traffic to", () => {
+      const image = taskImage();
+      const behind = balancer(ALB, {
+        scheme: "internal",
+        instanceTargets_h: [],
+        ipTargets_h: [keyed(TASK_IP)],
+        ipTargetPaths: [{ address_h: keyed(TASK_IP), vpc_h: keyed(TASK_VPC), port: 8080, listener_h: keyed(LISTENER) }],
+      });
+      const backend = opens(GROUP, {
+        IpProtocol: "tcp",
+        FromPort: 8080,
+        ToPort: 8080,
+        UserIdGroupPairs: [{ GroupId_h: keyed(FRONT) }],
+      });
+      const task = (...front: EvidenceRecord[]) =>
+        reach([image, taskEni(), backend, behind, world(FRONT), ...front]).of(match(DIGEST), image)?.graph;
+      expect(task(edge())).toEqual({ complete: true, internet: ["load_balancer"] });
+      expect(task(edge({ scheme: "internal" }))).toEqual(inside);
+      expect(task()).toEqual(inside);
+    });
+
+    describe("whose own group admits a range that was not read", () => {
+      const RANGES: Record<string, JsonValue>[] = [
+        { IpRanges: [{ CidrIp_h: keyed("10.0.0.0/16"), CidrIp_v4prefixlen: 16 }] },
+        { Ipv6Ranges: [{ CidrIpv6_h: keyed("2001:db8::/56"), CidrIpv6_v6prefixlen: 56 }] },
+        { IpRanges: [{ CidrIp: "0.0.0.0/1", CidrIp_v4prefixlen: 1 }] },
+      ];
+      const image = taskImage();
+      const backend = opens(GROUP, {
+        IpProtocol: "tcp",
+        FromPort: 8080,
+        ToPort: 8080,
+        UserIdGroupPairs: [{ GroupId_h: keyed(FRONT) }],
+      });
+      const fn = record("lambda.function", FUNCTION, {
+        PolicyRead: "present",
+        Policy: {
+          Statement: [
+            {
+              Effect: "Allow",
+              Action: ["lambda:InvokeFunction"],
+              Principal: { Service: ["elasticloadbalancing.amazonaws.com"] },
+            },
+          ],
+        },
+      });
+      const every = balancer(ALB, {
+        scheme: "internal",
+        ipTargets_h: [keyed(TASK_IP)],
+        ipTargetPaths: [{ address_h: keyed(TASK_IP), vpc_h: keyed(TASK_VPC), port: 8080, listener_h: keyed(LISTENER) }],
+        lambdaTargets_h: [keyed(FUNCTION)],
+      });
+      const graphs = (permission: Record<string, JsonValue>, ...front: EvidenceRecord[]) => {
+        const guard = opens(FRONT, { IpProtocol: "tcp", FromPort: 443, ToPort: 443, ...permission });
+        const idx = reach([instance(), image, taskEni(), backend, fn, every, guard, ...front]);
+        return {
+          instance: idx.of(match(INSTANCE))?.graph,
+          task: idx.of(match(DIGEST), image)?.graph,
+          function: idx.of(match(FUNCTION))?.graph,
+        };
+      };
+      const all = (graph: unknown) => ({ instance: graph, task: graph, function: graph });
+
+      it.each(RANGES)(
+        "leaves an instance, a task and a function unknown on the port the front sends to (%j)",
+        (range) => {
+          expect(graphs(range, edge())).toEqual(all(unread("network_unread")));
+          expect(graphs({ ...range, FromPort: 0, ToPort: 65535 }, edge())).toEqual(all(unread("network_unread")));
+          expect(graphs({ ...range, IpProtocol: "-1" }, edge())).toEqual(all(unread("network_unread")));
+          const guarded = edge({ securityGroups_h: [keyed(EDGE)] });
+          expect(graphs(range, guarded, world(EDGE))).toEqual(all(unread("network_unread")));
+        },
+      );
+
+      it.each(RANGES)("keeps them inside on another port, or when the world does not reach the front (%j)", (range) => {
+        expect(graphs({ ...range, FromPort: 22, ToPort: 22 }, edge())).toEqual(all(inside));
+        expect(graphs({ ...range, IpProtocol: "udp" }, edge())).toEqual(all(inside));
+        expect(graphs(range, edge({ scheme: "internal" }))).toEqual(all(inside));
+        expect(graphs(range, edge({ securityGroups_h: [keyed(EDGE)] }), group(EDGE, false))).toEqual(all(inside));
+        expect(graphs(range)).toEqual(all(inside));
+      });
+    });
+  });
+
+  describe("an API's backends", () => {
+    const FRONTED = {
+      PolicyRead: "present",
+      Policy: {
+        Statement: [
+          { Effect: "Allow", Action: ["lambda:InvokeFunction"], Principal: { Service: ["apigateway.amazonaws.com"] } },
+        ],
+      },
+    };
+    const elsewhere = (r: EvidenceRecord, over: { account?: string; region?: string }): EvidenceRecord => ({
+      ...r,
+      source: { ...r.source, ...over } as EvidenceRecord["source"],
+    });
+
+    it("reach a function from another account or Region by its ARN", () => {
+      const fn = record("lambda.function", FUNCTION, FRONTED);
+      for (const place of [{ account: "444455556666" }, { region: "eu-west-1" }]) {
+        expect(graphOf(FUNCTION, fn, elsewhere(api("rest/r1"), place))).toEqual({
+          complete: true,
+          internet: ["public_api_stage"],
+        });
+        expect(graphOf(FUNCTION, fn, elsewhere(api("rest/r1", { openLambdaTargets_h: [] }), place))).toEqual(inside);
+        // One whose targets were not read may name it too.
+        expect(
+          graphOf(FUNCTION, fn, elsewhere(api("rest/r1", { openLambdaTargets_h: [], targetsRead: false }), place)),
+        ).toEqual(unread("targets_unread"));
+      }
+    });
+
+    it("leave a task and an instance of the Region unknown when one is a Cloud Map service", () => {
+      const discovery = api("http/h1", { apiType: "http", openLambdaTargets_h: [], openDiscoveryTarget: true });
+      const image = taskImage();
+      const closed = opens(GROUP, { IpProtocol: "tcp", FromPort: 22, ToPort: 22 });
+      const both = (a: EvidenceRecord) => {
+        const idx = reach([image, taskEni(), closed, instance(), a]);
+        return [idx.of(match(DIGEST), image)?.graph, idx.of(match(INSTANCE))?.graph];
+      };
+      expect(both(discovery)).toEqual([unread("targets_unread"), unread("targets_unread")]);
+      expect(both(elsewhere(discovery, { region: "eu-west-1" }))).toEqual([inside, inside]);
+      expect(both(api("http/h1", { ...discovery.material, stageCount: 0 }))).toEqual([inside, inside]);
+      // A function is never registered there.
+      expect(graphOf(FUNCTION, record("lambda.function", FUNCTION, FRONTED), discovery)).toEqual(inside);
+    });
+
+    it("name the balancer of a REST VPC link, and leave the other balancers of the Region alone", () => {
+      const inner = balancer(ALB, { scheme: "internal" });
+      const linked = (arn: string) => api("rest/r1", { openLambdaTargets_h: [], openBalancerTargets_h: [keyed(arn)] });
+      const behind = (a: EvidenceRecord) => graphOf(INSTANCE, instance(), group(GROUP, false), inner, a);
+      expect(behind(linked(ALB))).toEqual({ complete: true, internet: ["public_api_stage"] });
+      expect(behind(linked(NLB))).toEqual(inside);
+    });
+  });
+
+  describe("the order the records came in", () => {
+    const BASE = `arn:aws:elasticloadbalancing:${REGION}:${ACCOUNT}`;
+    const orders = <T>(xs: readonly T[]): T[][] =>
+      xs.length < 2
+        ? [[...xs]]
+        : xs.flatMap((x, i) => orders(xs.filter((_, j) => j !== i)).map((rest) => [x, ...rest]));
+    const front = (name: string, over: Record<string, JsonValue>) =>
+      balancer(`${BASE}:loadbalancer/app/${name}/50dc6c495c0c9188`, {
+        listeners: [{ arn_h: keyed(`${name}-listener`), port: 443, protocol: "HTTPS" }],
+        lambdaTargets_h: [keyed(FUNCTION)],
+        ...over,
+      });
+    // Its group was not read.
+    const guarded = front("guarded", { securityGroups_h: [keyed("sg-unread")] });
+    // The one API into it may still be served by a domain that was not read.
+    const linked = front("linked", { scheme: "internal" });
+    const domain = api("http/h1", {
+      apiType: "http",
+      executeApiDisabled: true,
+      openLambdaTargets_h: [],
+      openListenerTargets_h: [keyed("linked-listener")],
+    });
+    const open = front("open", {});
+    const fn = record("lambda.function", FUNCTION, { PolicyRead: "absent" });
+
+    it.each([
+      ["an EC2 instance", INSTANCE, [instance(), group(GROUP, false)]],
+      ["a Lambda function", FUNCTION, [fn]],
+    ])("does not change what is told of %s behind two balancers", (_name, resource, own) => {
+      const told = (...fronts: EvidenceRecord[]) =>
+        orders(fronts).map((order) => graphOf(resource, ...own, world(FRONT), domain, ...order));
+      expect(told(guarded)).toEqual([unread("network_unread")]);
+      expect(told(linked)).toEqual([unread("targets_unread")]);
+      expect(told(guarded, linked)).toEqual([unread("network_unread"), unread("network_unread")]);
+      const served = { complete: true, internet: ["load_balancer"] };
+      expect(told(guarded, linked, open)).toEqual(Array(6).fill(served));
+    });
+
+    it("tells a function's own unread policy before the targets of what stands in front of it", () => {
+      const unjudged = record("lambda.function", FUNCTION, {});
+      expect(graphOf(FUNCTION, unjudged, world(FRONT), domain, linked)).toEqual(unread("network_unread"));
+      expect(graphOf(FUNCTION, unjudged, world(FRONT), domain, linked, open)).toMatchObject({ complete: true });
+    });
+
+    describe("does not change what is told of an image several ECS tasks run", () => {
+      const EDGE = "sg-0aaaaaaaaaaaaaaaa";
+      const backend = opens(GROUP, {
+        IpProtocol: "tcp",
+        FromPort: 8080,
+        ToPort: 8080,
+        UserIdGroupPairs: [{ GroupId_h: keyed(ALB_GROUP) }, { GroupId_h: keyed(EDGE) }],
+      });
+      const address = (name: string) => keyed(`address-${name}`);
+      const eniOf = (name: string) =>
+        record("ec2.eni", `eni-${name}`, { ...taskEni().material, PrivateIpAddress_h: address(name) });
+      const taskOf = (name: string, role?: EvidenceRecord): Record<string, JsonValue> => ({
+        task_h: keyed(name),
+        cluster_h: keyed("cluster"),
+        created_at: NOW,
+        eni_h: keyed(`eni-${name}`),
+        ...(role === undefined ? {} : { task_role_h: role.material.Arn_h ?? "" }),
+      });
+      const behind = (name: string, over: Record<string, JsonValue>) =>
+        front(name, {
+          instanceTargets_h: [],
+          lambdaTargets_h: [],
+          ipTargets_h: [address(name)],
+          ipTargetPaths: [
+            { address_h: address(name), vpc_h: keyed(TASK_VPC), port: 8080, listener_h: keyed(`${name}-listener`) },
+          ],
+          ...over,
+        });
+      // A network balancer relays to it, and its own group admits a range that was kept as a hash.
+      const relayed = behind("relayed", { scheme: "internal", securityGroups_h: [keyed(ALB_GROUP)] });
+      const relay = {
+        ...balancer(NLB, {
+          type: "network",
+          securityGroups_h: [],
+          listeners: [{ arn_h: keyed("edge-listener"), port: 443, protocol: "TCP" }],
+          instanceTargets_h: [],
+          balancerTargets_h: [relayed.resource.stable_id_h],
+        }),
+        volatile: {
+          balancerTargetPaths: [
+            { balancer_h: relayed.resource.stable_id_h, port: 443, listener_h: keyed("edge-listener") },
+          ],
+        },
+      };
+      const ranged = opens(ALB_GROUP, {
+        IpProtocol: "tcp",
+        FromPort: 443,
+        ToPort: 443,
+        IpRanges: [{ CidrIp_h: keyed("10.0.0.0/16"), CidrIp_v4prefixlen: 16 }],
+      });
+      // The port it sends to was not read.
+      const unplaced = behind("unplaced", { ipTargetPaths: [] });
+      const served = behind("served", { securityGroups_h: [keyed(EDGE)] });
+      const estate = [backend, relayed, relay, ranged, unplaced, served, world(FRONT), world(EDGE)];
+      const enis = ["relayed", "unplaced", "served", "closed"].map(eniOf);
+      const told = (...tasks: Record<string, JsonValue>[]) =>
+        orders(tasks).map((order) => {
+          const image = record("sw.image", DIGEST, { digest: DIGEST, ecs_tasks: order as JsonValue[] });
+          return reach([image, ...enis, ...estate], { iam: R2_IAM }).of(match(DIGEST), image);
+        });
+      const graphsOf = (...tasks: Record<string, JsonValue>[]) => told(...tasks).map((r) => r?.graph);
+
+      it("a gap in the network over one in the targets, and either over inside", () => {
+        expect(graphsOf(taskOf("relayed"))).toEqual([unread("network_unread")]);
+        expect(graphsOf(taskOf("unplaced"))).toEqual([unread("targets_unread")]);
+        expect(graphsOf(taskOf("closed"))).toEqual([inside]);
+        expect(graphsOf(taskOf("closed"), taskOf("unplaced"))).toEqual(Array(2).fill(unread("targets_unread")));
+        expect(graphsOf(taskOf("relayed"), taskOf("unplaced"))).toEqual(Array(2).fill(unread("network_unread")));
+        expect(graphsOf(taskOf("relayed"), taskOf("unplaced"), taskOf("closed"))).toEqual(
+          Array(6).fill(unread("network_unread")),
+        );
+      });
+
+      it("a path from the internet over every gap", () => {
+        expect(graphsOf(taskOf("relayed"), taskOf("unplaced"), taskOf("served"))).toEqual(
+          Array(6).fill({ complete: true, internet: ["load_balancer"] }),
+        );
+      });
+
+      it("the same copy and records each time, and the widest gap beside the most powerful copy", () => {
+        const role = roleRecord("task-app", { trust: EC2_TRUST, inline: [WILDCARD_ADMIN_DOC] });
+        estate.push(role);
+        const [first, ...rest] = told(taskOf("relayed"), taskOf("unplaced", role), taskOf("closed"));
+        expect(first).toMatchObject({ graph: unread("network_unread"), power: { admin_paths: 1 } });
+        for (const r of rest) expect(r).toEqual(first);
+        const [one, other] = told(taskOf("relayed"), taskOf("unplaced"));
+        expect(one).toEqual(other);
+      });
+    });
+  });
 });

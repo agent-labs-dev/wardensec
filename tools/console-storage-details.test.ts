@@ -11,7 +11,7 @@ import { deliveryReceiptWords } from "../src/console/words/run-delivery.js";
 import { eksRemovalScan } from "../src/footprint/__fixtures__/uninstall.js";
 import { writeInventory } from "../src/footprint/inventory.js";
 import { newestInventory } from "../src/footprint/read.js";
-import { type InstallInventory, inventoryKey, parseInventory } from "../src/footprint/record.js";
+import { type InstallInventory, inventoryKey, parseInventory, savedInventory } from "../src/footprint/record.js";
 import { readLaneCountedHits } from "../src/lane/counted-hits.js";
 import { stateKeys } from "../src/model/index.js";
 import { sha256Hex } from "../src/model/primitives.js";
@@ -103,7 +103,7 @@ it.each(["saved", "write failed", "invalid JSON"] as const)(
     await writeInventory(writer, RUN_B, inventory);
     await new Promise((resolve) => setImmediate(resolve));
     const key = `${store.prefix}/${inventoryKey(RUN_B)}`;
-    expect(bucket.getJson(key)).toEqual(base);
+    expect(bucket.getJson(key)).toEqual(savedInventory(base));
     const result = parseInventory(await newestInventory(store)());
     if (!result) throw new Error("Expected inventory");
     if (mode === "saved") {

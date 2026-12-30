@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ZodType } from "zod";
 import { onTheWire } from "../../install/__fixtures__/aws-wire.js";
-import { AwsCallError, type AwsCaller, type AwsService } from "../../install/aws-call.js";
+import { AwsCallError, type AwsCaller, type AwsCallOptions, type AwsService } from "../../install/aws-call.js";
 import { sampleManifest } from "../../release/__fixtures__/release.js";
 import { isTemplate } from "../../release/files.js";
 import type { ReleaseManifestV2 } from "../../release/manifest.js";
@@ -98,7 +98,14 @@ export function recordingAws(handlers: Readonly<Record<string, Handler>>): AwsCa
   const calls: Call[] = [];
   return {
     calls,
-    async call<T>(service: AwsService, action: string, input: Readonly<Record<string, unknown>>, output: ZodType<T>) {
+    async call<T>(
+      service: AwsService,
+      action: string,
+      input: Readonly<Record<string, unknown>>,
+      output: ZodType<T>,
+      opts?: AwsCallOptions,
+    ) {
+      opts?.onSend?.(0);
       calls.push({ service, action, input: { ...input } });
       const h = handlers[`${service}:${action}`];
       if (h === undefined) throw new AwsCallError(service, action, "AccessDenied", 403);

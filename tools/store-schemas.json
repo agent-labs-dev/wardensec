@@ -4,7 +4,7 @@
       "writes": 10,
       "reads_min": 1,
       "shapes": {
-        "records": "9a90c4eb32a2e6a0eabacd0e8e5d76511b36ef0f96950592aa653c10226479dd"
+        "records": "ff760bf99009ddb8522a1b93081942eb2bac72bc5d0cd7104bbed6204b0357d4"
       }
     },
     "config": {
@@ -25,7 +25,7 @@
       }
     },
     "state": {
-      "writes": 27,
+      "writes": 26,
       "reads_min": 17,
       "shapes": {
         "advisory notice outbox": "d1a006dec1eaafd05c5bb033b0757f8cd3739b13a0c7c46142ea1ead2a030085",
@@ -36,7 +36,7 @@
         "agent started": "093102ef5368529e231cb43d0b66e0f573fe902940db9caa7873e5f5f13ec5a8",
         "alert publication checkpoint": "450f836c2f77119ca57f0ce01a0be12b9fed776ea7a709322b6460aba6234e79",
         "alert publication history": "fd37e37f0916f271926e8a81fdc7c070d207790cdd4aa1e4bb1e48fa82ea8597",
-        "authority last known good": "789cf0e80d40eec043c86fe8ad1a09efe755d6932cb7058625e08a240a240081",
+        "authority last known good": "53ab0ea3763727384cd044aea4fa246a4156df8d6f32e02ffe4a9535c9583eed",
         "behavioural aggregates": "bd88d5df9506094476dc1315ab86a5a40e3f463de30b6a392aa94e66a68a16f7",
         "blast sweep": "8a54024096b44a88e3fb909de06c501241f214c6e97ad23044f0156d074cc6f9",
         "cadence": "e6591ee4572300eb9f9d73592b7f31ffe007eb05eca6cc97438088fe4d6dd737",
@@ -60,7 +60,7 @@
         "dashboard history": "c378b0e6d4f6e8b16f9629f4ed8b041c45e11e5732848e5d9586fe68ac15b4d4",
         "dashboard management reads": "afc23b5efb40833df7d88958fb790cf1074b3ab63fa0b4e87ed9ed8c24f659fe",
         "defend heartbeat": "704404eea915208844531e9d6f51cd0d78227c4643e07c4dcb31bf4fba5d2523",
-        "defend records": "fa97a2d1be4a427d3dfd45b016b13da29375b6ab9a09da64ec4b62196ee9dc35",
+        "defend records": "926d8aa6c3654419b67acf126fec73e94c5829ef0d5c9142259b08285d4ee25e",
         "defend timeline": "0243ce117d6a9c9e484f7a6eeecdf14bdff4a0e0e525b53d83dfb84cf8fb1466",
         "delivery book": "1301dcf97b159f030bf921e7885f65452b62b1102b8c6da41640f73cc4f2a4aa",
         "died run": "41528b8f7d41becdfd97faa7fc888b4abd44be1640714be99f1be15c0a47b066",
@@ -79,7 +79,7 @@
         "lane event outcome": "f9a26c8d5b223fc1345da2f94d9667fce33fad139144c9f01d348526a6882742",
         "lane event outcome index": "300b85940069aed753758e677de97ab1041ee15ca246813556d653d5e82c1e18",
         "lane event rule answer": "5d84c45d70aaf6f74a23262d8ebe3cd7fb4c3a07649a0aac05c21109b3e5aabd",
-        "lane objects": "8372506235f264d1f4f8929d3a4bafc8b2728cf2d5eaeefd56d3183a71304577",
+        "lane objects": "88e52e05d1bf970119c8c859af1971ef5cbe60074a645ae5733bf675cff842ab",
         "lane obligation limits": "2dd11e4d2546e0499f564490993fd85345cb075be0758b23e9adb47a2a67d317",
         "lane receipt": "03dcae3c952ed86ab7e249584cea50578a0cf8c13a0176561945780de7b2dd25",
         "lane window": "46a48b1b785d0e6ea0cc019c0d0e5920596d6e8c43cf1a144633a868e0bdea0a",
@@ -184,6 +184,27 @@
         "state": {
           "writes": 11,
           "reads_min": 7
+        }
+      }
+    },
+    {
+      "release": "v0.1.0",
+      "schema": {
+        "authority": {
+          "writes": 10,
+          "reads_min": 1
+        },
+        "config": {
+          "writes": 4,
+          "reads_min": 4
+        },
+        "ledger": {
+          "writes": 4,
+          "reads_min": 1
+        },
+        "state": {
+          "writes": 26,
+          "reads_min": 17
         }
       }
     }

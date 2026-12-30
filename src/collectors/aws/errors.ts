@@ -194,7 +194,9 @@ export function knownCause(cause: DenialCause | undefined): KnownDenialCause | u
 
 const DENIAL_CAUSES: readonly (readonly [RegExp, DenialCause])[] = [
   [/explicit deny in a service control policy/i, "ScpDeny"],
+  [/no service control policy allows/i, "ScpDeny"],
   [/explicit deny in a VPC endpoint policy/i, "VpceDeny"],
+  [/no VPC endpoint policy allows/i, "VpceDeny"],
   [/explicit deny in a permissions boundary/i, "PermissionBoundary"],
   [/no permissions boundary allows/i, "PermissionBoundary"],
   [/explicit deny in a resource-based policy/i, "ResourcePolicy"],

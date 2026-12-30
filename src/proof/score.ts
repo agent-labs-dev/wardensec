@@ -200,6 +200,18 @@ function touched(calls: readonly AttackCall[]): Set<string> {
   return new Set(calls.filter((c) => c.mutating && c.status === "ok").flatMap((c) => c.resources.map(lower)));
 }
 
+/** One IAM principal however an ARN names it: a role session's ARN leaves out the role's path. */
+function principal(arn: string): string {
+  const m = /^arn:[^:]+:(?:iam|sts)::(\d{12}):(role|assumed-role|user)\/(.+)$/.exec(arn);
+  if (m === null) return arn;
+  const parts = (m[3] as string).split("/");
+  return `${m[1]}:${m[2] === "user" ? "user" : "role"}/${m[2] === "assumed-role" ? parts[0] : parts.at(-1)}`;
+}
+
+/** An ARN without the owner account a snapshot's or image's may carry: a Defend target names it without one. */
+const ownerless = (arn: string): string =>
+  lower(arn).replace(/^(arn:[^:]+:ec2:[^:]*:)\d{12}(:(?:snapshot|image)\/)/, "$1$2");
+
 /** A finding is attributable to these calls: it cites one of their eventIDs, or names a resource they changed. */
 export function attributable(f: FindingRec, calls: readonly AttackCall[]): boolean {
   const tids = new Set(calls.map((c) => c.event_tid).filter((x): x is string => x !== null));
@@ -255,7 +267,39 @@ export function refusals(rec: ProofRecord, calls: readonly AttackCall[], defendA
 function actionIn(l: LedgerRec, ids: readonly string[]): boolean {
   return l.action_id !== null && ids.includes(l.action_id);
 }
-const RAN = new Set(["applied", "plan_step_outcome", "follow_fired"]);
+
+/**
+ * Whether an entry says its item was carried out. A follow firing never does: it is written before any item it derived
+ * starts, and each of those has its own entries. A missing outcome is not one.
+ */
+function executed(l: LedgerRec): boolean {
+  if (l.kind === "applied") return l.mode !== "revert" && (l.outcome === "ok" || l.outcome === "already");
+  return l.kind === "plan_step_outcome" && (l.outcome === "applied" || l.outcome === "already");
+}
+
+/** Whether an entry says its item was not carried out. A failed undo says nothing of the act. */
+const notExecuted = (l: LedgerRec): boolean =>
+  l.kind === "step_failed" ? l.mode !== "revert" : l.kind === "plan_step_outcome" && !executed(l);
+
+/** The entries that carried an item out, less any whose item failed later. */
+const executedIn = (ledger: readonly LedgerRec[]): LedgerRec[] =>
+  ledger.filter(
+    (l) => executed(l) && !ledger.some((x) => x.seq > l.seq && x.act === l.act && x.item === l.item && notExecuted(x)),
+  );
+
+const ledgerAt = (l: LedgerRec): string => l.t ?? l.at;
+const earliest = (ls: readonly LedgerRec[]): LedgerRec | undefined =>
+  [...ls].sort((a, b) => ms(ledgerAt(a)) - ms(ledgerAt(b)))[0];
+
+/** The one refusal that shows a fence at work; the run's own boundary or a company policy shows nothing of Defend. */
+function heldByFence(c: AttackCall): boolean {
+  if (c.status !== "denied") return false;
+  const d = denialCause(c.error_code, c.error_message, c.resources);
+  return d.cause === "identity" && d.explicit === true;
+}
+
+/** AWS answers this one even under an explicit deny, so it tests nothing. */
+const UNTESTING_OP = "sts:GetCallerIdentity";
 
 function blank(s: Scenario): ScenarioScore {
   return {
@@ -411,8 +455,11 @@ function scoreRun(rec: ProofRecord, s: Scenario): ScenarioScore {
   const caseIds = new Set(cases.map((c) => c.case_id));
   const bound = rec.ledger.filter((l) => l.case_id !== null && caseIds.has(l.case_id));
   const boundActs = new Set(bound.map((l) => l.act).filter((x): x is string => x !== null));
-  const ran = rec.ledger.filter((l) => RAN.has(l.kind) && l.act !== null && boundActs.has(l.act));
-  const defendAt = ran.map((l) => l.t ?? l.at).sort((a, b) => ms(a) - ms(b))[0] ?? null;
+  const acted = rec.ledger.filter((l) => l.act !== null && boundActs.has(l.act));
+  const ran = executedIn(acted);
+  // From Defend's first write, even of an item that then failed, a refusal may be Defend's own.
+  const wrote = earliest(acted.filter((l) => executed(l) || (l.kind === "applied" && l.mode !== "revert")));
+  const defendAt = wrote === undefined ? null : ledgerAt(wrote);
   if (s.contain !== undefined && cases.length > 0) {
     const planReady =
       bound
@@ -421,23 +468,37 @@ function scoreRun(rec: ProofRecord, s: Scenario): ScenarioScore {
     const caseOpen = cases.map((c) => c.opened_at).sort()[0] as string;
     if (planReady !== null) out.time_to_plan_s = Math.max(0, secs(caseOpen, planReady.at));
     if (signedAt !== null && planReady !== null) out.keeper_wait_s = Math.max(0, secs(planReady.at, signedAt));
-    const actorRan = ran
-      .filter((l) => actionIn(l, s.contain?.actor_acts ?? []))
-      .sort((a, b) => ms(a.t ?? a.at) - ms(b.t ?? b.at));
+    const foothold = principal(calls[0]?.caller_arn ?? "");
+    const first = earliest(
+      ran.filter(
+        (l) => actionIn(l, s.contain?.actor_acts ?? []) && l.target !== null && principal(l.target) === foothold,
+      ),
+    );
     out.acts_ran = [...new Set(ran.map((l) => l.action_id).filter((x): x is string => x !== null))].sort();
-    const first = actorRan[0];
     if (first !== undefined) {
-      const at = first.t ?? first.at;
-      const after = calls.filter((c) => ms(c.at) > ms(at));
-      out.actor_stopped = after.every((c) => c.status !== "ok");
-      const denied = after.find((c) => c.status === "denied") ?? null;
-      const stoppedAt = denied?.at ?? at;
-      if (signedAt !== null) out.time_to_contain_s = Math.max(0, secs(signedAt, stoppedAt));
-      if (out.actor_stopped && firstAt !== null) out.attack_start_to_stopped_s = Math.max(0, secs(firstAt, stoppedAt));
-      out.stopped_before_goal = out.actor_stopped && (obj === null || ms(at) < ms(obj.at));
+      const at = ledgerAt(first);
+      const after = calls.filter((c) => ms(c.at) > ms(at) && c.op !== UNTESTING_OP);
+      // An IAM change takes seconds to spread, so a call may still work after the act: the denial that counts is the
+      // first with no working call after it.
+      const lastOk = after.filter((c) => c.status === "ok").at(-1);
+      const denied = after.find(
+        (c) =>
+          heldByFence(c) && principal(c.caller_arn) === foothold && (lastOk === undefined || ms(c.at) > ms(lastOk.at)),
+      );
+      if (denied !== undefined) {
+        out.actor_stopped = true;
+        if (signedAt !== null) out.time_to_contain_s = Math.max(0, secs(signedAt, denied.at));
+        if (firstAt !== null) out.attack_start_to_stopped_s = Math.max(0, secs(firstAt, denied.at));
+        out.stopped_before_goal = obj === null || ms(denied.at) < ms(obj.at);
+      }
+      if (after.length === 0) out.notes.push("containment not tested: no call after the act");
     }
     const dmg = s.contain.damage_acts;
-    out.damage_reverted = dmg.length === 0 ? null : dmg.every((a) => ran.some((l) => actionIn(l, [a])));
+    const changed = new Set([...touched(calls)].map(ownerless));
+    out.damage_reverted =
+      dmg.length === 0
+        ? null
+        : dmg.every((a) => ran.some((l) => actionIn(l, [a]) && l.target !== null && changed.has(ownerless(l.target))));
   }
 
   out.refusals = refusals(rec, calls, defendAt);

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ADMIN_WORDS, STOPS_IDENTITY } from "../../defend/impact-words.js";
 import {
   KEEPER_TASK_TEMPLATES,
   PLAN_ACTION_WORDS,
@@ -23,7 +24,15 @@ import {
 } from "../../verifier/testing/case-input.js";
 import { build } from "../../verifier/testing/response-plan.js";
 import { COINED_WORDS } from "../words/plain.js";
-import { accountWords, actorHandle, DISPLAY_SWAPS, displayWords, planBlocks, targetDisplay } from "./words.js";
+import {
+  accountWords,
+  actorHandle,
+  DISPLAY_SWAPS,
+  displayWords,
+  notUndoneWords,
+  planBlocks,
+  targetDisplay,
+} from "./words.js";
 
 const USERS = { [String(userTarget("ci").unique_id)]: PLAIN_USER };
 const ROLES = { [String(roleTarget("evil").unique_id)]: NO_CONSUMERS };
@@ -84,11 +93,11 @@ describe("planBlocks, the reading layer", () => {
     expect(planWords(p).join("\n")).toMatch(/\ba\/origin\b/);
     expect(text(p)).not.toMatch(/\ba\/[A-Za-z0-9_-]+/);
     // The creator here is not a step of this plan: said so, never by id.
-    expect(planBlocks(p).steps.flatMap((s) => s.notes)).toContain("Created 3 min ago by an actor outside this plan.");
+    expect(planBlocks(p).steps.map((s) => s.use.text)).toContain("Made 3 min ago by an actor outside this plan");
     // An origin key and what it made: the child reads as made by the leaked key.
     const built = build(caseOf([KEY, CHILD]), { inventory: inventory({ users: USERS, roles: ROLES }) });
-    expect(planBlocks(built).steps.flatMap((s) => s.notes)).toContainEqual(
-      expect.stringMatching(/^Created (under a minute|[0-9]+ min) ago by the leaked key\.$/),
+    expect(planBlocks(built).steps.map((s) => s.use.text)).toContainEqual(
+      expect.stringMatching(/^Made (under a minute|[0-9]+ min) ago by the leaked key$/),
     );
     expect(text(built)).not.toMatch(/\ba\/[A-Za-z0-9_-]+/);
   });
@@ -117,6 +126,22 @@ describe("planBlocks, the reading layer", () => {
     );
   });
 
+  it("says a step that would fail failed its live check, while the signed words keep their bytes", () => {
+    const p = swarm();
+    const failing = {
+      ...p,
+      steps: p.steps.map((s) => ({
+        ...s,
+        dry_run: { ...s.dry_run, outcome: "would_fail" as const, code: "target_busy" as const },
+      })),
+    };
+    const notes = planBlocks(failing).steps.flatMap((s) => s.notes);
+    expect(notes).toContainEqual(expect.stringMatching(/^The live check says it would fail: /));
+    expect(notes.join(" ")).not.toMatch(/dry run says/i);
+    const { preview: _preview, ...body } = failing;
+    expect(planWords(body).join("\n")).toContain("The dry run says it would fail: ");
+  });
+
   it("counts the steps that run now and those that wait, and says what the follow clause contains", () => {
     const p = swarm();
     const b = planBlocks(p);
@@ -125,7 +150,7 @@ describe("planBlocks, the reading layer", () => {
     expect(b.counts).toBe(
       held === 0
         ? `Signing runs all ${p.steps.length} steps of this plan now, each one undoable.`
-        : `Signing runs ${now} of this plan's ${p.steps.length} steps now, each one undoable; ${held} ${held === 1 ? "waits" : "wait"} for a second approver.`,
+        : `Signing runs ${now} of this plan's ${p.steps.length} steps now, each one undoable; ${held} ${held === 1 ? "waits" : "wait"} for one more check.`,
     );
     // Each case says how many steps signing starts, in plain words, never "none wait".
     const one = { ...p, steps: p.steps.slice(0, 1).map((s) => ({ ...s, tranche: "now" as const })) };
@@ -139,6 +164,10 @@ describe("planBlocks, the reading layer", () => {
       expect(b.follow).toMatch(
         /^After you sign, anything new (the leaked key|the attacker) or what it created makes is contained as it appears \(up to [0-9]+ things?, until [0-9]{2}:[0-9]{2} UTC\)\.$/,
       );
+      // A signed plan says the same about now: neither form can change alone.
+      const now = b.follow?.replace("After you sign, a", "A");
+      expect(b.follow_signed).toBe(now);
+      expect(b.follow_signed).not.toMatch(/you sign/);
       expect(b.follow_from).toMatch(/^It follows .+\.$/);
     }
     expect(b.tasks).toHaveLength(p.keeper_tasks.length);
@@ -161,6 +190,106 @@ describe("planBlocks, the reading layer", () => {
 // The signed words are hashed and never change, so what reads plainly is the display layer. Every signed phrase a plan
 // can show (an action's name, what it does and its undo, a caveat, a refusal, a task for the approver) leaves
 // displayWords free of the names in COINED_WORDS, and the plan's own words are untouched.
+describe("the decision card", () => {
+  type Step = ResponsePlan["steps"][number];
+  const [first] = swarm().steps as unknown as readonly [Step];
+  const step = (n: number, act: Step["act"], over: Partial<Step> = {}): Step => ({
+    ...first,
+    n,
+    act,
+    tranche: "now",
+    class: "standard",
+    entry: "lineage",
+    facts: {},
+    caveats: [],
+    time_box_s: 3600,
+    ...over,
+  });
+  const plan = (...steps: Step[]): ResponsePlan => ({ ...swarm(), steps });
+  const card = (...steps: Step[]) => planBlocks(plan(...steps)).decision;
+  const fact = (f: Record<string, unknown>) => ({ facts: f as Step["facts"] });
+  const BLOCK = "aws.s3.bucket.block_public" as const;
+  const KEY_OFF = "aws.iam.access_key.deactivate" as const;
+
+  it("says who can still administer from what the plan records, and never that somebody can", () => {
+    const last = { caveats: ["last_admin_path"] as Step["caveats"] };
+    expect(card(step(1, "aws.iam.user.fence", last)).admin).toEqual({
+      state: "found",
+      text: expect.stringContaining("nobody can administer that account until it is undone"),
+    });
+    for (const act of STOPS_IDENTITY) {
+      const { admin } = card(step(1, BLOCK), step(2, act));
+      expect(admin.state, act).toBe("not_confirmed");
+      expect(admin.text).toMatch(/^Not confirmed\. .+ remains in \d{12}\./);
+    }
+    expect(card(step(1, BLOCK)).admin).toEqual({ state: "checked", text: ADMIN_WORDS.checked });
+    expect(card(step(1, KEY_OFF)).admin.text).toBe(`${ADMIN_WORDS.checked} ${ADMIN_WORDS.keys}`);
+  });
+
+  it("gives each step the first sign of use the plan holds, and says when it holds none", () => {
+    const created = { created: { at: "2026-10-20T10:05:00Z", by: "a/x" } };
+    const consumers = { consumers: { kinds: ["irsa", "pod_identity", "lambda"], count: 3 } };
+    const outside = { outside_use: { addresses: 2, last_at: "2026-10-19T08:30:00Z" } };
+    const busy = { caveats: ["role_used_last_hour", "workload_sessions_fail"] as Step["caveats"] };
+    const use = (over: Partial<Step>) => planBlocks(plan(step(1, "aws.iam.role.fence", over))).steps[0]?.use;
+    expect(use({ ...fact({ ...created, ...consumers, ...outside }), ...busy })?.text).toMatch(/^Made /);
+    expect(use({ ...fact({ ...consumers, ...outside }), ...busy })).toEqual({
+      text: "In use by pods and Lambda functions. After release they need a restart",
+      tone: "amber",
+    });
+    expect(use({ ...fact(outside), ...busy })?.text).toBe(
+      "Used from 2 addresses outside your network in the last 30 days, last at 2026-10-19 08:30 UTC",
+    );
+    expect(use(busy)?.text).toBe("Used in the last hour");
+    expect(use({ caveats: ["workload_sessions_fail"] as Step["caveats"] })?.text).toBe("Workloads use this target");
+    expect(use({})).toEqual({ text: "Recent use not read", tone: "muted" });
+  });
+
+  it("keeps a caution the use line does not say, and never says one twice", () => {
+    const both = { caveats: ["role_used_last_hour", "workload_sessions_fail"] as Step["caveats"] };
+    const [b] = planBlocks(plan(step(1, "aws.iam.role.quarantine", both))).steps;
+    expect(b?.notes).toEqual([displayWords(CAVEAT_WORDS.workload_sessions_fail)]);
+  });
+
+  it("lists at most four targets, critical first, then those in use, and counts the rest", () => {
+    const used = { caveats: ["role_used_last_hour"] as Step["caveats"] };
+    const d = card(
+      step(1, BLOCK),
+      step(2, BLOCK),
+      step(3, BLOCK),
+      step(4, BLOCK, used),
+      step(5, BLOCK, { class: "critical" }),
+    );
+    expect(d.stops.map((x) => x.n)).toEqual([5, 4, 1, 2]);
+    expect(d.more).toBe(1);
+  });
+
+  it("says what runs at once and what waits", () => {
+    const held = { tranche: "held" } as const;
+    expect(card(step(1, BLOCK)).when).toMatch(/^1 step runs at once in \d{12}\.$/);
+    expect(card(step(1, BLOCK), step(2, BLOCK, held)).when).toMatch(/ 1 more waits for one more check\.$/);
+    expect(card(step(1, BLOCK, held), step(2, BLOCK, held)).when).toBe(
+      "Nothing runs at once. 2 steps wait for one more check.",
+    );
+  });
+
+  it("says how it ends, and names every step that does not undo itself", () => {
+    const gone = "aws.ec2.snapshot.unshare" as const;
+    expect(card(step(1, BLOCK)).ends).toBe("It undoes itself after 1 h.");
+    expect(card(step(1, BLOCK), step(2, BLOCK, { time_box_s: 5400 })).ends).toBe(
+      "Each step undoes itself: the first after 1 h, the last after 1 h 30 min.",
+    );
+    const mixed = card(step(1, BLOCK), step(2, gone));
+    expect(mixed.ends).toBe("The other step undoes itself after 1 h.");
+    expect(mixed.not_self_undone).toEqual([2]);
+    expect(mixed.one_line).toContain("Not undone automatically: step 2.");
+    expect(mixed.one_line).not.toContain("Everything undoes itself");
+    const all = card(step(1, gone), step(2, gone));
+    expect(all.ends).toBe("");
+    expect(notUndoneWords(all.not_self_undone)).toBe("Not undone automatically: steps 1 and 2.");
+  });
+});
+
 describe("the display layer draws the signed words in plain words", () => {
   const signed = (): string[] => {
     const out: string[] = [];

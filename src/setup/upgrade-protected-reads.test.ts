@@ -3,13 +3,65 @@ import { z } from "zod";
 import { AwsCallError } from "../install/aws-call.js";
 import { DEPLOYMENT_TEMPLATE_FILES, HUB_DEPLOYMENT_ARCHIVES } from "../install/deployment-intent.js";
 import { recordingAws, sha256, verifiedWith } from "./__fixtures__/verified.js";
-import { ecsApplierMigrationNeeded, readReviewPresent } from "./upgrade-protected-reads.js";
+import { applierBehind, ecsApplierMigrationNeeded, readReviewPresent } from "./upgrade-protected-reads.js";
 
 const failReads = [
   ["AccessDenied", 403, "HTTP 403"],
   ["ThrottlingException", 429, "HTTP 429"],
   ["ECONNRESET", null, "HTTP status unavailable"],
 ] as const;
+
+describe("whether the deployed applier is behind the target release", () => {
+  const release = (seq: number, applier: string) => {
+    const made = verifiedWith({ "wardensec-applier.zip": { bytes: Buffer.from(applier) } });
+    return { ...made, release_sha256: String(seq).repeat(64), text: { ...made.text, seq } };
+  };
+  const [first, target, later] = [release(1, "first"), release(2, "second"), release(3, "third")];
+  const zip = (of: typeof target) => of.manifest.files["wardensec-applier.zip"]?.sha256;
+  const behind = (live: string | undefined, adopted: readonly (typeof target)[] = [first, target, later]) => {
+    const read: string[] = [];
+    return applierBehind(
+      { Parameters: live === undefined ? [] : [{ ParameterKey: "ApplierZipSha256", ParameterValue: live }] },
+      target,
+      {
+        hashes: adopted.map(({ release_sha256 }) => release_sha256),
+        read(sha) {
+          read.push(sha);
+          return Promise.resolve([first, target, later].find((r) => r.release_sha256 === sha) ?? null);
+        },
+      },
+    ).then((answer) => ({ answer, read: read.length }));
+  };
+
+  it("is not behind when it runs the code of the target, and needs no other read", async () => {
+    expect(await behind(zip(target))).toEqual({ answer: false, read: 0 });
+  });
+
+  it("is not behind when it runs the code of a later adopted release", async () => {
+    expect((await behind(zip(later))).answer).toBe(false);
+  });
+
+  it("is behind when it runs the code of an earlier adopted release", async () => {
+    expect((await behind(zip(first))).answer).toBe(true);
+  });
+
+  it.each([
+    ["it runs the code of no known release", "0".repeat(64), [first, target, later]],
+    ["the later release was never adopted here", zip(later), [first, target]],
+    ["the stack names no code", undefined, [first, target, later]],
+  ])("counts as behind when %s", async (_why, live, adopted) => {
+    expect((await behind(live, adopted)).answer).toBe(true);
+  });
+
+  it("counts as behind when the later release could not be verified", async () => {
+    const stack = { Parameters: [{ ParameterKey: "ApplierZipSha256", ParameterValue: zip(later) }] };
+    const adopted = { hashes: [later.release_sha256] };
+    expect(await applierBehind(stack, target, { ...adopted, read: () => Promise.resolve(null) })).toBe(true);
+    expect(await applierBehind(stack, target, { ...adopted, read: () => Promise.reject(new Error("denied")) })).toBe(
+      true,
+    );
+  });
+});
 
 describe("the protected upgrade's reads", () => {
   it.each(failReads)("does not infer a migration decision from DescribeStacks %s", async (code, status, fact) => {

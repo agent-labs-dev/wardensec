@@ -355,10 +355,10 @@ describe("the paragraph's own words", () => {
     );
     if (step === undefined) throw new Error("no release step");
     expect(sessionEndedStop({ ...base, signedUntil: null, running: [step] })).toBe(
-      "Your AWS session expired at 10:00 UTC, while step 29 (Delete the stack wardensec-release) was running, so this run stopped there. A stack deletion already asked for goes on in AWS by itself, and nothing is lost. Sign in to AWS again (`aws sso login` for an SSO profile, or your usual MFA or access-key step), then run `warden uninstall` on this machine: it continues from step 29.",
+      "Your AWS session expired at 10:00 UTC, while step 23 (Delete the stack wardensec-release) was running, so this run stopped there. A stack deletion already asked for goes on in AWS by itself, and nothing is lost. Sign in to AWS again (`aws sso login` for an SSO profile, or your usual MFA or access-key step), then run `warden uninstall` on this machine: it continues from step 23.",
     );
     expect(sessionEndedStop({ ...base, signedUntil: null, running: [step], windowLeft: "Wardensec-Deploy" })).toMatch(
-      new RegExp(`it continues from step 29\\. ${WINDOW_LEFT.replace(/[.()`]/g, "\\$&")}$`),
+      new RegExp(`it continues from step 23\\. ${WINDOW_LEFT.replace(/[.()`]/g, "\\$&")}$`),
     );
   });
 

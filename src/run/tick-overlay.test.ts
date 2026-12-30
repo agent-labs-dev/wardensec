@@ -5,6 +5,7 @@ import type { AccountId, EvidenceRecord, Region, RunId } from "../model/index.js
 import { Allowlists, eidFor, GENESIS_CHAIN_HASH, PolicyFile, RunLedgerRecord, stateKeys } from "../model/index.js";
 import { keyedHasher, seededRng } from "../normalise/__fixtures__/ctx.js";
 import { AssetClassifier } from "../normalise/assets.js";
+import { ahashFor } from "../normalise/canonical.js";
 import { normaliseEvidence } from "../normalise/evidence.js";
 import { HandleTable } from "../normalise/handles.js";
 import { receipt } from "../rules/__fixtures__/estate.js";
@@ -41,7 +42,7 @@ const keyed = keyedHasher();
 const log = createObsLogger({ level: "silent" });
 
 const made = (
-  kind: "ec2.instance" | "ec2.security_group",
+  kind: "ec2.instance" | "ec2.security_group" | "s3.bucket",
   raw: object,
   observed_at: string,
   run: RunId,
@@ -239,6 +240,17 @@ describe("the run after the ticks", () => {
     // An answer from before the full run finished is the full run's to have superseded.
     const stale = made("ec2.security_group", sgRaw(true), "2026-10-20T07:30:00.000Z", RUN_B);
     expect(overlayEvidence([inst, old], [cycle(AFTER, [stale])], FINISHED).eids.size).toBe(0);
+  });
+
+  it("keeps the Region the full run read of a bucket, which no tick asks for", () => {
+    const raw = { Name: "alb-logs", Arn: "arn:aws:s3:::alb-logs" };
+    const old = made("s3.bucket", { ...raw, Location: "eu-west-1" }, FINISHED, RUN_B);
+    const changed = made("s3.bucket", { ...raw, Reads: { policy: true } }, AFTER, RUN_B);
+    const over = (base: (typeof old)[]) => overlayEvidence(base, [cycle(AFTER, [changed])], FINISHED).evidence;
+    expect(over([old])).toMatchObject([{ material: { Location: "eu-west-1", Reads: { policy: true } } }]);
+    expect(over([])).toEqual([changed]);
+    for (const r of [old, changed, ...over([old])]) expect(ahashFor(r.material, r.fingerprints)).toBe(r.ahash);
+    expect(over([old])[0]?.ahash).not.toBe(changed.ahash);
   });
 
   it("the log run reads the ticks' records into its composition, with the state rules' kinds read from the held run", async () => {

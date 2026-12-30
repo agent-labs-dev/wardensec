@@ -7,8 +7,10 @@ import { NOT_PUSHED } from "../model/ledger.js";
 import type { AccountId } from "../model/primitives.js";
 import { RunDeliveries } from "../model/run-delivery.js";
 import { BOARD_URL, notification } from "../notify/__fixtures__/notification.js";
+import { caseNoticeDraft } from "../notify/case-notice.js";
 import { gateWebhook, withheldText } from "../notify/deliver.js";
 import { type DeliveryBook, DeliveryRound, deliverySignals, freshBook } from "../notify/delivery.js";
+import { WEBHOOK_TEXT_MAX_CHARS, WebhookBody } from "../notify/destination.js";
 import type { PagerPublish } from "../notify/email.js";
 import { NOTIFY_REFUSED } from "../notify/push.js";
 import { genesisReadbackMail, readbackDrafts } from "../notify/readback.js";
@@ -27,6 +29,8 @@ import {
   verifyWebhook,
 } from "../witness/courier/webhook.js";
 import {
+  alarmWebhooks,
+  caseWebhookBody,
   courierRound,
   defendEnablesSince,
   gateRunNotification,
@@ -196,6 +200,33 @@ describe("mailRun", () => {
     }
   });
 
+  it("mails a self check or a finding whose severity rose, and not one that changed otherwise", async () => {
+    const changed = (path: string, assigned: string, code?: string) => ({
+      ...finding("CHANGED", assigned, code),
+      change: [{ path }],
+    });
+    const rose = triggerFindings([changed("severity.assigned", "critical", "EVENT_READ_STARVED")]);
+    expect(raisedAlarms(rose)).toMatchObject([{ code: "EVENT_READ_STARVED", band: "critical" }]);
+    for (const f of [
+      changed("severity.assigned", "critical", "EVENT_READ_STARVED"),
+      changed("severity.assigned", "high"),
+      changed("severity.assigned", "medium", "RUN_STOPPED"),
+    ]) {
+      const { o, sent } = base({ findings: triggerFindings([f]) });
+      await mailRun(o);
+      expect(sent, JSON.stringify(f)).toHaveLength(1);
+    }
+    for (const f of [
+      changed("facts.last_burst_at", "critical", "EVENT_READ_STARVED"),
+      changed("material.Policy", "critical"),
+      changed("severity.assigned", "medium"),
+    ]) {
+      const { o, sent } = base({ findings: triggerFindings([f]) });
+      await mailRun(o);
+      expect(sent, JSON.stringify(f)).toEqual([]);
+    }
+  });
+
   it("batches all operations changes, leaving severe codes in the existing run report", async () => {
     const { o, sent } = base({
       findings: triggerFindings([
@@ -261,8 +292,8 @@ describe("mailRun", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.arn).toBe("arn:aws:sns:us-west-2:111122223333:wardensec-notice");
     expect(seen[0]?.notice_test).toBe("accepted");
-    expect(ALERTS_WORDS.test_receipt).toContain("Receipt unverified.");
-    expect(ALERTS_WORDS.test_receipt).toContain("A confirmed subscription does not confirm receipt");
+    expect(ALERTS_WORDS.test_receipt).toContain("Sent to SNS");
+    expect(ALERTS_WORDS.test_receipt).toContain("check your inbox to confirm delivery");
   });
 
   it("reports Notice test acceptance separately from rejected and absent tests", async () => {
@@ -655,6 +686,87 @@ describe("the delivery round", () => {
 // the push step signs in-process with the courier key derived from the staged webhook_signing_key. Every mail of the
 // round carries the signature line, and each run sends one signed wardensec.run webhook to every signed json channel
 // whose staged URL proves its fingerprint; a receiver verifies it with the published key.
+describe("a case alert for a signed webhook", () => {
+  const signer = stagedCourierSigner("Q7mZ-4kd_9TbRw2xQ7mZ-4kd_9TbRw2xQ7mZ") as CourierSigner;
+  const entry = {
+    id: "a".repeat(64),
+    case_id: "3f9a2c1b".padEnd(64, "0"),
+    kind: "under_attack",
+    severity: "critical",
+    since: "2026-10-20T04:00:00Z",
+    detected_at: "2026-10-20T04:30:00Z",
+  } as unknown as Parameters<typeof caseWebhookBody>[0]["entry"];
+  // The most a case alert can say.
+  const longest = caseNoticeDraft({
+    kind: "under_attack",
+    ref: "k-3f9a2c1b",
+    path: "/c/k-3f9a2c1b",
+    severity: "critical",
+    since: "2026-10-20T04:00:00.000Z",
+    witnessed: true,
+    keys: 9_999,
+    minted: 9_999,
+    principals: 9_999,
+    sessions: 9_999,
+    workloads: 9_999,
+    linked: 9_999,
+    jewels: null,
+    response: { mode: "defend", state: "preparing" },
+    dark_sources: 9_999,
+  });
+  const gate = { packs: ["core"] as const, canaries: ["wardensec-canary-7QmZ"], allowed_links: [] };
+  const body = (draft: { subject: string; lines: readonly string[] }) =>
+    caseWebhookBody({ entry, draft, account: "111122223333", spki: signer.spki }, "C-0000000d", "d-1");
+
+  it("says the subject and its account first, and fits the text's limit", () => {
+    const sent = WebhookBody.parse(body({ subject: longest.subject, lines: [...longest.lines, "word ".repeat(200)] }));
+    expect(sent.text.length).toBeLessThanOrEqual(WEBHOOK_TEXT_MAX_CHARS);
+    expect(sent.text.startsWith(`${longest.subject} (account ending 3333).`)).toBe(true);
+    expect(sent.text.endsWith("...")).toBe(true);
+    expect(sent.wardensec).toMatchObject({
+      type: "wardensec.case",
+      case: { state: "under_attack", ref: "k-3f9a2c1b", path: "/c/k-3f9a2c1b" },
+    });
+  });
+
+  it("never cuts off which install reported an attack in another account", () => {
+    const long = [...longest.lines, "word ".repeat(200)];
+    const other = "Reported by the Warden install in account ending 3333.";
+    const twin = "Reported by the Warden install in another account that also ends 3333.";
+    for (const [draft, line] of [
+      [{ subject: "Under attack: case k-3f9a2c1b (account ending 7777)", lines: long }, other],
+      [{ subject: "Under attack: case k-3f9a2c1b (account ending 3333)", lines: [twin, ...long] }, twin],
+    ] as const) {
+      const { text } = WebhookBody.parse(body(draft));
+      expect(text.length).toBeLessThanOrEqual(WEBHOOK_TEXT_MAX_CHARS);
+      expect(text.startsWith(`${draft.subject}.`)).toBe(true);
+      expect(text.endsWith(`... ${line}`)).toBe(true);
+      expect(text.split("Reported by")).toHaveLength(2);
+    }
+  });
+
+  it("passes the webhook check, which still refuses a planted canary", () => {
+    const passed = gateWebhook(body(longest), gate);
+    expect(passed.ok, passed.ok ? "" : passed.codes.join(" ")).toBe(true);
+    const planted = gateWebhook(body({ subject: longest.subject, lines: ["wardensec-canary-7QmZ"] }), gate);
+    expect(planted.ok ? [] : planted.codes.join(" ")).toContain("CANARY_SURVIVED");
+  });
+
+  it("goes to a signed webhook set to Alarms, unless its events leave alarms out", () => {
+    const base = { role: "alarm", kind: "webhook", format: "json", fp: "f".repeat(64), keeper_id: null };
+    const channels = [
+      { ...base, channel_id: "C-00000001", events: null },
+      { ...base, channel_id: "C-00000002", events: ["alarm", "run"] },
+      { ...base, channel_id: "C-00000003", events: ["run"] },
+      { ...base, channel_id: "C-00000004", events: null, role: "report" },
+      { ...base, channel_id: "C-00000005", events: null, format: "chat" },
+      { ...base, channel_id: "C-00000006", events: null, kind: "email", format: null },
+    ] as unknown as Parameters<typeof alarmWebhooks>[0];
+    expect(alarmWebhooks(channels).map((c) => c.channel_id)).toEqual(["C-00000001", "C-00000002"]);
+    expect(alarmWebhooks(null)).toEqual([]);
+  });
+});
+
 describe("the push step signs its webhooks and mail", () => {
   const AT = Date.parse("2026-10-20T05:00:00Z");
   const STAGED_KEY = "Q7mZ-4kd_9TbRw2xQ7mZ-4kd_9TbRw2xQ7mZ";
@@ -808,9 +920,8 @@ describe("the push step signs its webhooks and mail", () => {
   });
 });
 
-// The push step sends the genesis readback once, to the owner address only, through the notice topic's owner
-// subscription (a publish narrowed to audience owner). A put-if-absent marker keyed by the genesis hash makes it once;
-// a failed send writes no marker, is stated, and goes again next run.
+// The push step sends the genesis readback once, on the notice topic, and names the owner as its reader. A put-if-absent
+// marker keyed by the genesis hash makes it once; a failed send writes no marker, is stated, and goes again next run.
 describe("the first signature readback, sent once by the push step", () => {
   const AT = Date.parse("2026-10-20T05:00:00Z");
   const counts = {
@@ -894,7 +1005,7 @@ describe("the first signature readback, sent once by the push step", () => {
     return { run, readbacks, markers };
   }
 
-  it("sends one readback over two runs after the first signature, to the owner audience only, with no address in it", async () => {
+  it("sends one readback over two runs after the first signature, naming the owner as its reader, with no address in it", async () => {
     const { L } = install();
     const h = harness();
     const first = await h.run(fold(L.input(), L.now()));

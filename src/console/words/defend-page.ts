@@ -19,25 +19,25 @@ const UNREAD_REASON: Readonly<Record<DefendReadReason, string>> = {
   HighVolumeSkipped: "skipped for volume",
   WriteStreamQuiet: "its stream is quiet",
   DeliveryLag: "delivery is behind",
-  FieldPolicy: "held back by the field policy",
-  SchemaRejected: "it had a shape this release does not read",
+  FieldPolicy: "blocked by redaction policy",
+  SchemaRejected: "incompatible record format: check Install › Version",
   NotResident: "outside the cluster read",
   ByPolicy: "outside policy",
   NoOrganization: "no organization",
   ByProfile: "outside this run",
   NoInClusterReader: "no reader inside the cluster",
-  CollectorSilent: "its collector is silent",
-  CollectorStale: "its collector is behind",
+  CollectorSilent: "in-cluster reader is not reporting",
+  CollectorStale: "in-cluster reader is behind",
   SignatureUnverified: "its signature did not verify",
   LedgerBroken: "its chain does not hold",
-  BeaconUnknown: "an unknown freshness token",
+  BeaconUnknown: "in-cluster freshness check failed",
   ClusterIdentityChanged: "the cluster's identity changed",
-  CollectorSkew: "its collector's version is out of range",
-  PolicySkew: "its field policy differs",
+  CollectorSkew: "in-cluster reader version mismatch",
+  PolicySkew: "in-cluster redaction policy mismatch",
   ClustersNotEnumerated: "its region is outside this read",
   AuditLogAbsent: "no audit log",
   StreamSilent: "its stream is silent",
-  ControlFailed: "a control failed",
+  ControlFailed: "self-check failed: open Health",
   FootprintUnverified: "Warden's own run could not be confirmed",
   MassGone: "too much went missing at once",
   NotForwarded: "not forwarded",
@@ -51,7 +51,7 @@ const UNREAD_REASON: Readonly<Record<DefendReadReason, string>> = {
   TimeoutError: "the read timed out",
   ThrottlingException: "throttled",
   Throttling: "throttled",
-  other: "an error Warden does not name",
+  other: "unexpected read error: check verifier logs",
 };
 
 /** Defend's words on its own page, one place. */
@@ -70,7 +70,7 @@ export const DEFEND_PAGE_WORDS = Object.freeze({
 
   // Health's Defend tile, when a read Defend's numbers need was refused.
   health_unread: (read: "ledger" | "tick", reason: DefendReadReason) =>
-    failureCopy`${read === "ledger" ? "The undo ledger" : "The verifier's healthy scans"} could not be read: ${UNREAD_REASON[reason]}. Verification is incomplete. Check the verifier log.`,
+    failureCopy`${read === "ledger" ? "The list of undos" : "The verifier's healthy scans"} could not be read: ${UNREAD_REASON[reason]}. Verification is incomplete. Check the verifier log.`,
   self_check: (acts: string, ago?: number) =>
     `On. Defend's self-check reported ${ago === undefined ? "this hour" : `${ago} s ago`}; ${acts}.`,
   silent: "On. Defend's self-check has not reported this hour.",
@@ -246,7 +246,7 @@ export { IDENTITY_WORDS } from "../../defend/words.js";
 export const ACT_TIMELINE_WORDS = Object.freeze({
   viewer_plan: "An approver signs the response. You can read it here.",
   plan_signed: "A signature is recorded.",
-  plan_second: "The held steps wait for a second approver",
+  plan_second: "The steps that wait need one more check",
   holds_unread: failureCopy`The actions still in effect could not be read. The action history is incomplete. Check Defend and Ledger.`,
   reference_ended: "This action has no item in effect to undo or renew.",
   never_on: "Defend has never been enabled on this install.",
@@ -323,7 +323,7 @@ export const DEFEND_ACTIVATION_WORDS = Object.freeze({
   step1_body: "Confirm your Defend license is active in Settings › License (console, 1 minute, read-only).",
   step2_title: "Deploy Defend stack",
   step2_body:
-    "On your operator workstation with your AWS administrator identity (about 10–15 minutes), run the command below to deploy the Defend CloudFormation stacks and confirm your signed choices.",
+    "On the computer that ran setup, with your AWS administrator identity (about 10–15 minutes), run the command below to deploy the Defend CloudFormation stacks and confirm your signed choices.",
   step3_title: "Sign first standing order or plan",
   step3_body:
     "Choose a standing order or case response plan, review it and sign with your passkey. Follow the confirmation instructions shown for that decision.",

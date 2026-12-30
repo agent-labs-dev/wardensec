@@ -478,7 +478,7 @@ export const stateKeys = {
   runStart: (scope: StateScope, runId: RunId) => runObjectKey(scope, runId, "started"),
   runFailure: (scope: StateScope, runId: RunId) => runObjectKey(scope, runId, "failed"),
   // runs/<run_id>.objects.json: the run's objects list. One entry per write-once object the run wrote, the manifest
-  // included.
+  // included, and the run's board input when a refused report was its one fault (state/refused-report.ts).
   objects: (scope: StateScope, runId: RunId) => runObjectKey(scope, runId, "objects"),
   // runs/<run_id>.telemetry.json.gz: the run's telemetry record (.1), written once by persist step `telemetry` before
   // the manifest, so the objects list and the record's seal cover it.
@@ -587,6 +587,12 @@ export const stateKeys = {
   // vulns/open.json: the matches still open after the last full run and the ones it closed, with the evidence that
   // closed each (vulns/open.ts).
   vulnsOpen: (scope: StateScope) => `${statePrefix(scope)}/vulns/open.json`,
+  // vulns/first/<run>/: what the 5-minute checks matched a full run's stored inventory on (run/first-match.ts), rewritten
+  // for each newer list. For a run that could match nothing itself, a view named by its list goes first; the knowledge
+  // names that list, so it only ever points at its own view. The knowledge's sequence is a floor for the next full run.
+  firstMatchView: (scope: StateScope, runId: RunId, list: Sha256Hex) =>
+    `${statePrefix(scope)}/vulns/first/${runId}/view-${list}.json`,
+  firstMatchKnowledge: (scope: StateScope, runId: RunId) => `${statePrefix(scope)}/vulns/first/${runId}/knowledge.json`,
   // The cadence's last answered tick and sweep-overrun streak (run/tick.ts): one small object, rewritten each tick.
   cadence: (scope: StateScope) => `${statePrefix(scope)}/cadence/state.json`,
   // The board: rewritten every run, one page per run, and the run summaries the trend reads.
@@ -671,6 +677,8 @@ export const OVERWRITABLE_KEYS = [
   "authority-lkg/current.json",
   "vulns/knowledge.json",
   "vulns/open.json",
+  // what the 5-minute checks matched a full run's stored inventory on.
+  "vulns/first/*",
   "notify/case-notices.json",
   "notify/case-outbox.json",
   "notify/delivery.json",
@@ -748,6 +756,8 @@ export const STATE_KEY_CLASS = {
   vulnsView: "write_once",
   vulnsInventory: "write_once",
   vulnsOpen: "overwritable",
+  firstMatchView: "overwritable",
+  firstMatchKnowledge: "overwritable",
   cadence: "other",
   dashboardIndex: "overwritable",
   dashboardRun: "overwritable",

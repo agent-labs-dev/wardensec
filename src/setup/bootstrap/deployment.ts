@@ -1394,6 +1394,7 @@ export function bootstrapStackOps(
           door.aws.call("cloudformation", "ExecuteChangeSet", request, z.unknown(), {
             region: input.region,
             singleAttempt: true,
+            ...(input.onSend === undefined ? {} : { onSend: input.onSend }),
           }),
         read: async () => {
           if (reads === undefined) return null;

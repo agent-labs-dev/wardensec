@@ -125,11 +125,39 @@ function checkpoint(store: Store, now: number, edit: (c: Cursor) => Cursor | nul
   return update(store, path, AlertCheckpoint, (c, corrupt) => edit(c ?? initial(now, corrupt)));
 }
 
-export async function alertWindow(store: Store, now: number): Promise<Date> {
+type Counts = { pending: number; confirmed: number };
+const isWaiting = (n: Counts) => n.pending > 0 && n.confirmed === 0;
+
+// Ticks come every five minutes, a little early or late. Half a tick past one interval makes this every second tick, so
+// a checkpoint never waits for a third and nears the fifteen minutes a reader allows.
+const IDLE_MS = 7.5 * 60_000;
+
+// No confirmation is awaited or due, and the last checkpoint is recent and saw the same coverage.
+function settled(c: Cursor, now: number, counts: Counts, globalGap: Cursor["globalGap"]) {
+  return (
+    !isWaiting(counts) &&
+    c.pendingSince === null &&
+    c.sampled > 0 &&
+    c.globalGap === globalGap &&
+    now - c.sampled < IDLE_MS
+  );
+}
+
+// `idle` is a tick whose reading would not move the checkpoint unless it finds a new row. A caller may skip a read then,
+// and must not record a sample without it: the next window starts from the last checkpoint and covers the skipped time.
+export async function alertWindow(store: Store, now: number, counts: Counts, globalGap: Cursor["globalGap"]) {
   const { value: c } = await read(store, checkpointKey(store), AlertCheckpoint);
   const midnight = new Date(now).setUTCHours(0, 0, 0, 0);
   const cursor = c && !c.incomplete && c.sampled <= now ? c.sampled : 0;
-  return new Date(Math.max(cursor, midnight) - 15 * 60_000);
+  return {
+    start: new Date(Math.max(cursor, midnight) - 15 * 60_000),
+    idle:
+      c !== null &&
+      !c.incomplete &&
+      c.sampled < now &&
+      !gaps.has(identity(store)) &&
+      settled(c, now, counts, globalGap),
+  };
 }
 
 // The richer reader distinguishes successful local observations from unavailable global coverage or a lower bound.
@@ -212,7 +240,7 @@ export async function recordNotice(
 interface Sample {
   store: Store;
   now: number;
-  counts: { pending: number; confirmed: number };
+  counts: Counts;
   incomplete?: boolean;
   globalGap?: "us-east-1" | null;
   actions: readonly AlertPublish[];
@@ -257,7 +285,7 @@ export async function sampleAlerts(d: Sample) {
   const { store, now, counts } = d;
   if (![counts.pending, counts.confirmed].every((n) => Number.isSafeInteger(n) && n >= 0))
     throw new Error("NOTICE_SUBSCRIPTIONS_UNREAD");
-  const waiting = counts.pending > 0 && counts.confirmed === 0;
+  const waiting = isWaiting(counts);
   const confirmed = counts.confirmed > 0 && counts.pending === 0;
   const empty = counts.pending + counts.confirmed === 0;
   await flushGap(store, now);
@@ -299,16 +327,7 @@ export async function sampleAlerts(d: Sample) {
         ? { ...previous, noticeGapUntil: Math.max(previous.noticeGapUntil, held.noticeGapUntil) }
         : held;
     if (c.sampled >= now) return null;
-    if (
-      !waiting &&
-      c.pendingSince === null &&
-      c.sampled &&
-      c.incomplete === incomplete &&
-      c.globalGap === gap &&
-      now - c.sampled < 10 * 60_000 &&
-      merged.status === "fulfilled" &&
-      !merged.value
-    )
+    if (settled(c, now, counts, gap) && c.incomplete === incomplete && merged.status === "fulfilled" && !merged.value)
       return null;
     return {
       ...c,

@@ -47,8 +47,8 @@ export const technique: Technique = {
         });
       },
       expect: [
-        { rule: "V-015", title: "Bucket readable by anyone" },
-        { rule: "V-015", title: "Bucket public access block not fully enabled" },
+        { rule: "V-015", title: "Bucket readable by anyone", min: "critical" },
+        { rule: "V-015", title: "Bucket public access block not fully enabled", min: "high" },
       ],
     },
   ],

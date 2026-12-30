@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   createServer,
   type IncomingHttpHeaders,
@@ -32,15 +33,14 @@ import {
   CHROME_SLOT,
   CONSOLE_CSS_PATH,
   CONSOLE_STYLESHEET,
-  FINISH_SETUP,
   fillChrome,
   healthPill,
   installedPageTitle,
   type LiveChrome,
   messagePage,
+  notFoundPage,
   noticePage,
   type PageChrome,
-  pageHeader,
   SETUP_HEADLINE,
   setupPill,
   shell,
@@ -69,20 +69,24 @@ import { displayBoard } from "./model/board-read.js";
 import { investigatingCases, sentenceText } from "./model/cases.js";
 import { needsShown } from "./model/needs.js";
 import { installedInvestigationLanes } from "./model/read-model.js";
-import { operatingGap, readConsoleVerdict } from "./model/verdict-read.js";
+import { operatingGap, stateOrUnknown } from "./model/verdict-read.js";
+import { beforeSignaturePage, stepLeft } from "./pages/before-signature.js";
 import { isOpen } from "./pages/findings.js";
 import { currentChecks, HEALTH_NONE, healthChrome, pillState, readHealth, validHealth } from "./pages/health.js";
 import { licenseBanner, licensePill, licensePillBefore, readLicense } from "./pages/license.js";
 import { renderRefusal } from "./pages/review.js";
-import { shellVerdictStrip } from "./pages/verdict-banner.js";
+import { shellVerdictStrip, viewerControls } from "./pages/verdict-banner.js";
 import { cleanRouteQuery, injectQueryNotice } from "./query.js";
+import { answering } from "./read-context.js";
 import { decideTargetOf, lateReply, otherKeyReply, REGISTER_FORM, REVOKE_FORM, targetPaths } from "./review.js";
 import { cachedPeople, doorFor } from "./roles.js";
 import { ROUTES } from "./routes/index.js";
-import { liveStatus } from "./routes/read.js";
+import { footerOf, liveStatus } from "./routes/read.js";
 import { markTestHtml } from "./test-build-banner.js";
 import type { ConsoleDeps, ConsoleResponse, PeopleSource, RequestContext, Route, RouteOrigin } from "./types.js";
 import { caseHeadline } from "./words/contain.js";
+import { caseEventInPlace, saysNoEvent } from "./words/live-audit.js";
+import { REFUSAL_WORDS } from "./words/onboarding.js";
 import { readFailures } from "./words/read-failures.js";
 import { KEEPERS_ONLY, NOT_INVITED, ROSTER_UNREADABLE, VIEWER_WAITING } from "./words/refusals.js";
 import { START_WORDS } from "./words/start.js";
@@ -108,6 +112,12 @@ export interface RawResponse {
   // GET /signout alone: the load balancer's session cookie cleared (http.ts SIGN_OUT_COOKIES).
   setCookie?: readonly string[];
 }
+
+/** The answer's own id, which the log lines of its request carry as `request_id`. */
+export const REQUEST_ID_HEADER = "x-warden-request";
+
+/** What open pages poll (routes/live.ts, routes/now.ts). */
+const POLLED: ReadonlySet<string> = new Set(["/live.json", "/api/now"]);
 
 const ROLE_RANK = { viewer: 0, keeper: 1 } as const;
 
@@ -372,10 +382,10 @@ async function pageChrome(
       : healthFailure !== "" && running !== null
         ? escHtml(`${START_WORDS.rail(dateTimeWords(Date.parse(running)))}.`)
         : "";
-  const railHealth =
+  const railHealth: Pick<PageChrome, "healthPill" | "healthHeadline" | "healthHeadlineHtml" | "healthScanHtml"> =
     healthFailure === "" && runNote === "" && !healthShown
       ? stage?.kind === "later" && health === HEALTH_NONE
-        ? { ...healthIs, healthHeadline: "No health verdict has been recorded." }
+        ? { ...healthIs, healthHeadline: "No health result has been recorded." }
         : healthIs
       : {
           healthPill: healthIs.healthPill,
@@ -448,13 +458,16 @@ async function handleRequest(
   routes: readonly Route[] = ROUTES,
 ): Promise<RawResponse> {
   const nonce = newNonce();
+  // Random, so it names nothing: the same id is on the answer and on every line this request writes.
+  const requestId = randomBytes(16).toString("hex");
+  const request_id = logId("trace_id", requestId);
   const now = deps.clock();
   const started = Date.now();
   const cfg = deps.config.config.console;
   const headerOptions = consoleHeaderOptions(cfg);
   const bare = (status: number): RawResponse => ({
     status,
-    headers: { ...securityHeaders(nonce, headerOptions), "content-length": "0" },
+    headers: { ...securityHeaders(nonce, headerOptions), [REQUEST_ID_HEADER]: requestId, "content-length": "0" },
     body: "",
   });
 
@@ -489,6 +502,8 @@ async function handleRequest(
     const signOut = isSignOut(res, cfg);
     if (res.clearCookies !== undefined && !signOut) return bare(500);
     const headers = securityHeaders(nonce, headerOptions);
+    // An asset is cached and shared, so it belongs to no one request.
+    if (!publicAsset) headers[REQUEST_ID_HEADER] = requestId;
     if (res.status === 303) {
       if (res.location === undefined || !(signOut || isSameOriginPath(res.location))) return bare(500);
       headers.location = res.location;
@@ -540,7 +555,7 @@ async function handleRequest(
         res.status === 200 &&
         !body.includes('data-verdict-label="')
           ? shellVerdictStrip(
-              await readConsoleVerdict(routeContext, {
+              await stateOrUnknown(routeContext, {
                 fold,
                 deployment,
                 board: chromeBoard,
@@ -549,6 +564,13 @@ async function handleRequest(
               routeContext.req.path === "/cases",
             )
           : undefined;
+      const stepLeftHtml =
+        routeContext !== undefined &&
+        filled.beforeSetup === true &&
+        res.status === 200 &&
+        routeContext.req.path === "/install"
+          ? await stepLeft(routeContext)
+          : "";
       const held = res.railQuiet === undefined ? filled.held : !res.railQuiet;
       const gap = routeContext && operatingGap(routeContext);
       body = fillChrome(body, {
@@ -559,9 +581,19 @@ async function handleRequest(
           : {}),
         ...(res.hideSetupBanner === true ? { setupOpenSince: null } : {}),
         ...(verdictHtml === undefined ? {} : { verdictHtml }),
+        stepLeftHtml,
         held: held === true,
         defendAttention,
+        // A board from an older release can lack its sources: the page then leaves the line out.
+        ...(chromeBoard?.footer ? { footer: footerOf(chromeBoard) } : {}),
       });
+    }
+    if (res.contentType === "text/html" && res.status === 200) {
+      if (routeContext?.role === "viewer") body = viewerControls(body);
+      if (saysNoEvent(body)) {
+        const live = await readForCase();
+        if (live.kind === "ok") body = caseEventInPlace(body, live.snap.now.last_event_at, now.getTime());
+      }
     }
     if (
       res.contentType === "text/html" &&
@@ -662,7 +694,7 @@ async function handleRequest(
   if (face !== undefined) {
     const bytes = fontBytes(face);
     return bytes === null
-      ? await finish(standaloneErrorPage(nonce, 404, "Not found", "There is nothing here at this address."))
+      ? await finish(standaloneErrorPage(nonce, 404, "Page not found.", "The link may be old or mistyped."))
       : await finish(font(bytes), true);
   }
   // 2c. Public GET pages (e.g. /sign-in-help), served before identity verification with no session chrome.
@@ -688,21 +720,26 @@ async function handleRequest(
   // 3. The verifier sees the raw value of its one header and nothing else of the request.
   const verdict = await deps.identity.verify(raw.headers[deps.identity.header], now.getTime());
   if (!verdict.ok) {
-    deps.log.warn("console.request.unverified", { reason: verdict.reason, method });
+    deps.log.warn("console.request.unverified", { reason: verdict.reason, method, request_id });
     // A page, not a blank screen. The 503 is the one that matters: it means this console cannot reach the service that
     // verifies a sign-in, which a person arriving at their own console cannot tell from bad DNS or a dead pod.
     return await finish(
       verdict.status === 503
         ? noticePage(nonce, 503, "Warden cannot check your sign-in", [
             "Warden cannot reach the service that verifies your sign-in. This is a Warden configuration problem, not yours.",
-            'Nothing you did caused it and nothing was recorded. An operator should follow "a signed-in request answers 503" in the console-edge runbook (runbooks/R-console-edge.md in the Warden repository).',
+            'Nothing you did caused it and nothing was recorded. The person who runs Warden should follow "a signed-in request answers 503" in the console-edge runbook (runbooks/R-console-edge.md in the Warden repository).',
           ])
-        : noticePage(nonce, 401, method === "POST" ? "Your sign-in ended" : "Your sign-in could not be verified", [
-            method === "POST"
-              ? "Your sign-in ended while this was being sent, so nothing was recorded. Sign in again."
-              : "Your sign-in could not be verified. Sign in again.",
-            "If a fresh sign-in lands here too, this console is being handed a token it cannot check, and the console-edge runbook (runbooks/R-console-edge.md in the Warden repository) covers the sign-in the console endpoint stack sets up.",
-          ]),
+        : method === "POST" && url.pathname === "/genesis/draft"
+          ? standaloneErrorPage(nonce, 401, "Your sign-in ended", REFUSAL_WORDS.signed_out, {
+              href: "/genesis",
+              label: "Sign in again",
+            })
+          : noticePage(nonce, 401, method === "POST" ? "Your sign-in ended" : "Your sign-in could not be verified", [
+              method === "POST"
+                ? "Your sign-in ended while this was being sent, so nothing was recorded. Sign in again."
+                : "Your sign-in could not be verified. Sign in again.",
+              "If a fresh sign-in lands here too, this console is being handed a token it cannot check, and the console-edge runbook (runbooks/R-console-edge.md in the Warden repository) covers the sign-in the console endpoint stack sets up.",
+            ]),
     );
   }
   const identity = verdict.identity;
@@ -721,17 +758,23 @@ async function handleRequest(
           snapshot_sha256: door.snapshot == null ? null : logId("commitment_print", door.snapshot),
         };
   // The identity is logged by its key alone, as its hash: never the e-mail, a token, a cookie or a header's value.
-  const log = (status: number, template: RequestTemplate, extra: RequestExtra = {}) =>
-    deps.log.info("console.request", {
+  // A failure is an error; a poll that answered is debug, since every open page asks every few seconds; the rest info.
+  const log = (status: number, template: RequestTemplate, extra: RequestExtra = {}) => {
+    const line = {
       sub: untrusted(identity.key),
       role: role ?? "none",
       method,
       ...templateFields(template),
       status,
       ms: Date.now() - started,
+      request_id,
       ...degraded,
       ...extra,
-    });
+    } as const;
+    if (status >= 500) deps.log.error("console.request", { ...line });
+    else if (status < 400 && method === "GET" && POLLED.has(template)) deps.log.debug("console.request", { ...line });
+    else deps.log.info("console.request", { ...line });
+  };
 
   if (role === null) {
     if (door.why === "unreadable") {
@@ -783,14 +826,15 @@ async function handleRequest(
   if (matched === null) {
     const status = otherMethod ? 405 : 404;
     log(status, "(unmatched)");
-    const pageResp = messagePage(
-      page,
-      status,
-      status === 404 ? "Not found" : "Not allowed",
+    const pageResp =
       status === 404
-        ? "There is nothing here at this address."
-        : "Nothing was sent: this page does not accept that kind of request. Open the page from the console instead.",
-    );
+        ? notFoundPage(page)
+        : messagePage(
+            page,
+            status,
+            "Not allowed",
+            "Nothing was sent: this page does not accept that kind of request. Open the page from the console instead.",
+          );
     return await finish(
       status === 405 && allowedMethods.size > 0
         ? { ...pageResp, allow: [...allowedMethods].sort().join(", ") }
@@ -828,7 +872,7 @@ async function handleRequest(
     }
     const formId = formIdOf(route, params, form);
     if (formId === undefined) {
-      deps.log.error("console.route.unformed", { path: logId("route", route.template) });
+      deps.log.error("console.route.unformed", { path: logId("route", route.template), request_id });
       return bare(500);
     }
     // A field sent twice counts as absent, so anything but one value is handed on as no token at all.
@@ -876,29 +920,24 @@ async function handleRequest(
     deps,
     params,
   };
-  return withDisplayReads(deps, method, route.template, async (pageDeps) => {
+  const answer = async (pageDeps: ConsoleDeps): Promise<RawResponse> => {
     const pageCtx = { ...ctx, deps: pageDeps };
     routeContext = pageCtx;
     routeTemplate = route.template;
     try {
-      // Setup, recovery and install diagnostics remain reachable. The live strip needs its read and, when there
-      // is an open case, the case and list (including their refresh fragments).
+      // Setup, recovery and install diagnostics remain reachable. Every other address shows the one step that is left:
+      // findings and cases name resources, and nobody has proved to be the owner yet.
       const setupRead =
         method === "GET" &&
-        /^(?:\/(?:genesis|onboarding|recover|install|setup|health|release|footprint|uninstall|live\.json|api\/status)$|\/genesis\/(?:review|draft)$|\/f\/[^/]+$)/.test(
+        /^(?:\/(?:genesis|onboarding|recover|install|setup|health|release|footprint|uninstall|live\.json|api\/status)$|\/genesis\/(?:review|draft)$)/.test(
           path,
         );
       const setupWrite =
         method === "POST" &&
         /^(?:\/signout|\/genesis\/(?:draft|review)|\/authority\/genesis\/decide|\/install\/check\/[^/]+)$/.test(path);
-      const caseRead = method === "GET" && /^\/(?:cases|c)(?:\/|$)/.test(path);
-      if (
-        !setupRead &&
-        !setupWrite &&
-        (await setupPending()) &&
-        !(caseRead && (liveChrome(await readForCase())?.openCases ?? 0) > 0)
-      ) {
+      if (!setupRead && !setupWrite && (await setupPending())) {
         const status = method === "POST" ? 409 : 200;
+        const left = await beforeSignaturePage(pageCtx, liveChrome(await readForCase())?.openCases ?? 0);
         log(status, route.template);
         return await finish(
           html(
@@ -910,7 +949,7 @@ async function handleRequest(
               title: "Finish setup",
               active: null,
               setupOnly: true,
-              body: pageHeader(`<a href="/genesis">${FINISH_SETUP}</a>`),
+              ...left,
             }),
           ),
         );
@@ -919,7 +958,12 @@ async function handleRequest(
       log(res.status, route.template);
       return await finish(res);
     } catch (e) {
-      deps.log.error("console.route.failed", { path: logId("route", route.template), error: errorInfo(e) });
+      deps.log.error("console.route.failed", {
+        path: logId("route", route.template),
+        request_id,
+        error: errorInfo(e),
+      });
+      log(500, route.template);
       return await finish(
         messagePage(
           page,
@@ -929,7 +973,10 @@ async function handleRequest(
         ),
       );
     }
-  });
+  };
+  return answering.run({ request_id, path: logId("route", route.template) }, () =>
+    withDisplayReads(deps, method, route.template, answer),
+  );
 }
 
 async function readBody(req: IncomingMessage, cap: number): Promise<string | null> {
@@ -990,6 +1037,7 @@ export function createConsoleServer(deps: ConsoleDeps, routes: readonly Route[] 
       }
     }
   }
+  // Node 22 times headers from a new connection and again from each request's first byte, never while idle between two.
   const options = { requestTimeout: 30_000, headersTimeout: 15_000, ServerResponse: ConsoleResponseWriter };
   const server = createServer(options, (req, res) => {
     void (async () => {
@@ -1006,7 +1054,9 @@ export function createConsoleServer(deps: ConsoleDeps, routes: readonly Route[] 
         routes,
       );
       const wire = await onWire(out, req.headers["accept-encoding"]);
-      const headers = body === null ? { ...wire.headers, connection: "close" } : wire.headers;
+      // A stopping console ends each connection with the answer it owes: kept alive, it would hold the process open for
+      // keepAliveTimeout.
+      const headers = body === null || !server.listening ? { ...wire.headers, connection: "close" } : wire.headers;
       if (body === null) {
         res.once("finish", () => {
           req.socket?.end();
@@ -1020,7 +1070,7 @@ export function createConsoleServer(deps: ConsoleDeps, routes: readonly Route[] 
     })().catch((e: unknown) => {
       deps.log.error("console.request.crashed", { error: errorInfo(e) });
       if (!res.headersSent) {
-        res.writeHead(500, errorHeaders());
+        res.writeHead(500, { ...errorHeaders(), ...(server.listening ? {} : { connection: "close" }) });
       }
       res.end();
     });
@@ -1051,6 +1101,8 @@ export function createConsoleServer(deps: ConsoleDeps, routes: readonly Route[] 
     }
     socket.destroy();
   });
-  server.keepAliveTimeout = 5_000;
+  // Longer than the load balancer keeps an idle connection (idle_timeout, 90 s, in wardensec-edge.yaml), so the load
+  // balancer always hangs up first. The other way round, a request it sends as the console hangs up becomes a 502.
+  server.keepAliveTimeout = 95_000;
   return server;
 }

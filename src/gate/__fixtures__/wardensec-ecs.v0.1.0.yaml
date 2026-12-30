@@ -1,0 +1,1906 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Warden on ECS: its own network, cluster and roles, and with Workload=on its five tasks (scanner, event lane, preview, console
+  and egress proxy) on Fargate. The tasks run in private subnets with no public address and no default route; only the
+  egress proxy reaches the internet, through one NAT gateway, and only to the hosts its allowlist names. The administrator retires retained task revisions at uninstall.
+
+Metadata:
+  # The authored half of this act's plan (tools/plan.ts). The derived half is read out of the resources below.
+  Wardensec:
+    Plan:
+      notes:
+        AWS::EC2::Subnet: >-
+          two private subnets for the tasks in two zones, one private subnet for the egress proxy, and one public
+          subnet that holds only the NAT gateway. No subnet gives a public address to what starts in it.
+        AWS::EC2::RouteTable: >-
+          one for the task subnets (no default route: they reach only the AWS endpoints below and the proxy), one for
+          the proxy's subnet (its default route is the NAT gateway) and one for the public subnet.
+        AWS::EC2::Route: >-
+          the two default routes: the proxy's subnet to the NAT gateway, and the public subnet to the internet gateway.
+        AWS::EC2::SubnetRouteTableAssociation: ties each subnet to its route table.
+        AWS::EC2::InternetGateway: >-
+          the network's way out, used by the NAT gateway and by the sign-in edge's load balancer, nothing else.
+        AWS::EC2::VPCGatewayAttachment: attaches the internet gateway to Warden's network.
+        AWS::EC2::EIP: the NAT gateway's public address, which the hub names as the one address Warden's calls come from.
+        AWS::EC2::NatGateway: the one way the egress proxy reaches the internet, in one zone.
+        AWS::EC2::VPCEndpoint: >-
+          private routes to the AWS services Fargate itself needs to start a task (image pull, logs, task
+          secrets), in one zone, and the free S3 gateway. Each admits only callers your estate signs for.
+        AWS::EC2::SecurityGroup: >-
+          one per boundary: console (port 8080 from the load balancer only, a rule the edge adds), workers (no
+          inbound), proxy (3128 from console and workers) and endpoints (443 from those three). None allows all
+          outbound traffic; only the proxy may reach the internet, on 443.
+        AWS::EC2::SecurityGroupEgress: the console's and the workers' way to the endpoints and to the proxy, nothing else.
+        AWS::EC2::SecurityGroupIngress: who may reach the proxy and the endpoints, by security group.
+        AWS::ServiceDiscovery::PrivateDnsNamespace: >-
+          a private DNS name space inside Warden's network, so the tasks find the proxy by name. It makes a private
+          Route 53 zone that only this network can read.
+        AWS::ServiceDiscovery::Service: the proxy's name in that space; ECS registers the proxy's tasks under it.
+        AWS::ECS::Cluster: the cluster wardensec, which holds Warden's tasks and nothing else. ECS Exec is off.
+        AWS::Logs::LogGroup: one log group per task, kept 30 days and deleted with the stack.
+        AWS::IAM::ManagedPolicy: >-
+          the permissions boundary every role below carries: the most any of them may do, whatever is attached later.
+        AWS::IAM::Role: >-
+          Three execution roles pull images and write logs. Two can inject fingerprint keys and only the scanner's
+          can inject staged push values. Separate roles read proxy configuration, run rule previews and start scans.
+          The scanner, lane and console run as the hub's roles.
+        AWS::ECS::TaskDefinition: >-
+          with Workload=on: one per task, each the release image by digest, as a nonroot user, with a read-only root,
+          no Linux capabilities, no privileged mode and no shell access.
+          Replacements retain earlier revisions; the administrator removes them at uninstall.
+        AWS::ECS::Service: >-
+          with Workload=on: the console (behind the edge's load balancer), the egress proxy, the event lane and the preview worker, each
+          rolled back by ECS if a new version does not start.
+        AWS::Scheduler::Schedule: with Workload=on, starts one scan task every 5 minutes, with no retries.
+        AWS::Scheduler::ScheduleGroup: >-
+          with Workload=on, the group wardensec that holds the scan schedule. The schedule's role trusts schedules in
+          this group only.
+      cost:
+        - line: the NAT gateway
+          unit: NAT gateway
+          countOf: AWS::EC2::NatGateway
+          count: 1
+          charge: fixed
+          note: AWS bills for gateway hours and data processed.
+        - line: the NAT gateway's public address
+          unit: public IPv4 address
+          countOf: AWS::EC2::EIP
+          count: 1
+          charge: fixed
+          note: AWS bills for each hour the address is allocated.
+        - line: private routes to the AWS services Fargate needs
+          unit: interface endpoint in one zone
+          countOf: AWS::EC2::VPCEndpoint/Interface
+          count: 4
+          charge: fixed
+          note: AWS bills per endpoint, zone and hour, plus data processed.
+        - line: the S3 gateway endpoint
+          unit: gateway endpoint
+          countOf: AWS::EC2::VPCEndpoint/Gateway
+          count: 1
+          charge: none
+          note: AWS charges nothing for a gateway endpoint.
+        - line: the console
+          condition: WorkloadOn
+          unit: Fargate task with 0.5 vCPU and 1 GB
+          count: 2
+          charge: fixed
+          note: The small footprint runs one task.
+        - line: the egress proxy
+          condition: WorkloadOn
+          unit: Fargate task with 0.25 vCPU and 0.5 GB
+          count: 2
+          charge: fixed
+          note: The small footprint runs one.
+        - line: the event lane
+          condition: WorkloadOn
+          unit: Fargate task with 0.5 vCPU and 1 GB
+          count: 1
+          charge: fixed
+          note: The small footprint runs with 0.25 vCPU and 0.5 GB.
+        - line: the rule preview worker
+          condition: WorkloadOn
+          unit: Fargate task with 0.5 vCPU and 1 GB
+          count: 1
+          charge: fixed
+          note: Both footprints run one worker that reads stored history for queued previews.
+        - line: the scanner
+          condition: WorkloadOn
+          unit: Fargate task with 1 vCPU and 3 GB, running all month
+          count: 1
+          charge: fixed
+          note: >-
+            The most it costs: one scan at a time, started every 5 minutes. A scan that ends early stops the bill
+            until the next start, and on a quiet account this line is a quarter of the figure or less.
+        - line: task logs
+          condition: WorkloadOn
+          unit: GB ingested
+          count: 6
+          charge: fixed
+          note: About 0.2 GB a day across the five tasks.
+        - line: task logs kept 30 days
+          condition: WorkloadOn
+          unit: GB-month stored
+          count: 6
+          charge: fixed
+        - line: the proxy's private name
+          unit: private DNS name space
+          countOf: AWS::ServiceDiscovery::PrivateDnsNamespace
+          count: 1
+          charge: fixed
+          note: AWS bills for the private Route 53 zone.
+        - line: the proxy's registered tasks
+          condition: WorkloadOn
+          unit: registered task
+          count: 2
+          charge: fixed
+        - line: the scan schedule
+          condition: WorkloadOn
+          unit: schedule start
+          count: 8760
+          charge: fixed
+          note: One start every five minutes.
+        - line: the cluster, task definitions and services
+          unit: ECS cluster
+          countOf: AWS::ECS::Cluster
+          count: 1
+          charge: none
+          note: ECS charges only for the Fargate tasks above.
+      failure:
+        - when: the stack fails to create or update
+          leaves:
+            - CloudFormation rolls the stack back. Task revisions already registered remain for administrator removal.
+          recovery: >-
+            The stack's events name the resource that failed and why. Fix that and run the act again.
+
+Parameters:
+  InstallId:
+    Type: String
+    AllowedPattern: "^[a-z2-7]{8}$"
+    Description: The install this stack belongs to; every resource carries it as its wardensec:install tag.
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+    Description: The VPC created by the administrator base for this install.
+  Workload:
+    Type: String
+    Default: "off"
+    AllowedValues: ["off", "on"]
+    Description: >-
+      off builds the network, cluster, roles and log groups only. on also registers the five task definitions and starts the workload.
+  FootprintSize:
+    Type: String
+    Default: standard
+    AllowedValues: [standard, small]
+    Description: standard runs two console and two proxy tasks and a 1024 MiB event lane; small runs one of each and a 512 MiB event lane.
+  ZoneA:
+    Type: String
+    AllowedPattern: "^[a-z0-9]+-az[1-9][0-9]*$"
+    Description: The zone id of the first task subnet, the proxy, the NAT gateway and the endpoints.
+  ZoneB:
+    Type: String
+    AllowedPattern: "^[a-z0-9]+-az[1-9][0-9]*$"
+    Description: The zone id of the second task subnet.
+  S3PrefixListId:
+    Type: String
+    AllowedPattern: "^pl-[0-9a-f]{8,17}$"
+    Description: This Region's AWS-managed S3 prefix list, read before planning.
+  OrgId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(o-[a-z0-9]{10,32})?$"
+    Description: The organization the endpoints admit callers from, as the hub has it; empty for this account alone.
+  WitnessAccountId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9]{12})?$"
+    Description: With no organization, the Witness account the endpoints also admit, as the hub has it.
+  SpokeRoleName:
+    Type: String
+    Default: Wardensec-Spoke-ReadOnly
+    AllowedPattern: "^Wardensec-[\\w+=,.@-]{1,14}$"
+    Description: The hub's spoke role name, which the S3 endpoint holds to Warden's own paths.
+  ImageDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(sha256:[0-9a-f]{64})?$"
+    Description: The release image's index digest, from the verified release; every task runs it.
+  ConsoleTargetGroupArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:[0-9]{12}:targetgroup/wardensec-edge-con/[0-9a-f]{16})?$"
+    Description: The edge's console target group, which the console tasks register in.
+  ConfigSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: The sha256 of the config document the install service put in the release bucket.
+  ConfigVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([A-Za-z0-9._-]{1,1024})?$"
+    Description: That document's object version.
+  LogConfigSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: The sha256 of the scanner's log-reading config document.
+  LogConfigVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([A-Za-z0-9._-]{1,1024})?$"
+    Description: That document's object version.
+  EgressConfigSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: The sha256 of the egress proxy's allowlist document.
+  EgressConfigVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([A-Za-z0-9._-]{1,1024})?$"
+    Description: That document's object version.
+  EgressConfigSha16:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{16})?$"
+    Description: The allowlist's content address, which the proxy checks what it reads against.
+  PushStagedSecretArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:wardensec/[a-z2-7]{8}/push-staged-[A-Za-z0-9]{6}$'
+    Description: The full ARN of this installation's staged push secret, read from the hub stack.
+  FounderEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^\{[ -~]{1,4094}\}$'
+    Description: The verified object reference the console uses to read the first operator's address.
+  ReleaseVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?)?$"
+    Description: The verified release's version, for the console's first sign-in.
+  ReleaseSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: The verified release's digest, for the console's first sign-in.
+  ReleaseSeq:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([1-9][0-9]{0,9})?$"
+    Description: The verified release's sequence number, for the console's first sign-in.
+  KernelSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: The verified release's kernel digest, for the console's first sign-in.
+  InstallParams:
+    Type: String
+    Default: "[]"
+    AllowedPattern: '^\[\]$|^\{[ -~]{1,4094}\}$'
+    MaxLength: 4096
+    Description: Content-addressed key, version and sha256 of the install snapshot the console verifies before first sign-in.
+  LogSuspended:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: true while log reading is suspended for this install.
+
+Rules:
+  TwoZones:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ZoneA, !Ref ZoneB]]
+        AssertDescription: The two task subnets need two different zones.
+  WorkloadIsBound:
+    RuleCondition: !Equals [!Ref Workload, "on"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ImageDigest, ""]]
+        AssertDescription: Workload=on needs the release image digest.
+      - Assert: !Not [!Equals [!Ref ConsoleTargetGroupArn, ""]]
+        AssertDescription: Workload=on needs the edge's console target group.
+      - Assert: !Not [!Equals [!Ref ConfigSha256, ""]]
+        AssertDescription: Workload=on needs the config document.
+      - Assert: !Not [!Equals [!Ref ConfigVersion, ""]]
+        AssertDescription: Workload=on needs the config document's version.
+      - Assert: !Not [!Equals [!Ref LogConfigSha256, ""]]
+        AssertDescription: Workload=on needs the log-reading config document.
+      - Assert: !Not [!Equals [!Ref LogConfigVersion, ""]]
+        AssertDescription: Workload=on needs the log-reading config document's version.
+      - Assert: !Not [!Equals [!Ref EgressConfigSha256, ""]]
+        AssertDescription: Workload=on needs the allowlist document.
+      - Assert: !Not [!Equals [!Ref EgressConfigVersion, ""]]
+        AssertDescription: Workload=on needs the allowlist document's version.
+      - Assert: !Not [!Equals [!Ref EgressConfigSha16, ""]]
+        AssertDescription: Workload=on needs the allowlist's content address.
+      - Assert: !Not [!Equals [!Ref ReleaseSha256, ""]]
+        AssertDescription: Workload=on needs the verified release's digest.
+      - Assert: !Not [!Equals [!Ref PushStagedSecretArn, ""]]
+        AssertDescription: Workload=on needs the hub's staged push secret ARN.
+      - Assert: !Not [!Equals [!Ref FounderEmail, ""]]
+        AssertDescription: Workload=on needs the first operator address reference.
+      - Assert: !Not [!Equals [!Ref InstallParams, "[]"]]
+        AssertDescription: Workload=on needs the install snapshot reference.
+
+Conditions:
+  WorkloadOn: !Equals [!Ref Workload, "on"]
+  SmallFootprint: !Equals [!Ref FootprintSize, small]
+  HasOrg: !Not [!Equals [!Ref OrgId, ""]]
+  HasWitness: !Not [!Equals [!Ref WitnessAccountId, ""]]
+
+Resources:
+  # ---- the network: written by hand ----------------------------------------------------------------------------------
+  AppSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.0.0/24
+      AvailabilityZoneId: !Ref ZoneA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-app-a}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  AppSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.1.0/24
+      AvailabilityZoneId: !Ref ZoneB
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-app-b}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  ProxySubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.2.0/26
+      AvailabilityZoneId: !Ref ZoneA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-proxy}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # Holds the NAT gateway only; the edge's load balancer gets its own two subnets in 10.96.3.0/25.
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.96.2.64/26
+      AvailabilityZoneId: !Ref ZoneA
+      MapPublicIpOnLaunch: false
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-public}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - {Key: Name, Value: wardensec-ecs}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway}
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-public}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref PublicRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway}
+  PublicSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicSubnet, RouteTableId: !Ref PublicRoutes}
+  NatAddress:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-nat}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      AllocationId: !GetAtt NatAddress.AllocationId
+      Tags:
+        - {Key: Name, Value: wardensec-ecs}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  ProxyRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-proxy}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  # The one route to the internet a task can use, and only the proxy's subnet has it.
+  ProxyDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties: {RouteTableId: !Ref ProxyRoutes, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref NatGateway}
+  ProxySubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref ProxySubnet, RouteTableId: !Ref ProxyRoutes}
+  # No default route: the task subnets reach the endpoints, the S3 gateway and the proxy, nothing else.
+  AppRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-app}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  AppSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref AppSubnetA, RouteTableId: !Ref AppRoutes}
+  AppSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref AppSubnetB, RouteTableId: !Ref AppRoutes}
+  # The hub's own S3 gateway policy (src/install/s3-endpoint-policy.ts), so the hub can name this endpoint as its own.
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref AppRoutes, !Ref ProxyRoutes]
+      PolicyDocument: {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*","Condition": !If [HasOrg, {"StringEquals":{"aws:PrincipalOrgID": !Ref OrgId,"aws:ResourceOrgID": !Ref OrgId}}, {"StringEquals":{"aws:PrincipalAccount": [!Ref "AWS::AccountId", !If [HasWitness, !Ref WitnessAccountId, !Ref "AWS::NoValue"]],"aws:ResourceAccount": [!Ref "AWS::AccountId", !If [HasWitness, !Ref WitnessAccountId, !Ref "AWS::NoValue"]]}}]},
+        {"Sid":"ListAllMyBuckets","Effect":"Allow","Principal":"*","Action":"s3:ListAllMyBuckets","Resource":"*","Condition": !If [HasOrg, {"StringEquals":{"aws:PrincipalOrgID": !Ref OrgId}}, {"StringEquals":{"aws:PrincipalAccount": [!Ref "AWS::AccountId", !If [HasWitness, !Ref WitnessAccountId, !Ref "AWS::NoValue"]]}}]},
+        {"Sid":"AllowAWSOwnedRegionalBuckets","Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":[
+          !Sub "arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*",
+          !Sub "arn:${AWS::Partition}:s3:::al2023-repos-${AWS::Region}-de612dc2/*",
+          !Sub "arn:${AWS::Partition}:s3:::amazonlinux-2-repos-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::amazonlinux.${AWS::Region}.amazonaws.com/*",
+          !Sub "arn:${AWS::Partition}:s3:::packages.${AWS::Region}.amazonaws.com/*",
+          !Sub "arn:${AWS::Partition}:s3:::repo.${AWS::Region}.amazonaws.com/*",
+          !Sub "arn:${AWS::Partition}:s3:::aws-ssm-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::amazon-ssm-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::amazon-ssm-packages-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::${AWS::Region}-birdwatcher-prod/*",
+          !Sub "arn:${AWS::Partition}:s3:::aws-ssm-distributor-file-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::aws-ssm-document-attachments-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::patch-baseline-snapshot-${AWS::Region}/*",
+          !Sub "arn:${AWS::Partition}:s3:::amazoncloudwatch-agent-${AWS::Region}/*"]},
+        {"Sid":"AllowEstateCallersNotWardensec","Effect":"Allow","Principal":"*","Action":"*","Resource":"*","Condition": !If [HasOrg, {"StringEquals":{"aws:PrincipalOrgID": !Ref OrgId}, "ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}, {"StringEquals":{"aws:PrincipalAccount": [!Ref "AWS::AccountId", !If [HasWitness, !Ref WitnessAccountId, !Ref "AWS::NoValue"]]}, "ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}"]}}]}]}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # ---- security groups: one per boundary, none with an allow-all rule ------------------------------------------------
+  ConsoleGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden console tasks, port 8080 from the edge load balancer only
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId, Description: S3 through the gateway endpoint}
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-console}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  WorkersGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden scanner and event lane tasks, no inbound
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, DestinationPrefixListId: !Ref S3PrefixListId, Description: S3 through the gateway endpoint}
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-workers}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  ProxyGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden egress proxy, port 3128 from the console and workers
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        # The one rule to anywhere: the proxy's allowlist, not this group, decides which hosts.
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS to the hosts the allowlist names}
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-proxy}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  EndpointsGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Warden interface endpoints, port 443 from the console, workers and proxy
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        # A group with no egress rule gets one to anywhere; this one reaches nothing.
+        - {IpProtocol: "-1", CidrIp: 127.0.0.1/32, Description: nothing}
+      Tags:
+        - {Key: Name, Value: wardensec-ecs-endpoints}
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  ConsoleToEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref EndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  ConsoleToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref ConsoleGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  WorkersToEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref WorkersGroup, DestinationSecurityGroupId: !Ref EndpointsGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  WorkersToProxy:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties: {GroupId: !Ref WorkersGroup, DestinationSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  ProxyFromWorkers:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref ProxyGroup, SourceSecurityGroupId: !Ref WorkersGroup, IpProtocol: tcp, FromPort: 3128, ToPort: 3128}
+  EndpointsFromConsole:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref EndpointsGroup, SourceSecurityGroupId: !Ref ConsoleGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  EndpointsFromWorkers:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref EndpointsGroup, SourceSecurityGroupId: !Ref WorkersGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+  EndpointsFromProxy:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties: {GroupId: !Ref EndpointsGroup, SourceSecurityGroupId: !Ref ProxyGroup, IpProtocol: tcp, FromPort: 443, ToPort: 443}
+
+  # ---- the proxy's name and the cluster ---------------------------------------------------------------------------
+  ProxyNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: wardensec.internal
+      Vpc: !Ref Vpc
+      Description: Names Warden's egress proxy inside its own network.
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  ProxyDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: wardensec-egress
+      NamespaceId: !Ref ProxyNamespace
+      Description: The egress proxy's tasks, registered by ECS.
+      DnsConfig:
+        RoutingPolicy: MULTIVALUE
+        DnsRecords:
+          - {Type: A, TTL: 10}
+      HealthCheckCustomConfig: {FailureThreshold: 1}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: wardensec
+      ClusterSettings:
+        - {Name: containerInsights, Value: disabled}
+      Tags:
+        - {Key: "wardensec:install", Value: !Ref InstallId}
+
+  # BEGIN tools/ecs-template.ts resources
+  # Generated from the signed workload manifest. Do not edit; run `npx tsx tools/ecs-template.ts --write`.
+  ExecRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Exec
+      Description: Pulls the release image and writes task logs for Warden's ECS tasks.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Ecs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PullToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PullReleaseImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/wardensec/${InstallId}/wardensec
+              - Sid: WriteTaskLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*:log-stream:*
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ExecScannerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Exec-Scanner
+      Description: Pulls the release image, writes task logs and injects fingerprint keys, decoy identifiers and staged push values into scans.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Ecs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PullToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PullReleaseImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/wardensec/${InstallId}/wardensec
+              - Sid: WriteTaskLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*:log-stream:*
+              - Sid: ReadScannerSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner-??????
+                  - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/embers-??????
+                  - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/push-staged-??????
+              - Sid: DecryptScannerSecret
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    kms:ViaService:
+                      Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+                  ArnLike:
+                    kms:EncryptionContext:SecretARN:
+                      - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner-??????
+                      - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/embers-??????
+                      - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/push-staged-??????
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ExecWorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Exec-Worker
+      Description: Pulls the release image, writes task logs and injects fingerprint keys into lane and preview tasks.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Ecs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PullToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PullReleaseImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/wardensec/${InstallId}/wardensec
+              - Sid: WriteTaskLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*
+                  - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/wardensec/ecs/*:log-stream:*
+              - Sid: ReadScannerSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner-??????
+              - Sid: DecryptScannerSecret
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    kms:ViaService:
+                      Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+                  ArnLike:
+                    kms:EncryptionContext:SecretARN:
+                      - Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner-??????
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  PreviewTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Preview
+      Description: Reads preview requests and stored history and writes only new preview results.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-EcsPreview
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RunTaskRoleCheck
+            Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/*
+              StringLike:
+                sts:RoleSessionName: ECSIAMRoleChecker-*
+          - Sid: TaskInWardensecCluster
+            Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/wardensec/*
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPinnedConfig
+                Effect: Allow
+                Action: s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/runtime/*
+              - Sid: PreviewStateList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - Fn::Sub: wardensec/${InstallId}/runs/
+                      - Fn::Sub: wardensec/${InstallId}/console/runs/preview-
+                      - Fn::Sub: wardensec/${InstallId}/events/*
+                      - Fn::Sub: wardensec/${InstallId}/lane/receipts/*
+              - Sid: PreviewStateRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/runs/*.manifest.json
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/snapshots/*
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/events/*
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/lane/receipts/*
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/ledger/head.json
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/console/runs/preview-*.json
+                  - Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*.json
+              - Sid: PreviewResultWrite
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-state-${AWS::AccountId}-${InstallId}/wardensec/${InstallId}/previews/*.json
+                Condition:
+                  StringEquals:
+                    s3:if-none-match: "*"
+              - Sid: PreviewDeployGeneration
+                Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/wardensec-hub/*
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  EgressTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Egress
+      Description: "Warden's egress proxy: reads its allowlist from the release bucket and nothing else."
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Ecs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RunTaskRoleCheck
+            Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/*
+              StringLike:
+                sts:RoleSessionName: ECSIAMRoleChecker-*
+          - Sid: TaskInWardensecCluster
+            Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnLike:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/wardensec/*
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadRuntimeConfig
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}/gate/runtime/*
+              - Sid: ListWebhookHosts
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:s3:::wardensec-release-${AWS::AccountId}-${InstallId}
+                Condition:
+                  StringEquals:
+                    s3:prefix: gate/runtime/webhooks/
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Wardensec-Ecs-Schedule
+      Description: Starts Warden's scan task on its schedule, and nothing else.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-Ecs
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Fn::Sub: ${AWS::AccountId}
+              ArnEquals:
+                aws:SourceArn:
+                  Fn::Sub: arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/wardensec-ecs
+      Policies:
+        - PolicyName: Task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: RunScannerTask
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/wardensec-scanner:*
+                Condition:
+                  ArnEquals:
+                    ecs:cluster:
+                      Fn::GetAtt:
+                        - Cluster
+                        - Arn
+              - Sid: TagScannerTask
+                Effect: Allow
+                Action: ecs:TagResource
+                Resource:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/wardensec/*
+                Condition:
+                  StringEquals:
+                    ecs:CreateAction: RunTask
+              - Sid: PassScannerRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Ecs-Exec-Scanner
+                  - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ecs-tasks.amazonaws.com
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  EcrApiEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId:
+        Ref: Vpc
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.ecr.api
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - Ref: AppSubnetA
+      SecurityGroupIds:
+        - Ref: EndpointsGroup
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "*"
+            Resource: "*"
+            Condition:
+              Fn::If:
+                - HasOrg
+                - StringEquals:
+                    aws:PrincipalOrgID:
+                      Ref: OrgId
+                - StringEquals:
+                    aws:PrincipalAccount:
+                      - Ref: AWS::AccountId
+                      - Fn::If:
+                          - HasWitness
+                          - Ref: WitnessAccountId
+                          - Ref: AWS::NoValue
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  EcrDkrEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId:
+        Ref: Vpc
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.ecr.dkr
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - Ref: AppSubnetA
+      SecurityGroupIds:
+        - Ref: EndpointsGroup
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "*"
+            Resource: "*"
+            Condition:
+              Fn::If:
+                - HasOrg
+                - StringEquals:
+                    aws:PrincipalOrgID:
+                      Ref: OrgId
+                - StringEquals:
+                    aws:PrincipalAccount:
+                      - Ref: AWS::AccountId
+                      - Fn::If:
+                          - HasWitness
+                          - Ref: WitnessAccountId
+                          - Ref: AWS::NoValue
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId:
+        Ref: Vpc
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.logs
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - Ref: AppSubnetA
+      SecurityGroupIds:
+        - Ref: EndpointsGroup
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "*"
+            Resource: "*"
+            Condition:
+              Fn::If:
+                - HasOrg
+                - StringEquals:
+                    aws:PrincipalOrgID:
+                      Ref: OrgId
+                - StringEquals:
+                    aws:PrincipalAccount:
+                      - Ref: AWS::AccountId
+                      - Fn::If:
+                          - HasWitness
+                          - Ref: WitnessAccountId
+                          - Ref: AWS::NoValue
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  SecretsmanagerEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId:
+        Ref: Vpc
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.secretsmanager
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - Ref: AppSubnetA
+      SecurityGroupIds:
+        - Ref: EndpointsGroup
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "*"
+            Resource: "*"
+            Condition:
+              Fn::If:
+                - HasOrg
+                - StringEquals:
+                    aws:PrincipalOrgID:
+                      Ref: OrgId
+                - StringEquals:
+                    aws:PrincipalAccount:
+                      - Ref: AWS::AccountId
+                      - Fn::If:
+                          - HasWitness
+                          - Ref: WitnessAccountId
+                          - Ref: AWS::NoValue
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ConsoleLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/ecs/console
+      RetentionInDays: 30
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ConsoleTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Condition: WorkloadOn
+    Properties:
+      Family: wardensec-console
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn:
+        Fn::GetAtt:
+          - ExecRole
+          - Arn
+      TaskRoleArn:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Console
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: container
+          Image:
+            Fn::Sub: ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/wardensec/${InstallId}/wardensec@${ImageDigest}
+          Essential: true
+          Command:
+            - --permission
+            - --allow-fs-read=/app
+            - --allow-fs-read=/tmp/secrets
+            - --allow-fs-read=/tmp/wardensec
+            - --allow-fs-read=/tmp
+            - --allow-fs-write=/tmp
+            - --disallow-code-generation-from-strings
+            - --use-env-proxy
+            - --max-old-space-size=640
+            - /app/dist/main.js
+            - console
+          Environment:
+            - Name: HTTPS_PROXY
+              Value: http://wardensec-egress.wardensec.internal:3128
+            - Name: NO_PROXY
+              Value:
+                Fn::Sub: 169.254.170.2,api.ecr.${AWS::Region}.${AWS::URLSuffix},logs.${AWS::Region}.${AWS::URLSuffix},secretsmanager.${AWS::Region}.${AWS::URLSuffix},s3.${AWS::Region}.${AWS::URLSuffix},.s3.${AWS::Region}.${AWS::URLSuffix},.bedrock-runtime.${AWS::Region}.vpce.${AWS::URLSuffix}
+            - Name: AWS_REGION
+              Value:
+                Ref: AWS::Region
+            - Name: WARDEN_CONFIG
+              Value: /tmp/wardensec/config.yaml
+            - Name: WARDEN_CONSOLE_LISTEN
+              Value: 0.0.0.0:8080
+            - Name: WARDEN_FOUNDER_EMAIL
+              Value:
+                Ref: FounderEmail
+            - Name: WARDEN_RELEASE_VERSION
+              Value:
+                Ref: ReleaseVersion
+            - Name: WARDEN_RELEASE_SHA256
+              Value:
+                Ref: ReleaseSha256
+            - Name: WARDEN_RELEASE_SEQ
+              Value:
+                Ref: ReleaseSeq
+            - Name: WARDEN_KERNEL_SHA256
+              Value:
+                Ref: KernelSha256
+            - Name: WARDEN_INSTALL_PARAMS
+              Value:
+                Ref: InstallParams
+            - Name: WARDEN_RUNTIME
+              Value: ecs
+            - Name: WARDEN_INSTALL_ID
+              Value:
+                Ref: InstallId
+            - Name: WARDEN_ECS_BOOT
+              Value:
+                Fn::Sub: '{"config":{"key":"gate/runtime/${ConfigSha256}","version":"${ConfigVersion}","sha256":"${ConfigSha256}"}}'
+          User: 65532:65532
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            Capabilities:
+              Drop:
+                - ALL
+            InitProcessEnabled: false
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          PortMappings:
+            - ContainerPort: 8080
+              Protocol: tcp
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Ref: ConsoleLogGroup
+              awslogs-region:
+                Ref: AWS::Region
+              awslogs-stream-prefix: console
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ConsoleService:
+    Type: AWS::ECS::Service
+    Condition: WorkloadOn
+    Properties:
+      ServiceName: wardensec-console
+      Cluster:
+        Ref: Cluster
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      TaskDefinition:
+        Ref: ConsoleTaskDefinition
+      DesiredCount:
+        Fn::If:
+          - SmallFootprint
+          - 1
+          - 2
+      EnableExecuteCommand: false
+      DeploymentConfiguration:
+        MinimumHealthyPercent:
+          Fn::If:
+            - SmallFootprint
+            - 0
+            - 50
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - Ref: ConsoleGroup
+          Subnets:
+            - Ref: AppSubnetA
+            - Ref: AppSubnetB
+      HealthCheckGracePeriodSeconds: 60
+      LoadBalancers:
+        - TargetGroupArn:
+            Ref: ConsoleTargetGroupArn
+          ContainerName: container
+          ContainerPort: 8080
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/ecs/scanner
+      RetentionInDays: 30
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ScannerTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Condition: WorkloadOn
+    Properties:
+      Family: wardensec-scanner
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: "1024"
+      Memory: "3072"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn:
+        Fn::GetAtt:
+          - ExecScannerRole
+          - Arn
+      TaskRoleArn:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: container
+          Image:
+            Fn::Sub: ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/wardensec/${InstallId}/wardensec@${ImageDigest}
+          Essential: true
+          Command:
+            - --permission
+            - --allow-fs-read=/app
+            - --allow-fs-read=/tmp/secrets
+            - --allow-fs-read=/tmp/wardensec
+            - --allow-fs-read=/tmp/wardensec-log
+            - --allow-fs-read=/tmp
+            - --allow-fs-write=/tmp
+            - --allow-fs-read=/sys/fs/cgroup/memory.max
+            - --disallow-code-generation-from-strings
+            - --use-env-proxy
+            - --max-old-space-size=1536
+            - /app/dist/main.js
+          Environment:
+            - Name: AWS_REGION
+              Value:
+                Ref: AWS::Region
+            - Name: HTTPS_PROXY
+              Value: http://wardensec-egress.wardensec.internal:3128
+            - Name: NO_PROXY
+              Value:
+                Fn::Sub: 169.254.170.2,api.ecr.${AWS::Region}.${AWS::URLSuffix},logs.${AWS::Region}.${AWS::URLSuffix},secretsmanager.${AWS::Region}.${AWS::URLSuffix},s3.${AWS::Region}.${AWS::URLSuffix},.s3.${AWS::Region}.${AWS::URLSuffix},.bedrock-runtime.${AWS::Region}.vpce.${AWS::URLSuffix}
+            - Name: WARDEN_CONFIG
+              Value: /tmp/wardensec/config.yaml
+            - Name: WARDEN_LOG_CONFIG
+              Value: /tmp/wardensec-log/config.yaml
+            - Name: WARDEN_LOG_SUSPENDED
+              Value:
+                Ref: LogSuspended
+            - Name: WARDEN_RUNTIME
+              Value: ecs
+            - Name: WARDEN_INSTALL_ID
+              Value:
+                Ref: InstallId
+            - Name: WARDEN_IMAGE_DIGEST
+              Value:
+                Ref: ImageDigest
+            - Name: WARDEN_ECS_BOOT
+              Value:
+                Fn::Sub: '{"config":{"key":"gate/runtime/${ConfigSha256}","version":"${ConfigVersion}","sha256":"${ConfigSha256}"},"log_config":{"key":"gate/runtime/${LogConfigSha256}","version":"${LogConfigVersion}","sha256":"${LogConfigSha256}"}}'
+          Secrets:
+            - Name: WARDEN_SCANNER_SECRET
+              ValueFrom:
+                Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner
+            - Name: WARDEN_EMBERS_SECRET
+              ValueFrom:
+                Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/embers
+            - Name: WARDEN_PUSH_STAGED
+              ValueFrom:
+                Ref: PushStagedSecretArn
+          User: 65532:65532
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            Capabilities:
+              Drop:
+                - ALL
+            InitProcessEnabled: false
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Ref: ScannerLogGroup
+              awslogs-region:
+                Ref: AWS::Region
+              awslogs-stream-prefix: scanner
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Condition: WorkloadOn
+    Properties:
+      Name: wardensec-ecs
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  ScannerSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: WorkloadOn
+    Properties:
+      Name: wardensec-scanner
+      GroupName:
+        Ref: ScheduleGroup
+      Description: Starts one Warden scan task; a run already in progress makes it exit at once.
+      ScheduleExpression: rate(5 minutes)
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn:
+          Fn::GetAtt:
+            - Cluster
+            - Arn
+        RoleArn:
+          Fn::GetAtt:
+            - ScheduleRole
+            - Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+          MaximumEventAgeInSeconds: 900
+        EcsParameters:
+          TaskDefinitionArn:
+            Ref: ScannerTaskDefinition
+          LaunchType: FARGATE
+          PlatformVersion: LATEST
+          TaskCount: 1
+          EnableExecuteCommand: false
+          PropagateTags: TASK_DEFINITION
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: DISABLED
+              SecurityGroups:
+                - Ref: WorkersGroup
+              Subnets:
+                - Ref: AppSubnetA
+                - Ref: AppSubnetB
+  EgressLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/ecs/egress
+      RetentionInDays: 30
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  EgressTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Condition: WorkloadOn
+    Properties:
+      Family: wardensec-egress
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn:
+        Fn::GetAtt:
+          - ExecRole
+          - Arn
+      TaskRoleArn:
+        Fn::GetAtt:
+          - EgressTaskRole
+          - Arn
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: container
+          Image:
+            Fn::Sub: ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/wardensec/${InstallId}/wardensec@${ImageDigest}
+          Essential: true
+          Command:
+            - --permission
+            - --allow-fs-read=/app
+            - --allow-fs-read=/tmp/wardensec-boot
+            - --allow-fs-read=/tmp/wardensec-boot/*
+            - --allow-fs-write=/tmp/wardensec-boot
+            - --allow-fs-write=/tmp/wardensec-boot/*
+            - --disallow-code-generation-from-strings
+            - --max-old-space-size=160
+            - /app/dist/main.js
+            - egress
+          Environment:
+            - Name: WARDEN_EGRESS_CONFIG_SHA16
+              Value:
+                Ref: EgressConfigSha16
+            - Name: WARDEN_RUNTIME
+              Value: ecs
+            - Name: WARDEN_INSTALL_ID
+              Value:
+                Ref: InstallId
+            - Name: WARDEN_ECS_BOOT
+              Value:
+                Fn::Sub: '{"egress":{"key":"gate/runtime/${EgressConfigSha256}","version":"${EgressConfigVersion}","sha256":"${EgressConfigSha256}"}}'
+          User: 65532:65532
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            Capabilities:
+              Drop:
+                - ALL
+            InitProcessEnabled: false
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          PortMappings:
+            - ContainerPort: 3128
+              Protocol: tcp
+          StopTimeout: 30
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Ref: EgressLogGroup
+              awslogs-region:
+                Ref: AWS::Region
+              awslogs-stream-prefix: egress
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  EgressService:
+    Type: AWS::ECS::Service
+    Condition: WorkloadOn
+    Properties:
+      ServiceName: wardensec-egress
+      Cluster:
+        Ref: Cluster
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      TaskDefinition:
+        Ref: EgressTaskDefinition
+      DesiredCount:
+        Fn::If:
+          - SmallFootprint
+          - 1
+          - 2
+      EnableExecuteCommand: false
+      DeploymentConfiguration:
+        MinimumHealthyPercent:
+          Fn::If:
+            - SmallFootprint
+            - 0
+            - 50
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - Ref: ProxyGroup
+          Subnets:
+            - Ref: ProxySubnet
+      ServiceRegistries:
+        - RegistryArn:
+            Fn::GetAtt:
+              - ProxyDiscovery
+              - Arn
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  LaneLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/ecs/lane
+      RetentionInDays: 30
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  LaneTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Condition: WorkloadOn
+    Properties:
+      Family: wardensec-lane
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu:
+        Fn::If:
+          - SmallFootprint
+          - "256"
+          - "512"
+      Memory:
+        Fn::If:
+          - SmallFootprint
+          - "512"
+          - "1024"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn:
+        Fn::GetAtt:
+          - ExecWorkerRole
+          - Arn
+      TaskRoleArn:
+        Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Hub-ReadOnly
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: container
+          Image:
+            Fn::Sub: ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/wardensec/${InstallId}/wardensec@${ImageDigest}
+          Essential: true
+          Command:
+            - --permission
+            - --allow-fs-read=/app
+            - --allow-fs-read=/tmp/secrets
+            - --allow-fs-read=/tmp/wardensec
+            - --allow-fs-read=/tmp
+            - --allow-fs-write=/tmp
+            - --disallow-code-generation-from-strings
+            - --use-env-proxy
+            - Fn::If:
+                - SmallFootprint
+                - --max-old-space-size=352
+                - --max-old-space-size=704
+            - /app/dist/main.js
+            - lane
+          Environment:
+            - Name: HTTPS_PROXY
+              Value: http://wardensec-egress.wardensec.internal:3128
+            - Name: NO_PROXY
+              Value:
+                Fn::Sub: 169.254.170.2,api.ecr.${AWS::Region}.${AWS::URLSuffix},logs.${AWS::Region}.${AWS::URLSuffix},secretsmanager.${AWS::Region}.${AWS::URLSuffix},s3.${AWS::Region}.${AWS::URLSuffix},.s3.${AWS::Region}.${AWS::URLSuffix},.bedrock-runtime.${AWS::Region}.vpce.${AWS::URLSuffix}
+            - Name: AWS_REGION
+              Value:
+                Ref: AWS::Region
+            - Name: WARDEN_CONFIG
+              Value: /tmp/wardensec/config.yaml
+            - Name: WARDEN_LANE_MEMORY_LIMIT_MIB
+              Value:
+                Fn::If:
+                  - SmallFootprint
+                  - "512"
+                  - "1024"
+            - Name: WARDEN_RUNTIME
+              Value: ecs
+            - Name: WARDEN_INSTALL_ID
+              Value:
+                Ref: InstallId
+            - Name: WARDEN_ECS_BOOT
+              Value:
+                Fn::Sub: '{"config":{"key":"gate/runtime/${ConfigSha256}","version":"${ConfigVersion}","sha256":"${ConfigSha256}"}}'
+          Secrets:
+            - Name: WARDEN_SCANNER_SECRET
+              ValueFrom:
+                Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner
+          User: 65532:65532
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            Capabilities:
+              Drop:
+                - ALL
+            InitProcessEnabled: false
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          StopTimeout: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Ref: LaneLogGroup
+              awslogs-region:
+                Ref: AWS::Region
+              awslogs-stream-prefix: lane
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  LaneService:
+    Type: AWS::ECS::Service
+    Condition: WorkloadOn
+    Properties:
+      ServiceName: wardensec-lane
+      Cluster:
+        Ref: Cluster
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      TaskDefinition:
+        Ref: LaneTaskDefinition
+      DesiredCount: 1
+      EnableExecuteCommand: false
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - Ref: WorkersGroup
+          Subnets:
+            - Ref: AppSubnetA
+            - Ref: AppSubnetB
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  PreviewLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /wardensec/ecs/preview
+      RetentionInDays: 30
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  PreviewTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Condition: WorkloadOn
+    Properties:
+      Family: wardensec-preview
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn:
+        Fn::GetAtt:
+          - ExecWorkerRole
+          - Arn
+      TaskRoleArn:
+        Fn::GetAtt:
+          - PreviewTaskRole
+          - Arn
+      Volumes:
+        - Name: tmp
+      ContainerDefinitions:
+        - Name: container
+          Image:
+            Fn::Sub: ${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/wardensec/${InstallId}/wardensec@${ImageDigest}
+          Essential: true
+          Command:
+            - --permission
+            - --allow-fs-read=/app
+            - --allow-fs-read=/tmp/secrets
+            - --allow-fs-read=/tmp/wardensec
+            - --allow-fs-read=/tmp
+            - --allow-fs-write=/tmp
+            - --disallow-code-generation-from-strings
+            - --use-env-proxy
+            - --max-old-space-size=384
+            - /app/dist/main.js
+            - preview
+            - --watch
+          Environment:
+            - Name: HTTPS_PROXY
+              Value: http://wardensec-egress.wardensec.internal:3128
+            - Name: NO_PROXY
+              Value:
+                Fn::Sub: 169.254.170.2,api.ecr.${AWS::Region}.${AWS::URLSuffix},logs.${AWS::Region}.${AWS::URLSuffix},secretsmanager.${AWS::Region}.${AWS::URLSuffix},s3.${AWS::Region}.${AWS::URLSuffix},.s3.${AWS::Region}.${AWS::URLSuffix},.bedrock-runtime.${AWS::Region}.vpce.${AWS::URLSuffix}
+            - Name: AWS_REGION
+              Value:
+                Ref: AWS::Region
+            - Name: WARDEN_CONFIG
+              Value: /tmp/wardensec/config.yaml
+            - Name: WARDEN_RUNTIME
+              Value: ecs
+            - Name: WARDEN_INSTALL_ID
+              Value:
+                Ref: InstallId
+            - Name: WARDEN_ECS_BOOT
+              Value:
+                Fn::Sub: '{"config":{"key":"gate/runtime/${ConfigSha256}","version":"${ConfigVersion}","sha256":"${ConfigSha256}"}}'
+          Secrets:
+            - Name: WARDEN_SCANNER_SECRET
+              ValueFrom:
+                Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:wardensec/${InstallId}/scanner
+          User: 65532:65532
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            Capabilities:
+              Drop:
+                - ALL
+            InitProcessEnabled: false
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          StopTimeout: 60
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Ref: PreviewLogGroup
+              awslogs-region:
+                Ref: AWS::Region
+              awslogs-stream-prefix: preview
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  PreviewService:
+    Type: AWS::ECS::Service
+    Condition: WorkloadOn
+    Properties:
+      ServiceName: wardensec-preview
+      Cluster:
+        Ref: Cluster
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      TaskDefinition:
+        Ref: PreviewTaskDefinition
+      DesiredCount: 1
+      EnableExecuteCommand: false
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - Ref: WorkersGroup
+          Subnets:
+            - Ref: AppSubnetA
+            - Ref: AppSubnetB
+      Tags:
+        - Key: wardensec:install
+          Value:
+            Ref: InstallId
+  # END tools/ecs-template.ts resources
+
+Outputs:
+  VpcId:
+    Description: Warden's network, which the sign-in edge places its load balancer in.
+    Value: !Ref Vpc
+  ConsoleSecurityGroupId:
+    Description: The console tasks' group, which the edge admits its load balancer to on 8080.
+    Value: !Ref ConsoleGroup
+    Export: {Name: !Sub "wardensec-console-group-${InstallId}"}
+  WorkersSecurityGroupId:
+    Description: The scanner's and event lane's group.
+    Value: !Ref WorkersGroup
+  ProxySecurityGroupId:
+    Description: The egress proxy's group.
+    Value: !Ref ProxyGroup
+  EndpointSecurityGroupId:
+    Description: The interface endpoint group the workers can reach on HTTPS.
+    Value: !Ref EndpointsGroup
+  AppSubnetIds:
+    Description: The two private task subnets.
+    Value: !Join [",", [!Ref AppSubnetA, !Ref AppSubnetB]]
+  ProxySubnetId:
+    Description: The egress proxy's subnet, the only one with a route to the NAT gateway.
+    Value: !Ref ProxySubnet
+  PrivateRouteTableIds:
+    Description: The task subnets' and the proxy's route tables, which carry the S3 gateway endpoint.
+    Value: !Join [",", [!Ref AppRoutes, !Ref ProxyRoutes]]
+  InternetGatewayId:
+    Description: The internet gateway the edge's public subnets route through.
+    Value: !Ref InternetGateway
+  EdgeSubnetCidrs:
+    Description: Two free ranges in this network for the edge's load balancer.
+    Value: 10.96.3.0/26,10.96.3.64/26
+  EdgeAvailabilityZones:
+    Description: The zone ids for those two ranges.
+    Value: !Join [",", [!Ref ZoneA, !Ref ZoneB]]
+  NatEgressCidrs:
+    Description: The one public address Warden's outbound calls come from.
+    Value: !Sub "${NatAddress.PublicIp}/32"
+  ClusterName:
+    Description: The ECS cluster that holds Warden's tasks.
+    Value: !Ref Cluster
+  ClusterArn:
+    Description: The same cluster's ARN.
+    Value: !GetAtt Cluster.Arn
+  S3EndpointId:
+    Description: The S3 gateway endpoint on the task and proxy route tables.
+    Value: !Ref S3Endpoint
+  # BEGIN tools/ecs-template.ts outputs
+  # Generated from the signed workload manifest. Do not edit; run `npx tsx tools/ecs-template.ts --write`.
+  InterfaceEndpointIds:
+    Description: The interface endpoints this stack made, in the order of EndpointServices.
+    Value:
+      Fn::Join:
+        - ","
+        - - Ref: EcrApiEndpoint
+          - Ref: EcrDkrEndpoint
+          - Ref: LogsEndpoint
+          - Ref: SecretsmanagerEndpoint
+  EndpointServices:
+    Description: The AWS services those endpoints serve in this VPC, with private DNS, beside the S3 gateway.
+    Value: ecr.api,ecr.dkr,logs,secretsmanager
+  # END tools/ecs-template.ts outputs

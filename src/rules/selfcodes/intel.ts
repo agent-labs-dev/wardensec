@@ -46,8 +46,8 @@ export const INTEL_CODES = {
     runbook: "R-01",
     channel: "page",
   },
-  // a chained ledger record within the last 7 days names a canary a model acted on, and no `intel.trip_clear` decision
-  // is bound to it.
+  // a chained ledger record within the last 7 days names a canary a model acted on. Model help starts again by itself
+  // when the 7 days end.
   LLM_TRIPPED: {
     band: ["low", "low"],
     degrades: true,
@@ -73,7 +73,7 @@ export const INTEL_CODES = {
     runbook: "R-01",
     channel: "page",
   },
-  // An agent's turn carried the run's prompt-leak or an instruction token, or named the decoy.
+  // An agent's turn carried the run's prompt-leak or an instruction token, or acted on the decoy.
   AGENT_CANARY_HIT: {
     band: ["high", "high"],
     degrades: true,

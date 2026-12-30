@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ClientFactory, GLOBAL_SERVICES, SERVICE_NAMES, type ServiceName } from "../aws/clients.js";
 import { CredentialBroker, detectIdentityMode, type HubSession } from "../aws/identity.js";
+import { configIssueLines } from "../cli/stop-format.js";
 import type { CommandHandler } from "../cli/types.js";
 import { loadConfig, readTextIfExists } from "../config/load.js";
 import { type ConfigPaths, resolvePaths } from "../config/paths.js";
@@ -184,17 +185,20 @@ class Rows {
 
 // ---- config ----
 
+/** The stop's own lines for a refused configuration, as one row's text: no parser excerpt, no secret. */
+function issueText(e: ConfigInvalidError): { source: string; issues: string } {
+  const [source = "", ...issues] = configIssueLines(e);
+  return { source, issues: issues.map((line) => line.trim()).join("; ") };
+}
+
 function checkConfig(input: PreflightInput, rows: Rows): { config: LoadedConfig | null; invalid: boolean } {
   let config: LoadedConfig;
   try {
     config = loadConfig({ paths: input.paths, env: input.env as NodeJS.ProcessEnv, needs: { policy: true } });
   } catch (e) {
     if (e instanceof ConfigInvalidError) {
-      const issues = e.issues
-        .slice(0, 5)
-        .map((i) => `${i.path || "<root>"}: ${i.message}`)
-        .join("; ");
-      rows.add("config", "config.yaml validates", "FAIL", `${e.code} in ${e.source}: ${issues}`);
+      const { source, issues } = issueText(e);
+      rows.add("config", "config.yaml validates", "FAIL", `${e.code} in ${source}${issues && `: ${issues}`}`);
       // The push row says the block is still there rather than going quiet with the rest of the config rows.
       const retired = e.issues.filter((i) => i.message === RETIRED_SLACK_SENTENCE).map((i) => i.path);
       if (retired.length > 0)
@@ -706,7 +710,7 @@ async function checkIdentity(
       e instanceof SecretMissingError
         ? `no AWS credentials resolvable (exit 64 at run): ${ecs ? "the task role's credential address did not answer (check the task role on the task definition)" : pod ? "Pod Identity association wardensec/wardensec (row 6.2) or the agent (row 5a)" : "set AWS_PROFILE"}`
         : e instanceof ConfigInvalidError
-          ? `${e.code}: ${e.issues.map((i) => i.message).join("; ")} (exit 65 at run)`
+          ? `${e.code}: ${issueText(e).issues} (exit 65 at run)`
           : `${errorCode(e)}`;
     rows.add("identity", "sts:GetCallerIdentity", "FAIL", detail);
     return;

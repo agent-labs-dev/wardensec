@@ -15,17 +15,19 @@ import { FONT_FACE_CSS } from "./fonts.js";
 import { html, isSameOriginPath } from "./http.js";
 import { LIVE_POLL_JS } from "./live-poll.js";
 import { quotedHtml } from "./model/cases.js";
+import type { WardenState } from "./model/verdict.js";
 import { checkAnchorHref } from "./pages/health-links.js";
 import { activeNavForPath, backTargetFor, type NavKey, REGISTRY_RAIL_OWNER, routeMetaByKey } from "./route-registry.js";
 import { type TerminalCommand, type TerminalGroup, terminalCommand, terminalGroup } from "./terminal-command.js";
 import { TEST_BUILD_BANNER } from "./test-build-banner.js";
+import { THEME_TOGGLE_HTML, themeHead } from "./theme.js";
 import type { ConsoleResponse, ConsoleRole, RequestContext } from "./types.js";
 import { SHELL_GLOSSARY } from "./words/glossary.js";
 import { HOURLY_WORDS } from "./words/hourly.js";
 import { attackLicence } from "./words/plain.js";
 import { RAIL_WORDS, ROLE_WORDS } from "./words/rail.js";
 import { START_WORDS } from "./words/start.js";
-import { ACCOUNT_STATUS_WORDS, CASE_STATUS_WORDS, STATUS_WORDS } from "./words/status.js";
+import { activeAttackWords, CASE_STATUS_WORDS, STATUS_WORDS } from "./words/status.js";
 import { OPERATING_GAP } from "./words/verdict.js";
 
 export type { NavKey } from "./route-registry.js";
@@ -151,7 +153,7 @@ const STYLE_LINK = `<link rel="stylesheet" href="${CONSOLE_CSS_PATH}">`;
 // The crossfade between pages only where it cannot fight the phone's own viewport changes (an aborted transition on a
 // resize throws) and only for a reader who has not asked for less motion.
 export const FIRST_PAINT_CSS =
-  "html{background:#0A0E14;color-scheme:dark}@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
+  "html{background:#0A0E14;color-scheme:dark}html:where([data-theme=light]){background:#F5F6F8;color-scheme:light}@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 const NONCE_SHAPE = /^[A-Za-z0-9+/_=-]{1,64}$/;
 
 export function firstPaintHead(nonce: string): string {
@@ -172,6 +174,7 @@ export const ATTACK_SLOT = "<!--warden:attack-->";
 export const VERDICT_SLOT = "<!--warden:verdict-->";
 const NEEDS_COUNT_SLOT = "<!--warden:count:needs-->";
 const CASE_COUNT_SLOT = "<!--warden:count:cases-->";
+const FINDINGS_COUNT_SLOT = "<!--warden:count:findings-->";
 
 /** The live source's part of the chrome. Absent where no source is wired: nothing is drawn and nothing polls. */
 export interface LiveChrome {
@@ -186,8 +189,10 @@ export interface LiveChrome {
 }
 
 export interface PageChrome {
+  // The server still sends these three. The foot says Warden's one state and reads none of them.
   selfChecks?: string;
   checkGrade?: Exclude<HealthState, typeof STATUS_WORDS.ok> | null;
+  held?: boolean;
   signOut: boolean;
   signOutIntent?: string;
   // DashboardInput.setup_open_since: when the edge's setup plane opened, while it is open; null once it is closed.
@@ -196,18 +201,20 @@ export interface PageChrome {
   licensePill?: string;
   licenseBanner?: string;
   verdictHtml?: string;
+  // What the newest full scan was built from, for Health's Data sources fold.
+  footer?: ShellFooter | undefined;
   // The ledger has no first signature yet: the rail offers the one page that matters, Set up Warden, and nothing else.
   beforeSetup?: boolean;
+  // Above a page that opens before the first signature: the step that is left.
+  stepLeftHtml?: string;
   installedScanner?: boolean;
   // The rail foot's health headline (plain text, escaped here) and pill (healthPill's output).
   healthHeadline?: string;
+  // What could not be read for this page, with the way to try again.
   healthHeadlineHtml?: string;
   healthPill?: string;
-  railFailure?: string;
   healthScanHtml?: string;
   live?: LiveChrome;
-  // The rail's chip may not say quiet (RailState.held).
-  held?: boolean;
   defendAttention?: boolean;
   // Hide the activity shortcut when the scanner has no enabled lane. Settings still offers model choice.
   noModel?: boolean;
@@ -217,9 +224,6 @@ export interface PageChrome {
 // the server from pages/health.ts.
 export const HEALTH_HEADLINE_SLOT = "<!--warden:health-headline-->";
 export const HEALTH_SLOT = "<!--warden:health-->";
-// Inside the rail's opened state: Health's own pill (OK, Look, Failing, Cannot tell) when the chip above says only quiet
-// or attention, so the word stays one click away; a plain link to Health otherwise.
-export const HEALTH_STATE_SLOT = "<!--warden:health-state-->";
 export const HEALTH_SCAN_SLOT = "<!--warden:health-scan-->";
 
 // "Failing" is a Health check that fails, never the watch stopping: only Now's own verdict says Not watching.
@@ -259,58 +263,56 @@ export function healthPill(state: HealthLabel, check?: string): string {
 }
 
 export interface RailState {
-  attack: { caseId: string; count: number } | null;
-  attention?: boolean;
-  known: boolean;
-  // Something the live record does not carry keeps the chip off quiet: a critical problem open from the last scan, or,
-  // on Home, Home's own sentence (pages/now.ts homeVerdict), so the two never disagree. The chip then leads to Home.
-  held?: boolean;
-  defendAttention?: boolean;
+  readonly attack: { readonly caseId: string; readonly count: number } | null;
+  /** A started Defend install that AWS refused: the foot carries the mark for the page script and the tests. */
+  readonly defendAttention?: boolean;
 }
 
-export function railState(live: LiveChrome | undefined, held = false, defendAttention = false): RailState {
+export function railState(live: LiveChrome | undefined, defendAttention = false): RailState {
   const a = live?.kind === "ok" ? live.attack : null;
   return {
     attack: a == null || !CASE_ID_HEX.test(a.caseId) ? null : a,
-    known: live?.kind === "ok",
-    attention: live?.kind === "unread" || (live?.needsYou ?? 0) > 0 || (live?.openCases ?? 0) > 0,
-    ...(held ? { held } : {}),
     ...(defendAttention ? { defendAttention } : {}),
   };
 }
 
-export function railBadgeHtml(state: RailState, calmPill: string): string {
+const FOOT_LOOK: Readonly<Record<WardenState, string>> = {
+  starting: "waiting",
+  "not-watching": "failing",
+  "alerts-reach-nobody": "failing",
+  "check-install": "failing",
+  unknown: "unknown",
+  gaps: "look",
+  working: "watching",
+};
+
+/** Warden's own state as the page or its frame says it: the same words, once more, at the foot of the menu. */
+function footPill(html: string, defendAttention: boolean): string {
+  const tag = /<[a-z]+ [^>]*data-verdict-label="[^"]+"[^>]*>/.exec(html)?.[0] ?? "";
+  const words = /data-verdict-label="([^"]+)"/.exec(tag)?.[1] ?? "Warden: see Health";
+  const state = /data-shell-state="([a-z-]+)"/.exec(tag)?.[1] ?? "";
+  const look = state in FOOT_LOOK ? FOOT_LOOK[state as WardenState] : "waiting";
+  return `<a class="pill health health-${look}" data-rail-status data-rail-checks${defendAttention ? " data-rail-defend-attention" : ""} href="/install#health">${words}</a>`;
+}
+
+/** The foot of the menu: an open attack on a red line of its own, then one group of words for Warden itself. */
+export function railBadgeHtml(state: RailState, pill: string): string {
   const a = state.attack;
-  const healthy = calmPill === healthPill(STATUS_WORDS.ok);
-  const held = state.held === true;
-  const checkAttention =
-    state.defendAttention === true || state.attention === true || held || !state.known || (calmPill !== "" && !healthy);
-  const words = checkAttention ? "Needs attention" : "All quiet";
-  const link = state.defendAttention
-    ? "/needs"
-    : state.attention !== true && held
-      ? "/"
-      : checkAttention
-        ? "/needs"
-        : "/install#health";
-  const usual =
-    healthy ||
-    state.defendAttention === true ||
-    state.attention === true ||
-    calmPill.includes("health-failing") ||
-    calmPill.includes("health-unknown") ||
-    calmPill.includes("health-look");
   const attack =
     a === null
       ? `<a class="pill health health-under-attack" data-rail-attack${attackLicence("active_attack")} aria-hidden="true" hidden></a>`
-      : `<a class="pill health health-under-attack" data-rail-attack${attackLicence("active_attack")} href="/c/${a.caseId}">${ACCOUNT_STATUS_WORDS.under_attack}</a>`;
-  const status = usual
-    ? `<a class="pill health ${checkAttention ? "health-look" : "health-watching"}" data-rail-status${state.defendAttention ? " data-rail-defend-attention" : ""}${healthy && !held ? " data-rail-healthy" : ""}${held ? " data-rail-held" : ""} href="${link}">${words}</a>`
-    : calmPill;
-  return `${attack}<span class="rail-calm" data-rail-calm${a === null ? "" : " hidden"}>${status}</span>`;
+      : `<a class="pill health health-under-attack" data-rail-attack${attackLicence("active_attack")} href="/c/${a.caseId}">${escHtml(activeAttackWords(a.count))}</a>`;
+  return `${attack}${pill}`;
 }
 
 export const FINISH_SETUP = "Finish setup: make your first signature";
+const FINISH_SETUP_NEXT =
+  "Warden is installed. Your first signature turns it on. Have ready: the setup words from the installation and a passkey device.";
+
+/** The page before the first signature when the scan's results cannot be read: what is left, and the one button. */
+export function finishSetupBody(): string {
+  return `${pageHeader(escHtml(FINISH_SETUP))}<p>${escHtml(FINISH_SETUP_NEXT)}</p><p>${button("/genesis", "Make your first signature", "primary")}</p>`;
+}
 
 function setupBanner(): string {
   return noticeBox({
@@ -364,6 +366,26 @@ export function attackStripHtml(live: LiveChrome | undefined, ownCase: string | 
   return `<p class="attack-strip" data-attack-strip${attackLicence("active_attack")} role="alert"><b>${CASE_STATUS_WORDS.active_attack}${escHtml(more)}</b><span data-attack-text>${quotedHtml(a.headline)}</span><a data-attack-link href="/c/${a.caseId}">Open the case</a></p>`;
 }
 
+/**
+ * The strip before the first signature: a count and the way on. Nobody has proved to be the owner yet, so it holds no
+ * headline and no case id. It carries none of the poller's marks, which would hide it or fill it again.
+ */
+function attackBeforeSignature(live: LiveChrome | undefined): string {
+  if (live?.kind !== "ok" || live.attack === null) return "";
+  return `<p class="attack-strip"${attackLicence("active_attack")} role="alert"><b>${escHtml(activeAttackWords(live.attack.count))}</b><a href="/genesis">${escHtml(FINISH_SETUP)}</a></p>`;
+}
+
+/** The number the page itself holds. A page that read no state falls back on the live record's own rows. */
+function needsYouOf(markup: string): number | undefined {
+  const said = / data-needs-you="(\d{1,6})"/.exec(markup)?.[1];
+  return said === undefined ? undefined : Number(said);
+}
+
+function openFindingsOf(markup: string): number | undefined {
+  const said = / data-open-findings="(\d{1,7})"/.exec(markup)?.[1];
+  return said === undefined ? undefined : Number(said);
+}
+
 const countHtml = (n: number | undefined) =>
   n === undefined || n <= 0 ? "" : `<span class="count">${escHtml(String(n))}</span>`;
 
@@ -412,60 +434,53 @@ export function fillChrome(given: string, chrome: PageChrome): string {
     }
   }
   const pill = chrome.healthPill ?? "";
-  const badge = railBadgeHtml(railState(chrome.live, chrome.held === true, chrome.defendAttention === true), pill);
-  let identity = "";
-  const failure = chrome.railFailure;
-  if (failure !== undefined) {
-    const checkHref = /href="(\/install#check-[a-z][a-z0-9_.-]{0,63})"/.exec(pill)?.[1] ?? "/install#needs";
-    const statePill = pill !== "" && !badge.includes(pill) ? pill : "";
-    page = page.replace(/<div class="rail-more">[\s\S]*?(?=<\/div><\/details><\/div><\/nav>)/, (more) => {
-      identity = more.slice(more.indexOf(LICENSE_SLOT) + LICENSE_SLOT.length);
-      const next = more.match(/<span class="next-scan">[\s\S]*?<\/span>/)?.[0] ?? "";
-      return `<div class="rail-more"><div class="health-row"><a href="${checkHref}">${escHtml(failure)}</a>${statePill}</div>${next}${LICENSE_SLOT}`;
-    });
-  }
   const setup = chrome.beforeSetup === true || chrome.setupOpenSince === null ? "" : setupBanner();
-  const hasPageVerdict = page.includes('data-verdict-label="');
   const verdictStrip =
-    chrome.beforeSetup === true || hasPageVerdict || chrome.verdictHtml === undefined ? "" : chrome.verdictHtml;
+    chrome.beforeSetup === true
+      ? (chrome.stepLeftHtml ?? "")
+      : page.includes('data-verdict-label="')
+        ? ""
+        : (chrome.verdictHtml ?? "");
+  const attention = chrome.defendAttention === true;
+  const badge = railBadgeHtml(
+    railState(chrome.beforeSetup === true ? undefined : chrome.live, attention),
+    chrome.beforeSetup === true ? pill : footPill(verdictStrip === "" ? page : verdictStrip, attention),
+  );
   return (
     page
-      .replace(CHROME_SLOT, () => identity + chromeHtml(chrome))
+      .replace(CHROME_SLOT, () => chromeHtml(chrome))
       .replace(SETUP_SLOT, () => setup)
       .replace(LICENSE_BANNER_SLOT, () => chrome.licenseBanner ?? "")
       .replace(VERDICT_SLOT, () => verdictStrip)
-      // A healthy verdict whose scan age is on the line above says nothing the badge and that age do not: the fold
-      // carries no second status sentence.
-      .replace(HEALTH_HEADLINE_SLOT, () =>
-        chrome.healthScanHtml !== undefined && pill === healthPill(STATUS_WORDS.ok)
-          ? ""
-          : chrome.healthHeadlineHtml === ""
-            ? ""
-            : chrome.healthHeadlineHtml !== undefined
-              ? `<span class="health-line">${chrome.healthHeadlineHtml}</span>`
-              : chrome.healthHeadline === undefined
-                ? ""
-                : `<span class="health-line">${escHtml(chrome.healthHeadline)}</span>`,
-      )
+      // The foot says the state. Its fold adds only what could not be read, with the way to try again.
+      .replace(HEALTH_HEADLINE_SLOT, () => {
+        const said =
+          chrome.beforeSetup === true ? escHtml(chrome.healthHeadline ?? "") : (chrome.healthHeadlineHtml ?? "");
+        return said === "" ? "" : `<div class="health-row"><span class="health-line">${said}</span></div>`;
+      })
       .replace(HEALTH_SLOT, () => badge)
-      .replace(
-        HEALTH_STATE_SLOT,
-        () =>
-          (chrome.selfChecks
-            ? `<a class="health-link" data-rail-checks href="/install#needs">${escHtml(chrome.selfChecks)}</a>`
-            : "") +
-          (pill !== "" && !badge.includes(pill)
-            ? pill
-            : `<a class="health-link" href="/install#health">${escHtml(RAIL_WORDS.health_link)}</a>`),
-      )
       .replace(HEALTH_SCAN_SLOT, () =>
         chrome.healthScanHtml === undefined
           ? ""
-          : `<span class="rail-scan" data-rail-scan>${chrome.healthScanHtml}</span>`,
+          : `<span class="rail-scan" data-rail-scan>${chrome.healthScanHtml.replace(/^(?:· )?(\w)/, (_, first: string) => first.toUpperCase())}</span>`,
       )
       .replace(LICENSE_SLOT, () => chrome.licensePill ?? "")
-      .replace(ATTACK_SLOT, () => attackStripHtml(chrome.live, ownCaseOf(page)))
-      .replace(NEEDS_COUNT_SLOT, () => countHtml(chrome.live?.kind === "ok" ? chrome.live.needsYou : undefined))
+      .replace(FOOTER_SLOT, () => footerHtml(chrome.footer))
+      .replace(ATTACK_SLOT, () =>
+        chrome.beforeSetup === true
+          ? attackBeforeSignature(chrome.live)
+          : attackStripHtml(chrome.live, ownCaseOf(page)),
+      )
+      .replace(NEEDS_COUNT_SLOT, () =>
+        countHtml(
+          needsYouOf(verdictStrip === "" ? page : verdictStrip) ??
+            (chrome.live?.kind === "ok" ? chrome.live.needsYou : undefined),
+        ),
+      )
+      .replace(FINDINGS_COUNT_SLOT, () => {
+        const badge = countHtml(openFindingsOf(verdictStrip === "" ? page : verdictStrip));
+        return badge === "" ? "" : ` ${badge}`;
+      })
       .replace(CASE_COUNT_SLOT, () => countHtml(chrome.live?.kind === "ok" ? chrome.live.openCases : undefined))
   );
 }
@@ -493,10 +508,12 @@ function childNav(input: ShellInput, parent: RailRow, selected: boolean): string
   const key = parent.key;
   const family = key === "posture" || key === "runs" || key === "settings" ? TABS[key] : [];
   const keys = new Set<NavKey>(SHORTCUTS[key]);
+  // Every page draws the same entries, so none of them moves when another page opens. Passkeys, the keeper's own, is
+  // the last one and joins only while Settings is open.
+  for (const [child] of family) {
+    if (child !== key && (child !== "passkeys" || (selected && input.role === "keeper"))) keys.add(child);
+  }
   if (selected) {
-    for (const [child] of family) {
-      if (child !== key && (child !== "passkeys" || input.role === "keeper")) keys.add(child);
-    }
     if (input.active === "pending" || input.active === "chat" || input.active === "harden") keys.add(input.active);
   }
   if (keys.size === 0) return "";
@@ -513,9 +530,11 @@ function childNav(input: ShellInput, parent: RailRow, selected: boolean): string
       const badge =
         child === "needs" && input.counts?.needs === undefined
           ? NEEDS_COUNT_SLOT
-          : count > 0 || since !== ""
-            ? ` <span class="count">${count}${since}</span>`
-            : "";
+          : child === "findings" && input.counts?.findings === undefined && since === ""
+            ? FINDINGS_COUNT_SLOT
+            : count > 0 || since !== ""
+              ? ` <span class="count">${count}${since}</span>`
+              : "";
       return `<a href="${escHtml(href)}"${child === current ? ' aria-current="page"' : ""}>${escHtml(title)}${badge}</a>`;
     })
     .join("");
@@ -650,6 +669,17 @@ function noscriptRefresh(seconds: number | undefined): string {
   return `<noscript><meta http-equiv="refresh" content="${seconds}"></noscript>`;
 }
 
+/** Health is a section of Install, and a page of its own under it (pages/install.ts), never a tab. */
+const HEALTH_SECTION = /<section class="install-section[^"]*" id="health"|<h1 id="health">/;
+
+const FOOTER_SLOT = "<!--warden:footer-->";
+
+/** The build and record ids behind a page, in one fold for support: never a line of ids at its foot. */
+function footerHtml(f: ShellFooter | undefined): string {
+  if (f === undefined) return "";
+  return `<footer class="prov"><details class="fold support-fold" data-support-fold><summary>Data sources</summary><p class="support-code"><code>image ${escHtml(f.image)} · rules ${escHtml(f.rules)} · policy ${escHtml(f.policy)}</code> <button type="button" data-copy>Copy</button></p></details></footer>`;
+}
+
 const TITLE_END = " · Warden AI</title>";
 
 export function installedPageTitle(page: string): string {
@@ -665,19 +695,18 @@ export function shell(input: ShellInput): string {
       ? ""
       : `<span class="install-id">Install <b class="mono">${escHtml(input.instance)}</b></span>`;
   const who = `<span class="who">${escHtml(ROLE_WORDS[input.role])}</span>`;
-  // One line at the foot: the badge and the scan's age. The health headline, the next scan, the run strip, the licence
-  // and the role sit in its fold; the health line carries the last run's time, so no second clock can disagree with it.
-  const line = `<summary class="rail-line" aria-label="Show account status">${HEALTH_SCAN_SLOT}</summary>`;
-  const health = `<div class="health-row">${HEALTH_HEADLINE_SLOT}${HEALTH_STATE_SLOT}</div>`;
+  // One group of words at the foot: Warden's own state. The scan times, the run strip, the licence and the role sit in
+  // its fold.
+  const line = `<summary class="rail-line" aria-label="Show account status"></summary>`;
   const hourlyGap =
     input.status?.hourlyFailure === undefined
       ? ""
       : `<span class="warn" data-live="hourly_failure">${escHtml(input.status.hourlyFailure)}</span>`;
   const more =
     input.status === undefined
-      ? `${health}${LICENSE_SLOT}${installId}${who}`
-      : `${health}${hourlyGap}<span class="next-scan">Next full scan <b data-live="next_run">${escHtml(input.status.nextRun)}</b></span><span class="running" data-live="running">${escHtml(input.status.running)}</span>${watchStrip(input.watch)}${LICENSE_SLOT}${installId}${who}`;
-  const status = `<div class="sidebar-foot"${input.status === undefined ? "" : ' role="status"'}><span class="rail-badge">${HEALTH_SLOT}</span><details class="rail-state">${line}<div class="rail-more">${more}</div></details></div>`;
+      ? `${HEALTH_HEADLINE_SLOT}${HEALTH_SCAN_SLOT}${LICENSE_SLOT}${installId}${who}`
+      : `${HEALTH_HEADLINE_SLOT}${hourlyGap}${HEALTH_SCAN_SLOT}<span class="next-scan">Next full scan <b data-live="next_run">${escHtml(input.status.nextRun)}</b></span><span class="running" data-live="running">${escHtml(input.status.running)}</span>${watchStrip(input.watch)}${LICENSE_SLOT}${installId}${who}`;
+  const status = `<div class="sidebar-foot"><span class="rail-badge"${input.status === undefined ? "" : ' role="status"'}>${HEALTH_SLOT}</span><details class="rail-state">${line}<div class="rail-more">${more}</div></details></div>`;
   const flash =
     input.flash === undefined
       ? ""
@@ -686,11 +715,15 @@ export function shell(input: ShellInput): string {
           className: `flash ${input.flash.kind}`,
           messageHtml: escHtml(input.flash.text),
         });
-  const footer =
-    input.footer === undefined
-      ? ""
-      : // the build and record hashes are detail, behind one support fold, never a line of ids at the foot of a page.
-        `<footer class="prov"><details class="fold support-fold" data-support-fold><summary>What this page was built from</summary><p class="support-code"><code>image ${escHtml(input.footer.image)} · rules ${escHtml(input.footer.rules)} · policy ${escHtml(input.footer.policy)}</code> <button type="button" data-copy>Copy</button></p></details></footer>`;
+  // Runs and Health are where someone checks what a page was built from: elsewhere it is noise. Health's page has no
+  // board of its own, so the server fills its slot.
+  const footer = HEALTH_SECTION.test(input.body)
+    ? input.footer === undefined
+      ? FOOTER_SLOT
+      : footerHtml(input.footer)
+    : input.active === "runs"
+      ? footerHtml(input.footer)
+      : "";
   // The instance chip is dropped on the default instance: there it says nothing the header does not, and while the
   // default id is the product's own name the header read "Warden wardensec", which looks like a typo.
   const instanceChip =
@@ -713,14 +746,22 @@ export function shell(input: ShellInput): string {
             .flat()
             .map(([k, , t]) => [k, t] as const),
         ].some(([k, t]) => k === input.active && t === input.title);
-  const crumb = `<span class="crumb${input.crumb === undefined && tab === true ? " crumb-tab" : ""}">${input.crumb ?? escHtml(input.title)}</span>${label}`;
+  // A phone cuts a long crumb: its title has all of it.
+  const whole =
+    input.crumb === undefined
+      ? ""
+      : ` title="${input.crumb
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()}"`;
+  const crumb = `<span class="crumb${input.crumb === undefined && tab === true ? " crumb-tab" : ""}"${whole}>${input.crumb ?? escHtml(input.title)}</span>${label}`;
   const own =
     input.attackCaseId !== undefined && /^[0-9a-f]{64}$/.test(input.attackCaseId)
       ? ` data-attack-case="${input.attackCaseId}"`
       : "";
   const headRight = input.headRight ?? "";
   const flush = input.flush === true ? " flush" : "";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(input.nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(input.title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}${noscriptRefresh(input.refreshSeconds)}</head><body${own}>${TEST_BUILD_BANNER}<a class="skip" href="#main">Skip to the content</a><div class="app"><div class="rail-dock"><nav class="sidebar" id="main-nav" aria-label="Main"><div class="sidebar-brand">${MARK}${WORDMARK}${instanceChip}</div>${navHtml(input)}${NAV_MORE}${input.setupOnly === true ? "" : status}</nav></div><div class="content"><header class="pagehead">${crumb}<span class="head-right">${headRight}${CHROME_SLOT}</span></header>${input.attackStrip === false ? "" : ATTACK_SLOT}${SETUP_SLOT}<main id="main" tabindex="-1" class="body${flush}">${LICENSE_BANNER_SLOT}${input.setupOnly === true ? "" : VERDICT_SLOT}${flash}${input.body}</main>${input.setupOnly === true ? "" : glossaryHtml()}${footer}</div></div><script nonce="${input.nonce}">${LIVE_POLL_JS}
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(input.nonce)}${themeHead(input.nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(input.title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}${noscriptRefresh(input.refreshSeconds)}</head><body${own}>${TEST_BUILD_BANNER}<a class="skip" href="#main">Skip to the content</a><div class="app"><div class="rail-dock"><nav class="sidebar" id="main-nav" aria-label="Main"><div class="sidebar-brand">${MARK}${WORDMARK}${instanceChip}</div>${navHtml(input)}${NAV_MORE}${input.setupOnly === true ? "" : status}</nav></div><div class="content"><header class="pagehead">${crumb}<span class="head-right">${headRight}${CHROME_SLOT}</span>${THEME_TOGGLE_HTML}</header>${input.attackStrip === false ? "" : ATTACK_SLOT}${SETUP_SLOT}<main id="main" tabindex="-1" class="body${flush}">${LICENSE_BANNER_SLOT}${input.setupOnly === true ? "" : VERDICT_SLOT}${flash}${input.body}</main>${input.setupOnly === true ? "" : glossaryHtml()}${footer}</div></div><script nonce="${input.nonce}">${LIVE_POLL_JS}
 ${CONSOLE_JS}${chatScript}${renewScript}</script></body></html>`;
 }
 
@@ -734,7 +775,7 @@ export function noticePage(nonce: string, status: number, title: string, lines: 
 export function standalonePage(nonce: string, status: number, title: string, body: string): ConsoleResponse {
   return html(
     status,
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}</head><body><main><h1>${escHtml(title)}</h1>${body}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(nonce)}${themeHead(nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}</head><body><header class="theme-bar">${THEME_TOGGLE_HTML}</header><main><h1>${escHtml(title)}</h1>${body}</main></body></html>`,
   );
 }
 
@@ -748,7 +789,38 @@ export function standaloneErrorPage(
   const card = errorCard({ status, title, cause, back });
   return html(
     status,
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}</head><body><main>${card}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(nonce)}${themeHead(nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}</head><body><header class="theme-bar">${THEME_TOGGLE_HTML}</header><main>${card}</main></body></html>`,
+  );
+}
+
+/** The one 404 an address with no page gets, with two ways on. */
+export function notFoundPage(
+  ctx: Pick<RequestContext, "nonce" | "deps" | "role"> & { standalone?: boolean },
+): ConsoleResponse {
+  const page = messagePage(ctx, 404, "Page not found.", "The link may be old or mistyped.", {
+    href: "/",
+    label: "Home",
+  });
+  return {
+    ...page,
+    body: page.body.replace(
+      '<p class="error-back"><a href="/">Home</a></p>',
+      '<p class="error-back"><a href="/">Home</a><a href="/findings">Findings</a></p>',
+    ),
+  };
+}
+
+/** One step of signing in, outside the shell: a centred card under the logo, with what happens next and one action. */
+export function signInCardPage(
+  nonce: string,
+  title: string,
+  lines: readonly string[],
+  action: { readonly href: string; readonly label: string },
+): ConsoleResponse {
+  const text = lines.map((line) => `<p>${escHtml(line)}</p>`).join("");
+  return html(
+    200,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">${firstPaintHead(nonce)}${themeHead(nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><title>${escHtml(title)}${TITLE_END}${FAVICON_LINK}${STYLE_LINK}</head><body><header class="theme-bar">${THEME_TOGGLE_HTML}</header><main class="signin-page"><div class="sidebar-brand">${MARK}${WORDMARK}</div><div class="card signin-card"><h1>${escHtml(title)}</h1>${text}<p class="button-row"><a class="button primary" href="${escHtml(action.href)}">${escHtml(action.label)}</a></p></div></main></body></html>`,
   );
 }
 

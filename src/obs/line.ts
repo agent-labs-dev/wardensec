@@ -3,10 +3,11 @@
 import type { LogEvent } from "./events.js";
 import { closeRecord, type LineFields } from "./fields.js";
 
-// The four bundles' components, then the two Lambda functions by their key in LAMBDA_ENTRIES.
+// The five bundles' components, then the two Lambda functions by their key in LAMBDA_ENTRIES.
 export const LINE_COMPONENTS = Object.freeze([
   "notary",
   "gate",
+  "applier",
   "verifier",
   "witness",
   "updater",

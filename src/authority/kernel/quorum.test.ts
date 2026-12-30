@@ -366,7 +366,7 @@ describe("checkQuorumSet", () => {
     });
   });
 
-  it("raising waits the plain root lock; lowering any value waits the 72-hour one", () => {
+  it("raising waits the plain root lock; lowering any value waits the root.long one", () => {
     expect(checkQuorumSet({ quiet: 2, access: 2, root: 2, defend: 2 }, cur, 2)).toEqual({ ok: true, lowers: false });
     expect(checkQuorumSet({ quiet: 2, access: 2, root: 1, defend: 2 }, cur, 2)).toEqual({ ok: true, lowers: true });
   });

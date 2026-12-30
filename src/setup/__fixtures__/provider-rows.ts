@@ -236,6 +236,7 @@ export const PROVIDER_CREATIONS: Readonly<Record<string, ExpectedTable>> = {
       ["EcsScheduleWatcherRule", "AWS::Events::Rule"],
       ["EmbersSecret", "AWS::SecretsManager::Secret"],
       ["EmbersSecretPolicy", "AWS::SecretsManager::ResourcePolicy"],
+      ["EndpointDeletionWatcherRule", "AWS::Events::Rule"],
       ["EndpointWatcherRule", "AWS::Events::Rule"],
       ["FirstNoticeBucket", "AWS::S3::Bucket"],
       ["FirstNoticeBucketPolicy", "AWS::S3::BucketPolicy"],
@@ -327,8 +328,10 @@ export const PROVIDER_CREATIONS: Readonly<Record<string, ExpectedTable>> = {
       ["GlobalPagerTopic", "AWS::SNS::Topic"],
       ["GlobalPagerTopicPolicy", "AWS::SNS::TopicPolicy"],
       ["HubTrailGlobalAudit", "AWS::Events::Rule"],
+      ["IamBoundaryWatcherRule", "AWS::Events::Rule"],
       ["IamPolicyWatcherRule", "AWS::Events::Rule"],
       ["IamRoleWatcherRule", "AWS::Events::Rule"],
+      ["IamServiceRoleWatcherRule", "AWS::Events::Rule"],
     ],
   },
   "wardensec-release": {

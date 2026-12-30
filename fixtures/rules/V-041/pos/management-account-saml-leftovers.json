@@ -374,8 +374,8 @@
       },
       {
         "eid": "e/75qrMg73NL3J",
-        "ahash": "69bb0ab8a39e25a6b987a4d03b2fda1a9dc26555fd0c5c2819d510236e1ec525",
-        "vhash": "c8f4a645ba52214e09bc7eb137f15966ac101cb885deb26ca42310b4dc0d69ff",
+        "ahash": "cd9001edcff3f38eaf903529ac6081d736dfa08252cdfd927ab16aa68f323320",
+        "vhash": "812a31d1dc1b90a82eb561c51545dc7232b7366180790fc79e30df0cf0580cf4",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -414,7 +414,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -434,11 +433,12 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.RoleName": "STR#0701",
           "material.Path": "STR#0702"
@@ -449,8 +449,8 @@
       },
       {
         "eid": "e/HVo9FhgWm8t9",
-        "ahash": "55ed429febc9f42324eaf16244e3087d36f0de288c7d4b79297ef89486f8533c",
-        "vhash": "4109bf31ef66b9678b2cfa628ba2f74c587f4b0c48d3134c5bc600466b15b8cf",
+        "ahash": "ff819974503d38ed66711663cea2b6388a1f3d1917171d8927b31ae618ca6034",
+        "vhash": "71c117eb5e985fe9bc19152bc55aef6ed455557d2442ed07713a261c0b24e264",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -489,7 +489,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -509,11 +508,12 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.RoleName": "STR#0701",
           "material.Path": "STR#0702"
@@ -524,8 +524,8 @@
       },
       {
         "eid": "e/HpuSUmp6Xo2w",
-        "ahash": "0f4824bf9c20480e767f28bcbf334ad3a3c3dc75eb9663d7dbd948564f9fe004",
-        "vhash": "c73f55f513203c5e0e3e22bec8d33f63b4dd2af380fc9305cc3fac28db9f1de6",
+        "ahash": "3f03bdf0a0f7d8c43ad0842a7bf39f592b23ec62b1803b20be5fab998f9138bb",
+        "vhash": "ff2f9a29c359a1bce0bcf1dd664c7e33005a6d43eeda76196b6db6c246c42a36",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -564,7 +564,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -584,11 +583,12 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.RoleName": "STR#0701",
           "material.Path": "STR#0702"

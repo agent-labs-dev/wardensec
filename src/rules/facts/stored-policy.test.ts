@@ -12,15 +12,16 @@ const sources = (readdirSync(root, { recursive: true, encoding: "utf8" }) as str
   .map((path) => ({ path, text: readFileSync(new URL(path, root), "utf8") }));
 const readers = sources.filter(({ text }) => /\b(?:Not)?Resource: z\.array\(z\.string\(\)\)/.test(text));
 
-// "any": only Resource "*" or a "wild:" marker; "keyed": also equality with a keyed hash; "shape": the stored S3
-// resource shape (normalise/s3-resource.ts), which an end-to-end normaliser test covers (edge/V-037.policy.test.ts).
-const MODES: Readonly<Record<string, "any" | "keyed" | "shape">> = {
+// "any": only Resource "*" or a "wild:" marker; "shape": also equality with a keyed hash, and the stored S3 resource
+// shape (normalise/s3-resource.ts), which an end-to-end normaliser test covers (edge/V-037.policy.test.ts,
+// core/V-011.test.ts, iam/privilege.saved.test.ts).
+const MODES: Readonly<Record<string, "any" | "shape">> = {
   "core/V-004.ts": "any",
-  "core/V-011.ts": "keyed",
+  "core/V-011.ts": "shape",
   "core/V-041.ts": "any",
-  "edge/V-037.ts": "shape",
-  "iam/privilege.ts": "keyed",
+  "iam/privilege.ts": "shape",
   "posture/V-011a.ts": "any",
+  "shared/bucket-policy.ts": "shape",
 };
 
 it("declares how every rule that reads stored policy resources compares them", () => {

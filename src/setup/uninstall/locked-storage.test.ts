@@ -171,7 +171,8 @@ describe("stopped uninstall compliance retention", () => {
       const fixture = storage(answer);
       const first = await fixture.report(now, "initial");
       const absent = answer === "absent" || answer === "stale listing";
-      expect(first.unread, first.lines.join("\n")).toBe(!absent);
+      expect(first.unread, first.failures.join("\n")).toBe(!absent);
+      expect(first.failures).toHaveLength(absent ? 0 : 1);
       expect(first.gone).toEqual(absent ? [state] : []);
       expect(first.removed).toEqual(first.gone);
       expect((await fixture.report(now, "read")).unread).toBe(!absent);
@@ -185,10 +186,14 @@ describe("stopped uninstall compliance retention", () => {
     fixture.failDelete(true);
     const failed = await fixture.report(expiry, "resume");
     expect(failed.unread).toBe(true);
-    expect(failed.lines.join("\n")).toContain("s3:DeleteBucket answered AccessDenied");
+    expect(failed.failures).toEqual([
+      `${authority}: removal or retention could not be verified (s3:DeleteBucket answered AccessDenied). Run warden uninstall after checking it.`,
+    ]);
+    expect(failed.lines.join("\n")).not.toContain("could not be verified");
     expect(fixture.buckets.get(authority)).toEqual([]);
     fixture.failDelete(false);
     const done = await fixture.report(expiry, "resume");
+    expect(done.failures).toEqual([]);
     expect(done.removed).toEqual([authority]);
     expect(fixture.buckets.has(authority)).toBe(false);
   });

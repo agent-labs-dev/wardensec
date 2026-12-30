@@ -22,8 +22,8 @@ export const technique: Technique = {
         e.k8s["/api/v1/pods"]?.push(pod("cache-warmer", "docker.io/library/busybox:latest"));
       },
       expect: [
-        { rule: "V-023", title: "Workload runs an image from a registry outside the allowed list" },
-        { rule: "V-023", title: "Workload runs an image by tag, not by digest" },
+        { rule: "V-023", title: "Workload runs an image from a registry outside the allowed list", min: "medium" },
+        { rule: "V-023", title: "Workload runs an image by tag, not by digest", min: "low" },
       ],
     },
     {
@@ -33,7 +33,7 @@ export const technique: Technique = {
       act(e) {
         e.k8s["/api/v1/pods"]?.push(pod("billing", `${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/billing:release`));
       },
-      expect: [{ rule: "V-023", title: "Workload runs an image by tag, not by digest" }],
+      expect: [{ rule: "V-023", title: "Workload runs an image by tag, not by digest", min: "low" }],
     },
   ],
 };

@@ -352,7 +352,7 @@ export async function runTickWork(deps: TickWorkDeps, call: TickCall): Promise<T
   if (deps.vulns !== undefined) {
     vulns = await deps.vulns(tickCycleId(started, deps.run_id)).catch(() => null);
     // new matches the next run cannot date from this cycle are a partial tick, never a clean one.
-    if (vulns?.recorded === "unwritten") reasons.push("vulns_unrecorded");
+    if (vulns?.recorded === "unwritten" || vulns?.published === "unwritten") reasons.push("vulns_unrecorded");
     if (vulns === null || vulns.status === "unread") reasons.push("vulns_unread");
     else
       deps.log.info("vulns.tick.matched", {

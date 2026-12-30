@@ -577,6 +577,31 @@ describe("the queued preview worker", () => {
     ]);
   });
 
+  it("asks service meshes and agents to inject nothing, in every workload's pods", () => {
+    const templates = rendered.flatMap((o) =>
+      o.kind === "Deployment" ? [o.spec.template] : o.kind === "CronJob" ? [o.spec.jobTemplate.spec.template] : [],
+    );
+    const labels = templates.map((t: D) => t.metadata.labels as D);
+    expect(labels.map((l) => l.app).sort()).toEqual([
+      "wardensec",
+      "wardensec-console",
+      "wardensec-egress",
+      "wardensec-lane",
+      "wardensec-preview",
+    ]);
+    for (const t of templates as D[]) {
+      expect(t.metadata.labels).toMatchObject({
+        "sidecar.istio.io/inject": "false",
+        "istio.io/dataplane-mode": "none",
+        "admission.datadoghq.com/enabled": "false",
+      });
+      expect(t.metadata.annotations["linkerd.io/inject"]).toBe("disabled");
+      // The opt-out is the only change: a pod still runs one container and no init container.
+      expect(t.spec.containers).toHaveLength(1);
+      expect(t.spec.initContainers).toBeUndefined();
+    }
+  });
+
   it("fits the namespace's quota beside everything else, and adds no role, binding, Lease or account", () => {
     const quota = one("ResourceQuota", "wardensec").spec.hard as D;
     // Five long-running pods, the scan, the preview, and one to spare.

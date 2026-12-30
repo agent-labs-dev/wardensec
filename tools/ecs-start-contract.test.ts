@@ -137,7 +137,7 @@ describe("each ECS task starts from what its task definition gives it", () => {
         s3: () => s3,
         clock: () => clock.now,
         suffix: () => "0000bee1",
-        deadline: () => undefined,
+        deadline: () => () => undefined,
         exit: () => undefined,
         stderr: (t) => void refused.push(t),
       });

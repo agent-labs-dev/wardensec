@@ -11,6 +11,7 @@ import {
   reply,
   serviceOf,
 } from "./protocol.js";
+import { isReadOperation } from "./retry.js";
 import { type Infer, ShapeError, type StructShape } from "./shape.js";
 import { uriEncode } from "./sigv4.js";
 import { childNamed, parseXmlBody, readXml, XML_LIMITS, type XmlElement, XmlError, type XmlLimits } from "./xml.js";
@@ -230,6 +231,7 @@ export function queryClient(opts: QueryClientOptions): QueryClient {
           headers: { "content-type": "application/x-www-form-urlencoded" },
           ...(o.userAgent === undefined ? {} : { userAgent: o.userAgent }),
           body: Buffer.from(body, "utf8"),
+          readErrorCode: isReadOperation(operation) ? (r) => queryError(r.body).code : undefined,
         },
         o,
       );

@@ -15,7 +15,7 @@ import {
   type PriorCase,
   seedIdentityInput,
 } from "../../intel/casefile.js";
-import { type CaseId, type CaseSeed, heldBack, reseedCases } from "../../intel/cases.js";
+import { type CaseId, type CaseSeed, freshState, heldBack, missedSeeds, reseedCases } from "../../intel/cases.js";
 import { eventsByKey } from "../../intel/check/seen_active.js";
 import { type CodeClaim, checkCodeClaim } from "../../intel/claims.js";
 import {
@@ -137,6 +137,8 @@ export interface CasesInput {
   readonly reach_tests?: ReadonlyMap<string, ReachTests>;
   /** What earlier runs of either profile decided, the newest verdict per case (priorVerdictsOf); absent: none. */
   readonly verdicts?: readonly PriorVerdict[];
+  /** The verdicts among them no run ever published (unpublishedVerdicts): an attack one holds was told to nobody. */
+  readonly untold?: ReadonlySet<string>;
 }
 
 const ms = (s: string): number => Date.parse(s);
@@ -860,7 +862,7 @@ export function decideCases(input: CasesInput): CasesResult {
   const continuing = new Set<string>();
   const cases: CaseRecord[] = built.map((c0, i) => {
     const p = prepared[i] as (typeof prepared)[number];
-    if (p.held) continuing.add(c0.case_id);
+    if (p.held && input.untold?.has(c0.case_id) !== true) continuing.add(c0.case_id);
     // The phase is coverage's (casePhase), not the builder's booleans.
     const blast_radius = input.blast?.get(c0.case_id) ?? null;
     // severity's reach is the radius's, proven: a jewel the simulator or the graph allows.
@@ -1017,6 +1019,37 @@ export async function priorVerdictsOf(
     .filter((v) => !redirects.has(v.entry.case_id))
     .sort((a, b) => cmp(a.prior.case_id, b.prior.case_id))
     .map(({ at: _at, ...v }) => v);
+}
+
+/**
+ * The cases the previous run decided and never published because it could not read the earlier ones, as verdicts to be
+ * decided again: without them they are lost, since none of their findings is fresh now. What a published index already
+ * holds is that index's to say, so each keeps only the findings no published case has. One that shared findings with a
+ * published case keeps no attack verdict: the calls that made it one may be the other case's.
+ */
+export function unpublishedVerdicts(
+  entries: readonly CaseIndexEntry[],
+  published: readonly PriorVerdict[],
+): PriorVerdict[] {
+  const known = new Set<string>(
+    published.flatMap(({ entry: e }) => [e.case_id, ...e.merged_from, ...e.seed_fingerprints]),
+  );
+  return entries.flatMap((e) => {
+    if (e.origin === "model-found" || e.status === "closed") return [];
+    const all = [...new Set([e.case_id, ...e.seed_fingerprints])];
+    const own = all.filter((f) => !known.has(f));
+    const [first] = own;
+    if (first === undefined) return [];
+    const { episodes: _e, history: _h, ...rest } = e;
+    const line = {
+      ...(own.length === all.length ? e : { ...rest, status: "suspected" as const }),
+      case_id: own.includes(e.case_id) ? e.case_id : first,
+      merged_from: e.merged_from.filter((f) => !known.has(f)),
+      seed_fingerprints: own.slice(0, 64),
+    };
+    const { case_id, merged_from, opened_at, seed_fingerprints } = line;
+    return [{ entry: line, prior: { case_id, merged_from, opened_at, seed_fingerprints } }];
+  });
 }
 
 /**
@@ -1619,12 +1652,25 @@ async function cases(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promis
     else unreadCases.add(id);
   };
   const reads = caseBudget(ctx, CASE_WRITE_RESERVE_MS);
-  const verdicts = await priorVerdictsOf(c.store, ctx, unread, reads.bounded);
+  const published = await priorVerdictsOf(c.store, ctx, unread, reads.bounded);
+  const unpublished = unpublishedVerdicts(c.unpublishedCases?.cases ?? [], published);
+  const verdicts = [...published, ...unpublished];
   // A change check a tick started read only the lane's last minutes: it adds to the open cases and takes nothing away.
   const narrow = laneSourced(ctx.run);
   const watching = watchingOf(c, ctx.run.config.config.scan.profile, c.window?.[1] ?? store.horizon);
   // The open cases earlier runs of either profile decided, decided again here by the same playbook and status rules.
   const again = redecidedSeeds(store, fresh, verdicts);
+  // The previous run published no cases and left no list of them: its fresh findings are read off its board instead.
+  if (c.unpublishedCases?.cases === null && c.baseline?.run_id === c.unpublishedCases.run_id) {
+    const was = (c.baselineBoard?.findings ?? []).filter(freshState).map((f) => f.fingerprint);
+    const taken = [
+      ...published.flatMap(({ entry: e }) => [e.case_id, ...e.merged_from, ...e.seed_fingerprints]),
+      ...[...fresh, ...again].flatMap((s) =>
+        s.seed_findings.flatMap((id) => store.findings.get(id)?.fingerprint ?? []),
+      ),
+    ];
+    again.push(...missedSeeds(store, a.groups, was, taken));
+  }
   let spent = { rows: 0, checks: 0 };
   const reinvestigated: CaseInvestigation[] = [];
   for (const seed of again) {
@@ -1640,6 +1686,7 @@ async function cases(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promis
     investigations: [...result.cases, ...reinvestigated],
     prior,
     verdicts,
+    untold: new Set(unpublished.map((v) => v.entry.case_id)),
     decisions: c.authority?.held.case_records.decisions ?? [],
     sources: coverageSourcesOf(store, from, watching),
     tick_ms: QUARTER_HOUR_MS,
@@ -1651,23 +1698,23 @@ async function cases(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promis
   // Persist can already publish these verified decisions if optional enrichment fails. Until
   // the earlier views are checked, never claim complete evidence or count a new suspected case.
   setCases(c, { ...first, prior_unread: true, new_suspected: 0 });
+  // The open cases this run decided nothing for are carried, never dropped by the clock or a short read. Which cases
+  // these are does not rest on the blast radius, so the earlier views are read before the simulator spends the time: a
+  // view left unread holds every case this run found.
+  const waiting = verdicts.filter(
+    (v) => v.entry.status !== "closed" && !first.cases.some((r) => r.case.case_id === v.entry.case_id),
+  );
+  const openBefore = new Set(published.filter((v) => v.entry.status !== "closed").map((v) => v.entry.case_id));
+  const decidedAgain = first.cases.some((r) => [r.case.case_id, ...r.case.merged_from].some((x) => openBefore.has(x)));
+  const shown =
+    waiting.length === 0 && !narrow && !decidedAgain
+      ? new Map<string, ShownCase>()
+      : await shownCasesOf(c.store, ctx.log, unread, reads.bounded);
   // each case's blast radius through the run's own IAM sessions, then the cases again with it, so the case and its hash
   // carry it.
   const blast = await blastOf(ctx, c, store, targets.exact, first, reads);
   const redecided =
     blast === null ? first : decideCases({ ...caseInput, blast: blast.radius, reach_tests: blast.tests });
-  // The open cases this run decided nothing for are carried, never dropped by the clock or a short read.
-  const waiting = verdicts.filter(
-    (v) => v.entry.status !== "closed" && !redecided.cases.some((r) => r.case.case_id === v.entry.case_id),
-  );
-  const openBefore = new Set(verdicts.filter((v) => v.entry.status !== "closed").map((v) => v.entry.case_id));
-  const decidedAgain = redecided.cases.some((r) =>
-    [r.case.case_id, ...r.case.merged_from].some((x) => openBefore.has(x)),
-  );
-  const shown =
-    waiting.length === 0 && !narrow && !decidedAgain
-      ? new Map<string, ShownCase>()
-      : await shownCasesOf(c.store, ctx.log, unread, reads.bounded);
   const carried =
     waiting.length === 0
       ? []
@@ -1723,7 +1770,7 @@ async function cases(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promis
     horizon: store.horizon,
     tick_ms: caseInput.tick_ms,
   };
-  const decided = withHistory(narrow ? narrowedCases(all, verdicts, shown, read) : all, caseInput, loweringFinding);
+  const decided = withHistory(narrow ? narrowedCases(all, published, shown, read) : all, caseInput, loweringFinding);
   const taken = new Set([
     ...decided.cases.flatMap((r) => [r.case.case_id, ...r.case.merged_from]),
     ...(decided.carried ?? []).map((r) => r.entry.case_id),
@@ -1737,7 +1784,8 @@ async function cases(deps: StageDeps, ctx: StepContext, a: RunArtifacts): Promis
     responseModeOf(fold) === "watch" && index !== null
       ? previewsOf(decided, { exact: targets.exact, index, store, handles: c.handles, ctx })
       : null;
-  const priorIds = new Set(verdicts.map((v) => v.entry.case_id));
+  // A case the previous run decided and never published is new to its reader now.
+  const priorIds = new Set(published.map((v) => v.entry.case_id));
   const newSuspected = priorUnread
     ? 0
     : decided.cases.filter(

@@ -23,7 +23,7 @@ import {
   type WindowLease,
   type WindowPort,
 } from "../install/deploy-window.js";
-import { SetupWindowSessionEnded, WINDOW_CLOSE_BUDGET_MS } from "../install/deploy-window-caller.js";
+import { closeBudgetMs, SetupWindowSessionEnded } from "../install/deploy-window-caller.js";
 import { readWindowAudit, type WindowAuditCaller } from "../install/window-audit.js";
 import { sharedAdministratorWindow } from "../install/window-journal-caller.js";
 import { writeNewReceipt } from "./write-new-receipt.js";
@@ -249,7 +249,7 @@ export async function recoverBootstrapWindow(
     }
     return { ...listed, ...exact };
   };
-  const stop = Math.min(raw.now() + 45 * 60_000, deadline - WINDOW_CLOSE_BUDGET_MS);
+  const stop = Math.min(raw.now() + 45 * 60_000, deadline - closeBudgetMs());
   for (;;) {
     await checkedTags();
     const settled = await checkStack();

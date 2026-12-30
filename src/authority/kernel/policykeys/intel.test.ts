@@ -112,7 +112,7 @@ describe("agent ceilings", () => {
 });
 
 describe("agents.allow_global_profile and agents.proposals", () => {
-  it("makes global routing root with the 72-hour lock, and turning it off restraint", () => {
+  it("makes global routing root with the root.long lock, and turning it off restraint", () => {
     expect(classOf({ key: "agents.allow_global_profile", op: "set", value: true })).toBe("root+long");
     expect(classOf({ key: "agents.allow_global_profile", op: "set", value: false }, true)).toBe("restraint");
   });

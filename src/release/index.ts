@@ -3,6 +3,7 @@ import {
   type Fail,
   isIso,
   posInt,
+  type RootRecord,
   type RootState,
   recordLines,
   sha256Hex,
@@ -226,14 +227,43 @@ export function parseIndex(bytes: Uint8Array): { ok: true; index: IndexRecord } 
 
 export type IndexFile = { bytes: Uint8Array; sigs: readonly (string | Uint8Array)[] };
 
+type IndexOptions = { resetTarget?: Uint8Array | undefined; seenAt?: number | null };
+
 /** Verifies `next` as the successor of `prev` (the newest index this verifier stored, or null for none). */
 export function verifyIndex(
   prev: VerifiedIndex | null,
   next: IndexFile,
   roots: RootState,
   now: number | null,
-  opts: { resetTarget?: Uint8Array; seenAt?: number | null } = {},
+  opts: IndexOptions = {},
 ): { ok: true; index: VerifiedIndex } | Fail<IndexCode> {
+  const r = stepIndex(prev, next, roots, now, opts, "signed");
+  return r.ok ? { ok: true, index: r.index } : r;
+}
+
+/** The reset that lets `index` extend an older index than the one before it: its own root's, when `prev` names it. */
+export function resetOf(index: Pick<IndexRecord, "root" | "prev">, roots: RootState): RootRecord["reset"] {
+  const reset = roots.roots.get(index.root)?.reset ?? null;
+  return reset !== null && reset.sha256 === index.prev ? reset : null;
+}
+
+/**
+ * How one index is held. `signed`: its own signatures meet the threshold. `linked`: too few may count now, which `short`
+ * then says, because a newer index names it by hash. `stored`: `linked`, for an index this verifier already accepted.
+ *
+ * A later root carries no reset forward, so `linked` and `stored` read a reset from the root the index names. A reset is
+ * spent once history has moved onto its root: after that, only an index already `stored` may set anything aside by it.
+ */
+type Hold = "signed" | "linked" | "stored";
+
+function stepIndex(
+  prev: VerifiedIndex | null,
+  next: IndexFile,
+  roots: RootState,
+  now: number | null,
+  opts: IndexOptions,
+  hold: Hold,
+): { ok: true; index: VerifiedIndex; short: IndexCode | null } | Fail<IndexCode> {
   const parsed = parseIndex(next.bytes);
   if (!parsed.ok) return parsed;
   const index = parsed.index;
@@ -246,18 +276,25 @@ export function verifyIndex(
     if (index.serial === prev.serial) {
       if (index.sha256 !== prev.sha256) return { ok: false, code: "INDEX_HISTORY_FORKED" };
       // The same index again is the freeze case: a mirror replaying the last stored index must still be current.
-      return fresh(prev, now);
+      const same = fresh(prev, now);
+      return same.ok ? { ...same, short: null } : same;
     }
     if (issuedMs < Date.parse(prev.issued)) return { ok: false, code: "INDEX_ISSUED_REGRESSED" };
     // The index the new one must extend: the stored one, or the newest root's reset target.
     let base: IndexRecord = prev;
-    const reset = roots.current.reset;
+    const resetting = hold === "signed" ? roots.current : roots.roots.get(index.root);
+    const reset = resetting?.reset ?? null;
     if (index.serial === prev.serial + 1 && index.prev === prev.sha256) {
       base = prev;
     } else if (reset !== null && index.prev === reset.sha256) {
-      if (index.root !== roots.current.serial) return { ok: false, code: "INDEX_RESET_ROOT" };
+      // The stored index is the target only by serial and hash together: the root signed the pair.
+      const held = prev.serial === reset.serial && prev.sha256 === reset.sha256;
+      const spent = prev.root >= index.root && !held;
+      if (index.root !== resetting?.serial || (hold !== "stored" && spent)) {
+        return { ok: false, code: "INDEX_RESET_ROOT" };
+      }
       if (prev.serial < reset.serial) return { ok: false, code: "INDEX_GAP" };
-      if (prev.sha256 !== reset.sha256) {
+      if (!held) {
         const target = opts.resetTarget === undefined ? null : parseIndex(opts.resetTarget);
         if (
           target === null ||
@@ -314,7 +351,8 @@ export function verifyIndex(
     at: { index_serial: index.serial },
   });
   const met = thresholdMet(counted, record, "release");
-  if (met !== "met") return { ok: false, code: met === "short" ? "INDEX_UNSIGNED" : "ROOT_CUSTODY_DUPLICATE" };
+  const short = met === "met" ? null : met === "short" ? "INDEX_UNSIGNED" : "ROOT_CUSTODY_DUPLICATE";
+  if (short !== null && hold === "signed") return { ok: false, code: short };
   if (prev !== null) {
     for (const c of counted) {
       const before = prev.counted.get(c.kid);
@@ -350,10 +388,11 @@ export function verifyIndex(
     const from = carriedPacks.has(p.line) ? prev?.packFirstIssued.get(p.serial) : undefined;
     packFirstIssued.set(p.serial, from ?? firstSeen);
   }
-  return fresh(
+  const held = fresh(
     { ...index, counted: new Map(counted.map((c) => [c.kid, c.counter])), seen, firstIssued, packFirstIssued },
     now,
   );
+  return held.ok ? { ...held, short } : held;
 }
 
 /**
@@ -412,6 +451,86 @@ export function verifyIndexChain(
 }
 
 /**
+ * The newest index a verifier stored, at the end of its stored run. `short` says why its own signatures do not count
+ * under the roots of today, or is null. While it is set, `link` proves nothing current: it is only what a newer signed
+ * index must name by hash, and `extendStoredRun` is the one way to a verified index.
+ */
+export type StoredRun = {
+  readonly link: VerifiedIndex;
+  readonly short: IndexCode | null;
+  /** The bytes a reset may point back to, by SHA-256: every index of the run, and the targets kept beside it. */
+  readonly texts: ReadonlyMap<string, Uint8Array>;
+};
+
+/** The texts a walk starts with. A reset's target is found by the hash the signed root names, wherever it came from. */
+const textsOf = (stored: StoredRun | null, targets: readonly Uint8Array[]): Map<string, Uint8Array> =>
+  new Map([...(stored?.texts ?? []), ...targets.map((bytes) => [sha256Hex(bytes), bytes] as const)]);
+
+/** One index onto a run, its bytes added to `texts`. */
+function extendRun(
+  run: StoredRun | null,
+  file: IndexFile,
+  roots: RootState,
+  now: number | null,
+  seenAt: number | null,
+  hold: Hold,
+  texts: Map<string, Uint8Array>,
+): { ok: true; run: StoredRun } | Fail<IndexCode> {
+  const parsed = parseIndex(file.bytes);
+  const reset = parsed.ok ? resetOf(parsed.index, roots) : null;
+  const resetTarget = reset === null ? undefined : texts.get(reset.sha256);
+  const r = stepIndex(run?.link ?? null, file, roots, now, { resetTarget, seenAt }, hold);
+  if (!r.ok) return r;
+  // The stored index offered again adds nothing: whether it is signed stays the stored run's answer.
+  if (run !== null && r.index === run.link) return { ok: true, run };
+  texts.set(r.index.sha256, r.index.bytes);
+  return { ok: true, run: { link: r.index, short: r.short, texts } };
+}
+
+/**
+ * Walks the indexes this verifier stored, oldest first, by hash link and the append-only rules. A root that distrusts or
+ * retires a key an older one was signed with does not unmake it: the index after it names its exact bytes. `targets` are
+ * indexes a reset may point back to that the run itself does not hold.
+ */
+export function linkStoredIndexes(
+  files: readonly IndexFile[],
+  roots: RootState,
+  targets: readonly Uint8Array[] = [],
+): { ok: true; stored: StoredRun | null } | Fail<IndexCode> {
+  let stored: StoredRun | null = null;
+  const texts = textsOf(null, targets);
+  for (const file of files) {
+    const r = extendRun(stored, file, roots, null, null, "stored", texts);
+    if (!r.ok) return r;
+    stored = r.run;
+  }
+  return { ok: true, stored };
+}
+
+/**
+ * `verifyIndexChain` on a stored run. Whatever the run holds, the newest index of all must be signed to the threshold
+ * under these roots; one between is held by the hash the next names, so nothing unsigned is ever the answer.
+ */
+export function extendStoredRun(
+  stored: StoredRun | null,
+  chain: readonly IndexFile[],
+  roots: RootState,
+  now: number | null,
+  targets: readonly Uint8Array[] = [],
+): { ok: true; index: VerifiedIndex } | Fail<IndexCode> {
+  let at = stored;
+  const texts = textsOf(stored, targets);
+  for (const [n, file] of chain.entries()) {
+    const last = n === chain.length - 1;
+    const r = extendRun(at, file, roots, last ? now : null, now, last ? "signed" : "linked", texts);
+    if (!r.ok) return r;
+    at = r.run;
+  }
+  if (at === null) return { ok: false, code: "INDEX_GRAMMAR" };
+  return at.short === null ? fresh(at.link, now) : { ok: false, code: at.short };
+}
+
+/**
  * The verified index's entry for a verified release: named by its hash, with the same name, `seq` and channel as the
  * release's own `release.txt`, dated no earlier than its `created`, and its revocation if it has one. A candidate
  * cannot pass as stable, or the reverse.
@@ -455,11 +574,13 @@ export function publicationAge(
   return now >= at ? { ok: true, at } : { ok: false, code: "RELEASE_TOO_YOUNG", at };
 }
 
-/** A release's revocation reason; a `withdraw` of its seq reads as `withdrawn` when no `revoke` line names it. */
+/**
+ * A release's revocation reason. A `withdraw` of its seq comes first: a release takes one `revoke` line only, so a
+ * withdrawal is the only stronger word that the index can still add to it. The launcher reads the two in this order.
+ */
 export function revocationOf(index: IndexRecord, entry: IndexRelease): IndexRevoke["reason"] | null {
-  const revoked = index.revokes.find((r) => r.name === entry.name)?.reason;
-  if (revoked !== undefined) return revoked;
-  return index.withdraws.some((w) => w.seq === entry.seq) ? "withdrawn" : null;
+  if (index.withdraws.some((w) => w.seq === entry.seq)) return "withdrawn";
+  return index.revokes.find((r) => r.name === entry.name)?.reason ?? null;
 }
 
 /** Where the index stands on a rule pack: carried, taken back while pending, or revoked (`revoke` wins over `withdraw`). */

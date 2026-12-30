@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ACT12_MARK } from "../judge/plan.js";
 import { readTarget } from "../parse.js";
-import { Answer, type Clock, type Hand, type Obj } from "./common.js";
+import type { Clock, Hand, Obj } from "./common.js";
 import { inverseOf, object, protectedTarget, quarantine, requireState, same, verifiedWrites } from "./containment.js";
 import type { KubeApi } from "./kube-api.js";
 
@@ -89,11 +89,83 @@ async function resource(reader: Reader, t: Obj, nodeGroupHash: string | undefine
     value === undefined || typeof value === (t.kind === "Pod" ? "string" : "boolean"),
     "KubernetesObjectUnread",
   );
-  return { uid: m.uid, resourceVersion: m.resourceVersion, field, value: value ?? null, managed: m.managedFields };
+  return {
+    uid: m.uid,
+    resourceVersion: m.resourceVersion,
+    field,
+    value: value ?? null,
+    managed: m.managedFields,
+    labels,
+    // A Pod on the node's own network is outside every NetworkPolicy. Undo still has to work on one.
+    hostNetwork: t.kind === "Pod" && spec.hostNetwork === true,
+  };
 }
 
 export async function kubeIdentity(reader: Reader, t: Obj, nodeGroupHash: string | undefined) {
   return (await resource(reader, t, nodeGroupHash))?.uid ?? null;
+}
+
+type Known = boolean | null;
+/** Whether the quarantine label this act writes has this value. Null: not known until the act is signed. */
+type Written = (value: unknown) => Known;
+
+const unread = "OtherPoliciesUnread";
+// One selector against the labels the Pod carries once this act has labelled it. Null: it turns on this act's value.
+function selects(selector: unknown, labels: Obj, written: Written): Known {
+  if (selector === undefined || selector === null) return true;
+  requireState(object(selector), unread);
+  const { matchLabels = {}, matchExpressions = [], ...rest } = selector;
+  requireState(object(matchLabels) && Array.isArray(matchExpressions) && !Object.keys(rest).length, unread);
+  const has = (k: string) => k === quarantine || Object.hasOwn(labels, k);
+  const among = (k: string, values: readonly unknown[]): Known => {
+    if (!has(k)) return false;
+    const found = values.map((v) => (k === quarantine ? written(v) : labels[k] === v));
+    return found.includes(true) || (found.includes(null) ? null : false);
+  };
+  const terms = Object.entries(matchLabels).map(([k, v]) => among(k, [v]));
+  for (const e of matchExpressions) {
+    requireState(object(e) && typeof e.key === "string", unread);
+    if (e.operator === "Exists") terms.push(has(e.key));
+    else if (e.operator === "DoesNotExist") terms.push(!has(e.key));
+    else {
+      requireState(Array.isArray(e.values) && (e.operator === "In" || e.operator === "NotIn"), unread);
+      const hit = among(e.key, e.values);
+      terms.push(e.operator === "In" || hit === null ? hit : !hit);
+    }
+  }
+  return !terms.includes(false) && (terms.includes(null) ? null : true);
+}
+
+const allows = (rules: unknown) => rules !== undefined && rules !== null && !(Array.isArray(rules) && !rules.length);
+// Kubernetes ignores the rules of a direction that policyTypes leaves out. With no policyTypes, every rule counts.
+const governs = (types: unknown, direction: string) => !Array.isArray(types) || types.includes(direction);
+
+/**
+ * NetworkPolicies add up: one allow rule in any other policy on the Pod keeps that traffic open past the quarantine
+ * policy. A policy with no allow rule only narrows, Warden's own included. Refuses unless every policy is judged.
+ */
+async function refuseAdmitted(reader: Reader, path: string, labels: Obj, written: Written): Promise<void> {
+  let list: Obj | null;
+  try {
+    list = await reader.getObject(path);
+  } catch (e) {
+    // The cluster role of an earlier release has no list grant. That is an answer; an unanswered call is not.
+    requireState(!object(e) || e.kind !== "client", unread);
+    throw e;
+  }
+  requireState(list?.kind === "NetworkPolicyList" && Array.isArray(list.items), unread);
+  requireState(object(list.metadata) && !list.metadata.continue, unread);
+  let undecided = false;
+  for (const item of list.items) {
+    requireState(object(item) && object(item.spec), unread);
+    const { policyTypes, ingress, egress } = item.spec;
+    if (!(allows(ingress) && governs(policyTypes, "Ingress")) && !(allows(egress) && governs(policyTypes, "Egress")))
+      continue;
+    const hit = selects(item.spec.podSelector, labels, written);
+    requireState(!hit, "OtherPoliciesSelecting");
+    undecided ||= hit === null;
+  }
+  requireState(!undecided, "OtherPoliciesUndecided");
 }
 
 interface Ports extends Clock {
@@ -200,10 +272,19 @@ export function kubeHand(p: Ports): Hand {
     requireState(current === before || current === after, "TargetChanged");
     const to = q.undo ? before : after;
     if (q.undo && t.kind !== "Pod" && current !== to) requireState(ownsField(r.managed, r.field), "TargetChanged");
+    // Another policy can appear at any time, so this is asked before each write and again before an isolation that is
+    // in place is confirmed. An undo never depends on it.
+    const holds = async () => {
+      if (t.kind !== "Pod" || q.undo) return;
+      requireState(q.policy || policy, "QuarantinePolicyMissing");
+      requireState(!r.hostNetwork, "HostNetwork");
+      await refuseAdmitted(p.reader, policyPath, r.labels, (v) => v === q.value);
+    };
     return {
       done: current === to,
+      holds,
       async send() {
-        if (!q.undo && !q.policy && t.kind === "Pod" && !policy) throw new Answer("QuarantinePolicyMissing");
+        await holds();
         if (t.kind !== "Pod" && !q.undo)
           requireState(Array.isArray(r.managed) && r.managed.length, "FieldOwnershipUnread");
         const writer = p.writer(c);
@@ -251,10 +332,18 @@ export function kubeHand(p: Ports): Hand {
   };
 }
 
+/** The state an act would record. Null: not this target. A Pod no policy can be shown to isolate throws the reason. */
 export async function observeKube(reader: Reader, t: Obj, nodeGroupHash: string | undefined): Promise<Obj | null> {
   const r = await resource(reader, t, nodeGroupHash);
   if (!r || r.uid !== t.uid) return null;
-  if (t.kind === "Pod") return restorableLabel(r.uid, r.value) ? { quarantine_label: r.value } : null;
+  if (t.kind === "Pod") {
+    if (!restorableLabel(r.uid, r.value)) return null;
+    requireState(!r.hostNetwork, "HostNetwork");
+    // The value will carry the act's hash, which is not known yet. Only a value no act on this Pod writes is ruled out.
+    const written = (v: unknown) => (restorableLabel(r.uid, v) ? false : null);
+    await refuseAdmitted(reader, location(t).policyPath, r.labels, written);
+    return { quarantine_label: r.value };
+  }
   if (r.value !== true && (!Array.isArray(r.managed) || !r.managed.length)) return null;
   return { [r.field]: r.value };
 }

@@ -73,6 +73,20 @@ describe("ListRegions", () => {
     expect(fake.requests[0]?.headers.authorization).toContain("/us-east-1/account/aws4_request");
   });
 
+  it("names its caller outside the signature, because the endpoint refuses a request without a User-Agent", async () => {
+    const fake = new Fake((req) =>
+      /^[!-~]+$/.test(req.headers["user-agent"] ?? "")
+        ? jsonAnswer({ Regions: [{ RegionName: "eu-west-1", RegionOptStatus: "ENABLED" }] }, 200, REST)
+        : jsonAnswer({ message: "Forbidden" }, 403, REST),
+    );
+    const page = await acct(fake.transport).listRegions({ statuses: ["ENABLED", "ENABLED_BY_DEFAULT"] }, null);
+    expect(page.items).toEqual([{ regionName: "eu-west-1", regionOptStatus: "ENABLED" }]);
+    const { headers } = fake.requests[0] ?? {};
+    expect(headers?.["user-agent"]).toBe("wardensec");
+    expect(headers?.authorization).toMatch(/SignedHeaders=[^,]*host/);
+    expect(headers?.authorization).not.toMatch(/SignedHeaders=[^,]*user-agent/);
+  });
+
   it("pages to the end; an unknown state or malformed region is malformed", async () => {
     const fake = new Fake((_r, n) =>
       jsonAnswer(

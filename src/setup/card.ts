@@ -399,6 +399,12 @@ export interface FinalCardInput {
 const pairingLine =
   "Keep this terminal open. It shows the terms and the passkey being enrolled before they take effect.";
 
+/**
+ * Said when terminal pairing ends unsigned. The first-signature page shows the link while the pairing offer lasts, and
+ * asks for the words directly once it has expired.
+ */
+export const PAIRING_FALLBACK = "Choose Use setup words if shown, then paste your saved setup words.";
+
 export const RECOVERY_COMMANDS = Object.freeze(["warden refresh", "warden door reissue <e-mail>"] as const);
 
 const CHECK_ALERT_INBOX = "Check your inbox after sending a test from Settings › Alerts.";

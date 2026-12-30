@@ -2,11 +2,9 @@ import { oamClient } from "../awslite/svc/oam.js";
 import { DEFAULT_RETRY } from "../collectors/aws/ratelimit.js";
 import { scanLimits } from "../collectors/budget.js";
 import type { AccountId, Region } from "../model/index.js";
-import { logId } from "../obs/fields.js";
-import { untrusted } from "../obs/untrusted.js";
 import { evaluateObserve, OBSERVE_APIS, observeReads, readObserve } from "../selfcheck/observe.js";
 import { MirroredApiBudget } from "./collect.js";
-import { compositionOf, degrade } from "./composition.js";
+import { assertCollecting, compositionOf, degrade } from "./composition.js";
 import { worstState } from "./exit.js";
 import type { Stage, StepContext } from "./lifecycle.js";
 import { saveScheduledCloudFront } from "./pq-readiness-record.js";
@@ -36,6 +34,7 @@ export function scheduledReadsAfter(inner: Stage, deps: StageDeps): Stage {
     const plan = a.plan;
     if (!plan || !config.aws.enabled || config.scan.profile !== "full") return outcome;
     const c = compositionOf(a);
+    assertCollecting(c);
     const { hub_account: account, home_region: region } = plan;
     const observe = deps.observeReads;
     let partial = false;
@@ -65,6 +64,7 @@ export function scheduledReadsAfter(inner: Stage, deps: StageDeps): Stage {
           ),
         }),
       );
+      assertCollecting(c);
       const reads = result.kind === "ok" ? result.value : null;
       const checks = evaluateObserve({
         hub_account: account,
@@ -96,19 +96,12 @@ export function scheduledReadsAfter(inner: Stage, deps: StageDeps): Stage {
           return spoke?.status === "OK" ? spoke.role_arn : (a.hub?.role_arn ?? null);
         },
       );
+      assertCollecting(c);
       saveScheduledCloudFront(a, report);
       for (const receipt of receipts) {
         a.receipts.push(receipt);
+        // The run's end says why, with every other scope it could not read (unread-lines.ts).
         partial = true;
-        for (const issue of receipt.errors)
-          ctx.log.warn("collect.api.failed", {
-            collector: "cloudfront",
-            region: "global",
-            account: logId("account_id", receipt.account),
-            api: untrusted(issue.api),
-            code: untrusted(issue.code),
-            count: issue.count,
-          });
       }
     }
     if (!partial) return outcome;

@@ -24,7 +24,12 @@ import { normaliseEvidence } from "../../normalise/evidence.js";
 import { DashboardProposals, knownGoodProposals } from "../../normalise/known-good-proposals.js";
 import * as history from "../../notify/alert-publishes.js";
 import { dueCaseNotices, sentSetOf } from "../../notify/case-notice.js";
-import { CaseNoticeIntent, CaseNoticeOutbox, caseNoticeReference } from "../../notify/case-outbox-shapes.js";
+import {
+  CASE_NOTICE_RETRY_WAITS_MS,
+  CaseNoticeIntent,
+  CaseNoticeOutbox,
+  caseNoticeReference,
+} from "../../notify/case-outbox-shapes.js";
 import { readCaseNoticeStatus } from "../../notify/case-outbox-status.js";
 import { DeliveryBook } from "../../notify/delivery.js";
 import { SEND_TEST_DRAFT, WebhookBody } from "../../notify/destination.js";
@@ -223,8 +228,16 @@ describe("persist_post persists the cases and the live snapshot", () => {
             if (!e.ok) throw new Error(e.detail);
             a.events.push(e.record);
           }
-          c.ec2.egress.addresses.push(address, "198.51.100.8");
-          c.ec2.egress.nat_gateway_ips.push(address);
+          // Collection is closed by now and its results are frozen.
+          const { egress } = c.ec2;
+          c.ec2 = {
+            ...c.ec2,
+            egress: {
+              ...egress,
+              addresses: [...egress.addresses, address, "198.51.100.8"],
+              nat_gateway_ips: [...egress.nat_gateway_ips, address],
+            },
+          };
           for (const [kind, api, item] of [
             ["ec2.address", "ec2:DescribeAddresses", { AllocationId: "eipalloc-12345678", PublicIp: address }],
             [
@@ -594,9 +607,8 @@ describe("persist_post persists the cases and the live snapshot", () => {
       const outbox = CaseNoticeOutbox.parse(estate.bucket.getJson(key));
       expect(outbox.ownership).toBe("held");
       if (fault.loseLease) {
-        expect(outbox.rows).toContainEqual(
-          expect.objectContaining({ state: "withheld", withheld_reason: "ownership" }),
-        );
+        expect(outbox.rows.length).toBeGreaterThan(0);
+        expect(outbox.rows.every((row) => row.state === "pending" && row.attempt_at === undefined)).toBe(true);
       } else {
         expect(outbox.rows).toEqual([]);
       }
@@ -672,10 +684,15 @@ describe("persist_post persists the cases and the live snapshot", () => {
       expect(mail).toMatchObject({ source_profile: "full", state: "provider_accepted" });
       const rows = outbox.rows.filter((r) => r.notice_id === mail?.id);
       expect(rows).toHaveLength(3);
+      // A channel that failed got its one more try in the same run.
+      const failedTwice = [
+        expect.objectContaining({ outcome: "send_failed" }),
+        expect.objectContaining({ outcome: "send_failed" }),
+      ];
       expect(rows).toContainEqual(
         expect.objectContaining({
           state: "pending",
-          tries: [expect.objectContaining({ outcome: "send_failed" })],
+          tries: failedTwice,
           target: expect.objectContaining({ channel_id: "C-0000000e" }),
         }),
       );
@@ -691,7 +708,7 @@ describe("persist_post persists the cases and the live snapshot", () => {
       expect(rows).toContainEqual(
         expect.objectContaining({
           state: "pending",
-          tries: [expect.objectContaining({ outcome: "send_failed" })],
+          tries: failedTwice,
           target: expect.objectContaining({ channel_id: "C-0000000d" }),
         }),
       );
@@ -702,17 +719,17 @@ describe("persist_post persists the cases and the live snapshot", () => {
           .filter((m) => m.body.includes(ref))
           .map((x) => x.url)
           .sort(),
-      ).toEqual([accepted, lost, denied].sort());
+      ).toEqual([accepted, lost, lost, denied, denied].sort());
       const html = caseNoticeSection(
         await readCaseNoticeStatus(instance, async (k) => estate.bucket.objects.get(k) ?? null),
       );
-      expect(html).toContain("1 of 8 tries failed, next try after");
+      expect(html).toContain("2 of 8 tries failed, next try at the first scan after");
       expect(html).not.toContain("Warden no longer sends to this place");
       expect(html).toContain(
-        "Accepted means the mail service or Slack took the alert. For email, ask the recipient to check their inbox.",
+        "Accepted means the mail service, Slack or your webhook took the alert. For email, ask the recipient to check their inbox.",
       );
 
-      estate.clock.advance(1_000);
+      estate.clock.advance((CASE_NOTICE_RETRY_WAITS_MS[1] ?? 0) + 1_000);
       const retry = await liveRun(estate, 4, { instance, again: true, deps, ...ecsRun });
       expect(estate.bucket.getJson(stateKeys.runDelivery(instance, retry.run_id))).toMatchObject({
         channels: expect.arrayContaining([
@@ -722,11 +739,11 @@ describe("persist_post persists the cases and the live snapshot", () => {
       });
       expect(noticeMail().filter((m) => m.message.includes(ref))).toHaveLength(0);
       // The accepted post is never repeated; both the lost post and the proxy-refused post stay retryable on later runs
-      // with the same Notice ID (each stopped at one attempt per run rather than dropped as a retired target).
+      // with the same Notice ID (rather than dropped as a retired target). A later try waits for the next scan.
       const posts = casePosts().filter((m) => m.body.includes(ref));
       expect(posts.filter((m) => m.url === accepted)).toHaveLength(1);
-      expect(posts.filter((m) => m.url === lost)).toHaveLength(2);
-      expect(posts.filter((m) => m.url === denied)).toHaveLength(2);
+      expect(posts.filter((m) => m.url === lost)).toHaveLength(3);
+      expect(posts.filter((m) => m.url === denied)).toHaveLength(3);
       // After reverse drain, alpha.2 sees the same logical episode through its shipped
       // selection algorithm even when it observes a different attack onset.
       if (mail === undefined) throw new Error("the notice was not recorded");

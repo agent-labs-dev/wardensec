@@ -18,6 +18,7 @@ const faults = [
   "truncated",
   "duplicate zone",
   "unsettled",
+  "put back",
 ] as const;
 function estate(fault?: (typeof faults)[number], proposed?: string, kept = held, denied?: string, peer = other) {
   const visits: string[] = [];
@@ -59,9 +60,11 @@ function estate(fault?: (typeof faults)[number], proposed?: string, kept = held,
               StackStatus:
                 fault === "unsettled"
                   ? "UPDATE_IN_PROGRESS"
-                  : StackName === proposed
-                    ? "REVIEW_IN_PROGRESS"
-                    : "CREATE_COMPLETE",
+                  : fault === "put back"
+                    ? "UPDATE_ROLLBACK_COMPLETE"
+                    : StackName === proposed
+                      ? "REVIEW_IN_PROGRESS"
+                      : "CREATE_COMPLETE",
               Parameters: fault === "duplicate zone" ? [...params, ...params] : params,
             },
           ],
@@ -86,6 +89,13 @@ it.each(["AccessDenied", "AccessDeniedException", "UnrecognizedClientException",
     expect(read).toMatchObject({ value: `${held},ZHOME`, skipped: [`${other} (${code})`] });
   },
 );
+
+it("reads a stack AWS put back only when the change was setup's own", async () => {
+  const read = (own: boolean) =>
+    globalWatcherZones(estate("put back").aws, home, undefined, undefined, undefined, () => own);
+  expect(await read(true)).toMatchObject({ value: `${held},ZGREEN,ZHOME` });
+  await expect(read(false)).rejects.toThrow("UPDATE_ROLLBACK_COMPLETE");
+});
 
 it("skips excluded peers before dispatch but still requires home and global reads", async () => {
   const e = estate();
@@ -136,13 +146,13 @@ it("holds a ValidationError that names a different missing console stack", async
 // The watcher's pattern must fit EventBridge's limit for every list setup admits, and every list that fits is admitted.
 it("admits a watcher list whose pattern fits and refuses one that would not, read or typed", async () => {
   const ids = (n: number, len: number) => Array.from({ length: n }, (_, i) => `Z${String(i).padStart(len - 1, "0")}`);
-  // 41 ids of 21 characters, an existing list the 40-zone cap stranded: 1,464 characters (with V2 deploy suffix).
+  // 41 ids of 21 characters, an existing list the 40-zone cap stranded: 1,495 characters (with V2 deploy suffix).
   const kept = ids(41, 21).join(",");
-  expect(watcherPatternChars(kept.split(","))).toBe(1464);
+  expect(watcherPatternChars(kept.split(","))).toBe(1495);
   const read = (await globalWatcherZones(estate(undefined, undefined, kept).aws, home)).value.split(",");
   expect(read).toHaveLength(43);
   expect(read.slice(0, 41)).toEqual(kept.split(","));
-  // The longest ids: 44 of them render to 2,062 characters, over 2,048.
+  // The longest ids: 44 of them render to 2,095 characters, over 2,048.
   const over = ids(44, 33).join(",");
   expect(watcherPatternChars([...over.split(","), "ZGREEN", "ZHOME"])).toBeGreaterThan(EVENT_PATTERN_MAX_CHARS);
   await expect(globalWatcherZones(estate(undefined, undefined, over).aws, home)).rejects.toThrow(
@@ -151,7 +161,7 @@ it("admits a watcher list whose pattern fits and refuses one that would not, rea
   await expect(
     globalWatcherZones(estate().aws, home, undefined, `${held},ZHOME,ZGREEN,${ids(44, 33).join(",")}`),
   ).rejects.toThrow(`over EventBridge's ${EVENT_PATTERN_MAX_CHARS}`);
-  expect(keepsWatcherZones("", ids(43, 33).join(","))).toBe(true);
-  expect(keepsWatcherZones("", ids(44, 33).join(","))).toBe(false);
+  expect(keepsWatcherZones("", ids(42, 33).join(","))).toBe(true);
+  expect(keepsWatcherZones("", ids(43, 33).join(","))).toBe(false);
   expect(keepsWatcherZones(kept, `${kept},ZNEW`)).toBe(true);
 });

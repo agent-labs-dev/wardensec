@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { POLICY_KEYS } from "../src/authority/kernel/policykeys.js";
+import { usageText } from "../src/cli/words.js";
 import { CONSOLE_LINK, CONSOLE_LINK_PAGES } from "../src/console/pages/runbook.js";
 import { rowId } from "../src/console/pages/settings/row.js";
 import { SECTIONS } from "../src/console/pages/settings/state.js";
@@ -30,6 +31,18 @@ it("keeps source paths out of customer-facing runbooks", () => {
   for (const file of readdirSync(RUNBOOKS).filter((name) => name.endsWith(".md"))) {
     expect(readFileSync(join(RUNBOOKS, file), "utf8"), file).not.toContain("src/");
   }
+});
+
+it("R-08 says the grant itself, a Deny or a boundary may narrow a grant of every KMS action", () => {
+  const rows = page("R-08").split("\n");
+  const kms = rows.find((row) => row.startsWith("| `KMS_STAR` |")) ?? "";
+  expect(kms).toMatch(/a Deny or a boundary may take back actions or Regions, or add a condition/i);
+  expect(kms).toMatch(/all but the ones its `NotAction` leaves out/);
+  expect(kms).toMatch(/the grant itself may leave most actions out.*read all three/i);
+  expect(kms).not.toMatch(/decrypt|re-encrypt|deletion|in the account|as a whole/i);
+  const boundary = rows.find((row) => row.startsWith("| `boundary: true`")) ?? "";
+  expect(boundary).toMatch(/leaves at least part of the grant.*may still cap the actions, resources or conditions/);
+  expect(boundary).not.toMatch(/caps nothing|permits the same/);
 });
 
 const ids = readdirSync(RUNBOOKS)
@@ -136,6 +149,34 @@ describe("what the operations document carried now has a home a reader can find"
     expect(flat).toContain("Keep the password and authenticator app for recovery.");
   });
 
+  it("asks for a signed pause before a return to v0.1.0 under Warden's own pause", () => {
+    const flat = page("R-release-transition").replace(/\s+/g, " ");
+    expect(flat).toContain(
+      "an approver must first sign a Defend pause (`defend.pause`), because v0.1.0 standing orders read only signed pauses.",
+    );
+    expect(flat).toContain("**Pause again, then turn off** once Defend holds nothing");
+    // v0.1.0's Settings offers only Resume while a signed pause stands, so the cover comes before the rollback.
+    expect(flat).toContain("Have a signed pause that covers the whole return to v0.1.0 before you start it.");
+    expect(flat).toContain("signed by one approver and not cosigned by a second ends 60 minutes after it was signed");
+    expect(flat).toContain("You cannot renew it early in v0.1.0");
+    expect(flat).toContain("If you cannot keep a signed pause standing until v0.1.0 may act again, stop");
+    expect(flat).toContain("once the install holds 10,000 Defend slots");
+    expect(flat).toContain("Events discarded past that cap have no rollback protection");
+  });
+
+  it("claims for a failed or held case alert only what its record and its fixed text show", () => {
+    const row = (name: string) =>
+      page("R-obs-notify")
+        .split("\n")
+        .find((line) => line.startsWith(`| \`${name}\` |`)) ?? "";
+    expect(row("failed")).toContain("the last of them in the last 24 hours");
+    expect(row("failed")).toContain("The earlier tries can be older.");
+    expect(row("refused")).toContain(
+      "When the check holds back those too, the email says only that a message was held",
+    );
+    expect(row("refused")).not.toContain("a fixed alert with the case reference");
+  });
+
   it("keeps the inventory of what Warden holds, with each rotation, on SELF-revoke", () => {
     expect(page("SELF-revoke").split("\n")).toContain("## What Warden holds");
   });
@@ -208,7 +249,8 @@ describe("no page names what the cleanup deleted", () => {
 });
 
 describe("every console link is a page and an anchor the console has", () => {
-  const settingsAnchors = new Set<string>([...SECTIONS, ...POLICY_KEYS.map((k) => rowId(k))]);
+  // Defend's part of Settings is no policy row: its anchor is on the page in every state (settings/watching.test.ts).
+  const settingsAnchors = new Set<string>([...SECTIONS, "s-defend", ...POLICY_KEYS.map((k) => rowId(k))]);
   const installAnchors = new Set<string>(INSTALL_PAGE.sections.map((s) => s.id));
 
   it("reads the anchors off the build, so the check below is not vacuous", () => {
@@ -241,7 +283,7 @@ describe("every warden command a flow names is one the entry points parse", () =
   const launcherWords = new Set(
     (/^\s*(setup \| upgrade[^)]*)\) ;;/m.exec(launcher)?.[1] ?? "").split("|").map((w) => w.trim()),
   );
-  const cliWords = new Set([...read("src/cli/words.ts").matchAll(/^ {2}([a-z]+) /gm)].map((m) => m[1] ?? ""));
+  const cliWords = new Set([...usageText("setup").matchAll(/^ {2}([a-z]+) /gm)].map((m) => m[1] ?? ""));
   const known = new Set([...launcherWords, ...cliWords]);
 
   it("reads both command lists off the build", () => {

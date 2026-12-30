@@ -12,6 +12,7 @@ import { observeSourceReads } from "./preflight.js";
 const RESOLVER_FILES = [
   "resolve.ts",
   "global-watcher-zones.ts",
+  "account-regions.ts",
   "resolve-defend.ts",
   "shared-endpoints.ts",
   "s3-path.ts",

@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { secretsManagerPath } from "../../embers/registry.js";
+import { PRICES } from "../../footprint/list-prices.js";
 import { AwsCallError, type AwsCaller } from "../../install/aws-call.js";
 import {
   type Bait,
@@ -8,6 +9,11 @@ import {
   type CreatableKind,
   type CreateEmbersResult,
   createEmbers,
+  type EmberPlan,
+  type PlanRefusal,
+  planEmbers,
+  resetRegistryCommand,
+  restoreRegistryCommand,
   type TypeCount,
 } from "../../install/embers.js";
 import { EMBER_TYPE_LABELS } from "../../model/config.js";
@@ -167,24 +173,37 @@ function kindsLine(kinds: readonly CreatableKind[]): string {
   return kinds.map((k) => what[k]).join(", ");
 }
 
-function card(
-  caller: z.infer<typeof Caller>,
-  region: string,
-  path: string,
-  kinds: readonly CreatableKind[],
-  power: SessionPower,
-): string[] {
+const SKIPPED: Readonly<Record<CreatableKind, string>> = {
+  access_key: "an IAM user with an access key: this account has too few distinct IAM user names to copy.",
+  role: "an IAM role: this account has too few distinct IAM role names to copy.",
+  secret: "a Secrets Manager secret: this account has too few distinct secret names to copy.",
+};
+
+const skipLines = (kinds: readonly CreatableKind[]): string[] => kinds.map((k) => `SKIPS   ${SKIPPED[k]}`);
+
+function costLines(kinds: readonly CreatableKind[]): string[] {
+  if (!kinds.includes("secret")) return [];
+  const free = [...(kinds.includes("access_key") ? ["user"] : []), ...(kinds.includes("role") ? ["role"] : [])];
+  const rest = free.length === 0 ? "" : ` The IAM ${free.join(" and ")} ${free.length === 1 ? "is" : "are"} free.`;
+  return [`COST    about $${PRICES.secretMonth.toFixed(2)} a month for the secret, at list price.${rest}`];
+}
+
+function card(caller: z.infer<typeof Caller>, region: string, plan: EmberPlan, power: SessionPower): string[] {
   return [
     `DECOYS  ${EMBERS_COMMAND}, in account ${caller.Account}, region ${region}.`,
     `  You are ${printable(caller.Arn)}.`,
     ...sessionLines(power),
-    `MAKES   ${kindsLine(kinds)}, named from this account's own names.`,
+    `MAKES   ${kindsLine(plan.kinds)}, named from this account's own names.`,
     "  Through the AWS API under your session: no stack, no tag, no policy, no permissions boundary marks them.",
-    `  Their identifiers are written to one place only, Secrets Manager secret ${path}, which only the scanner reads.`,
+    `  Their identifiers are written to one place only, Secrets Manager secret ${plan.path}, which only the scanner reads.`,
     "  Review the scanner’s proposal under Settings › Watching before placing the bait.",
-    "NETWORK  the setup container can reach the network.",
+    ...skipLines(plan.skipped),
+    ...costLines(plan.kinds),
+    "REMOVE  Delete these before you uninstall Warden. Uninstall stops while they are recorded.",
   ];
 }
+
+const decoys = (n: number): string => (n === 1 ? "1 decoy" : `${n} decoys`);
 
 function typesText(types: readonly TypeCount[]): string {
   return types.map((t) => `${t.n} ${t.type_label}`).join(", ");
@@ -226,12 +245,38 @@ function orphanLines(users: readonly string[]): string[] {
   ];
 }
 
-const REASONS: Record<Exclude<CreateEmbersResult, { ok: true }>["reason"], EmbersCode> = {
+/** How an administrator retires a recorded set, so that a new one can be made. */
+function replaceLines(region: string, path: string, version: string): string[] {
+  return [
+    "To make a new set, retire this one first:",
+    "  1. Sign its retirement under Settings › Watching, and wait for it to take effect.",
+    "  2. Remove any bait you placed.",
+    "  3. With the identifiers shown at creation, delete the access key and its IAM user, the role and the secret.",
+    "  4. Clear the registry. This erases the record, so do it only after the deletions:",
+    `     ${resetRegistryCommand(region, path, version)}`,
+    `  5. Run \`${EMBERS_COMMAND}\` again.`,
+  ];
+}
+
+/** How an administrator keeps a registry whose deletion is scheduled, or lets it go. */
+function deletingLines(region: string, path: string): string[] {
+  return [
+    `${path} is scheduled for deletion in Secrets Manager, and it may hold the only record of live decoys. Nothing was created.`,
+    "To make a new set, keep this registry:",
+    "  1. As an administrator, restore it:",
+    `     ${restoreRegistryCommand(region, path)}`,
+    `  2. Run \`${EMBERS_COMMAND}\` again. If the registry still records a set, it prints how to delete those decoys and clear the registry.`,
+    "Once AWS finishes the deletion, this install has no registry and cannot record decoys. Let that happen only if you are uninstalling Warden and have confirmed that every decoy is deleted.",
+  ];
+}
+
+const REASONS: Record<(Exclude<CreateEmbersResult, { ok: true }> | PlanRefusal)["reason"], EmbersCode> = {
   bad_input: "EMBERS_BAD_INPUT",
   too_few_samples: "EMBERS_TOO_FEW_SAMPLES",
   sampling_failed: "EMBERS_SAMPLING_FAILED",
   create_failed: "EMBERS_CREATE_FAILED",
   already_recorded: "EMBERS_ALREADY_RECORDED",
+  registry_deleting: "EMBERS_SECRET_UNREADABLE",
   secret_unreadable: "EMBERS_SECRET_UNREADABLE",
   partial: "EMBERS_PARTIAL",
   secret_write_failed: "EMBERS_SECRET_WRITE_FAILED",
@@ -245,6 +290,42 @@ export function embersActivationRefusal(): EmbersOutcome | null {
     code: raiseSetupRefusal("EMBERS_NOT_CONFIRMED", "APPROVED"),
     lines: ["Decoy activation is not enabled in this release. Nothing was created."],
   };
+}
+
+/** Why nothing was created, from the reads before any creation. */
+function refused(r: PlanRefusal, region: string, path: string): EmbersOutcome {
+  const code = REASONS[r.reason];
+  const coded = "code" in r && r.code !== undefined ? ` (${r.code})` : "";
+  switch (r.reason) {
+    case "already_recorded":
+      return {
+        ok: false,
+        code,
+        lines: [
+          `${path} already records a set; a second would overwrite its only record. Nothing was created.`,
+          ...replaceLines(region, path, r.version),
+        ],
+      };
+    case "registry_deleting":
+      return { ok: false, code, lines: deletingLines(region, path) };
+    case "secret_unreadable":
+      return {
+        ok: false,
+        code,
+        lines: [`${path} could not be read${coded}; the hub stack creates it. Nothing was created.`],
+      };
+    case "too_few_samples":
+      return {
+        ok: false,
+        code,
+        lines: [
+          "Decoys are named like what this account already has, and it needs a few more names of its own. Nothing was created.",
+          ...skipLines(r.skipped),
+        ],
+      };
+    default:
+      return { ok: false, code, lines: [`The decoys could not be made${coded}. Nothing was created.`] };
+  }
 }
 
 /** `warden embers create`: the session card, one confirmation, one creation, the bait shown once. */
@@ -263,6 +344,7 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
   if (refusal !== null) return refusal;
   const kinds = CREATABLE_KINDS.filter((k) => asked.includes(k));
   const path = secretsManagerPath(input.installId);
+  const random = deps.random ?? ((n: number) => randomInt(n));
 
   let caller: z.infer<typeof Caller>;
   try {
@@ -275,7 +357,9 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
     };
   }
   const power = await sessionPower(deps.aws, caller.Arn);
-  if (!(await deps.confirm(card(caller, deps.region, path, kinds, power)))) {
+  const plan = await planEmbers(deps.aws, { installId: input.installId, account: caller.Account, kinds, random });
+  if (!plan.ok) return refused(plan, deps.region, path);
+  if (!(await deps.confirm(card(caller, deps.region, plan, power)))) {
     return {
       ok: false,
       code: raiseSetupRefusal("EMBERS_NOT_CONFIRMED", "APPROVED"),
@@ -283,13 +367,7 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
     };
   }
 
-  const r = await createEmbers(deps.aws, {
-    installId: input.installId,
-    account: caller.Account,
-    kinds,
-    random: deps.random ?? ((n: number) => randomInt(n)),
-  });
-
+  const r = await createEmbers(deps.aws, plan, random);
   if (r.ok) {
     const shown = baitLines(r.bait.reveal());
     if (shown.length > 0) deps.showOnce(shown);
@@ -298,14 +376,17 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
       count: r.count,
       types: r.types,
       lines: [
-        `Made ${r.count} decoys (${typesText(r.types)}) and recorded them in ${path}.`,
+        `Made ${decoys(r.count)} (${typesText(r.types)}) and recorded ${r.count === 1 ? "it" : "them"} in ${path}.`,
+        ...skipLines(plan.skipped),
         "After the next full scan, open Settings › Watching to review and sign the decoy registration.",
       ],
     };
   }
 
+  if (r.reason === "already_recorded" || r.reason === "registry_deleting" || r.reason === "secret_unreadable")
+    return refused(r, deps.region, path);
   const code = REASONS[r.reason];
-  const coded = "code" in r && r.code !== undefined ? ` (${r.code})` : "";
+  const coded = ` (${r.code})`;
   switch (r.reason) {
     case "partial": {
       deps.showOnce([...baitLines(r.bait.reveal()), ...orphanLines(r.unrecorded_users?.reveal() ?? [])]);
@@ -313,7 +394,8 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
         ok: false,
         code,
         lines: [
-          `A creation failed${coded} after ${r.count} decoys were made (${typesText(r.types)}); those are recorded in ${path}.`,
+          `A creation failed${coded} after ${decoys(r.count)} ${r.count === 1 ? "was" : "were"} made (${typesText(r.types)}); ${r.count === 1 ? "it is" : "those are"} recorded in ${path}.`,
+          ...skipLines(plan.skipped),
           "Running the command again is refused while a set is recorded.",
         ],
       };
@@ -338,28 +420,6 @@ export async function embersCreate(deps: EmbersDeps, input: EmbersInput): Promis
       if (orphans.length > 0) deps.showOnce(orphanLines(orphans));
       return { ok: false, code, lines: [`No decoy was made${coded}.`] };
     }
-    case "already_recorded":
-      return {
-        ok: false,
-        code,
-        lines: [`${path} already records a set; a second would overwrite its only record. Nothing was created.`],
-      };
-    case "secret_unreadable":
-      return {
-        ok: false,
-        code,
-        lines: [`${path} could not be read${coded}; the hub stack creates it. Nothing was created.`],
-      };
-    case "too_few_samples":
-      return {
-        ok: false,
-        code,
-        lines: [
-          `This account has too few names of its own to name ${r.kind === undefined ? "a decoy" : `a ${EMBER_TYPE_LABELS[r.kind]}`} in its convention. Nothing was created.`,
-        ],
-      };
-    default:
-      return { ok: false, code, lines: [`The decoys could not be made${coded}. Nothing was created.`] };
   }
 }
 

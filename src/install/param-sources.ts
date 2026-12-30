@@ -570,6 +570,9 @@ export const TEMPLATE_PARAM_SOURCES: Readonly<Record<string, ValueSource>> = {
   // The organisation stack's StackSet caller: the management account runs it as SELF; a delegated StackSets
   // administrator changes it on the stack's own form, never through the gate.
   CallAs: fixed("SELF", "The organization stack runs in the management account."),
+  MemberRegions: fixed(null, "The administrator names them on the organization stack's own form."),
+  ExistingResourcePolicy: fixed(null, "The administrator answers it on the organization stack's own form."),
+  HubGuards: fixed("attached", "Only the administrator lifts them, during a removal."),
   // The organisation's door: closed. Only `warden org --admin-door`, run in the management account, opens it, for two
   // hours; the gate never sets it.
   AdminDoorUntil: fixed(

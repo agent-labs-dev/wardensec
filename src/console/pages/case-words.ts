@@ -307,7 +307,8 @@ export function caseFreshnessBanner(s: LiveSnapshot): string {
 export function liveClockHtml(s: LiveSnapshot, includeRecordRead = true): string {
   const lane = laneCycleOf(s);
   const read = recordReadAt(s);
-  const clock = `<span class="live-clock" data-live-clock>${escHtml(clockWords(s.at))}</span>`;
+  // Hours and minutes, as in the header: a clock that counts seconds takes the eye from the case.
+  const clock = `<span class="live-clock" data-live-clock>${escHtml(clockWords(s.at).replace(/:\d\d UTC$/, " UTC"))}</span>`;
   if (lane !== undefined && lane.kind !== "observed") {
     const rec = includeRecordRead
       ? `<span class="sep" aria-hidden="true"> · </span><span class="record-read">Case record from ${escHtml(clockWords(read))} (${escHtml(agoWords(read, Date.parse(s.at)))}).</span>`

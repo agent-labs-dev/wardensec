@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { evaluate, type Policy } from "../../../tools/defend-iam.js";
 import { INSTALL_VALUES, sizedTemplateDocs } from "../../../tools/policy-docs.js";
+import { UNREAD_RETURNS } from "../../applier/__fixtures__/returns.js";
 import type { ApplierPorts } from "../../applier/apply.js";
 import { outcomeBytes, readOutcome } from "../../applier/outcome.js";
 import { applyDeploymentRequest } from "../../applier/request.js";
@@ -25,7 +26,12 @@ import { defendTestLicense } from "../../testing/license-keys.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "./decide.js";
 import { AUTHORITY_DRAFT_FORM } from "./draft.js";
-import { prepareMemberScopeReview } from "./member-deployment.js";
+import {
+  draftedProtection,
+  omittedInDraft,
+  prepareMemberScopeReview,
+  protectionRefusalWords,
+} from "./member-deployment.js";
 
 vi.mock("../../authority/kernel/data/license-keys.json", async () =>
   (await import("../../testing/license-keys.js")).testLicenseKeyModule(),
@@ -122,6 +128,41 @@ function fixture(licensed = false) {
     prepare: () => prepareMemberScopeReview(cfn, repo, release, state(), change, stage),
   };
 }
+
+describe("the protections a Turn on review shows", () => {
+  const role = (name: string) => `arn:aws:iam::${ACCOUNT}:role/${name}`;
+  const GONE = { arn: role("deleted"), unique_id: "AROAEXAMPLEDELETED01" };
+  const LIVE = { arn: role("operator"), unique_id: "AROAEXAMPLEOPERATOR1" };
+  const state = { defend: { on: null, off_by: "d".repeat(64), pending: [] }, install: { hub_account_id: ACCOUNT } };
+  const show = (settings: Record<string, unknown>, principals: Record<string, string>) => {
+    const draft = {
+      classes: ["identity"],
+      scope: { accounts: [ACCOUNT], clusters: [] },
+      hold: [{ account_id: ACCOUNT, mode: "account" }],
+      release_keyset_sha256: "9".repeat(64),
+      settings,
+      principals,
+    } as never;
+    const drafted = draftedProtection(state as never, draft, draft);
+    return { drafted, omitted: omittedInDraft(state as never, JSON.stringify(draft)) };
+  };
+
+  it.each(["breakglass", "deploy_assumers"])("finds a deleted or recreated %s role missing", (field) => {
+    const settings = { [field]: [GONE], protected_add: [GONE.unique_id] };
+    // The same ARN under a new unique id is another role.
+    for (const principals of [{}, { AROAEXAMPLERECREATED: GONE.arn }] as Record<string, string>[]) {
+      const { drafted, omitted } = show(settings, principals);
+      expect(drafted).toMatchObject({ refusal: "GATE_PARAM_NOT_READ", verified: null });
+      expect(omitted).toEqual([GONE.unique_id, GONE.arn]);
+      if (!("refusal" in drafted)) throw new Error("not refused");
+      expect(protectionRefusalWords(drafted)).toContain(GONE.unique_id);
+    }
+    const kept = show({ ...settings, protected_add: [GONE.unique_id, LIVE.unique_id] }, { [LIVE.unique_id]: LIVE.arn });
+    expect(kept.omitted).toEqual([GONE.unique_id]);
+    expect(kept.drafted).toMatchObject({ omitted: [GONE.unique_id] });
+    expect(show(settings, { [GONE.unique_id]: GONE.arn }).omitted).toEqual([]);
+  });
+});
 
 describe("a standalone member deployment on the adopted release", () => {
   it("rejects malformed scope fields before staging any deployment review", async () => {
@@ -364,6 +405,7 @@ describe("a standalone member deployment on the adopted release", () => {
       account: ACCOUNT,
       installId: repo.installId,
       readLedger: () => Promise.resolve({ input: f.input(), now: f.ledger.now() }),
+      returns: UNREAD_RETURNS,
       verifiedRelease: () => Promise.resolve(release),
       template: () => Promise.resolve({ bytes: template, version: "pinned" }),
       verifiedCode: () => Promise.resolve(plan.code),

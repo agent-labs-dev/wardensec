@@ -5,8 +5,6 @@ import type { Feature, LiveSnapshot } from "../model/cases.js";
 import { PROACTIVE_WORDS } from "../words/proactive.js";
 import { advisorFeatureTable, advisorSection, money, type ScannedFindings, unadoptedPackRows } from "./insights.js";
 
-export { effectiveWatchState, quietHealthHtml, quietScopeCells } from "./quiet-scope.js";
-
 const FEATURE_STATE = { off: "Off", partial: "Partly on", on: "On" } as const;
 
 export function featureRow(x: Feature): string {

@@ -1752,6 +1752,7 @@ describe("one approval for EKS setup", () => {
 
   describe("a bare eks-access after the administrator network exists", () => {
     const review = /warden --root-sha256=[0-9a-f]{64} setup eks-access --plan-sha ([a-f0-9]{64})/;
+    const flat = (text: string) => text.replace(/\s+/g, " ");
     const hashIn = (text: string, pattern: RegExp) => {
       const found = pattern.exec(text.replace(/\\\n */g, ""))?.[1];
       assert(found, "the expected review command was missing");
@@ -1772,6 +1773,141 @@ describe("one approval for EKS setup", () => {
       const launched = await h.run({ eksAccess: true, sha: reviewed });
       expect(launched.code, launched.errors).toBe(0);
     };
+    it("puts what setup saw and does not refuse over on the approval screen and in the saved plan", async () => {
+      const h = eksWalk();
+      try {
+        const prepared = await h.run({ eksAccess: true });
+        const reviewed = hashIn(prepared.text, review);
+        for (let run = 0; run < 2; run += 1)
+          expect((await h.run({ eksAccess: true, sha: reviewed })).code, "the administrator network").toBe(0);
+        const waiting = await h.run({ tty: true });
+        const given = hashIn(
+          waiting.text + waiting.errors,
+          /Cluster administrator runs before approval:\s+warden --root-sha256=[0-9a-f]{64} setup eks-access ([^\n]+)/,
+        );
+        expect((await h.run({ eksAccess: true, parameters: given.trim().split(/\s+/) })).code).toBe(0);
+        const quiet = await h.run({ tty: true, view: "compact" });
+        expect(quiet.code, quiet.errors).toBe(0);
+        for (const word of ["may hide", "Few free addresses"]) expect(flat(quiet.text)).not.toContain(word);
+        h.wrapRead("route53:ListHostedZones", (read) => (input, at) => {
+          const page = z
+            .object({ HostedZones: z.array(z.unknown()), IsTruncated: z.boolean() })
+            .loose()
+            .parse(read?.(input, at));
+          const hidden = { Id: "/hostedzone/ZPRIVATE1", Name: "example.com.", Config: { PrivateZone: true } };
+          return page.IsTruncated ? page : { ...page, HostedZones: [...page.HostedZones, hidden] };
+        });
+        h.wrapRead("ec2:DescribeSubnets", (read) => (input, at) => {
+          const page = z.object({ Subnets: z.array(z.record(z.string(), z.unknown())) }).parse(read?.(input, at));
+          return { Subnets: page.Subnets.map((s) => ({ ...s, AvailableIpAddressCount: 5 })) };
+        });
+        const shown = await h.run({ tty: true, view: "compact" });
+        expect(shown.code, shown.errors).toBe(0);
+        const id = /^Approve: type ([0-9a-f]{8}) $/.exec(shown.asked.at(-1) ?? "")?.[1];
+        assert(id);
+        const full = await h.run({ view: "full" });
+        expect(full.code, full.errors).toBe(0);
+        const saved = readFileSync(join(h.root, `plan-${id}.txt`), "utf8");
+        // The screen names each thing to check and the plan file that says how.
+        const screen = flat(shown.text);
+        for (const brief of [
+          "Check before you approve (see the full plan) · ",
+          "Private DNS may hide the console's names: example.com (ZPRIVATE1).",
+          "Few free addresses are left in subnet-",
+          "(5 free)",
+          "Kubernetes APIs were not read.",
+          `plan-${id}.txt (--full shows it here)`,
+        ])
+          expect(screen).toContain(brief);
+        expect(screen).not.toMatch(/\bA\d{2}[a-z]?\b/);
+        for (const text of [saved, full.text].map(flat)) {
+          expect(text).toContain("Check before you approve");
+          expect(text).toContain("example.com (ZPRIVATE1) covers console.");
+          expect(text).toContain("Few free addresses are left in subnet-");
+          expect(text).toContain("`kubectl get --raw /apis/external-secrets.io/v1` must list both");
+        }
+        // Advice that comes and goes leaves the plan's own hash as it was.
+        expect(/^Approve: type ([0-9a-f]{8}) $/.exec(quiet.asked.at(-1) ?? "")?.[1]).toBe(id);
+      } finally {
+        h.restore();
+      }
+    }, 90_000);
+
+    const crowded = (h: ReturnType<typeof goAccount>, zones: () => number) => {
+      h.wrapRead("route53:ListHostedZones", (read) => (input, at) => {
+        const page = z
+          .object({ HostedZones: z.array(z.unknown()), IsTruncated: z.boolean() })
+          .loose()
+          .parse(read?.(input, at));
+        const hidden = Array.from({ length: zones() }, (_, n) => ({
+          Id: `/hostedzone/ZPRIVATE${n}`,
+          Name: "example.com.",
+          Config: { PrivateZone: true },
+        }));
+        return page.IsTruncated ? page : { ...page, HostedZones: [...page.HostedZones, ...hidden] };
+      });
+      h.wrapRead("ec2:DescribeSubnets", (read) => (input, at) => {
+        const page = z.object({ Subnets: z.array(z.record(z.string(), z.unknown())) }).parse(read?.(input, at));
+        return { Subnets: page.Subnets.map((s) => ({ ...s, AvailableIpAddressCount: 5 })) };
+      });
+    };
+    it.each(["eks", "ecs"] as const)(
+      "keeps the %s approval within 50 lines whatever setup warns of",
+      async (hosting) => {
+        const h = hosting === "eks" ? eksWalk() : goAccount(false, false, undefined, "ecs");
+        try {
+          if (hosting === "eks") {
+            const prepared = await h.run({ eksAccess: true });
+            const reviewed = hashIn(prepared.text, review);
+            for (let run = 0; run < 2; run += 1)
+              expect((await h.run({ eksAccess: true, sha: reviewed })).code, "the administrator network").toBe(0);
+            const waiting = await h.run({ tty: true });
+            const given = hashIn(
+              waiting.text + waiting.errors,
+              /Cluster administrator runs before approval:\s+warden --root-sha256=[0-9a-f]{64} setup eks-access ([^\n]+)/,
+            );
+            expect((await h.run({ eksAccess: true, parameters: given.trim().split(/\s+/) })).code).toBe(0);
+          }
+          let zones = 0;
+          crowded(h, () => zones);
+          for (zones of [0, 3, 40]) {
+            const shown = await h.run({ tty: true, view: "compact", columns: 80 });
+            expect(shown.code, shown.errors).toBe(0);
+            const screen = shown.text
+              .slice(shown.text.indexOf("Approve the Warden install"), shown.text.indexOf("Plan left unapproved."))
+              .trim()
+              .split("\n");
+            expect(screen.length, screen.join("\n")).toBeLessThanOrEqual(50);
+            expect(Math.max(...screen.map((line) => line.length))).toBeLessThanOrEqual(80);
+            const words = flat(screen.join("\n"));
+            // Counted when the names do not fit. ECS runs in a network Warden makes, so only EKS has subnets to check.
+            if (hosting === "eks")
+              expect(words).toMatch(
+                /Check before you approve \(see the full plan\) · .*(Few free addresses are left in|Check free addresses in \d+ node subnets)/,
+              );
+            if (zones > 0) expect(words).toContain("Private DNS may hide the console's names");
+            const saved = flat(
+              readFileSync(join(h.root, `plan-${hashIn(shown.text, /Approve: type ([0-9a-f]{8})/)}.txt`), "utf8"),
+            );
+            for (let n = 0; n < zones; n += 1) expect(saved).toContain(`(ZPRIVATE${n})`);
+            for (const row of [
+              /Boundaries: [0-9a-f]{64}/,
+              /CloudWatch Logs resource policies: \d+ of 10 used after setup/,
+              /\d+ EventBridge rules use the default event bus/,
+              /send a CloudTrail trail to a CloudWatch Logs group/,
+              ...(hosting === "eks"
+                ? [/Regional S3 prefix list: pl-/, /six permissions policies across stack steps/]
+                : []),
+            ])
+              expect(saved).toMatch(row);
+          }
+        } finally {
+          h.restore();
+        }
+      },
+      90_000,
+    );
+
     const accessManifests = (h: ReturnType<typeof eksWalk>) =>
       readdirSync(h.root).filter((name) => /^eks-access-[a-z2-7]{8}\.yaml$/.test(name));
 

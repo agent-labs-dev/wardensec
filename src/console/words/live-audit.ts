@@ -1,13 +1,20 @@
 import type { RegionForwardingEntry } from "../../install/regional-audit.js";
 import { escHtml } from "../../render/dashboard.js";
+import { fmtInt } from "../../render/layouts.js";
 import { agoWords } from "../freshness.js";
-import { LIVE_AUDIT_BEHIND_S, LIVE_AUDIT_FRESH_MS, type LiveAudit } from "../model/live-audit.js";
+import { LIVE_AUDIT_BEHIND_S, LIVE_AUDIT_FRESH_MS, type LiveAudit, type ScopeGap } from "../model/live-audit.js";
 import { commandBlock, commandWords, OPERATOR_SESSION } from "../terminal-command.js";
 import { OBSERVED_WORDS } from "./install.js";
 import { readFailures } from "./read-failures.js";
 import { dateTimeWords, durationWords, isoDateTimeWords } from "./when.js";
 
 const TITLE = "Live-event reader";
+/** How far back the receipts behind LiveAudit.newestEvent go. */
+const NO_EVENT_WINDOW_MS = 60 * 60_000;
+const NO_EVENTS = "No AWS events in the last hour";
+const NO_REPORT = "No live-event report in the last hour";
+/** The reader's line on Cases, and its fold on Install and Settings up to the end of its first line. */
+const LIVE_LINE = /<p class="cases-live">[\s\S]*?<\/p>|<details class="fold" data-live-audit>[\s\S]*?<\/p>/g;
 
 function eventTime(at: string): string {
   return `<time datetime="${escHtml(at)}">${escHtml(dateTimeWords(Date.parse(at)))}</time>`;
@@ -30,12 +37,43 @@ function auditStatus(audit: LiveAudit): string {
   if (audit.newestEvent === null)
     return audit.refused && !audit.ready
       ? `${TITLE} unavailable because no usable current cycle was confirmed. Check Health.`
-      : `${TITLE} has no recent event receipt`;
+      : noEventWords(audit);
   const at = audit.newestEvent;
   const unread = audit.ready
     ? ""
     : `${TITLE} unavailable because no usable current cycle was confirmed. Check Health. · `;
   return `${unread}Last AWS event <time datetime="${escHtml(at)}" data-ago="${escHtml(at)}">${escHtml(agoWords(audit.now - Date.parse(at)))}</time>`;
+}
+
+/**
+ * No event in the receipts of the last hour (ROUTE_AGE_MS). A reader that reported and saw none says so; one that did
+ * not report says that instead, because its silence proves nothing about the accounts.
+ */
+function noEventWords(audit: LiveAudit): string {
+  return audit.receipts.length === 0 ? NO_REPORT : NO_EVENTS;
+}
+
+/**
+ * The live record's own newest event, when it falls inside the hour the receipts cover. The record can be read a moment
+ * after the page's clock was, so an event up to a minute ahead of it is one that just happened.
+ */
+function recentCaseEvent(caseEvent: string | null, now: number): string | null {
+  if (caseEvent === null) return null;
+  const age = now - Date.parse(caseEvent);
+  return age >= -60_000 && age <= NO_EVENT_WINDOW_MS ? caseEvent : null;
+}
+
+/** Cases, Install and Settings beside a live case: while it holds an event of the last hour, no page says there was none. */
+export function caseEventInPlace(page: string, caseEvent: string | null, now: number): string {
+  const at = recentCaseEvent(caseEvent, now);
+  if (at === null) return page;
+  const last = `Last AWS event <time datetime="${escHtml(at)}" data-ago="${escHtml(at)}">${escHtml(agoWords(Math.max(0, now - Date.parse(at))))}</time>`;
+  return page.replace(LIVE_LINE, (words) => words.replace(NO_EVENTS, () => last).replace(NO_REPORT, () => last));
+}
+
+/** Whether a page draws a line on live events that caseEventInPlace may correct. */
+export function saysNoEvent(page: string): boolean {
+  return page.includes(NO_EVENTS) || page.includes(NO_REPORT);
 }
 
 function waitWords(seconds: number): string {
@@ -51,35 +89,10 @@ export function auditMeasuresHtml(audit: LiveAudit): string[] {
   if (audit.receiptWarnings) return [];
   const top = audit.receipts[0];
   if (top === undefined) return [];
-  const cycle = `Reader cycle <time datetime="${escHtml(top.ended)}" data-ago="${escHtml(top.ended)}">${escHtml(agoWords(audit.now - Date.parse(top.ended)))}</time>`;
+  const cycle = `Events last read <time datetime="${escHtml(top.ended)}" data-ago="${escHtml(top.ended)}">${escHtml(agoWords(audit.now - Date.parse(top.ended)))}</time>`;
   if (audit.oldestAgeS === null) return [cycle];
   const behind = audit.oldestAgeS >= LIVE_AUDIT_BEHIND_S;
   return [cycle, `Queue wait ${waitWords(audit.oldestAgeS)}${behind ? " (behind)" : ""}`];
-}
-
-/** Page header spans: keeps Last AWS event even when behind, beside reader cycle and plain queue wait. */
-export function auditHeaderSpans(audit: LiveAudit): string[] {
-  if (audit.receiptWarnings) return [auditStatusHtml(audit)];
-  const behind = audit.oldestAgeS !== null && audit.oldestAgeS >= LIVE_AUDIT_BEHIND_S;
-  const top = audit.receipts[0];
-  const readerFault =
-    top === undefined ||
-    top.receive_fault !== undefined ||
-    (top.startup_refused ?? 0) > 0 ||
-    (top.faults?.receive ?? 0) > 0 ||
-    (top.faults?.persist ?? 0) > 0;
-  if (audit.newestEvent === null) {
-    const first = behind
-      ? `${TITLE} behind by ${Math.floor((audit.oldestAgeS ?? 0) / 60)} min`
-      : `${TITLE} has no recent event receipt`;
-    return [first, ...auditMeasuresHtml(audit)];
-  }
-  const event = `Last AWS event <time datetime="${escHtml(audit.newestEvent)}" data-ago="${escHtml(audit.newestEvent)}">${escHtml(agoWords(audit.now - Date.parse(audit.newestEvent)))}</time>`;
-  const lead =
-    audit.ready || (behind && !readerFault)
-      ? [event]
-      : [`${TITLE} unavailable because no usable current cycle was confirmed. Check Health.`, event];
-  return [...lead, ...auditMeasuresHtml(audit)];
 }
 
 export function regionalRepairHtml(
@@ -90,7 +103,7 @@ export function regionalRepairHtml(
   if (entries === undefined) {
     return missing.length === 0 || command === null
       ? ""
-      : `<p data-region-repair>Live CloudTrail detection is blind in ${escHtml(missing.join(", "))}. Run ${commandBlock(command, OPERATOR_SESSION)} to reconcile missing regional forwarding stacks.</p>`;
+      : `<p data-region-repair>Live CloudTrail detection is blind in ${escHtml(missing.join(", "))}. Run ${commandBlock(command, OPERATOR_SESSION)} to put back the forwarding stacks that are missing in a Region.</p>`;
   }
   const refreshRegions = [
     ...new Set(
@@ -109,7 +122,7 @@ export function regionalRepairHtml(
   const parts: string[] = [];
   if (refreshRegions.length > 0 && command !== null) {
     parts.push(
-      `<p data-region-repair>Live CloudTrail detection is blind in ${escHtml(refreshRegions.join(", "))}. Run ${commandBlock(command, OPERATOR_SESSION)} to reconcile missing regional forwarding stacks.</p>`,
+      `<p data-region-repair>Live CloudTrail detection is blind in ${escHtml(refreshRegions.join(", "))}. Run ${commandBlock(command, OPERATOR_SESSION)} to put back the forwarding stacks that are missing in a Region.</p>`,
     );
   }
   for (const [region, action] of rebuildActions) {
@@ -118,6 +131,22 @@ export function regionalRepairHtml(
     );
   }
   return parts.join("");
+}
+
+/** Why the watched Region list is not confirmed, and what ends that. */
+function scopeGapWords(gap: ScopeGap | undefined): string {
+  switch (gap?.why) {
+    case "unsigned":
+      return "The watched Region list is not confirmed yet: no scope is signed. The first signature sets it.";
+    case "other_scope":
+      return "The watched Region list is not confirmed yet: the last full scan did not use the scope that is signed now. The next full scan confirms it.";
+    case "no_plan":
+      return "The watched Region list is not confirmed yet: this page has no list of Regions from a finished full scan. The next full scan stores one.";
+    case "cut":
+      return `The watched Region list is not complete: the last full scan planned ${fmtInt(gap.total)} accounts, and this page has the Regions of ${fmtInt(gap.shown)}.`;
+    default:
+      return readFailures.scope("incomplete");
+  }
 }
 
 export function auditScopeHtml(audit: LiveAudit): string {
@@ -175,10 +204,13 @@ export function auditScopeHtml(audit: LiveAudit): string {
       return `<p data-region-unread>${escHtml(message)}</p>`;
     })
     .join("");
-  const gap = audit.scopeRead ? "" : `<p>${escHtml(readFailures.scope("incomplete"))}</p>`;
+  const gap = audit.scopeRead ? "" : `<p>${escHtml(scopeGapWords(audit.scopeGap))}</p>`;
   const status = auditStatusHtml(audit);
   const receiptNotes = audit.receiptWarnings?.map((warning) => `<p>${escHtml(warning)}</p>`).join("") ?? "";
   const behind = audit.oldestAgeS !== null && audit.oldestAgeS >= LIVE_AUDIT_BEHIND_S;
+  const measures = auditMeasuresHtml(audit)
+    .map((measure) => ` · ${measure}`)
+    .join("");
   const age = audit.oldestAgeS === null ? "" : ` · Oldest message received: ${durationWords(audit.oldestAgeS * 1000)}`;
-  return `<details><summary>${behind ? status : TITLE}</summary><p>${status}${age} · Live requires input within ${LIVE_AUDIT_FRESH_MS / 60_000} min.</p>${coverageLine}${repairLine}${unreadLine}${gap}${receiptNotes}${rows.length === 0 ? "" : `<ul>${rows.join("")}</ul>`}</details>`;
+  return `<details class="fold" data-live-audit><summary>${behind ? status : TITLE}</summary><p>${status}${measures}${age} · Live requires input within ${LIVE_AUDIT_FRESH_MS / 60_000} min.</p>${coverageLine}${repairLine}${unreadLine}${gap}${receiptNotes}${rows.length === 0 ? "" : `<ul>${rows.join("")}</ul>`}</details>`;
 }

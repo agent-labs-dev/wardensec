@@ -26,9 +26,11 @@ import { installAlarmPath } from "./self.js";
 const globalRules = new Set(
   [
     "iam-roles",
+    "iam-service-roles",
     "deploy-attachments",
     "forwarders",
     "iam-policies",
+    "iam-boundaries",
     "deploy-fuse",
     "installer-notice-global",
     "edge-zones",
@@ -50,6 +52,7 @@ export function pagerWatchers(bucket: string, home: string) {
 type Cloud = Pick<CloudWatchClient, "send">;
 type Input = Pick<Parameters<typeof sampleAlerts>[0], "store" | "gate" | "now"> & {
   bucket: string;
+  hosting?: "eks" | "ecs" | undefined;
   region: string;
   egressRegions?: readonly string[] | undefined;
   pause?: (signal: AbortSignal) => Promise<void>;
@@ -133,9 +136,64 @@ const Action = z.object({
 });
 const Message = z.object({ AlarmName: z.string(), NewStateValue: z.enum(["ALARM", "OK", "INSUFFICIENT_DATA"]) });
 
+// An action is recorded moments after the state change that caused it.
+const ACTION_LAG_MS = 5 * 60_000;
+
+// The alarms whose history can hold an action since `start`. An alarm is left out only when CloudWatch returns it as OK
+// with its last state update before the window. A failed answer, one that does not name every alarm, or one that gives
+// an alarm two states shows nothing to be quiet, so every history is read.
+async function alarmsToRead(d: Input, start: Date): Promise<readonly string[]> {
+  // The hub creates cluster audit alarms only on EKS and resolver alarms only on ECS.
+  // Without a proven hosting, keep the full set and fall back on any missing answer.
+  const names = installAlarmPath({ state_bucket: d.bucket }).alarms.filter((name) => {
+    if (d.hosting === "eks") return name !== "wardensec-dns-nxdomain" && name !== "wardensec-dns-long-qname";
+    if (d.hosting === "ecs")
+      return ![
+        "wardensec-admission-changed",
+        "wardensec-namespace-deleted",
+        "wardensec-namespace-entered",
+        "wardensec-audit-silent",
+      ].includes(name);
+    return true;
+  });
+  const states = new Map<string, { quiet: boolean; reading: string }>();
+  const seen = new Set<string>();
+  // A slow answer must leave time to read every alarm.
+  const signal = AbortSignal.any([d.signal, AbortSignal.timeout(1500)]);
+  let token: string | undefined;
+  try {
+    do {
+      const page = await scanReadPass("tick_runtime", () =>
+        d
+          .cloud(d.region)
+          .send(new DescribeAlarmsCommand({ AlarmNames: [...names], MaxRecords: 100, NextToken: token }), {
+            abortSignal: signal,
+          }),
+      );
+      if (!page.MetricAlarms) return names;
+      for (const a of page.MetricAlarms) {
+        if (!a.AlarmName) return names;
+        const updated = a.StateUpdatedTimestamp?.getTime();
+        const moved = a.StateTransitionedTimestamp?.getTime();
+        const reading = JSON.stringify([a.StateValue, updated, moved]);
+        if ((states.get(a.AlarmName)?.reading ?? reading) !== reading) return names;
+        const quiet =
+          a.StateValue === "OK" &&
+          updated !== undefined &&
+          Math.max(updated, moved ?? 0) < start.getTime() - ACTION_LAG_MS;
+        states.set(a.AlarmName, { quiet, reading });
+      }
+      token = nextToken(seen, page.NextToken);
+    } while (token);
+  } catch {
+    return names;
+  }
+  if (!names.every((name) => states.has(name))) return names;
+  return names.filter((name) => !states.get(name)?.quiet);
+}
+
 // CloudWatch records a separate action for each target. A state change is not an acknowledgement.
-async function alarmActions(d: Input, start: Date) {
-  const alarms = installAlarmPath({ state_bucket: d.bucket }).alarms;
+async function alarmActions(d: Input, start: Date, alarms: readonly string[]) {
   // Pace starts across workers and continuation pages. Never page through unrelated account activity.
   let slot = Promise.resolve();
   const pace = () => {
@@ -340,12 +398,24 @@ function confirmationDigest(d: Input, alarms: AlarmReading[], history: readonly 
 
 export async function collectAlerts(d: Input) {
   const counts = await subscriptions(d);
-  const start = await alertWindow(d.store, d.now);
-  // Slow metrics must not consume the confirmation send's entire deadline.
-  const reads = { ...d, signal: AbortSignal.any([d.signal, AbortSignal.timeout(6500)]) };
   const global = d.region !== "us-east-1" && (d.egressRegions === undefined || d.egressRegions.includes("us-east-1"));
+  const { start, idle } = await alertWindow(
+    d.store,
+    d.now,
+    counts,
+    d.region === "us-east-1" || global ? null : "us-east-1",
+  );
+  // Slow metrics must not consume the confirmation send's entire deadline.
+  const bounded = () => ({ ...d, signal: AbortSignal.any([d.signal, AbortSignal.timeout(6500)]) });
+  const paged = bounded();
+  const alarms = alarmsToRead(paged, start);
+  // GetMetricData is billed per metric. An idle tick with every alarm shown quiet leaves it, and the checkpoint, to the
+  // next tick, whose window covers this one. An active alarm is never quiet, whether or not it has an action to show.
+  // Paging does not pass through here.
+  if (idle && (await alarms).length === 0) return;
+  const reads = bounded();
   const results = await Promise.allSettled([
-    alarmActions(reads, start),
+    alarms.then((names) => alarmActions(paged, start, names)),
     watcherActions(reads, d.region, start),
     ...(global ? [watcherActions(reads, "us-east-1", start)] : []),
   ]);

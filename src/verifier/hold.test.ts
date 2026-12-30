@@ -162,7 +162,7 @@ describe("announceHold", () => {
           return Promise.resolve(o.put ?? "written");
         },
       },
-      mail: { console_origin: "https://console.wd.example.test" },
+      mail: {},
     };
     return { p, sent, puts };
   }
@@ -198,7 +198,7 @@ describe("announceHold", () => {
     const sent: string[] = [];
     const ports: HoldPorts = {
       store,
-      mail: { console_origin: "https://console.wd.example.test" },
+      mail: {},
       now: () => now,
       topic: {
         publish: (subject) => {
@@ -540,7 +540,7 @@ describe("announcePlanHold", () => {
           return Promise.resolve("written" as const);
         },
       },
-      mail: { console_origin: "https://console.wd.example.test" },
+      mail: {},
     };
     return { p, sent, puts };
   }

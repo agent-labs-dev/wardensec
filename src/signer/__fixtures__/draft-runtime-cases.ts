@@ -48,7 +48,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     kind: "witness.channels",
     producers: [
       "src/console/authority/channels.ts#channelForm#27cedd-63b2c0",
-      "src/console/authority/channels.ts#confirm#6fbc04-aa326a",
+      "src/console/authority/channels.ts#confirm#cebb0d-50b0ba",
     ],
   },
   {
@@ -57,7 +57,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "through the console's draft and decide routes > signs and folds 'witness.channels' / 'pager' through its route",
     kind: "witness.channels",
     producers: [
-      "src/console/authority/channels.ts#addEmail#bf2d10-d3e963",
+      "src/console/authority/channels.ts#addEmail#40ce77-3272dd",
       "src/console/authority/channels.ts#channelForm#1c593f-006819",
       "src/console/authority/channels.ts#channelsDraft#1e5aa0-a51751",
       "src/console/authority/routes.ts#draftRoute#7771b7-c16e48",
@@ -73,7 +73,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     kind: "witness.channels",
     producers: [
       "src/console/authority/channels.ts#channelForm#8acfa9-cc456c",
-      "src/console/authority/channels.ts#remove#7a69dc-e7f434",
+      "src/console/authority/channels.ts#remove#5b640d-b4b767",
     ],
   },
   {
@@ -83,8 +83,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     kind: "witness.channels",
     producers: [
       "src/console/authority/channels.ts#channelForm#332a1b-2f8141",
-      "src/console/authority/channels.ts#restage#ff2ddb-255fd3",
-      "src/console/pages/settings/alerts.ts#emailRow#a13255-c23b7b",
+      "src/console/authority/channels.ts#restage#febcaf-08f0a2",
     ],
   },
   {
@@ -92,7 +91,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "through the console's draft and decide routes > signs and folds 'witness.channels' / 'replace webhook' through its route",
     kind: "witness.channels",
-    producers: ["src/console/pages/settings/alerts.ts#webhookRow#a8eea8-13098a"],
+    producers: ["src/console/pages/settings/alerts.ts#changeAddress#5ec634-5abb03"],
   },
   {
     suite: "src/console/authority/channels.test.ts",
@@ -100,7 +99,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "through the console's draft and decide routes > signs and folds 'witness.channels' / 'slack' through its route",
     kind: "witness.channels",
     producers: [
-      "src/console/authority/channels.ts#addWebhook#86c396-17250f",
+      "src/console/authority/channels.ts#addWebhook#51be6e-dd22a5",
       "src/console/authority/channels.ts#channelForm#ef9196-bc2b4c",
       "src/console/pages/settings/alerts.ts#addChannelForm#ded304-df8b9c",
     ],
@@ -167,7 +166,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "a Settings › Defend form through the draft route > 'defend.disable'/'legacy' drafts, renders, signs and folds",
     kind: "defend.disable",
-    producers: ["src/console/pages/settings/defend.ts#defendSection#0b44dd-c2ea2e"],
+    producers: ["src/console/pages/settings/defend.ts#turnOff#da6403-4e5fc9"],
   },
   {
     suite: "src/console/authority/routes.test.ts",
@@ -182,12 +181,21 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "a Settings › Defend form through the draft route > 'defend.enable'/'initial choice' drafts, renders, signs and folds",
     kind: "defend.enable",
     producers: [
-      "src/console/authority/defend-forms.ts#defendForm#b81054-20517a",
-      "src/console/authority/defend-forms.ts#enableFields#5725d1-ffa718",
       "src/console/authority/routes.ts#draftRoute#4150f1-d875d4",
-      "src/console/authority/routes.ts#draftRoute#f0301d-b49a96",
       "src/console/pages/settings/defend.ts#draftForm#3ef5ea-16bc2c",
-      "src/console/pages/settings/defend.ts#turnOnForm#c9a2a6-a923d8",
+    ],
+  },
+  {
+    suite: "src/console/authority/routes.test.ts",
+    title:
+      "a Settings › Defend form through the draft route > 'defend.enable'/'turn on again' drafts, renders, signs and folds",
+    kind: "defend.enable",
+    producers: [
+      "src/console/authority/defend-forms.ts#defendForm#33bdc3-f2127a",
+      "src/console/authority/defend-forms.ts#enableFields#bb9e10-c2a864",
+      "src/console/authority/defend-forms.ts#enableFields#77b019-da1efa",
+      "src/console/authority/routes.ts#draftRoute#6214c4-fe3811",
+      "src/console/pages/settings/defend.ts#turnOnForm#df7c0a-fff7ea",
     ],
   },
   {
@@ -254,9 +262,16 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
   {
     suite: "src/console/authority/routes.test.ts",
     title:
+      "a Settings › Defend form through the draft route > 'defend.pause'/'pause again' drafts, renders, signs and folds",
+    kind: "defend.pause",
+    producers: ["src/console/pages/settings/defend.ts#turnOff#15bdf3-07c2e7"],
+  },
+  {
+    suite: "src/console/authority/routes.test.ts",
+    title:
       "a Settings › Defend form through the draft route > 'defend.resume'/'resume' drafts, renders, signs and folds",
     kind: "defend.resume",
-    producers: ["src/console/pages/settings/defend.ts#defendSection#cf04cc-b465b7"],
+    producers: ["src/console/pages/settings/defend.ts#defendSection#8c3185-6e7ec5"],
   },
   {
     suite: "src/console/authority/routes.test.ts",
@@ -292,7 +307,10 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "a Settings › Defend form through the draft route > 'defend.settings'/'protect an identity' drafts, renders, signs and folds",
     kind: "defend.settings",
-    producers: ["src/console/authority/defend-forms.ts#settingsFields#d04541-558e69"],
+    producers: [
+      "src/console/authority/defend-forms.ts#settingsFields#2d9333-9df3a7",
+      "src/console/authority/defend-forms.ts#settingsFields#d04541-558e69",
+    ],
   },
   {
     suite: "src/console/authority/routes.test.ts",
@@ -363,7 +381,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "src/console/authority/exceptions.ts#draftSuppress#8e5d28-37e018",
       "src/console/authority/exceptions.ts#suppressBody#7b657c-d9a747",
       "src/console/pages/finding.ts#exceptionForms#dfe9c9-d538b5",
-      "src/console/pages/finding.ts#form#2d9abb-77a1b5",
+      "src/console/pages/finding.ts#form#14ee65-2ec737",
     ],
   },
   {
@@ -438,14 +456,14 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "src/console/authority/routes.ts#draftRoute#87dbd0-6d88c9",
       "src/console/authority/routes.ts#fieldsOf#30f153-e3eb17",
       "src/console/authority/routes.ts#inviteFields#d306ee-d0dd11",
-      "src/console/pages/keepers.ts#keepersBody#aa4eee-72a0aa",
+      "src/console/pages/keepers.ts#keepersBody#6b80d9-0eacbb",
     ],
   },
   {
     suite: "src/console/pages/keepers.test.ts",
     title: "the Approvers route > 'keeper.invite': 'typed invitation' signs the form's record and is accepted",
     kind: "keeper.invite",
-    producers: ["src/console/pages/settings/people.ts#keepersBlock#f62ea6-d18857"],
+    producers: ["src/console/pages/settings/people.ts#keepersBlock#92729c-f1bc21"],
   },
   {
     suite: "src/console/pages/keepers.test.ts",
@@ -460,14 +478,17 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     producers: [
       "src/console/authority/routes.ts#fieldsOf#6ab944-f43ff7",
       "src/console/authority/routes.ts#readerFields#324d72-956518",
-      "src/console/pages/settings/people.ts#viewersBlock#1edb57-055ae0",
+      "src/console/pages/settings/people.ts#viewersBlock#5e0860-7989ca",
     ],
   },
   {
     suite: "src/console/pages/keepers.test.ts",
     title: "the Approvers route > 'people.set': 'remove a viewer' signs the form's record and is accepted",
     kind: "people.set",
-    producers: ["src/console/pages/settings/people.ts#viewersBlock#574e79-1c261f"],
+    producers: [
+      "src/console/authority/routes.ts#fieldsOf#ce758d-d5ff0a",
+      "src/console/pages/settings/people.ts#viewersBlock#574e79-1c261f",
+    ],
   },
   {
     suite: "src/console/pages/keepers.test.ts",
@@ -586,7 +607,10 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "Install › Version offers Adopt for a stocked newer release > submits the Install form for adoption with deployment through the signer and fold",
     kind: "release.adopt",
-    producers: ["src/console/authority/routes.ts#draftRoute#85fdc1-2e51bd"],
+    producers: [
+      "src/console/authority/release-adoption.ts#decideAdoption#5cda23-839a4d",
+      "src/console/authority/routes.ts#draftRoute#c84de5-5ce2bb",
+    ],
   },
   {
     suite: "src/console/stocked-releases.test.ts",
@@ -654,8 +678,8 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "src/authority/genesis-pairing.ts#reviewPairing#681019-763d43",
       "src/console/authority/genesis.ts#draftGenesis#229401-ff0182",
       "src/setup/first-signature.ts#pairFirstSignature#6197b3-48f002",
-      "src/setup/founding-draft.ts#issueFoundingDraft#c34e5c-27aa03",
-      "src/setup/founding-draft.ts#issueFoundingDraft#942ceb-f3fcd0",
+      "src/setup/founding-draft.ts#issueFoundingDraft#7f751a-65de64",
+      "src/setup/founding-draft.ts#issueFoundingDraft#75db0c-efc138",
       "src/signer/page.ts#done#678037-eb02f2",
       "src/signer/page.ts#done#687cd7-93f5e3",
       "src/signer/page.ts#done#60b8a2-526420",
@@ -672,7 +696,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "src/console/pages/genesis.ts#genesisDraftRoute#7a1f26-36e6b7",
       "src/console/pages/genesis.ts#genesisDraftRoute#f90083-e9bda5",
       "src/console/pages/genesis.ts#genesisDraftRoute#afe8ea-c0f32a",
-      "src/console/pages/onboarding.ts#firstSignatureForm#48fa7d-155381",
+      "src/console/pages/onboarding.ts#firstSignatureForm#d6dbea-f30f7d",
     ],
   },
   {
@@ -686,7 +710,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     suite: "src/console/pages/onboarding.test.ts",
     title: "onboarding over HTTP, to position 0 > folds the Defend opt-in offered after a Watch-only first signature",
     kind: "defend.enable",
-    producers: ["src/console/pages/onboarding.ts#afterOnboardingCard#9a99d6-5d6f19"],
+    producers: ["src/console/pages/onboarding.ts#afterOnboardingCard#0081d0-32f496"],
   },
   {
     suite: "src/console/pages/onboarding.test.ts",
@@ -704,7 +728,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "onboarding over HTTP, to position 0 > folds the first signature after revising the draft from the retry form",
     kind: "genesis",
-    producers: ["src/console/pages/genesis.ts#genesisDraftRoute#e1935f-9fa989"],
+    producers: ["src/console/pages/genesis.ts#passkeyPage#be5248-f87da7"],
   },
   {
     suite: "src/console/pages/onboarding.test.ts",
@@ -719,7 +743,7 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
       "onboarding over HTTP, to position 0 > goes from setup defaults to a paired signer and allows Defend to be deselected",
     kind: "genesis",
     producers: [
-      "src/console/pages/genesis.ts#pairedReview#e27411-19cfc4",
+      "src/console/pages/genesis.ts#pairedReview#f429b1-4ac96c",
       "src/console/authority/genesis.ts#draftGenesis#447e23-d5986c",
     ],
   },
@@ -798,7 +822,10 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     title:
       "exception records accepted from their console forms > keeps the rendered vulnerability reason in the initial record",
     kind: "suppress",
-    producers: ["src/console/authority/exceptions.ts#draftSuppress#ccaa18-26d6ee"],
+    producers: [
+      "src/console/authority/exceptions.ts#draftSuppress#ccaa18-26d6ee",
+      "src/console/authority/routes.ts#exceptionDraft#de791d-43a547",
+    ],
   },
   {
     suite: "src/console/decide.test.ts",
@@ -813,6 +840,16 @@ export const VERIFIED_DRAFT_CASES: readonly VerifiedDraftCase[] = [
     kind: "install.decommission",
     producers: ["src/console/pages/uninstall.ts#formHtml#ccfc26-4b4110"],
   },
+  {
+    suite: "src/console/authority/exceptions.test.ts",
+    title: "an exception, judged by the newest finished scan > asks for a scan after FAILED and keeps everything typed",
+    kind: "suppress",
+    producers: [
+      "src/console/authority/routes.ts#scanFirst#7dd1c0-e72dfb",
+      "src/console/authority/unsaved.ts#formPage#0b7a2c-cc05e1",
+      "src/console/authority/unsaved.ts#scanFirstPage#1a1860-492b77",
+    ],
+  },
 ];
 
 export const FULLY_LINKED_PRODUCER_FILES: readonly string[] = [
@@ -824,6 +861,7 @@ export const FULLY_LINKED_PRODUCER_FILES: readonly string[] = [
   "src/console/authority/ember-forms.ts",
   "src/console/authority/managed-order-form.ts",
   "src/console/authority/params-form.ts",
+  "src/console/authority/release-adoption.ts",
   "src/console/pages/case-decide.ts",
   "src/console/pages/finding.ts",
   "src/console/pages/harden.ts",

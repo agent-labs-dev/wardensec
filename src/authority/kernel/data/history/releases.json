@@ -1,1 +1,19 @@
-{}
+{
+  "44f535085097cc752ab1b000a554a6917ef3b6c008a0249d62b7c69b5776ee23": {
+    "version": "0.1.0",
+    "kernel_sha256": "32b4cd5cd471e4a4854595c634b232235ec9bb914442f5b0386d3cdc2d3d2a3b",
+    "guards": {
+      "verifier": "5d6e6d83075c3f89097d41af89b1c5d4d28fd21226be442fe749138138b445c9",
+      "fence_writer": "175182b7c0904dc1dc69857715e6b376d9aab7cadad48c0728f138fe786684be",
+      "enclave": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "trust": {
+      "roots": "a6fe9ec6e26a38d99fca418b69826e0238b7a2bb319ff05eb153a6fcfd1fa28d",
+      "license_keys": "4e518da3b2b8ed16fc85f70ce77695c56480ad52c0aceb68305bc3a4f5dca1e2",
+      "never_quiet": "971e36685f2aba0dc062caa7be018925bcd5ab43bbfc800da6d3e20414473941",
+      "defaults": "eb4315070c68877a7cea9f86ef1d8a6fee0a650de09e5304cdb57c03b1f0d6b7",
+      "floors": "6589d5e5d2a08331f30fdddaed983d4e2d6a1631e51205be0726bd0eeb1bafcc",
+      "duties": "03eb294d9f4e222511b252ce197f78e922ad7bb77dae0e70b96e064895dbeee8"
+    }
+  }
+}

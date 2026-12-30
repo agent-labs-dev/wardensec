@@ -1,7 +1,7 @@
 // Warden Proof: the stand-alone verifier for a `.wdproof` file (format WDP2, statement wd.proof/2).
 //
-// One file, no dependency: it runs as is in a stock Node (22 or later) and in a browser, and uses only the platform's
-// own WebCrypto, TextDecoder and TextEncoder. Read it before you trust it; it is written to be read.
+// One file, no dependency: it runs as is in a stock Node (22.3 or later) and in a browser, and uses only the
+// platform's own WebCrypto, TextDecoder and TextEncoder. Read it before you trust it; it is written to be read.
 //
 //   node wdproof-verify.mjs <file.wdproof> [--at YYYY-MM-DDTHH:MM:SSZ] [--json]
 //
@@ -835,7 +835,12 @@ function readSeal(text) {
 // ---------------------------------------------------------------------------------------------------------------
 // The keeper assertion: the kernel's steps 3 to 7, in its order and with its words.
 
+// rpIdHash (32), flags (1) and signCount (4), followed by extension outputs only when ED says so.
 const AUTH_DATA_BYTES = 37;
+const MAX_ASSERTION_AUTH_BYTES = 1024;
+const MAX_CBOR_DEPTH = 4;
+const MAX_CBOR_ITEMS = 16;
+const MAX_CBOR_TEXT_BYTES = 64;
 const MAX_CLIENT_DATA_BYTES = 2048;
 const [UP, UV, BE, BS, AT, ED] = [0x01, 0x04, 0x08, 0x10, 0x40, 0x80];
 const P256_PREFIX = [
@@ -1045,6 +1050,83 @@ async function signatureVerifies(subtle, alg, k, data, sig) {
   }
 }
 
+function bytesPrecede(a, b) {
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) if (a[i] !== b[i]) return a[i] < b[i];
+  return a.length < b.length;
+}
+
+// One item of strict CBOR at `at`, or null: definite lengths, shortest heads, integers below 2^32, byte and text
+// strings, arrays, maps whose integer or text keys are in byte order (so each appears once), false, true and null. No
+// tags or floats. `keys` lists a map's keys, and `key` is an item's value when it may itself be one.
+function cborItem(src, at, depth) {
+  if (depth > MAX_CBOR_DEPTH || at >= src.length) return null;
+  const major = src[at] >> 5;
+  const info = src[at] & 31;
+  let next = at + 1;
+  let arg = info;
+  if (info > 26) return null;
+  if (info >= 24) {
+    const size = 1 << (info - 24);
+    if (next + size > src.length) return null;
+    arg = 0;
+    for (let i = 0; i < size; i += 1) arg = arg * 256 + src[next + i];
+    if (arg < [24, 0x100, 0x10000][info - 24]) return null;
+    next += size;
+  }
+  if (major === 0) return { next, key: arg };
+  if (major === 1) return { next, key: -1 - arg };
+  if (major === 2 || major === 3) {
+    const end = next + arg;
+    if (end > src.length) return null;
+    if (major === 2) return { next: end };
+    const text = arg > MAX_CBOR_TEXT_BYTES ? null : utf8Strict(src.subarray(next, end));
+    return text === null ? null : { next: end, key: text };
+  }
+  if (major === 4) {
+    if (arg > MAX_CBOR_ITEMS) return null;
+    for (let i = 0; i < arg; i += 1) {
+      const item = cborItem(src, next, depth + 1);
+      if (item === null) return null;
+      next = item.next;
+    }
+    return { next };
+  }
+  if (major === 5) {
+    if (arg > MAX_CBOR_ITEMS) return null;
+    const keys = [];
+    let previous = null;
+    for (let i = 0; i < arg; i += 1) {
+      const k = cborItem(src, next, depth + 1);
+      if (k === null || k.key === undefined) return null;
+      const encoded = src.subarray(next, k.next);
+      if (previous !== null && !bytesPrecede(previous, encoded)) return null;
+      previous = encoded;
+      const value = cborItem(src, k.next, depth + 1);
+      if (value === null) return null;
+      keys.push(k.key);
+      next = value.next;
+    }
+    return { next, keys };
+  }
+  return major === 7 && info >= 20 && info <= 22 ? { next } : null;
+}
+
+// The signed extension output is one complete CBOR map keyed by extension identifier.
+function validAssertionExtensions(bytes) {
+  const map = cborItem(bytes, 0, 1);
+  return map?.next === bytes.length && map.keys?.every((k) => typeof k === "string" && k.length > 0) === true;
+}
+
+/** True when an assertion's authenticator data has its fixed header and, only when flagged, a valid extension map. */
+export function validAssertionData(auth) {
+  if (auth.length < AUTH_DATA_BYTES || auth.length > MAX_ASSERTION_AUTH_BYTES) return false;
+  const flags = auth[32];
+  if ((flags & AT) !== 0 || (flags & (BE | BS)) === BS) return false;
+  return (flags & ED) === 0
+    ? auth.length === AUTH_DATA_BYTES
+    : validAssertionExtensions(auth.subarray(AUTH_DATA_BYTES));
+}
+
 async function checkAssertion(subtle, sig, bodyC14n, listed, party) {
   const clientBytes = decodeBase64url(sig.client_data_json);
   if (clientBytes === null) return "bad_client_data";
@@ -1052,9 +1134,8 @@ async function checkAssertion(subtle, sig, bodyC14n, listed, party) {
   const clientFault = checkClientData(clientBytes, challenge, party);
   if (clientFault !== null) return clientFault;
   const auth = decodeBase64url(sig.authenticator_data);
-  if (auth === null || auth.length !== AUTH_DATA_BYTES) return "bad_authenticator_data";
+  if (auth === null || !validAssertionData(auth)) return "bad_authenticator_data";
   const flags = auth[32];
-  if ((flags & (AT | ED)) !== 0 || (flags & (BE | BS)) === BS) return "bad_authenticator_data";
   if (!bytesEqual(auth.subarray(0, 32), await sha256(subtle, utf8(party.rp_id)))) return "wrong_rp_id";
   if ((flags & UP) === 0) return "user_not_present";
   if ((flags & UV) === 0) return "user_not_verified";
@@ -1390,19 +1471,52 @@ export async function runCommand(args, readFile, nowMs) {
   return { code: v.outcome === "partial" ? 3 : 1, out: json ? JSON.stringify(v) : report(v).join("\n") };
 }
 
+// Whether Node was started on this file. Node 22.18 and later say so. For an older one, Node's own resolver looks up
+// the typed name, as it did to start the program, so one that only imports this file is never taken for it. If the
+// resolver refuses the name, the name itself is compared. A miss would end with 0 and nothing checked.
+function startedAsCommand(proc, { realpathSync }, { fileURLToPath, pathToFileURL }, { resolve }, { createRequire }) {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  const typed = proc.argv[1];
+  // The program came on standard input, and Node names it so.
+  if (typed === "-") return /\/\[eval\d+\]$/.test(import.meta.url);
+  // Node ran the text of -e or -p, and the typed name is only its argument. A worker is handed the same flags, but
+  // runs the file it names; Node disables chdir in one.
+  const worker = "disabled" in proc.chdir;
+  if (!worker && proc.execArgv.some((flag) => /^(?:-e|-pe?|--eval|--print)(?:=|$)/.test(flag))) return false;
+  // --entry-url may name a data: URL, which has no file path.
+  if (typed === import.meta.url) return true;
+  if (!import.meta.url.startsWith("file:")) return false;
+  const isThisFile = (path) => {
+    try {
+      return realpathSync(path) === realpathSync(fileURLToPath(import.meta.url));
+    } catch {
+      return false;
+    }
+  };
+  const file = resolve(typed);
+  let program = file;
+  try {
+    program = createRequire(import.meta.url).resolve(file);
+  } catch {
+    // The typed name stands.
+  }
+  if (isThisFile(program)) return true;
+  // Node makes a typed path absolute, and leaves a URL for --entry-url as it was typed.
+  if (file === typed && !/--entry[-_]url/.test(`${proc.execArgv} ${proc.env.NODE_OPTIONS}`)) return false;
+  try {
+    return isThisFile(fileURLToPath(new URL(typed, pathToFileURL(`${resolve()}/`))));
+  } catch {
+    return false;
+  }
+}
+
 const proc = globalThis.process;
 if (proc?.versions?.node !== undefined && typeof proc.getBuiltinModule === "function" && proc.argv?.[1]) {
   const fs = proc.getBuiltinModule("node:fs");
   const url = proc.getBuiltinModule("node:url");
-  let direct = false;
-  try {
-    direct =
-      url.pathToFileURL(fs.realpathSync(proc.argv[1])).href ===
-      url.pathToFileURL(fs.realpathSync(url.fileURLToPath(import.meta.url))).href;
-  } catch {
-    direct = false;
-  }
-  if (direct) {
+  const path = proc.getBuiltinModule("node:path");
+  const loader = proc.getBuiltinModule("node:module");
+  if (startedAsCommand(proc, fs, url, path, loader)) {
     const { code, out } = await runCommand(proc.argv.slice(2), (p) => fs.readFileSync(p), Date.now());
     proc.stdout.write(`${out}\n`);
     proc.exitCode = code;

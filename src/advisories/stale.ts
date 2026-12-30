@@ -54,7 +54,7 @@ export interface FetchStatus {
   /** The sources the last run could not read, and why, in source order. */
   failed: { source: FeedSourceName; error: FetchError; status?: number }[];
   last_error: FetchError | null;
-  /** While refused: the file, the check and since when; absent in an older function's status. */
+  /** The refusal standing until a verified fetch settles it; absent with none, or in an older function's status. */
   rejected?: FetchRejection | null;
 }
 

@@ -25,6 +25,7 @@ import {
   hostedZone,
   keptZoneWords,
   type OwnAddress,
+  type PublicZoneRead,
   readAccountZoneCut,
 } from "../launch/address.js";
 import { parentDelegationTtl } from "../launch/delegation-ttl.js";
@@ -32,11 +33,12 @@ import { type DnsEnv, DnsUnreadable, normaliseName } from "../launch/dns.js";
 import { delegationProblem } from "../launch/edge-checks.js";
 import { launchLog } from "../launch/log.js";
 import { Refusal } from "../launch/respond.js";
-import { consoleHostnameFor, registrableDomain } from "../model/hostnames.js";
+import { consoleHostnameFor, registrableDomain, signingHostnameFor } from "../model/hostnames.js";
 import { dnsChangeJournal } from "./dns-change-journal.js";
 import { renderDnsHandoff } from "./dns-handoff.js";
 import { publicDnsFrom } from "./doh.js";
 import { completedAddressStatus, edgeAliasTarget } from "./edge-alias.js";
+import type { SetupAdvice } from "./edge-network.js";
 import { raiseSetupRefusal } from "./refusal.js";
 import { describeEachResource } from "./stack-reads.js";
 
@@ -82,6 +84,8 @@ export interface AddressReadDeps {
   /** Optional cut provenance store so A09 can persist the observed parent NS TTL for removal. */
   recordDnsCut?: (evidence: DnsCutEvidence) => void;
   readDnsCut?: (domain: string) => DnsCutEvidence | null;
+  /** Whether the last change setup sent to this stack (by ARN) is one AWS put back, so the stack stands as before. */
+  putBack?: (stackId: string) => boolean;
 }
 
 export interface AddressQuestion {
@@ -161,7 +165,7 @@ async function ownAddress(deps: AddressReadDeps, zoneId: string): Promise<OwnAdd
   if (!deps.installId) return null;
   const stack = await readExecutedStack(deps.aws as ReadOnlyAws, STACK_NAMES.edge);
   if (!stack || stack.parameters.InstallId !== deps.installId || stack.parameters.ZoneId !== zoneId) return null;
-  if (!completedAddressStatus(stack.status))
+  if (!completedAddressStatus(stack.status, deps.putBack?.(stack.id) === true))
     throw new Refusal(`Cannot verify the address records: ${stack.name} is ${stack.status}.`);
   const arn = stack.outputs.AlbArn;
   if (!arn) return null;
@@ -430,6 +434,28 @@ export function preflightDnsOpts(
   };
 }
 
+// The console and signing names a zone would hold: the zone's own name, or one under it.
+function namesUnder(domain: string, zone: PublicZoneRead): string[] {
+  const names = [consoleHostnameFor(normaliseName(domain)), signingHostnameFor(normaliseName(domain))];
+  return names.filter((n) => n === zone.name || n.endsWith(`.${zone.name}`));
+}
+
+/** The private zones that could answer for the console or the signing name in a network that uses them. */
+export function zonesShadowing(domain: string, zones: readonly PublicZoneRead[]): PublicZoneRead[] {
+  return zones.filter((z) => z.privateZone && namesUnder(domain, z).length > 0);
+}
+
+/** Each zone with the names it covers. No record of a private zone is read, so what it answers is not claimed. */
+export function shadowZoneAdvice(domain: string, zones: readonly PublicZoneRead[]): SetupAdvice {
+  const covered = zones.map((z) => `${z.name} (${z.id}) covers ${namesUnder(domain, z).join(" and ")}`);
+  const named = zones.map((z) => `${z.name} (${z.id})`).join(", ");
+  return {
+    brief: `Private DNS may hide the console's names: ${named}.`,
+    short: `Private DNS may hide the console's names (${zones.length} ${zones.length === 1 ? "zone" : "zones"}).`,
+    sentence: `Private Route 53 zones may hide the console's public names: ${covered.join("; ")}. Their records were not read. In a VPC or office network that resolves through one of them, a name it covers and has no record for does not open, while setup's public checks pass. After setup, look up each covered name from such a network. If it does not answer with the public load balancer, add an alias of that load balancer for that name to the zone that covers it, or correct the record there.`,
+  };
+}
+
 export function buildParentZoneRows(input: {
   readonly parentZoneHere: boolean | null;
   readonly dnsCut?: ClosestPublicZoneCut | null | undefined;
@@ -521,7 +547,11 @@ async function setupZoneCut(
     readonly resolveOwnZoneId?: (() => Promise<string | null>) | undefined;
     readonly approvedZone?: (() => Promise<ApprovedDnsZone | null>) | undefined;
   },
-): Promise<{ cut: ClosestPublicZoneCut; approvedZone: ApprovedDnsZone | null }> {
+): Promise<{
+  cut: ClosestPublicZoneCut;
+  approvedZone: ApprovedDnsZone | null;
+  privateZones?: readonly PublicZoneRead[] | undefined;
+}> {
   let approvedZone: ApprovedDnsZone | null;
   try {
     approvedZone = (await opts.approvedZone?.()) ?? null;
@@ -529,8 +559,8 @@ async function setupZoneCut(
     const cut = resolveClosestPublicZoneCut(domain, { ok: false, why: failureOf(e) }, new Map());
     return { cut, approvedZone: null };
   }
-  const { cut } = await readAccountZoneCut(aws, domain, { ...opts, approvedZone });
-  return { cut, approvedZone };
+  const { cut, privateZones } = await readAccountZoneCut(aws, domain, { ...opts, approvedZone });
+  return { cut, approvedZone, privateZones };
 }
 
 export async function readParentZone(
@@ -577,9 +607,9 @@ export async function readPreflightDns(
   const consoleHostname = baseStack?.Parameters?.find((p) => p.ParameterKey === "ConsoleHostname")?.ParameterValue;
   const ownZoneId = opts.ownCreatedZoneId ?? outputs.CreatedPublicZoneId;
   const zone = opts.zone;
-  const { cut, approvedZone } =
+  const { cut, approvedZone, privateZones } =
     zone === undefined
-      ? { cut: null, approvedZone: null }
+      ? { cut: null, approvedZone: null, privateZones: undefined }
       : await setupZoneCut(aws, zone, {
           ownZoneId,
           approvedZone: opts.scopedInstaller
@@ -631,11 +661,13 @@ export async function readPreflightDns(
           return checked.status === "conflict" ? { sentence: checked.sentence, command: checked.command } : null;
         })()
       : null;
+  const shadows = zone === undefined ? [] : zonesShadowing(zone, privateZones ?? []);
   return {
     parentZoneHere,
     ...(dnsCut === null ? {} : { dnsCut }),
     ...(dnsAnswer === null ? {} : { dnsAnswer }),
     ...(dnsAnswerConflict === null ? {} : { dnsAnswerConflict }),
+    ...(zone === undefined || shadows.length === 0 ? {} : { privateZoneShadow: shadowZoneAdvice(zone, shadows) }),
   };
 }
 

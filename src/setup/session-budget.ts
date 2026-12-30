@@ -1,4 +1,5 @@
 import { HELD_CAP_MS } from "../install/deploy-window.js";
+import { networkRoundTripMs } from "../install/network-profile.js";
 import { CLOSE_MARGIN_MS } from "../install/window-close.js";
 import { WINDOW_CLOSE_GAP_MS } from "../install/window-close-wire.js";
 import { ACT, ECS_CLOSE } from "./act-record.js";
@@ -39,6 +40,35 @@ export const ECS_CLOSE_WORK_MS = 60_000;
 export const WINDOW_CLOSE_IO_MS = (3 + 8 + 30) * 1000;
 // The second inventory must still have live authority after the server-dated gap.
 export const WINDOW_CLOSE_BUDGET_MS = WINDOW_CLOSE_IO_MS + WINDOW_CLOSE_GAP_MS + CLOSE_MARGIN_MS;
+
+/**
+ * The round trips one window's opening and proposal, and one window's complete close, take in sequence. The slow
+ * network journey fails when the code takes more than these.
+ */
+export const OPEN_ROUND_TRIPS = 300;
+export const CLOSE_ROUND_TRIPS = 330;
+
+/**
+ * What a proposal and a close need on this network, never less than on a near one. AWS's and the protocol's own
+ * limits (the lease, the hold cap, a signature's life) do not stretch with distance, so none of them comes from here.
+ */
+export const proposalBudgetMs = (rttMs = networkRoundTripMs()): number =>
+  rttMs === null
+    ? SETUP_PROPOSAL_ESTIMATE_MS
+    : Math.max(SETUP_PROPOSAL_ESTIMATE_MS, Math.ceil(OPEN_ROUND_TRIPS * rttMs * 1.5) + 30_000);
+export const closeBudgetMs = (rttMs = networkRoundTripMs()): number =>
+  rttMs === null
+    ? WINDOW_CLOSE_BUDGET_MS
+    : Math.max(
+        WINDOW_CLOSE_BUDGET_MS,
+        Math.ceil(CLOSE_ROUND_TRIPS * rttMs * 1.5) + WINDOW_CLOSE_GAP_MS + CLOSE_MARGIN_MS,
+      );
+
+/**
+ * What an approval is sized for: a near network. The installer's MFA window and the hashed estimate are part of what a
+ * person approves, so the distance one run happens to measure must never change them.
+ */
+export const APPROVED_ROUND_TRIP = null;
 
 export interface SourceFacts {
   readonly arn: string;
@@ -116,6 +146,24 @@ export function remainingMarginForStep(step: StepBudget, effectiveExpiryMs: numb
 }
 
 /**
+ * How much time a session taken early must bring, or null to go on with this one. It is worth taking once this one is
+ * past half of what this process received, or short of the next step, and only from a role source that outlives it:
+ * that costs no prompt. A session just received is never past its own half, so taking one cannot repeat.
+ */
+export function earlyRenewalMs(o: {
+  readonly neededMs: number;
+  /** What the session had left when this process received it, and has left now. */
+  readonly receivedMs: number;
+  readonly leftMs: number;
+  /** The role source's own time left; null for an MFA code, which is never asked for early, or an unknown source. */
+  readonly sourceLeftMs: number | null;
+}): number | null {
+  if (o.sourceLeftMs === null || !Number.isFinite(o.receivedMs)) return null;
+  const wanted = Math.max(o.neededMs, o.receivedMs / 2);
+  return o.leftMs < wanted && o.sourceLeftMs > Math.max(o.leftMs, wanted) ? wanted : null;
+}
+
+/**
  * Only the approved shared window can carry both operations through one close. If proposal
  * creation overruns, execution must pass its own work and close check again before dispatch.
  */
@@ -123,19 +171,49 @@ export function actStepBudget(
   act: { readonly id: string; readonly deploy_window?: unknown },
   typicalMs: number,
   alreadyHeld = false,
+  rttMs = networkRoundTripMs(),
 ): StepBudget {
+  const close = closeBudgetMs(rttMs);
+  const proposal = proposalBudgetMs(rttMs);
   if (act.id === "A02")
-    return act.deploy_window === HELD_PLAN
-      ? { workMs: typicalMs, closeMs: WINDOW_CLOSE_BUDGET_MS }
-      : { workMs: 0, closeMs: 0 };
+    return act.deploy_window === HELD_PLAN ? { workMs: typicalMs, closeMs: close } : { workMs: 0, closeMs: 0 };
   if (act.id === ACT.gateLearnsHub && act.deploy_window !== HELD_PLAN)
-    return { workMs: 2 * SETUP_PROPOSAL_ESTIMATE_MS + typicalMs, closeMs: 2 * WINDOW_CLOSE_BUDGET_MS };
-  if (!act.deploy_window && act.id !== ECS_CLOSE)
-    return { workMs: typicalMs, closeMs: alreadyHeld ? WINDOW_CLOSE_BUDGET_MS : 0 };
-  const workMs = SETUP_PROPOSAL_ESTIMATE_MS + typicalMs;
-  const shared = act.deploy_window === HELD_PLAN && workMs + WINDOW_CLOSE_BUDGET_MS <= HELD_CAP_MS;
-  return { workMs, closeMs: (shared ? 1 : 2) * WINDOW_CLOSE_BUDGET_MS };
+    return { workMs: 2 * proposal + typicalMs, closeMs: 2 * close };
+  if (!act.deploy_window && act.id !== ECS_CLOSE) return { workMs: typicalMs, closeMs: alreadyHeld ? close : 0 };
+  const workMs = proposal + typicalMs;
+  const shared = act.deploy_window === HELD_PLAN && workMs + close <= HELD_CAP_MS;
+  return { workMs, closeMs: (shared ? 1 : 2) * close };
 }
+
+/**
+ * Why no sign-in of this kind can carry a step, and what can, or null when a fresh one does. Distance stretches at most
+ * the two proposals and two closes a step makes. Where the step would fit without that, the network is named.
+ */
+export function stepOutlastsSignIn(
+  neededMs: number,
+  issuanceMs: number,
+  rttMs = networkRoundTripMs(),
+): { readonly cause: string; readonly remedy: string } | null {
+  if (neededMs < issuanceMs) return null;
+  const cause = `The next step needs about ${Math.ceil(neededMs / 60_000)} min, and one sign-in of this kind lasts ${minutes(issuanceMs)} min.`;
+  if (rttMs === null || !stretchedPast(neededMs, issuanceMs, rttMs))
+    return { cause, remedy: "Plan again with a sign-in that lasts longer, such as IAM Identity Center." };
+  return {
+    cause: `${cause} ${slowLink(rttMs)}`,
+    // The installer's own session never lasts past an hour, whatever source it comes from.
+    remedy:
+      neededMs < ROLE_CHAIN_CAP_MS
+        ? "Resume this plan from a machine nearer the Region, or plan again with a sign-in that lasts longer, such as IAM Identity Center."
+        : "Resume this plan from a machine nearer the Region.",
+  };
+}
+
+const stretchedPast = (neededMs: number, issuanceMs: number, rttMs: number): boolean =>
+  neededMs -
+    2 * (proposalBudgetMs(rttMs) - SETUP_PROPOSAL_ESTIMATE_MS + closeBudgetMs(rttMs) - WINDOW_CLOSE_BUDGET_MS) <
+  issuanceMs;
+const slowLink = (rttMs: number): string =>
+  `The network is too slow for it: each request to this Region takes about ${(rttMs / 1000).toFixed(1)} s from here.`;
 
 export interface PromptBudget {
   /** Fresh issuances the run needs after the approval, at safe checkpoints. */
@@ -229,10 +307,17 @@ export function sessionDisclosure(o: {
     lines.push(
       `Your MFA code was entered ${minutes(o.nowMs - o.mfaStartedMs)} min ago: ${minutes(o.mfaStartedMs + window - o.nowMs)} of its ${minutes(window)} min remain.`,
     );
-  if (budget.tooLongMs !== null)
+  if (budget.tooLongMs !== null) {
+    const rttMs = networkRoundTripMs();
+    const slow = rttMs !== null && stretchedPast(budget.tooLongMs, o.life.issuanceMs ?? Infinity, rttMs);
     lines.push(
-      `One checkpoint needs about ${Math.ceil(budget.tooLongMs / 60_000)} min, longer than one sign-in of this kind lasts. Sign in with a longer-lived source before approving.`,
+      `One checkpoint needs about ${Math.ceil(budget.tooLongMs / 60_000)} min, longer than one sign-in of this kind lasts. ${
+        slow
+          ? `${slowLink(rttMs)} Use a longer-lived source or a machine nearer the Region before approving.`
+          : "Sign in with a longer-lived source before approving."
+      }`,
     );
+  }
   return lines;
 }
 

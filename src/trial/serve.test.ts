@@ -134,14 +134,20 @@ it("prints all recorded operations, every attempted page and each gap", async ()
   expect(page.text).toContain("Page 1: Completed");
   expect(page.text).toContain("Page 2: Denied");
   expect(page.text).toContain("Read limit reached");
+  // One line about the report's life, below the result, with the time this page really ends.
+  expect(page.text.replace(/<[^>]*>/g, "")).toContain(
+    "This report is only on this machine. It is deleted when you finish, or by 00:15 UTC.",
+  );
+  expect(page.text.indexOf('<footer class="foot">')).toBeGreaterThan(page.text.indexOf("How this was read"));
+  expect(page.text).toContain(report.release.manifestSha256);
   expect(page.text).toContain("second page denied");
   expect(page.text).toContain("Needs attention<strong>Unknown");
   expect(page.text).toContain("Partial coverage");
   expect(page.text).toContain("Page attempts 2 · Pages completed 1");
   expect(page.text).not.toContain(file);
   expect(page.text).not.toContain(directory);
-  expect(page.text).toContain('title="2026-01-01T01:00:00.000Z">1 Jan 2026, 01:00 UTC</time>');
-  expect(page.text).toContain("<code>warden try --clear</code>");
+  // Closing deletes this report, so the page names no command that would find nothing.
+  expect(page.text).not.toContain("--clear");
   expect(page.text).toContain("No findings or inventory are sent to us.");
   expect(page.text).not.toContain("<img");
 });
@@ -183,7 +189,9 @@ it("labels check outcomes and displays escaped summaries as prose while marking 
   expect(html).not.toContain("<img");
   expect(html).toContain("name withheld: looks like a link");
   expect(html).not.toContain("https://example.test/");
-  expect(html).toContain("Needs attention<strong>0</strong>");
+  // Neither resource could be judged, so the page does not count them as needing no attention.
+  expect(html).toContain("Needs attention<strong>Unknown</strong>");
+  expect(html).toContain("2 listeners could not be judged.");
   expect(html).not.toContain(".metrics div:first-child strong");
   expect(html).not.toContain("refused: budget");
 });
@@ -191,10 +199,10 @@ it("labels check outcomes and displays escaped summaries as prose while marking 
 it.each([204, 403, 500, "offline", "no token"])(
   "explains a failed viewer exchange and navigates only on success (%s)",
   async (status) => {
-    const html = launchPage("test");
+    const html = launchPage("test", false);
     const script = /<script nonce="test">([\s\S]*?)<\/script>/.exec(html)?.[1];
     if (!script) throw new Error("missing launch script");
-    expect(html).toContain("expired or already been used");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("This link has expired. Run warden try again.");
     expect(html).toContain('href="coverage"');
     const feedback = { hidden: true };
     const replace = vi.fn();
@@ -219,6 +227,18 @@ it.each([204, 403, 500, "offline", "no token"])(
     else expect(replace).not.toHaveBeenCalled();
   },
 );
+
+it.each([true, false])("says what blocks a new look when a used link is opened again (kept %s)", async (kept) => {
+  const viewer = await open((await published(kept)).directory);
+  if (viewer.kind !== "open") throw Error(viewer.message);
+  const { shell, coverage, redeem } = routes(viewer);
+  expect((await redeem()).status).toBe(204);
+  for (const { text } of [await send(shell), await redeem(), await send(coverage)]) {
+    expect(text).toContain("This link has expired.");
+    expect(text.includes("finish this report, then run <code>warden try --clear</code>")).toBe(kept);
+    expect(text.includes("Finish this report before you run it again.")).toBe(!kept);
+  }
+});
 
 it("finishes repeated and oversized exchanges without issuing another cookie", async () => {
   const viewer = await open((await published()).directory);
@@ -540,19 +560,49 @@ it.each([false, true])("says a link nobody opened in its two minutes was unopene
   }
 });
 
-it("says closed, not unopened, when an opened viewer idles out or is closed before its link is used", async () => {
+it("distinguishes the idle timer from an explicit close", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const idle = await open((await published()).directory);
     if (idle.kind !== "open") throw new Error(idle.reason);
     expect((await routes(idle).redeem()).status).toBe(204);
     await vi.advanceTimersByTimeAsync(15 * 60000);
-    expect(await idle.done).toBe("closed");
+    expect(await idle.done).toBe("idle");
     const asked = await open((await published()).directory);
     if (asked.kind !== "open") throw new Error(asked.reason);
     await asked.close();
     await vi.advanceTimersByTimeAsync(2 * 60000);
     expect(await asked.done).toBe("closed");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("extends the idle deadline on reload but still reports the one-hour viewer limit on a kept file", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { directory, file } = await published(true);
+    let now = timestamp;
+    const viewer = await open(directory, () => now);
+    if (viewer.kind !== "open") throw new Error(viewer.reason);
+    const { redeem, coverage } = routes(viewer);
+    const cookie = (await redeem()).headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+    for (let n = 1; n <= 5; n++) {
+      now += 10 * 60000;
+      await vi.advanceTimersByTimeAsync(10 * 60000);
+      const page = await send(coverage, { headers: { Cookie: cookie } });
+      expect(page.status).toBe(200);
+      // Each load moves the end by 15 minutes, never past the hour. The kept file has its own, later end.
+      const ends = ["00:25", "00:35", "00:45", "00:55", "01:00"][n - 1];
+      expect(page.text.replace(/<[^>]*>/g, "")).toContain(
+        `This page closes when you finish, or by ${ends} UTC. The report stays on this machine until you run warden try --clear, or until the first run after 2 Jan 2026, 00:00 UTC.`,
+      );
+      expect(page.text).toContain("<code>warden try --clear</code>");
+    }
+    now += 10 * 60000;
+    await vi.advanceTimersByTimeAsync(10 * 60000);
+    expect(await viewer.done).toBe("expired");
+    expect((await lstat(file)).isFile()).toBe(true);
   } finally {
     vi.useRealTimers();
   }

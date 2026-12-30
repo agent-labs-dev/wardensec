@@ -127,7 +127,14 @@ export type DefendPlanAnswer =
       target: string;
       reason: "approval" | "receipt" | "stack" | "in-progress";
     }
-  | { state: "draft"; fields: string; review: string; unsent_expiry?: true }
+  | {
+      state: "draft";
+      fields: string;
+      review: string;
+      unsent_expiry?: true;
+      /** The signed protected identities the planned session cutoff does not name; absent when it names them all. */
+      omitted_protections?: readonly string[];
+    }
   | { state: "members"; fields: string };
 
 type Hex64 = string;
@@ -708,17 +715,30 @@ function planOk(p: unknown): boolean {
 function responseOf(v: unknown): GateResponse | null {
   if (!isRecord(v)) return null;
   if (v.ok === true && v.op === "defend.plan" && exactly(v, ["ok", "op", "plan"]) && isRecord(v.plan)) {
-    const { state, fields, review } = v.plan;
+    const { state, fields, review, omitted_protections: omitted } = v.plan;
     if (
       state === "draft" &&
-      exactly(v.plan, ["state", "fields", "review", ...(v.plan.unsent_expiry === true ? ["unsent_expiry"] : [])]) &&
+      exactly(v.plan, [
+        "state",
+        "fields",
+        "review",
+        ...(v.plan.unsent_expiry === true ? ["unsent_expiry"] : []),
+        ...(omitted === undefined ? [] : ["omitted_protections"]),
+      ]) &&
       text(fields, 64000) &&
-      text(review, 256 * 1024)
+      text(review, 256 * 1024) &&
+      (omitted === undefined || listOf(omitted, (x) => text(x)))
     )
       return {
         ok: true,
         op: "defend.plan",
-        plan: { state, fields, review, ...(v.plan.unsent_expiry === true ? { unsent_expiry: true as const } : {}) },
+        plan: {
+          state,
+          fields,
+          review,
+          ...(v.plan.unsent_expiry === true ? { unsent_expiry: true as const } : {}),
+          ...(omitted === undefined ? {} : { omitted_protections: omitted as readonly string[] }),
+        },
       };
     if (state === "members" && exactly(v.plan, ["state", "fields"]) && text(fields, 64000))
       return { ok: true, op: "defend.plan", plan: { state, fields } };

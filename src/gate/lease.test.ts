@@ -3,7 +3,6 @@ import { MemoryGateStore } from "./__fixtures__/gate-store.js";
 import {
   JOURNAL_PREFIX,
   journalKey,
-  LEASE_MS,
   LEASE_PREFIX,
   leaseKey,
   newest,
@@ -17,7 +16,7 @@ import {
 } from "./lease.js";
 
 // (item 2): one reconcile at a time over write-once keys; a ring behind a held lease is queued, never dropped; a lease
-// whose holder died is free after 15 minutes.
+// whose holder died is free after the head's 15 minute timeout and a minute for clock skew.
 
 const T0 = Date.parse("2027-04-04T00:00:00Z");
 function setup() {
@@ -70,10 +69,13 @@ describe("taking the lease", () => {
     expect(await takeLease(store, now)).toEqual({ held: true, k: 2 });
   });
 
-  it("is free 15 minutes after a holder that never wrote its journal, and not a moment before", async () => {
+  it("is free 16 minutes after a holder that never wrote its journal, and not a moment before", async () => {
     const { store, now, advance } = setup();
     await takeLease(store, now);
-    advance(LEASE_MS - 1);
+    // A caller whose clock runs ahead finds the lease held while the holder can still be running.
+    advance(15 * 60_000);
+    expect((await takeLease(store, now)).held).toBe(false);
+    advance(60_000 - 1);
     expect((await takeLease(store, now)).held).toBe(false);
     advance(1);
     expect(await takeLease(store, now)).toEqual({ held: true, k: 2 });
@@ -131,7 +133,7 @@ describe("the bootstrap lease", () => {
     expect((await takeBootstrapLease(store, now)).release).toBeInstanceOf(Function);
     const { until } = await takeBootstrapLease(store, now);
     if (until === null) throw new Error("no lease expiry");
-    expect(until - now()).toBe(LEASE_MS + 330_000 + 300_000);
+    expect(until - now()).toBe(900_000 + 330_000 + 300_000);
     advance(until - now() - 1);
     expect((await takeBootstrapLease(store, now)).release).toBeNull();
     advance(1);

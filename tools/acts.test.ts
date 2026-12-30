@@ -1580,7 +1580,6 @@ describe("A17 Verifier and containment (DF-S35)", () => {
     { keeper_id: "K2", display: "Grace" },
   ];
   const base: A17Input = {
-    want: "on",
     enable: {
       effective: true,
       source: "record",
@@ -1590,7 +1589,6 @@ describe("A17 Verifier and containment (DF-S35)", () => {
     },
     readbackConfirmed: false,
     installedRoots: ROOTS,
-    liveActs: [],
     keepers,
     secondPath: "mail",
     monthlyUsd: 52.1,
@@ -1738,24 +1736,6 @@ describe("A17 Verifier and containment (DF-S35)", () => {
     expect(unread.kind).toBe("refuse");
     if (unread.kind === "refuse") expect(unread.why).toMatch(/read back in this terminal/);
     expect(a17Decide({ ...genesis, readbackConfirmed: true }).kind).toBe("proceed");
-  });
-
-  it("refuses off while steps are live, naming when they end and both ways to end them now", () => {
-    const live = [
-      { act_id: "x1", ends_at: "2026-10-20T04:10:00Z" },
-      { act_id: "x2", ends_at: "2026-10-20T05:00:00Z" },
-      { act_id: "x3", ends_at: "2026-10-20T09:14:00Z" },
-    ];
-    const d = a17Decide({ ...base, want: "off", liveActs: live });
-    expect(d).toEqual({
-      kind: "refuse",
-      why: "3 actions are still in force; they end at 04:10, 05:00 and 09:14, or you can undo them now: with two approvers at once, with one approver after a confirmation and 30 minutes",
-    });
-    expect(a17Decide({ ...base, want: "off", liveActs: live.slice(0, 1) })).toEqual({
-      kind: "refuse",
-      why: "1 action is still in force; it ends at 04:10, or you can undo it now: with two approvers at once, with one approver after a confirmation and 30 minutes",
-    });
-    expect(a17Decide({ ...base, want: "off" }).kind).toBe("proceed");
   });
 
   // The launch release offers hold mode `account` only; an account signed into organisation mode is refused with words,
@@ -2315,10 +2295,8 @@ describe("A17 in one account", () => {
     const enable = enableFromGenesis(carried, true);
     expect(enable).toMatchObject({ source: "genesis", effective: true, release_keyset_sha256: "c".repeat(64) });
     const base = {
-      want: "on" as const,
       enable,
       installedRoots: [{ serial: 1, sha256: "c".repeat(64) }],
-      liveActs: [],
       keepers: [{ keeper_id: "K1", display: "Ada" }],
       secondPath: "mail" as const,
       monthlyUsd: 52.1,

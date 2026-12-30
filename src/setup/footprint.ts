@@ -1,8 +1,9 @@
 import { lstatSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { z } from "zod";
-import type { Transport } from "../awslite/http.js";
+import { AwsError, type Transport } from "../awslite/http.js";
 import { collectPages } from "../awslite/protocol.js";
+import { list, map, num, opt, str, struct } from "../awslite/shape.js";
 import { taggingClient } from "../awslite/svc/tagging.js";
 import type { FootprintView } from "../cli/args.js";
 import {
@@ -19,6 +20,7 @@ import { SETUP_JOURNAL_DIR } from "../cli/mode.js";
 import { terminalWidth, wrapLines } from "../cli/terminal.js";
 import type { CommandContext } from "../cli/types.js";
 import { FOOTPRINT_WORDS } from "../cli/words.js";
+import { elsewhereOwned } from "../footprint/after-uninstall-scope.js";
 import { parseArn, podIdentityAddonCluster } from "../footprint/live.js";
 import { FootprintReadError } from "../footprint/read.js";
 import { isAwsPlace } from "../footprint/record.js";
@@ -30,7 +32,7 @@ import {
   SURVIVORS_UNREAD,
   survivorReport,
 } from "../footprint/survivor-report.js";
-import { AWS_RECORDS } from "../footprint/uninstall-words.js";
+import { AWS_RECORDS, DECOYS_MAY_STAY, defendLeftovers } from "../footprint/uninstall-words.js";
 import { AwsCallError, type AwsCaller, type CredentialSnapshot, runtimeAwsCaller } from "../install/aws-call.js";
 import { edgeLogBucketName, STACK_NAMES } from "../install/contract.js";
 import { STATE_BUCKET_SHAPE } from "../install/hub-names.js";
@@ -62,6 +64,9 @@ import type { UninstallEntryDeps } from "./uninstall-entry.js";
 export function installOfStateBucket(bucket: string): string | null {
   return STATE_BUCKET_SHAPE.test(bucket) ? bucket.slice(bucket.lastIndexOf("-") + 1) : null;
 }
+
+const DECOYS_NOT_FOUND =
+  "Decoys carry no Warden tag, so this search cannot find them. If this install made any, remove them with the identifiers shown at creation.";
 
 export async function liveEcsEgressCidr(aws: SetupAws): Promise<string | undefined> {
   const [base, network] = await Promise.all([
@@ -108,6 +113,7 @@ export async function setupFootprint(d: {
     command: { name: "footprint", view: d.view },
     log: obsLog(quiet),
     stdout: d.stdout,
+    ...(d.stderr === undefined ? {} : { stderr: d.stderr }),
   };
   const r = await run(ctx);
   if (r.kind === "exit" && r.code === 0) {
@@ -135,11 +141,14 @@ export async function setupAfterUninstall(
     | "namesIo"
     | "restorationReceipt"
     | "administratorGroups"
-  > & { caller?: string; columns?: number; stdout: (text: string) => void },
+  > & { caller?: string; columns?: number; stdout: (text: string) => void; stderr: (text: string) => void },
 ): Promise<number> {
-  const output = d.stdout;
   const columns = d.columns;
-  const write = columns === undefined ? output : (text: string) => output(wrapLines([text], columns).join("\n"));
+  const wrapped = (to: (text: string) => void) =>
+    columns === undefined ? to : (text: string) => to(wrapLines([text], columns).join("\n"));
+  // The report is stdout's alone: what stopped it, or could not be read for it, goes to stderr.
+  const write = wrapped(d.stdout);
+  const fail = wrapped(d.stderr);
   const journal = (message: string) =>
     new FootprintReadError(message, {
       code: raiseSetupRefusal("AFTER_UNINSTALL_JOURNAL", "APPROVED"),
@@ -224,6 +233,7 @@ export async function setupAfterUninstall(
             stoppedStorageReads(admin),
           );
           for (const line of storage.lines) write(`${line}\n`);
+          for (const line of storage.failures) fail(`${line}\n`);
           if (!storage.gone.includes(saved.locked.authority))
             for (const line of await readRetainedAuthority(admin, scope, saved.locked.authority, d.now))
               write(`${line}\n`);
@@ -254,7 +264,7 @@ export async function setupAfterUninstall(
             write(`${keptEdgeLogLines(edge, d).join("\n")}\n`);
           } else if (ownership !== "gone") {
             unread = true;
-            write(
+            fail(
               `${edge}: the access-log bucket could not be verified (observed at ${new Date(d.now()).toISOString()}). Run warden footprint --after-uninstall after restoring access.\n`,
             );
           }
@@ -274,6 +284,7 @@ export async function setupAfterUninstall(
         credentials,
         kept,
         write,
+        fail,
         completedStopped || standalone,
         stoppedInstalls,
         standalone,
@@ -295,7 +306,7 @@ export async function setupAfterUninstall(
         "The local journal could not verify the approved removal scope. Check the setup directory, account and Region.",
       );
     const elsewhere = [...saved.inventory.rows, ...saved.inventory.drift.unexpected].find(
-      (r) => isAwsPlace(r.place) && r.place.account !== d.account,
+      (r) => isAwsPlace(r.place) && r.place.account !== d.account && !elsewhereOwned(r, d.account),
     );
     if (elsewhere !== undefined && isAwsPlace(elsewhere.place))
       throw new FootprintReadError(
@@ -315,7 +326,7 @@ export async function setupAfterUninstall(
       hubGone && saved.binding && hub
         ? await sharedRemoval(d, scope, hub, saved.binding).catch((error: unknown) => {
             unread = true;
-            write(
+            fail(
               (error instanceof SharedEvidenceError
                 ? error.message
                 : "The shared settings could not be verified against the founder’s removal signature.") + "\n",
@@ -336,7 +347,7 @@ export async function setupAfterUninstall(
     )
       throw journal("The removal is incomplete or its completion receipts are missing. Run warden uninstall.");
     write(
-      `Searching for install ${saved.inventory.install_id} in account ${d.account} at ${new Date(d.now()).toISOString()} using the Regions in the removal journal. Supported tagged types are checked with their own AWS APIs. Retained buckets and account service-linked roles have separate direct reads. Kubernetes objects and places outside the removal journal need independent checks.\n`,
+      `Searching for install ${saved.inventory.install_id} in account ${d.account} at ${new Date(d.now()).toISOString()} using the Regions in the removal journal. Supported tagged types are checked with their own AWS APIs. Retained buckets and account service-linked roles have separate direct reads. Kubernetes objects and places outside the removal journal need independent checks.\n${DECOYS_NOT_FOUND}\n`,
     );
     const code = await setupFootprint({
       read: async () => saved.inventory,
@@ -356,7 +367,8 @@ export async function setupAfterUninstall(
       }),
       view: "after_uninstall",
       ...(columns === undefined ? {} : { columns }),
-      stdout: output,
+      stdout: d.stdout,
+      stderr: fail,
     });
     const validation = saved.validation ? await validationSurvivors(admin, saved.validation) : [];
     const retained = await survivorReport(admin, scope, saved.inventory, hub, d.now(), validation).catch(() => [
@@ -372,14 +384,14 @@ export async function setupAfterUninstall(
     const stoppedCode =
       otherStopped.size === 0
         ? 0
-        : await unjudgedSearch(d, admin, credentials, kept, write, true, otherStopped, false, addons);
+        : await unjudgedSearch(d, admin, credentials, kept, write, fail, true, otherStopped, false, addons);
     return unread || stoppedCode !== 0 ? 1 : code;
   } catch (e) {
     const refusal =
       e instanceof FootprintReadError
         ? e
         : journal("Could not verify the local removal journal. Check the setup directory, account and Region.");
-    write(footprintStopLine(refusal, callerWords(d.caller)));
+    fail(footprintStopLine(refusal, callerWords(d.caller)));
     return 1;
   }
 }
@@ -508,6 +520,23 @@ async function bucketInstallTagValues(
   }
 }
 
+const RegistryVersions = struct({
+  Description: opt(str({ maxLength: 2048 })),
+  DeletedDate: opt(num()),
+  VersionIdsToStages: opt(map(list(str({ maxLength: 256 })))),
+});
+
+/** The decoy registry's version metadata, never its value. Null when AWS says there is no such secret. */
+export async function readDecoyRegistry(d: Parameters<typeof signedClientOf>[0], region: string, path: string) {
+  const client = await signedClientOf(d)("secretsmanager", "secretsmanager", region);
+  try {
+    return (await client.call("DescribeSecret", { SecretId: path }, RegistryVersions)).value;
+  } catch (e) {
+    if (e instanceof AwsError && e.code === "ResourceNotFoundException") return null;
+    throw e;
+  }
+}
+
 export function readTaggedState(
   admin: AwsCaller,
   arn: string,
@@ -535,6 +564,7 @@ async function unjudgedSearch(
   credentials: CredentialSnapshot,
   keptFromJournal: ReadonlySet<string>,
   write: (text: string) => void,
+  fail: (text: string) => void,
   canJudge: boolean,
   stoppedInstalls: ReadonlySet<string> = new Set(),
   standalone = false,
@@ -576,7 +606,7 @@ async function unjudgedSearch(
       arns.add(arn);
     }
   } catch (e) {
-    write(footprintStopLine(e, callerWords(d.caller), true));
+    fail(footprintStopLine(e, callerWords(d.caller), true));
     return 1;
   }
   const left: Left[] = [];
@@ -648,14 +678,14 @@ async function unjudgedSearch(
     stoppedInstalls.size > 0
       ? FOOTPRINT_WORDS.searchedInstalls(d.account, d.region, at, installs)
       : FOOTPRINT_WORDS.searched(d.account, d.region, at);
-  const coverage = "Untagged resources are outside this search. A tag without a direct read is an unverified result.";
+  const coverage = `Untagged resources are outside this search. A tag without a direct read is an unverified result.\n${DECOYS_NOT_FOUND}`;
   const independent = standalone && stoppedInstalls.size === 0 ? [FOOTPRINT_WORDS.independentSearch] : [];
   if (canJudge && left.length === 0) {
     const none =
       stoppedInstalls.size > 0
         ? FOOTPRINT_WORDS.noneLeftFor(installs, d.account, d.region)
         : FOOTPRINT_WORDS.noneLeft(d.account, d.region);
-    write(`${[searched, ...independent, coverage, none].join("\n")}\n`);
+    write(`${[searched, ...independent, coverage, ...defendLeftovers(), ...DECOYS_MAY_STAY, none].join("\n")}\n`);
     return 0;
   }
   const kept = (l: Left) =>
@@ -674,22 +704,19 @@ async function unjudgedSearch(
         : [FOOTPRINT_WORDS.stillLeft(installs)];
   // A machine that holds a verified removal journal never hears that it has none: with one, leftovers are
   // named as leftovers of the removed install; without one, they cannot be judged at all.
+  if (!judged && stoppedInstalls.size === 0)
+    fail(
+      `${FOOTPRINT_WORDS.stopped(raiseSetupRefusal("AFTER_UNINSTALL_NO_JOURNAL", "LOCAL"), FOOTPRINT_WORDS.noJournal)}\n`,
+    );
   const lines = [
-    ...(judged
-      ? []
-      : stoppedInstalls.size > 0
-        ? stoppedHeader
-        : [
-            FOOTPRINT_WORDS.stopped(
-              raiseSetupRefusal("AFTER_UNINSTALL_NO_JOURNAL", "LOCAL"),
-              FOOTPRINT_WORDS.noJournal,
-            ),
-          ]),
+    ...(judged || stoppedInstalls.size === 0 ? [] : stoppedHeader),
     searched,
     ...independent,
     coverage,
     ...leftLines(left, kept, "TAGGED"),
     ...logLines,
+    ...defendLeftovers(),
+    ...DECOYS_MAY_STAY,
     FOOTPRINT_WORDS.unjudgedCount(confirmed, left.filter(kept).length, unread, records),
     ...(records === 0 ? [] : [`AWS-RECORD: ${AWS_RECORDS}`]),
   ];

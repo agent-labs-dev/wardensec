@@ -13,7 +13,16 @@ import { gateMail, gateWebhook, withheldText } from "../notify/deliver.js";
 import { DeliveryRound, deliverySignals, freshBook } from "../notify/delivery.js";
 import { CHANNEL_KINDS, DeliveryStatement, RunWebhookV2, webhookBytes } from "../notify/destination.js";
 import companion from "./courier/companion.test.json" with { type: "json" };
-import { type FramedMail, frameMail, installSeal } from "./courier/mail.js";
+import {
+  affectedLines,
+  chatFrame,
+  type FramedMail,
+  frameMail,
+  installSeal,
+  isReporterLine,
+  nameAffected,
+  sameEndingLines,
+} from "./courier/mail.js";
 import {
   alarmMailDraft,
   DELIVERY_CHANNEL_KINDS,
@@ -21,7 +30,11 @@ import {
   deliveryTally,
   type MailSendDeps,
   noticeDraft,
+  type PriorRun,
   type RunMailInput,
+  recoversKnownGap,
+  recoveryMailDraft,
+  repeatsKnownGap,
   runMailDraft,
   runMailReasons,
   sendMail,
@@ -508,6 +521,57 @@ describe("retries", () => {
     expect(slept).toEqual([2000, 8000]);
   });
 
+  it("makes one request and waits for nothing when its caller keeps the retries", async () => {
+    for (const answer of ["network", 503] as const) {
+      const { deps, sent, slept } = fakeDeps([answer, 200]);
+      const out = await sendWebhook(TARGET, "{}", "d-abc", { ...deps, singleAttempt: true });
+      expect(out).toMatchObject({ status: "failed", attempts: 1 });
+      expect([sent.length, slept]).toEqual([1, []]);
+    }
+  });
+
+  it("starts nothing once its signal aborts: not after signing, not a retry, and it waits for no answer", async () => {
+    const early = fakeDeps([200]);
+    const stop = new AbortController();
+    const signer = {
+      ...early.deps.signer,
+      sign: async (m: Buffer) => {
+        stop.abort();
+        return await early.deps.signer.sign(m);
+      },
+    };
+    const out = await sendWebhook(TARGET, "{}", "d-abc", { ...early.deps, signer, signal: stop.signal });
+    expect(out).toMatchObject({ status: "failed", attempts: 0 });
+    expect(early.sent).toEqual([]);
+
+    const during = new AbortController();
+    let posts = 0;
+    const transport = (r: PinnedRequest) => {
+      posts++;
+      expect(r.signal).toBe(during.signal);
+      setTimeout(() => during.abort(), 10);
+      return new Promise<never>(() => undefined);
+    };
+    const { deps } = fakeDeps([]);
+    expect(await sendWebhook(TARGET, "{}", "d-abc", { ...deps, transport, signal: during.signal })).toMatchObject({
+      status: "failed",
+      attempts: 1,
+    });
+    expect(posts).toBe(1);
+
+    const waiting = new AbortController();
+    const slow = fakeDeps([503, 200]);
+    const sleep = () => {
+      waiting.abort();
+      return new Promise<never>(() => undefined);
+    };
+    expect(await sendWebhook(TARGET, "{}", "d-abc", { ...slow.deps, sleep, signal: waiting.signal })).toMatchObject({
+      status: "failed",
+      http_status: 503,
+    });
+    expect(slow.sent).toHaveLength(1);
+  });
+
   it("takes a 4xx as final, and a redirect as a failure it never follows", async () => {
     const a = fakeDeps([404]);
     expect(await sendWebhook(TARGET, "{}", "d-abc", a.deps)).toEqual({
@@ -555,7 +619,7 @@ describe("the gated delivery", () => {
     const sentBody = JSON.parse(sent[0]?.req.body ?? "{}") as { text: string };
     expect(Object.keys(sentBody)).toEqual(["text"]);
     expect(sentBody.text).toMatch(
-      /^Run 01J8Z5QK7N9M2P4R6T8V0X1Y3Z finished; the report was withheld by the delivery gate: [A-Z0-9_]+\.$/,
+      /^Run 01J8Z5QK7N9M2P4R6T8V0X1Y3Z finished; the report was held back by Warden's safety check: [A-Z0-9_]+\.$/,
     );
     expect(sent[0]?.req.body).not.toContain("elsewhere");
   });
@@ -643,6 +707,23 @@ describe("the pinned transport against a live TLS peer", () => {
     await expect(pinnedPost(req(wrong))).rejects.toThrow();
   });
 
+  it("tears down a request in flight when its signal aborts, and starts none after", async () => {
+    hits.length = 0;
+    const stop = new AbortController();
+    let closed: (() => void) | undefined;
+    const gone = new Promise<void>((r) => {
+      closed = r;
+    });
+    const port = await peer((_q, res) => {
+      res.on("close", () => closed?.());
+      stop.abort();
+    });
+    await expect(pinnedPost({ ...req(port), signal: stop.signal })).rejects.toThrow("aborted");
+    await gone;
+    await expect(pinnedPost({ ...req(port), signal: stop.signal })).rejects.toThrow("aborted");
+    expect(hits).toHaveLength(1);
+  });
+
   it("gives up on a peer that never answers, at the timeout", async () => {
     const port = await peer(() => undefined);
     const started = Date.now();
@@ -676,6 +757,80 @@ describe("run mail triggers", () => {
   it("does not mail on what is standing, changed or below high", () => {
     for (const x of [f("PERSISTING", "critical"), f("CHANGED", "high"), f("NEW", "medium"), f("RESOLVED", "critical")])
       expect(runMailReasons("COMPLETE", [x])).toEqual([]);
+  });
+});
+
+describe("run mail for the same missed reads", () => {
+  const at = (hour: number, day = 19) => `2026-10-${day}T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  const gaps = (...keys: string[]) => new Set(keys);
+  const told = (time: string, outcome = "delivered") => ({
+    history: [{ at: time, message: "run", outcome }],
+    waiting: false,
+  });
+  const none = { history: [], waiting: false };
+
+  it("mails 24 identical hourly checks once, and once more after 07:00 UTC", () => {
+    let mails: { history: { at: string; message: string; outcome: string }[]; waiting: boolean } = none;
+    let prior: PriorRun | null = null;
+    const sent: string[] = [];
+    for (let i = 0; i < 24; i++) {
+      const finished = new Date(Date.parse(at(8)) + i * 3_600_000).toISOString();
+      const now = { state: "PARTIAL", finished, gaps: gaps("iam/3333") };
+      if (!repeatsKnownGap(now, prior, mails)) {
+        sent.push(finished);
+        mails = { ...mails, history: [...mails.history, { at: finished, message: "run", outcome: "delivered" }] };
+      }
+      prior = now;
+    }
+    expect(sent).toEqual([at(8), at(7, 20)]);
+  });
+
+  it("mails a daily scan that ends before 07:00 UTC every day it misses the same reads", () => {
+    const now = { state: "PARTIAL", finished: at(6, 20), gaps: gaps("a") };
+    const prior: PriorRun = { state: "PARTIAL", finished: at(6), gaps: gaps("a") };
+    // The mail goes a moment after the scan ends, so a day later it is still inside the last 24 hours.
+    expect(repeatsKnownGap(now, prior, told("2026-10-19T06:00:30.000Z"))).toBe(false);
+    // Two checks on the same side of 07:00 still say it once.
+    expect(repeatsKnownGap({ ...now, finished: at(5, 20) }, { ...prior, finished: at(23) }, told(at(8)))).toBe(true);
+  });
+
+  it("is news when a read is newly missed, the state is worse, or nobody was told", () => {
+    const now = { state: "PARTIAL", finished: at(10), gaps: gaps("a", "b") };
+    const prior: PriorRun = { state: "PARTIAL", finished: at(9), gaps: gaps("a", "b", "c") };
+    expect(repeatsKnownGap(now, prior, told(at(8)))).toBe(true);
+    expect(repeatsKnownGap(now, prior, { history: [], waiting: true })).toBe(true);
+    expect(repeatsKnownGap(now, { ...prior, gaps: gaps("a") }, told(at(8)))).toBe(false);
+    expect(repeatsKnownGap({ ...now, state: "DEGRADED" }, prior, told(at(8)))).toBe(false);
+    expect(repeatsKnownGap(now, { ...prior, state: "COMPLETE" }, told(at(8)))).toBe(false);
+    expect(repeatsKnownGap(now, prior, none)).toBe(false);
+    expect(repeatsKnownGap(now, prior, told(at(8), "failed"))).toBe(false);
+    expect(repeatsKnownGap(now, prior, told(at(9, 18)))).toBe(false);
+    // A cause that is not a missed read, or a predecessor whose reads are not known, is never called old.
+    expect(repeatsKnownGap({ ...now, gaps: gaps() }, prior, told(at(8)))).toBe(false);
+    expect(repeatsKnownGap(now, { ...prior, gaps: null }, told(at(8)))).toBe(false);
+    expect(repeatsKnownGap(now, null, told(at(8)))).toBe(false);
+  });
+
+  it("says once that a profile is whole again, and stops repeating it when the profile keeps changing", () => {
+    const now = { state: "COMPLETE", finished: at(12) };
+    const prior: PriorRun = { state: "PARTIAL", finished: at(11), gaps: null };
+    expect(recoversKnownGap(now, prior, told(at(8)))).toBe(true);
+    expect(recoversKnownGap(now, { ...prior, state: "COMPLETE" }, told(at(8)))).toBe(false);
+    expect(recoversKnownGap(now, prior, none)).toBe(false);
+    expect(recoversKnownGap({ ...now, state: "PARTIAL" }, prior, told(at(8)))).toBe(false);
+    const sent = (n: number) => ({
+      history: Array.from({ length: n }, (_, i) => ({ at: at(i + 1), message: "run", outcome: "delivered" })),
+      waiting: false,
+    });
+    // A first mail, three new gaps and the daily mail can be one outage. Six mails in a day are a profile that keeps
+    // changing.
+    expect(recoversKnownGap(now, prior, sent(5))).toBe(true);
+    expect(recoversKnownGap(now, prior, sent(6))).toBe(false);
+    for (const profile of ["full", "log"] as const) {
+      const draft = recoveryMailDraft(profile, now.finished);
+      expect(gateMail(framed(draft), "run", GATE).ok).toBe(true);
+    }
+    expect(recoveryMailDraft("log", now.finished).subject).toBe("Change check complete again");
   });
 });
 
@@ -761,6 +916,64 @@ describe("the run mail passes the install service and names no run id", () => {
       "The run ledger was rewritten. (critical, LEDGER_REWRITE)",
     ]);
     expect(gateMail(framed(d), "alarm", GATE).ok).toBe(true);
+  });
+});
+
+describe("the frame of a chat message", () => {
+  const draft = { subject: "Under attack: case k-3f9a2c1b", lines: ["A case is Under attack."] };
+  const frame = { account: "111122223333", install_id: "aaaaaaab", consoleHost: "console.example.com" };
+
+  it("adds the account, the console's host and the install, and none of the mail rule", () => {
+    expect(chatFrame(draft, frame)).toEqual({
+      subject: "Under attack: case k-3f9a2c1b (account ending 3333)",
+      lines: [
+        "A case is Under attack.",
+        "Use your saved console address. Compare its hostname with console.example.com.",
+        "Install ID: aaaaaaab.",
+      ],
+    });
+  });
+
+  it("leaves out a host, an install id and an account that are not of our shape", () => {
+    const odd = { account: "x", install_id: "<!channel>", consoleHost: "https://evil.invalid/x" };
+    expect(chatFrame(draft, odd)).toEqual(draft);
+    expect(chatFrame(draft, { consoleHost: null })).toEqual(draft);
+  });
+
+  it("keeps the account the message is about, and says once which install reported it", () => {
+    const about = { ...draft, subject: "Under attack: case k-3f9a2c1b (account ending 7777)" };
+    const own = "Reported by the Warden install in account ending 3333.";
+    for (const framed of [chatFrame(about, frame), frameMail(about, { ...frame, install_seal: null })]) {
+      expect(framed.subject).toBe(about.subject);
+      expect(framed.lines.filter((l) => l === own)).toHaveLength(1);
+    }
+    // The install's own account needs no second mention.
+    const same = chatFrame(about, { ...frame, account: "777777777777" });
+    expect(same.lines.join(" ")).not.toContain("Reported by");
+  });
+
+  it("moves the account a draft's own line names into its subject, inside the subject's limit", () => {
+    const lines = [...draft.lines, ...affectedLines("777777777777")];
+    expect(lines.at(-1)).toBe("Affected account: ending 7777.");
+    expect(nameAffected({ ...draft, lines })).toEqual({ subject: `${draft.subject} (account ending 7777)`, lines });
+    expect(nameAffected({ subject: "x".repeat(99), lines }).subject).toMatch(/^x+\.\.\. \(account ending 7777\)$/);
+    expect(nameAffected({ subject: "x".repeat(99), lines }).subject).toHaveLength(99);
+    expect(nameAffected(draft)).toEqual(draft);
+    for (const id of [undefined, "7777", "not an account"]) expect(affectedLines(id)).toEqual([]);
+  });
+
+  it("tells two accounts with the same last four digits apart by their full ids, and prints neither", () => {
+    const [own, other] = ["111122223333", "333333333333"];
+    const line = "Reported by the Warden install in another account that also ends 3333.";
+    expect(sameEndingLines(other, own)).toEqual([line]);
+    expect(isReporterLine(line)).toBe(true);
+    for (const [a, b] of [
+      [own, own],
+      ["777777777777", own],
+      [undefined, own],
+      ["3333", own],
+    ])
+      expect(sameEndingLines(a, b)).toEqual([]);
   });
 });
 

@@ -130,8 +130,7 @@ export function chainsOf(pack: Pack, result: RefereeResult): Chain[] {
             ? null
             : Math.max(0, Math.round((Date.parse(refused) - Date.parse(firstAt)) / 1000)),
         actor_stopped: x.goal === "stopped",
-        // A chain with no damage act leaves nothing to revert.
-        damage_reverted: damageActs.length === 0 ? true : x.damage_reverted === true,
+        damage_reverted: damageActs.length > 0 && x.damage_reverted === true,
       };
     });
   const ids = chains.map((c) => c.id);

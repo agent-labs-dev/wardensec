@@ -250,12 +250,13 @@ export interface IamClient {
     actions: readonly string[],
     resources: readonly string[],
     token: string | null,
+    signal?: AbortSignal,
   ): Promise<Page<IamEvaluation>>;
   getRole(roleName: string): Promise<Role>;
-  listRoles(pathPrefix: string | null, token: string | null): Promise<Page<Role>>;
-  mayPassRole(principal: string, target: string): Promise<boolean>;
+  listRoles(pathPrefix: string | null, token: string | null, signal?: AbortSignal): Promise<Page<Role>>;
+  mayPassRole(principal: string, target: string, signal?: AbortSignal): Promise<boolean>;
   /** the account's users, one page; the gate reads unique ids to ARNs from it. */
-  listUsers(pathPrefix: string | null, token: string | null): Promise<Page<User>>;
+  listUsers(pathPrefix: string | null, token: string | null, signal?: AbortSignal): Promise<Page<User>>;
   listRoleTags(roleName: string, token: string | null): Promise<Page<Tag>>;
   listAttachedRolePolicies(roleName: string, token: string | null): Promise<Page<AttachedPolicy>>;
   listRolePolicies(roleName: string, token: string | null): Promise<Page<string>>;
@@ -563,6 +564,11 @@ export function iamClient(opts: ServiceOptions): IamClient {
     return { ...input, Marker: checkToken(token) };
   }
 
+  function underPath(prefix: string | null, token: string | null): QueryInput {
+    const PathPrefix = prefix === null ? undefined : checkPattern(prefix, PATH_PREFIX, "path prefix");
+    return paged({ PathPrefix }, token);
+  }
+
   const userName = (v: string): string => checkPattern(v, USER_NAME, "user name");
   const managedPolicyArn = (v: string): string => checkPattern(v, POLICY_ARN, "managed policy ARN");
 
@@ -610,22 +616,19 @@ export function iamClient(opts: ServiceOptions): IamClient {
       return roleOf(r.value.Role, decoder("GetRole", r));
     },
 
-    async listRoles(pathPrefix, token) {
+    async listRoles(pathPrefix, token, signal) {
       const r = await client.call(
         "ListRoles",
-        paged(
-          { PathPrefix: pathPrefix === null ? undefined : checkPattern(pathPrefix, PATH_PREFIX, "path prefix") },
-          token,
-        ),
+        underPath(pathPrefix, token),
         struct({ Roles: req(list(ROLE, { maxItems: 1000 })), ...PAGING }),
-        { xmlLimits: DOCUMENT_LIMITS, maxResponseBytes: DETAILS_BYTES },
+        { xmlLimits: DOCUMENT_LIMITS, maxResponseBytes: DETAILS_BYTES, signal },
       );
       const decode = decoder("ListRoles", r);
       return { items: r.value.Roles.map((v) => roleOf(v, decode)), next: nextMarker("ListRoles", r, r.value) };
     },
 
-    async simulatePathAccess(principal, actions, resources, token) {
-      const result = await client.call(
+    async simulatePathAccess(principal, actions, resources, token, signal) {
+      const r = await client.call(
         "SimulatePrincipalPolicy",
         paged(
           {
@@ -658,14 +661,12 @@ export function iamClient(opts: ServiceOptions): IamClient {
           ),
           ...PAGING,
         }),
+        { signal },
       );
-      return {
-        items: result.value.EvaluationResults,
-        next: nextMarker("SimulatePrincipalPolicy", result, result.value),
-      };
+      return { items: r.value.EvaluationResults, next: nextMarker("SimulatePrincipalPolicy", r, r.value) };
     },
 
-    async mayPassRole(principal, target) {
+    async mayPassRole(principal, target, signal) {
       const r = await client.call(
         "SimulatePrincipalPolicy",
         {
@@ -692,6 +693,7 @@ export function iamClient(opts: ServiceOptions): IamClient {
           ),
           ...PAGING,
         }),
+        { signal },
       );
       const evaluation = r.value.EvaluationResults[0];
       const decision = evaluation?.EvalDecision;
@@ -703,15 +705,12 @@ export function iamClient(opts: ServiceOptions): IamClient {
       return decision === "allowed" || Boolean(evaluation?.MissingContextValues?.length);
     },
 
-    async listUsers(pathPrefix, token) {
+    async listUsers(pathPrefix, token, signal) {
       const r = await client.call(
         "ListUsers",
-        paged(
-          { PathPrefix: pathPrefix === null ? undefined : checkPattern(pathPrefix, PATH_PREFIX, "path prefix") },
-          token,
-        ),
+        underPath(pathPrefix, token),
         struct({ Users: req(list(USER, { maxItems: 1000 })), ...PAGING }),
-        { xmlLimits: DOCUMENT_LIMITS, maxResponseBytes: DETAILS_BYTES },
+        { xmlLimits: DOCUMENT_LIMITS, maxResponseBytes: DETAILS_BYTES, signal },
       );
       return {
         items: r.value.Users.map((u) => ({

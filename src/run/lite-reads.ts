@@ -12,6 +12,7 @@ import { type CloudHsmClient, cloudHsmClient } from "../awslite/svc/cloudhsm.js"
 import { type CodeBuildClient, codeBuildClient } from "../awslite/svc/codebuild.js";
 import { type CognitoPoolClient, cognitoPoolClient } from "../awslite/svc/cognito-pools.js";
 import { type ConfigClient, configClient } from "../awslite/svc/config.js";
+import { type ClassicElbClient, classicElbClient } from "../awslite/svc/elb-classic.js";
 import { type ElbV2Client, elbV2Client } from "../awslite/svc/elbv2.js";
 import { type RolesAnywhereClient, rolesAnywhereClient } from "../awslite/svc/rolesanywhere.js";
 import { type SqsClient, sqsClient } from "../awslite/svc/sqs.js";
@@ -465,8 +466,25 @@ export function accountContactReadsFor(binding: LiteBinding, region: string): Ac
 // ----: load balancers and API Gateway stages over awslite ----
 
 // The elb collector's four reads, in the SDK's answer shape (collectors/aws/elb.ts parses and projects them).
-export function elbReadsFrom(client: ElbV2Client, ready: () => Promise<void>, acm?: AcmClient): ElbReads {
+export function elbReadsFrom(
+  client: ElbV2Client,
+  ready: () => Promise<void>,
+  acm?: AcmClient,
+  classic?: Pick<ClassicElbClient, "describeLoadBalancers">,
+): ElbReads {
   return {
+    ...(classic === undefined
+      ? {}
+      : {
+          describeClassicLoadBalancers: (marker?: string) =>
+            readyCall(ready, async () => {
+              const p = await scanReadPass("aws_collector", () => classic.describeLoadBalancers(tokenOf(marker)));
+              return defined({
+                LoadBalancerDescriptions: p.items.map((b) => ({ LoadBalancerName: b.LoadBalancerName })),
+                NextMarker: opt(p.next),
+              });
+            }),
+        }),
     ...(acm === undefined
       ? {}
       : {
@@ -546,7 +564,12 @@ export function elbReadsFrom(client: ElbV2Client, ready: () => Promise<void>, ac
 }
 
 export function elbReadsFor(binding: LiteBinding, region: string): ElbReads {
-  return elbReadsFrom(elbV2Client(binding.options(region)), () => binding.ready(), acmClient(binding.options(region)));
+  return elbReadsFrom(
+    elbV2Client(binding.options(region)),
+    () => binding.ready(),
+    acmClient(binding.options(region)),
+    classicElbClient(binding.options(region)),
+  );
 }
 
 // The apigateway collector's reads: REST APIs (v1) and HTTP APIs (v2) in the SDK's answer shapes.
@@ -592,6 +615,7 @@ export function apiGatewayReadsFrom(
             type: opt(m.integrationType),
             uri: opt(m.integrationUri),
             connectionType: opt(m.connectionType),
+            integrationTarget: m.integrationTarget,
           }),
         });
       }),

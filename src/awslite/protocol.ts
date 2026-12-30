@@ -13,6 +13,7 @@ import {
   type Transport,
   TransportError,
 } from "./http.js";
+import { readConnectDeadline, sendRead } from "./retry.js";
 import { type Credentials, sign } from "./sigv4.js";
 
 // What every awslite protocol shares: where a call goes, how it is signed and sent, and how an answer becomes a typed
@@ -72,13 +73,17 @@ export interface ClientOptions {
   // The clock that dates each signature. Trusted time comes from the Date header of the reply, not from here.
   readonly now?: (() => Date) | undefined;
   readonly deadlineMs?: number | undefined;
-  // A shorter deadline for opening a connection, within deadlineMs. Absent, deadlineMs covers it.
+  // A shorter deadline for opening a connection, within deadlineMs. Absent, a retried read has its own (retry.ts) and
+  // deadlineMs covers any other request.
   readonly connectDeadlineMs?: number | undefined;
+  // False for a caller that paces and repeats its own reads: each is sent once, so the two never multiply (retry.ts).
+  readonly retryReads?: boolean | undefined;
 }
 
 export interface CallOptions {
   // Default 1 MiB; at most 64 MiB.
   readonly maxResponseBytes?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 // A successful answer: the value read through the call's shape, and what the reply said about itself.
@@ -117,9 +122,12 @@ export interface WireRequest {
   readonly body?: Buffer | undefined;
   /** Sent after signing, unsigned (the signer refuses it, as the SDK never signs it); checked by its caller. */
   readonly userAgent?: string | undefined;
+  /** Set only for a call that reads (retry.ts): how its protocol names an error. Absent, it is sent exactly once. */
+  readonly readErrorCode?: ((res: HttpResponse) => string | null) | undefined;
 }
 
-// Signs and sends one request. Throws TransportError when no whole response came back.
+// Signs and sends one request; a read is signed and sent again when its failure is a passing one. Throws TransportError
+// when no whole response came back.
 export async function exchange(opts: ClientOptions, req: WireRequest, call: CallOptions): Promise<HttpResponse> {
   const endpoint = checkEndpoint(opts.endpoint);
   const deadlineMs = opts.deadlineMs ?? DEFAULT_DEADLINE_MS;
@@ -135,26 +143,40 @@ export async function exchange(opts: ClientOptions, req: WireRequest, call: Call
     throw new ProtocolInputError("response size cap must be 1 byte to 64 MiB");
   }
   const now = opts.now ?? (() => new Date());
-  const signed = sign(
-    { method: req.method, host: endpoint.host, path: req.path, query: req.query, headers: req.headers, body: req.body },
-    opts.credentials(),
-    { region: endpoint.signingRegion, service: endpoint.signingName, at: now() },
-  );
   const transport = opts.transport ?? defaultTransport();
-  const res = await transport({
-    method: signed.method,
-    host: signed.host,
-    path: signed.path,
-    queryString: signed.queryString,
-    headers: req.userAgent === undefined ? signed.headers : { ...signed.headers, "user-agent": req.userAgent },
-    body: signed.body,
-    maxResponseBytes: cap,
-    deadlineMs,
-    ...(opts.connectDeadlineMs === undefined ? {} : { connectDeadlineMs: opts.connectDeadlineMs }),
-  });
-  // A transport that ignored the cap does not get to widen it.
-  if (res.body.length > cap) throw new TransportError("too_large", `response ran past the cap of ${cap} bytes`);
-  return res;
+  const codeOf = opts.retryReads === false ? undefined : req.readErrorCode;
+  const send = async (leftMs: number): Promise<HttpResponse> => {
+    call.signal?.throwIfAborted();
+    const connectMs = connect === undefined ? codeOf && readConnectDeadline(leftMs) : Math.min(connect, leftMs);
+    const signed = sign(
+      {
+        method: req.method,
+        host: endpoint.host,
+        path: req.path,
+        query: req.query,
+        headers: req.headers,
+        body: req.body,
+      },
+      opts.credentials(),
+      { region: endpoint.signingRegion, service: endpoint.signingName, at: now() },
+    );
+    const res = await transport({
+      method: signed.method,
+      host: signed.host,
+      path: signed.path,
+      queryString: signed.queryString,
+      headers: { ...signed.headers, "user-agent": req.userAgent ?? "wardensec" },
+      body: signed.body,
+      maxResponseBytes: cap,
+      deadlineMs: leftMs,
+      ...(connectMs === undefined ? {} : { connectDeadlineMs: connectMs }),
+      ...(call.signal === undefined ? {} : { signal: call.signal }),
+    });
+    // A transport that ignored the cap does not get to widen it.
+    if (res.body.length > cap) throw new TransportError("too_large", `response ran past the cap of ${cap} bytes`);
+    return res;
+  };
+  return codeOf === undefined ? await send(deadlineMs) : await sendRead(deadlineMs, send, codeOf, call.signal);
 }
 
 // AWS answered with an error. Typed by status and code; throttling is "throttled" in every protocol.

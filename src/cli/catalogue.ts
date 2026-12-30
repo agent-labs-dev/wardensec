@@ -6,15 +6,19 @@ import {
   RETENTION_HELP,
 } from "../model/setup-answer-options.js";
 import { HANDOVER_OPTIONS, releaseCommand } from "../release/command.js";
+import { scanActions } from "../trial/operations.js";
 import { wrapLine } from "./terminal.js";
 import {
   LAUNCHER_HELP,
+  LAUNCHER_TOPIC_OPTIONS,
   LAUNCHER_TOPIC_SUMMARIES,
   localGuide,
   SETUP_EKS_ACCESS_HELP,
   SETUP_FOOTPRINT_HELP,
+  SETUP_OPTION_WORDS,
   SETUP_RECOVER_HELP,
   SETUP_TOPIC_SUMMARIES,
+  setupGuide,
   VERIFY_HELP,
 } from "./words.js";
 
@@ -45,7 +49,7 @@ export const LAUNCHER_SETUP_VERBS = Object.freeze({
 } as const satisfies Record<string, readonly string[]>);
 
 export const AUTHORITY_OPTION_NAMES = {
-  verify: ["from", "share"],
+  verify: ["from", "share", "expect-fingerprint", "expect-head"],
   show: ["from", "at"],
   export: ["out", "share", "from"],
   "sign-offline": ["from", "assertion", "out"],
@@ -59,6 +63,7 @@ export const DEPLOYED_OPTION_NAMES = {
   license: ["hub"],
   "post-quantum": ["regions", "out", "json"],
   selfplay: ["verify", "map"],
+  show: ["json"],
   verify: ["ledger", "expect-seal", "defend", "chain"],
 } as const;
 
@@ -132,6 +137,12 @@ export const SETUP_SUBCOMMANDS = {
 
 const ECS_ONLY_FLAGS: readonly string[] = ECS_ONLY_ANSWER_KEYS.map((key) => flagFor(key));
 
+const optionLines = (flag: string): string[] => {
+  const words = Object.entries(SETUP_OPTION_WORDS).find(([name]) => name === flag)?.[1];
+  if (words === undefined) return [`  ${flag}${ECS_ONLY_FLAGS.includes(flag) ? " (ECS only)" : ""}`];
+  return wrapLine(`  ${`${flag} ${words[0]}`.trimEnd().padEnd(24)}  ${words[1]}`, 80, " ".repeat(28));
+};
+
 export function setupCommandHelp(verb: string): string[] {
   const entry = Object.entries(SETUP_SUBCOMMANDS).find(([name]) => name === verb)?.[1];
   if (entry === undefined) return [];
@@ -147,7 +158,7 @@ export function setupCommandHelp(verb: string): string[] {
     ...flags
       .filter((flag) => flag !== "--act")
       .flatMap((flag) => [
-        `  ${flag}${flag === "--to" ? " <release> or --to=<release>" : ""}${ECS_ONLY_FLAGS.includes(flag) ? " (ECS only)" : ""}`,
+        ...optionLines(flag),
         ...(flag === flagFor("footprintSize") ? [SETUP_FOOTPRINT_HELP] : []),
         ...(flag === flagFor("stateRetentionDays") ? RETENTION_HELP : []),
       ]),
@@ -192,6 +203,12 @@ export function launcherHelpTopics(): ReadonlyMap<string, readonly string[]> {
       if (!prior.includes(command)) topics.set(topic, [...prior, command]);
     }
   }
+  for (const [topic, { heading, options }] of Object.entries(LAUNCHER_TOPIC_OPTIONS))
+    topics.set(topic, [
+      ...(topics.get(topic) ?? []),
+      heading,
+      ...options.flatMap(([form, words]) => [`  ${form}`, ...wrapLine(`      ${words}`, 80)]),
+    ]);
   return topics;
 }
 
@@ -203,12 +220,21 @@ function guideLines(entries: readonly (string | { form: string })[]): string[] {
   });
 }
 
+/** The terminal's short `warden help setup`. The catalogue and `--all` keep every form. */
+export const setupGuideLines = (): string[] =>
+  setupGuide(Object.entries(SETUP_SUBCOMMANDS).map(([verb, entry]) => [verb, entry.summary] as const));
+
 const localOptions = LAUNCHER_COMMAND_OPTIONS["root:try"].filter((flag) => flag !== "--clear");
 export function guidedHelp(command: string): string[] | undefined {
   if (command === "verify") return guideLines(VERIFY_HELP);
   if (command !== "try" && command !== "post-quantum") return undefined;
   const { start, finish } = localGuide(command === "post-quantum");
-  return [...guideLines(start), ...wrapLine(`Viewer options  ${localOptions.join(" ")}`, 80), ...finish];
+  return [
+    ...guideLines(start),
+    ...wrapLine(`AWS reads       ${scanActions(true)}`, 80),
+    ...wrapLine(`Viewer options  ${localOptions.join(" ")}`, 80),
+    ...finish,
+  ];
 }
 
 export function launcherFlags(command: string): string[] {

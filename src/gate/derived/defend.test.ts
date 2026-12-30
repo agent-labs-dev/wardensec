@@ -1,23 +1,40 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { channelFingerprint } from "../../authority/kernel/genesis.js";
 import { a17ReadbackRecord, type CarriedDefend } from "../../authority/kernel/genesiscarry.js";
 import { type DefendInput, defendStatus } from "../../authority/kernel/kinds/defend.js";
+import type { Json } from "../../authority/kernel/strictjson.js";
 import { foldWith } from "../__fixtures__/fold.js";
 import { MemoryGateStore } from "../__fixtures__/gate-store.js";
 import type { ApplyResult, GatePlan, StackPlanResult } from "../apply/apply.js";
 import { type Deriver, effectiveState } from "../effective.js";
 import { journalKey } from "../lease.js";
-import { type ReconcileDeps, type ReconcileJournal, reconcile } from "../reconcile.js";
+import {
+  type MemberDefendRead,
+  observeMemberInstance,
+  type ReconcileDeps,
+  type ReconcileJournal,
+  reconcile,
+} from "../reconcile.js";
+import { recordDecision } from "../record-refusal.js";
 import {
   CONFIRM_TOPIC,
   type ConfirmSubscriptionPlan,
   type DefendDeploy,
   type DefendStackPlan,
   defendDeploy,
+  defendWriterProtection,
   MAX_PROTECTED,
+  PAGER_TOPIC,
+  protectionForReenable,
 } from "./defend.js";
+
+// AWS's own outcome evidence has its own tests. Here an outcome proves the approval it names.
+vi.mock("../verified-outcome.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../verified-outcome.js")>()),
+  verifiesApproval: (outcome: { approval: string } | null, approval: string) => outcome?.approval === approval,
+}));
 
 // (-8, 2.4): when the kernel's one Defend reading says an effective defend.enable turned Defend on, the bell deploys
 // the Defend stack, the hub's member-defend stack and a cluster stack, with values derived from the effective Defend
@@ -308,6 +325,66 @@ describe("what an effective defend.enable deploys", () => {
     expect(defendDeploy({ ...input(enabled(ids)), principal_arns: new Map() })).toMatchObject({
       refusal: "GATE_PARAM_NOT_READ",
     });
+  });
+
+  it("names every protected identity the account does not hold, and what stands without them", () => {
+    const gone = ["AROAEXAMPLEGONE00001", "AROAEXAMPLEGONE00002"];
+    const other = { block_sets: true, protected_add: [...gone, DEPLOYER_ID] };
+    const plan = (breakglass: typeof CARRIED.settings.breakglass, ids: Record<string, Json> = other) =>
+      defendDeploy(input(enabled({ ...CARRIED, settings: { breakglass, other: ids } })));
+    const some = plan(CARRIED.settings.breakglass);
+    expect(some).toMatchObject({
+      refusal: "GATE_PARAM_NOT_READ",
+      detail: expect.stringContaining(gone.join(", ")),
+      unresolved: gone,
+    });
+    const memberOf = (r: typeof some) =>
+      r !== null && "refusal" in r ? r.standing?.stacks.find((s) => s.kind === "member-defend")?.params : undefined;
+    expect(memberOf(some)).toMatchObject({
+      BlockSets: "yes",
+      ProtectedPrincipals: [BREAKGLASS, DEPLOYER].sort().join(","),
+    });
+    // With nobody left to verify, the stack keeps the list it was last given: no shorter list is planned.
+    const none = plan([], { protected_add: gone });
+    expect(none).toMatchObject({ refusal: "GATE_PARAM_NOT_READ", unresolved: gone });
+    expect(memberOf(none)).toMatchObject({ DefendEnabled: "yes" });
+    expect(memberOf(none)).not.toHaveProperty("ProtectedPrincipals");
+    expect(memberOf(none)).not.toHaveProperty("BlockSets");
+    // A failed IAM read proves nobody gone: nothing stands without them.
+    const unread = defendDeploy({
+      ...input(enabled({ ...CARRIED, settings: { breakglass: [], other } })),
+      principal_arns: null,
+    });
+    expect(unread).toMatchObject({ refusal: "GATE_PARAM_NOT_READ" });
+    expect(unread).not.toHaveProperty("standing");
+  });
+
+  it("returns what a Turn on after Turn off leaves out beside the values, and still refuses a first enable", () => {
+    const gone = "AROAEXAMPLEGONE00001";
+    const plan = (...protectedIds: string[]) =>
+      defendWriterProtection(
+        { breakglass: [...CARRIED.settings.breakglass], protected: protectedIds, settings: {} },
+        PRINCIPALS,
+        `arn:aws:iam::${HUB}:role/Wardensec-Installer`,
+      );
+    const values = { BlockSets: "no", ProtectedPrincipals: [BREAKGLASS, DEPLOYER].sort().join(",") };
+    expect(protectionForReenable(plan(gone, DEPLOYER_ID), true)).toEqual({ values, omitted: [gone] });
+    expect(protectionForReenable(plan(DEPLOYER_ID), true)).toEqual({ values, omitted: [] });
+    expect(protectionForReenable(plan(gone, DEPLOYER_ID), false)).toMatchObject({ refusal: "GATE_PARAM_NOT_READ" });
+  });
+
+  it("tells an identity that is gone from one that is there with an ARN the writer cannot take", () => {
+    const [gone, odd] = ["AROAEXAMPLEGONE00001", "AROAEXAMPLEODDARN001"];
+    const plan = (...protected_add: string[]) =>
+      defendDeploy({
+        ...input(enabled({ ...CARRIED, settings: { ...CARRIED.settings, other: { protected_add } } })),
+        principal_arns: new Map([...PRINCIPALS, [odd, `arn:aws:iam::${HUB}:role/team:blue/ops`]]),
+      });
+    expect(plan(gone)).toMatchObject({ unresolved: [gone], standing: { enabled: "yes" } });
+    for (const refused of [plan(odd), plan(gone, odd)]) {
+      expect(refused).toEqual({ refusal: "GATE_PARAM_NOT_READ", detail: expect.stringContaining(odd) });
+      expect(refused).not.toMatchObject({ detail: expect.stringContaining(gone) });
+    }
   });
 
   it("protects the signed deploy assumers as well", () => {
@@ -675,5 +752,408 @@ describe("the reconcile trigger deploys Defend after a signed defend.enable", ()
     await reconcile(b.deps);
     expect(b.subscribed).toEqual([]);
     expect(b.journal(2).records).toContainEqual(refused);
+  });
+});
+
+// Once a record has turned Defend on, a later change to what it protects or to an approver's subscription is told as a
+// notice or as this run's own issue. It is never the deployment's state, which would hold every new plan back.
+describe("a Defend that is already on", () => {
+  const NEAR = { ...CARRIED, scope: { accounts: [HUB], clusters: [OWN, SIDE] } };
+  const MEMBERS = Array.from({ length: 11 }, (_, n) => String(222_200_000_001 + n));
+  const GONE = "AROAEXAMPLEGONE00001";
+  const REMOVED = { protected_remove: [GONE] };
+  const long = (n: number) => `arn:aws:iam::${HUB}:role/${"p".repeat(20)}${String(n).padStart(3, "0")}`;
+  const MANY = Array.from({ length: MAX_PROTECTED }, (_, n) => long(n));
+
+  const settledFor = (choice: CarriedDefend, ...changes: Record<string, Json>[]) =>
+    foldOf(
+      defendStatus({
+        carried: null,
+        applied: [
+          { kind: "defend.enable" as const, body_sha256: ENABLE, at_ms: T0, defend: choice },
+          ...changes.map((change, n) => ({
+            kind: "defend.settings" as const,
+            body_sha256: String(n + 1).repeat(64),
+            at_ms: T0 + n + 1,
+            change: { breakglass: null, other: change },
+          })),
+        ],
+        waiting: [],
+        watch,
+      }),
+    );
+  const settled = (...changes: Record<string, Json>[]) => settledFor(NEAR, ...changes);
+
+  /** `activated` is what the staged activation's own evidence says; undefined leaves only the gate's stored decision. */
+  function running(activated?: boolean | "pending") {
+    let current = settled();
+    const b = bell(current, {
+      fold: async () => current,
+      observeDefend: async () => ({ stacks: "confirmed", since_ms: T0 }),
+      verifiedOutcome: async (approval) => ({ approval }) as never,
+      ...(activated === undefined ? {} : { defendActivated: async () => activated }),
+    });
+    // The staged activation's own approval put this stack in place.
+    if (activated === true) {
+      b.live.set("wardensec-member-defend", {
+        DefendEnabled: "yes",
+        BlockSets: "yes",
+        ProtectedPrincipals: [BREAKGLASS, OPS, DEPLOYER].sort().join(","),
+      });
+    }
+    let runs = 0;
+    return {
+      ...b,
+      sign: (...changes: Record<string, Json>[]) => {
+        current = settled(...changes);
+      },
+      run: async (over: Partial<ReconcileDeps> = {}) => {
+        await reconcile({ ...b.deps, ...over });
+        return b.journal(++runs);
+      },
+      stored: async () => (await recordDecision(b.deps.store, ENABLE))?.outcome,
+    };
+  }
+  const port = (b: { deps: ReconcileDeps }) => b.deps.defendDeploy as NonNullable<ReconcileDeps["defendDeploy"]>;
+
+  it.each([undefined, true])(
+    "names a protected identity the account does not hold as a notice, and stays deployed (staged: %s)",
+    async (activated) => {
+      const b = running(activated);
+      await b.run();
+      expect(await b.stored()).toBe("applied");
+      b.sign({ protected_add: [GONE] });
+      const j = await b.run();
+      expect(j.defend_deployment).toMatchObject({ stacks: "confirmed", record: ENABLE });
+      expect(j.defend_deployment?.issue).toBeUndefined();
+      expect(j.defend_deployment?.notices).toEqual([expect.stringContaining(`Protected identity ${GONE} is not in`)]);
+      // It stands for as long as the identity is signed, so it takes no place among this run's own causes.
+      expect(JSON.stringify(j.refusals)).not.toContain(GONE);
+      expect(j.pending_attempts).toBeUndefined();
+      expect(await b.stored()).toBe("applied");
+      // Taken off the list, it is not told again.
+      b.sign({ protected_add: [GONE] }, REMOVED);
+      expect((await b.run()).defend_deployment?.notices).toBeUndefined();
+    },
+  );
+
+  /** Member accounts with Defend on in both Regions, each holding `held`. */
+  const membersHolding = (accounts: readonly string[], held: (account: string) => Record<string, string>[]) => ({
+    memberDefend: {
+      live: async () => new Map(accounts.map((a) => [a, "yes"])),
+      protections: held,
+      update: () => Promise.reject(new Error("a member account changes only under its own signed review")),
+    },
+  });
+
+  it("names each member account a later signed change has not reached, and how to deploy it there", async () => {
+    const [near, far] = MEMBERS as [string, string];
+    const wide = { ...NEAR, scope: { accounts: [HUB, near, far], clusters: [OWN, SIDE] } };
+    const signedNow = [BREAKGLASS, OPS, DEPLOYER];
+    const set = (ids: string[], BlockSets = "yes") => ({ BlockSets, ProtectedPrincipals: ids.join(",") });
+    let state = settledFor(wide);
+    const b = bell(state, {
+      fold: async () => state,
+      observeDefend: async () => ({ stacks: "confirmed", since_ms: T0 }),
+      defendActivated: async () => true,
+    });
+    b.live.set("wardensec-member-defend", { DefendEnabled: "yes", ...set([...signedNow].sort()) });
+    let runs = 0;
+    const notices = async (held: Record<string, Record<string, string>[]>) => {
+      await reconcile({ ...b.deps, ...membersHolding([near, far], (account) => held[account] ?? []) });
+      return b.journal(++runs).defend_deployment?.notices;
+    };
+    // The same identities in another order are the same list.
+    const first = [set(signedNow), set([...signedNow].reverse())];
+    expect(await notices({ [near]: first, [far]: first })).toBeUndefined();
+
+    state = settledFor(wide, { protected_add: [ASSUMER] });
+    const later = [set([...signedNow, ASSUMER]), set([...signedNow, ASSUMER])];
+    const told = await notices({ [near]: later, [far]: first });
+    expect(told).toEqual([expect.stringMatching(new RegExp(`member account ${far},.*run warden defend on\\.$`))]);
+    expect(told?.[0]).not.toContain(near);
+    // One Region behind, another block set, or an instance that shows neither is not confirmed.
+    expect(await notices({ [near]: [...later.slice(1), ...first.slice(1)], [far]: later })).toEqual([
+      expect.stringContaining(`member account ${near},`),
+    ]);
+    expect(await notices({ [near]: later, [far]: [set([...signedNow, ASSUMER], "no")] })).toHaveLength(1);
+    expect(await notices({ [near]: [{ DefendEnabled: "yes" }], [far]: later })).toHaveLength(1);
+    expect(await notices({ [near]: later, [far]: later })).toBeUndefined();
+  });
+
+  describe("does not take a member account it could not confirm as confirmed", () => {
+    const [near, far] = MEMBERS as [string, string];
+    const wide = { ...NEAR, scope: { accounts: [HUB, near, far], clusters: [OWN, SIDE] } };
+    const signedNow = { BlockSets: "yes", ProtectedPrincipals: [BREAKGLASS, OPS, DEPLOYER].sort().join(",") };
+    type Port = NonNullable<ReconcileDeps["memberDefend"]>;
+    const told = async (port: Partial<Port>, over: Partial<ReconcileDeps> = {}, fold = settledFor(wide)) => {
+      const b = bell(fold, {
+        observeDefend: async () => ({ stacks: "confirmed", since_ms: T0 }),
+        defendActivated: async () => true,
+        ...over,
+      });
+      b.live.set("wardensec-member-defend", { DefendEnabled: "yes", ...signedNow });
+      // Every instance would read as holding the signed values, so only its state can say otherwise.
+      const memberDefend: Port = {
+        live: async () => new Map([near, far].map((a) => [a, "yes"])),
+        protections: () => [signedNow, signedNow],
+        update: async () => true,
+        ...port,
+      };
+      if (over.store) Object.assign(b.deps, { store: over.store });
+      await reconcile({ ...b.deps, memberDefend });
+      return (b.journal(1) ?? (over.store as MemoryGateStore).json(journalKey(1))) as ReconcileJournal;
+    };
+    const both = expect.stringMatching(new RegExp(`not confirmed in member account ${near}, ${far}: .*next scheduled`));
+
+    it("is clean when both are read and hold the signed values", async () => {
+      expect((await told({})).defend_deployment?.notices).toBeUndefined();
+    });
+
+    it.each<[string, Partial<Port>]>([
+      ["the read fails", { live: () => Promise.reject(new Error("Throttling")) }],
+      ["an instance or a scope change is still running", { live: async () => "pending" }],
+      ["an earlier change has not settled", { earlier: async () => "pending" }],
+      ["an earlier change failed", { earlier: async () => false }],
+      ["an earlier change cannot be read", { earlier: () => Promise.reject(new Error("AccessDenied")) }],
+    ])("while %s", async (_why, port) => {
+      const j = await told(port);
+      expect(j.defend_deployment?.notices).toEqual([both]);
+      expect(j.defend_deployment?.notices?.[0]).not.toContain(HUB);
+    });
+
+    it("while a refused scope change keeps the accounts from being looked at", async () => {
+      const refused = "5".repeat(64);
+      const store = new MemoryGateStore(() => T0);
+      const row = { record_sha256: refused, authority: "gate", outcome: "refused", refusal: "GATE_CHANGE_SET_FAILED" };
+      await store.putIfAbsent(`gate/refusals/${refused}.json`, Buffer.from(JSON.stringify(row)));
+      const scope = { key: "scope.accounts", value: { mode: "all" }, by: refused };
+      const live = vi.fn<Port["live"]>();
+      const { policy, policy_changes, policy_by } = foldWith([scope]);
+      const fold = { ...settledFor(wide), policy, policy_changes, policy_by };
+      const j = await told({ live }, { store }, fold);
+      expect(live).not.toHaveBeenCalled();
+      expect(j.defend_deployment?.notices).toEqual([both]);
+    });
+
+    it.each(["OUTDATED", "INOPERABLE", "no"] as const)(
+      "while one Region runs earlier values and the other is %s",
+      async (other) => {
+        const members = new Map<string, MemberDefendRead>([[far, "yes"]]);
+        observeMemberInstance(members, near, "us-east-1", "CURRENT", "yes");
+        observeMemberInstance(members, near, REGION, other === "no" ? "CURRENT" : other, other === "no" ? "no" : "yes");
+        const stale = { ...signedNow, ProtectedPrincipals: OPS };
+        const protections = (account: string) =>
+          account === far ? [signedNow, signedNow] : other === "no" ? [stale, stale] : [];
+        const j = await told({ live: async () => members, protections });
+        expect(j.defend_deployment?.notices).toEqual([expect.stringContaining(`in member account ${near}, so`)]);
+      },
+    );
+
+    it("but says nothing of an account that is off, has no instance, or when there is no StackSet", async () => {
+      const protections = () => [];
+      expect(
+        (await told({ live: async () => new Map([[near, "no"]]), protections })).defend_deployment?.notices,
+      ).toBeUndefined();
+      expect((await told({ live: async () => null, protections })).defend_deployment?.notices).toBeUndefined();
+    });
+  });
+
+  it("names every member account still behind whole, ahead of the identities that do not resolve", async () => {
+    const wide = { ...NEAR, scope: { accounts: [HUB, ...MEMBERS], clusters: [OWN, SIDE] } };
+    const b = running(true);
+    await b.run();
+    const j = await b.run({
+      fold: async () => settledFor(wide, { protected_add: [GONE] }),
+      ...membersHolding(MEMBERS, () => [{ BlockSets: "no", ProtectedPrincipals: OPS }]),
+    });
+    const told = j.defend_deployment?.notices ?? [];
+    expect(told).toHaveLength(3);
+    for (const account of MEMBERS) expect(told.slice(0, 2).join("\n")).toContain(account);
+    for (const text of told) expect(text).toMatch(/\.$/);
+    expect(told[2]).toContain(GONE);
+    expect(JSON.stringify(j.refusals)).not.toMatch(/member account|AROAEXAMPLEGONE/);
+  });
+
+  it("says a failed identity read kept the next Turn on review from being published", async () => {
+    const b = running();
+    const unread = { code: "GATE_PARAM_NOT_READ", detail: expect.stringContaining("no new review") };
+    expect((await b.run({ reviewIdentities: async () => false })).refusals).toContainEqual(unread);
+    expect((await b.run({ reviewIdentities: async () => true })).refusals).not.toContainEqual(unread);
+  });
+
+  it("spares the other protected identities while one does not resolve", async () => {
+    const b = running();
+    await b.run();
+    b.sign({ protected_add: [GONE, ASSUMER] });
+    await b.run();
+    expect(b.live.get("wardensec-member-defend")?.ProtectedPrincipals).toBe(
+      [BREAKGLASS, OPS, DEPLOYER, ASSUMER].sort().join(","),
+    );
+  });
+
+  it("still waits when the account's identities could not be read at all", async () => {
+    const b = running();
+    await b.run();
+    const j = await b.run({ principals: () => Promise.reject(new Error("AccessDenied")) });
+    expect(j.defend_deployment?.stacks).toBe("unread");
+    expect(j.defend_deployment?.notices).toBeUndefined();
+  });
+
+  it("does not first turn on with a protected identity it cannot resolve, and names it", async () => {
+    const b = running();
+    b.sign({ protected_add: [GONE] });
+    const j = await b.run();
+    expect(b.planned).toEqual([]);
+    expect(j.defend_deployment?.issue?.detail).toContain(GONE);
+    expect(await b.stored()).toBeUndefined();
+  });
+
+  it.each([undefined, true])(
+    "says a protected list is too long for as long as it is, and recovers with a shorter one (staged: %s)",
+    async (activated) => {
+      const b = running(activated);
+      await b.run();
+      const planned = b.planned.length;
+      b.sign({ protected_add: MANY });
+      for (let i = 0; i < 2; i++) {
+        const j = await b.run();
+        // Nothing permanent is stored against the record that turned Defend on.
+        expect(await b.stored()).toBe("applied");
+        expect(j.records).not.toContainEqual(expect.objectContaining({ record_sha256: ENABLE, outcome: "refused" }));
+        expect(j.defend_deployment?.issue).toEqual({
+          code: "GATE_TEMPLATE_SHAPE",
+          detail: expect.stringMatching(/room for 64 protected principals.*Settings, Defend, Limits/),
+        });
+      }
+      expect(b.planned).toHaveLength(planned);
+      b.sign({ protected_add: MANY }, { protected_remove: MANY.slice(1) });
+      const j = await b.run();
+      expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+      expect(j.defend_deployment?.issue).toBeUndefined();
+      expect(b.live.get("wardensec-member-defend")?.ProtectedPrincipals).toContain(MANY[0]);
+    },
+  );
+
+  it("carries later signed protections to the writer's stack after a staged activation, and drives no other", async () => {
+    const b = running(true);
+    const writer = "wardensec-member-defend";
+    b.live.set(writer, { DefendEnabled: "yes", BlockSets: "yes", ProtectedPrincipals: BREAKGLASS });
+    await b.run();
+    expect(b.live.get(writer)?.ProtectedPrincipals).toBe([BREAKGLASS, OPS, DEPLOYER].sort().join(","));
+    b.sign({ protected_add: [ASSUMER], block_sets: false });
+    const j = await b.run();
+    expect(b.live.get(writer)).toMatchObject({
+      BlockSets: "no",
+      ProtectedPrincipals: [BREAKGLASS, OPS, DEPLOYER, ASSUMER].sort().join(","),
+    });
+    expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+    expect(j.defend_deployment?.notices).toBeUndefined();
+    expect([...new Set(b.applied)]).toEqual([writer]);
+    const applied = b.applied.length;
+    await b.run();
+    expect(b.applied).toHaveLength(applied);
+  });
+
+  it("says a signed protection change is not on the stack while the writer does not take it", async () => {
+    const b = running(true);
+    await b.run();
+    b.sign({ protected_add: [ASSUMER] });
+    const refused = async () => ({
+      ok: false as const,
+      refusals: [{ code: "GATE_EXECUTE_PENDING" as const, detail: "x" }],
+    });
+    const j = await b.run({ defendDeploy: { ...port(b), plan: refused } });
+    expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+    expect(j.defend_deployment?.issue).toBeUndefined();
+    expect(j.defend_deployment?.notices).toEqual([
+      expect.stringMatching(/not on the wardensec-member-defend stack yet \(GATE_EXECUTE_PENDING\)/),
+    ]);
+    expect(await b.stored()).toBe("applied");
+    const unread = await b.run({ defendDeploy: { ...port(b), live: () => Promise.reject(new Error("AccessDenied")) } });
+    expect(unread.defend_deployment?.notices).toEqual([expect.stringMatching(/stack could not be read/)]);
+    // The next run tries again.
+    expect((await b.run()).defend_deployment?.notices).toBeUndefined();
+    expect(b.live.get("wardensec-member-defend")?.ProtectedPrincipals).toContain(ASSUMER);
+  });
+
+  it.each([undefined, true])(
+    "keeps one approver's declined subscription from the others once Defend is on (staged: %s)",
+    async (activated) => {
+      const b = running(activated);
+      await b.run({
+        defendDeploy: { ...port(b), subscribed: async () => new Set(CHANNELS.map((c) => c.address.toLowerCase())) },
+      });
+      expect(await b.stored()).toBe("applied");
+      expect(b.subscribed).toEqual([]);
+      const tried: string[] = [];
+      const subscribe = async (s: ConfirmSubscriptionPlan) => {
+        tried.push(s.keeper_id);
+        return s.keeper_id !== K1 && (await port(b).subscribe(s, ENABLE));
+      };
+      const j = await b.run({ defendDeploy: { ...port(b), subscribe } });
+      expect(tried).toEqual([K1, K2]);
+      expect(b.subscribed.map((s) => s.keeper_id)).toEqual([K2]);
+      expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+      expect(j.defend_deployment?.issue).toBeUndefined();
+      expect(j.defend_deployment?.notices).toEqual([
+        expect.stringContaining(`AWS declined the e-mail subscription for approver ${K1} on the ${CONFIRM_TOPIC}`),
+      ]);
+      expect(j.plans).toContainEqual(
+        expect.objectContaining({ stack: "defend-confirm", refusals: ["GATE_SNS_SUBSCRIPTION_DECLINED"] }),
+      );
+      expect(await b.stored()).toBe("applied");
+      expect(JSON.stringify(j)).not.toMatch(/@example\.com/);
+    },
+  );
+
+  it.each([undefined, true])(
+    "refuses a first enable whose subscription AWS declines (staged: %s)",
+    async (activated) => {
+      const b = running(activated);
+      let calls = 0;
+      const j = await b.run({ defendDeploy: { ...port(b), subscribe: async () => ++calls > 1 } });
+      expect(calls).toBe(1);
+      expect(await b.stored()).toBe("refused");
+      expect(j.defend_deployment?.issue?.code).toBe("GATE_SNS_SUBSCRIPTION_DECLINED");
+    },
+  );
+
+  it("tells a lost approver subscription as a notice, by approver and topic, never by address", async () => {
+    const b = running();
+    await b.run();
+    const left = new Set(["second@example.com"]);
+    const j = await b.run({ defendDeploy: { ...port(b), subscribed: async () => left } });
+    expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+    expect(j.defend_deployment?.issue).toBeUndefined();
+    expect(j.defend_deployment?.notices).toEqual([
+      expect.stringContaining(`approver ${K1} is not on the ${CONFIRM_TOPIC}`),
+    ]);
+    expect(j.pending_attempts).toBeUndefined();
+    expect(j.plans).toContainEqual(
+      expect.objectContaining({ stack: "defend-confirm", executed: false, refusals: ["GATE_ATTEMPT_UNKNOWN"] }),
+    );
+    expect(JSON.stringify(j)).not.toMatch(/@example\.com/);
+    expect(b.subscribed).toHaveLength(2);
+    // Subscribed again, it is not told again.
+    expect((await b.run()).defend_deployment?.notices).toBeUndefined();
+  });
+
+  it("tells a lost pager subscription the same way", async () => {
+    const b = running();
+    const pager = async (topic?: string) =>
+      topic === PAGER_TOPIC ? new Set<string>() : new Set(CHANNELS.map((c) => c.address.toLowerCase()));
+    const base = await b.deps.fold();
+    const withFirst = async () =>
+      ({ ...base, genesis: { ...base.genesis, owner_channel: { keeper_id: K1 } } }) as never;
+    const over = { fold: withFirst, defendDeploy: { ...port(b), subscribed: pager } };
+    await b.run(over);
+    expect(b.subscribed.map((s) => s.topic)).toEqual([PAGER_TOPIC]);
+    const j = await b.run(over);
+    expect(j.defend_deployment).toMatchObject({ stacks: "confirmed" });
+    expect(j.defend_deployment?.notices).toEqual([
+      expect.stringContaining(`approver ${K1} is not on the ${PAGER_TOPIC}`),
+    ]);
+    expect(j.pending_attempts).toBeUndefined();
   });
 });

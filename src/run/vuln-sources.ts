@@ -1,23 +1,36 @@
+import { Semaphore } from "../aws/ratelimit.js";
 import { ecrBasicPackages } from "../collectors/aws/ecr.js";
 import { readEcsTaskNetworks } from "../collectors/aws/ecs-images.js";
 import { inspectorRawItems } from "../collectors/aws/inspector2.js";
+import { bounded } from "../collectors/aws/paginate.js";
 import { DEFAULT_RETRY } from "../collectors/aws/ratelimit.js";
 import type { PageSink, ScopeContext } from "../collectors/aws/types.js";
-import { scanLimits } from "../collectors/budget.js";
+import { clientUntil } from "../collectors/aws/until.js";
+import { SOFTWARE_READ_LIMIT, scanLimits } from "../collectors/budget.js";
+import { ReceiptBuilder } from "../collectors/receipt.js";
 import type { EvidenceRecord } from "../model/evidence.js";
-import type { AccountId, CollectorReceipt, KeyedHash, Region } from "../model/index.js";
+import type { AccountId, ApiName, CollectorReceipt, KeyedHash, Region } from "../model/index.js";
 import { KeyedHash as KeyedHashSchema } from "../model/index.js";
+import type { HandleTable, SideTableEntry } from "../normalise/handles.js";
+import { UNTRUSTED_MAX_CHARS } from "../normalise/untrusted.js";
 import { errorInfo } from "../obs/errors.js";
 import { logId } from "../obs/fields.js";
-import { buildImageRecords, type PodDigestInput } from "../vulns/images.js";
+import { buildImageRecords, type PodDigestInput, parseImageRef } from "../vulns/images.js";
 import { type ImageRaw, isImageDigest, type PackageRaw, type PlatformRaw } from "../vulns/inventory.js";
 import { type Knowledge, knowledgeStates, type NoneReason, type ResourceReads } from "../vulns/knowledge.js";
 import { type ReceiptInput, type ReceiptState, tally } from "../vulns/receipts.js";
+import { SOFTWARE_READ } from "./budgets.js";
 import { MirroredApiBudget } from "./collect.js";
-import type { Composition } from "./composition.js";
+import { assertRecording, type Composition, recordingSignal } from "./composition.js";
 import type { StepContext } from "./lifecycle.js";
 import type { ScopePlan } from "./scope.js";
-import { collectVulnSources, type VulnClients, type VulnSourcesResult, vulnClientsOf } from "./vulns.js";
+import {
+  collectVulnSources,
+  type VulnClients,
+  type VulnSourcesResult,
+  vulnClientsOf,
+  vulnClientsUntil,
+} from "./vulns.js";
 
 // The scanner's own sources in the full sweep: Inspector, ECS, ECR, SSM inventory, Lambda, Beanstalk and the managed
 // data services, read in every account and region the run planned, through the run's SDK clients.11 routes
@@ -54,6 +67,8 @@ export interface VulnSweep {
   /** Inspector's status, coverage, filter and finding items, per scope, for the normaliser. */
   inspector: { account: AccountId; region: Region; api: string; kind: InspectorKind; rows: object[] }[];
   receipts: ReceiptInput[];
+  /** One PARTIAL receipt per Region a limit cut, for the run's own coverage (cutReceipt). */
+  cut: CollectorReceipt[];
   /** Account-region pairs read, and pairs with no session. */
   scopes: { read: number; unread: number };
 }
@@ -81,8 +96,45 @@ export function receiptStateOf(r: Pick<CollectorReceipt, "status" | "reason">): 
     case "SKIPPED":
       return "not_enabled";
     case "FAILED":
+      // A read whose budget was over before its first answer is cut like one stopped in the middle.
+      if (r.reason === "BudgetExhausted") return "budget";
       return r.reason === "AccessDenied" || r.reason === "ResourcePolicy" ? "denied" : "unread";
   }
+}
+
+/** The call each source is known by on the receipt of a Region a limit cut. */
+const SOURCE_APIS: Readonly<Record<(typeof SWEEP_SOURCES)[number], ApiName>> = {
+  inspector: "inspector2:ListFindings",
+  images: "ecs:DescribeTasks",
+  ecr: "ecr:DescribeImages",
+  ssm: "ssm:GetInventory",
+  lambda: "lambda:ListFunctions",
+  beanstalk: "elasticbeanstalk:DescribeEnvironments",
+} as Readonly<Record<(typeof SWEEP_SOURCES)[number], ApiName>>;
+
+/**
+ * The run's receipt for a Region whose software and image reads a limit cut, naming each source left unfinished; null
+ * where none was. The scanner's own receipts are read by its rules alone, so without this one the run would count the
+ * Region as read. `spent` says the account's signed call budget is what ran out.
+ */
+export function cutReceipt(
+  account: AccountId,
+  region: Region,
+  receipts: readonly Pick<ReceiptInput, "source" | "state" | "gaps">[],
+  spent: boolean,
+  clock?: { now(): number },
+): CollectorReceipt | null {
+  const cut = SWEEP_SOURCES.filter((source) =>
+    receipts.some(
+      (r) => r.source === source && (r.state === "budget" || r.gaps.some((g) => g.reason === "budget" && g.count > 0)),
+    ),
+  );
+  if (cut.length === 0) return null;
+  const receipt = new ReceiptBuilder("inspector2", { account, region }, clock);
+  for (const source of cut) receipt.error(SOURCE_APIS[source], spent ? "BudgetExhausted" : SOFTWARE_READ_LIMIT);
+  receipt.undrained();
+  receipt.partial("BudgetExhausted");
+  return receipt.finish();
 }
 
 function gapState(complete: boolean, gaps: readonly { reason: string; count: number }[]): ReceiptState {
@@ -213,16 +265,48 @@ function runningDigests(r: Pick<VulnSourcesResult, "ecs">): Set<string> {
 }
 
 /**
- * the cluster's pods as per-digest inputs, by the account and region of the cell that read them: the k8s.pod records'
- * running_digest_ids (normalise/kinds.ts, from the kubelet's image ids).
+ * The image reference a pod's digest runs from. The side table keeps only the first characters of a long one: a digest
+ * cut there is the running one, a cut tag is left out, and a cut repository name names nothing.
  */
-export function podDigests(evidence: readonly EvidenceRecord[]): Map<string, PodDigestInput[]> {
+function podImage(entry: SideTableEntry | undefined, digest: string): string | undefined {
+  if (entry === undefined) return undefined;
+  const [name = "", pinned] = entry.text.split("@", 2);
+  let ref = pinned === undefined ? name : `${name}@${digest}`;
+  if (pinned === undefined && entry.display.total > UNTRUSTED_MAX_CHARS) {
+    const tag = name.indexOf(":", name.lastIndexOf("/") + 1);
+    if (tag < 0) return undefined;
+    ref = name.slice(0, tag);
+  }
+  return parseImageRef(ref) === null ? undefined : ref;
+}
+
+/**
+ * the cluster's pods as per-digest inputs, by the account and region of the cell that read them: the k8s.pod records'
+ * running_digest_ids (normalise/kinds.ts, from the kubelet's image ids), each with the reference it runs from, which is
+ * what names the repository its findings are read in first.
+ */
+export function podDigests(
+  evidence: readonly EvidenceRecord[],
+  names: Pick<HandleTable, "expand">,
+): Map<string, PodDigestInput[]> {
   const out = new Map<string, PodDigestInput[]>();
   for (const rec of evidence) {
     if (rec.kind !== "k8s.pod") continue;
     const ids = rec.material.running_digest_ids;
     if (!Array.isArray(ids)) continue;
-    const digests = ids.filter(isImageDigest).map((digest) => ({ digest, pods: 1, nodes: 1 }));
+    const images = new Map<unknown, string>();
+    const listed = rec.volatile.running_digests;
+    for (const [i, use] of (Array.isArray(listed) ? listed : []).entries()) {
+      const digest = (use as { digest?: unknown } | null)?.digest;
+      const handle = rec.untrusted[`volatile.running_digests[${i}].image`];
+      if (!isImageDigest(digest) || handle === undefined) continue;
+      const image = podImage(names.expand(handle), digest);
+      if (image !== undefined) images.set(digest, image);
+    }
+    const digests = ids.filter(isImageDigest).map((digest) => {
+      const image = images.get(digest);
+      return { digest, pods: 1, nodes: 1, ...(image === undefined ? {} : { image }) };
+    });
     if (digests.length === 0) continue;
     const k = `${rec.source.account}\u0000${rec.source.region}`;
     (out.get(k) ?? out.set(k, []).get(k))?.push({ workload: rec.eid, digests });
@@ -318,49 +402,69 @@ export interface SweepInput {
   clients?: VulnClients;
   /** Absolute clock value the reads stop at (each collector's deadline_ms). */
   deadline_ms: number;
-  /** Calls each of the ECR and ECS reads may make per scope. */
+  /** Calls each of the ECR and ECS reads may make per scope; by default what runs there decides. */
   max_calls?: number;
   /** the cluster's pods by account and region (podDigests over the run's k8s.pod records). */
   pods?: ReadonlyMap<string, readonly PodDigestInput[]>;
 }
 
-const DEFAULT_MAX_CALLS = 200;
+const emptySweep = (): VulnSweep => ({
+  packages: [],
+  platforms: [],
+  images: [],
+  taskEnis: [],
+  instances: [],
+  lambdaUnscanned: [],
+  inspector: [],
+  receipts: [],
+  cut: [],
+  scopes: { read: 0, unread: 0 },
+});
 
-/** Reads every planned account and region's sources, in a fixed order, and gathers what joins the inventory. */
+/**
+ * Reads every planned account and region's sources, as many Regions of an account at once as its budget allows, and
+ * gathers what joins the inventory in the plan's order, whichever Region answered first. At the deadline, the step's
+ * abort or the close of recording, no further call leaves and those still out end: the Regions still to read then say
+ * `budget`. The step's own signal outlives the deadline, so the match keeps its time.
+ */
 export async function sweepVulnSources(
   ctx: StepContext,
   c: Composition,
   plan: Pick<ScopePlan, "regions_by_account">,
   input: SweepInput,
 ): Promise<VulnSweep> {
-  const out: VulnSweep = {
-    packages: [],
-    platforms: [],
-    images: [],
-    taskEnis: [],
-    instances: [],
-    lambdaUnscanned: [],
-    inspector: [],
-    receipts: [],
-    scopes: { read: 0, unread: 0 },
-  };
-  const clients =
+  return await bounded(recordingSignal(c, ctx.signal), input.deadline_ms - ctx.run.clock.now(), (signal) =>
+    readPlanned(ctx, c, plan, input, signal),
+  );
+}
+
+async function readPlanned(
+  ctx: StepContext,
+  c: Composition,
+  plan: Pick<ScopePlan, "regions_by_account">,
+  input: SweepInput,
+  signal: AbortSignal,
+): Promise<VulnSweep> {
+  const clients = vulnClientsUntil(
     input.clients ??
-    vulnClientsOf(ctx.clients, (a, r) => {
-      const s = ctx.broker.scope(a, r);
-      if (s === null) throw new Error("no session");
-      return s;
-    });
+      vulnClientsOf(ctx.clients, (a, r) => {
+        const s = ctx.broker.scope(a, r);
+        if (s === null) throw new Error("no session");
+        return s;
+      }),
+    signal,
+  );
+  // The hasher of this sweep's own time: once recording closes, the composition's belongs to the later steps.
+  const { keyed } = c;
   // Pages are not kept: what joins the inventory is each collector's projected result, never a response body.
   const sink: PageSink = () => undefined;
-  const maxCalls = input.max_calls ?? DEFAULT_MAX_CALLS;
   const running = new Map<string, Map<string, EvidenceRecord["eid"]>>();
   for (const rec of c.evidence) {
     if (rec.kind !== "ec2.instance") continue;
     const state = rec.material.State;
     if (typeof state !== "object" || state === null || Array.isArray(state) || state.Name !== "running") continue;
     const id = c.handles.expand(rec.resource.handle)?.text;
-    if (id === undefined || c.keyed(id) !== rec.resource.stable_id_h) continue;
+    if (id === undefined || keyed(id) !== rec.resource.stable_id_h) continue;
     const key = `${rec.source.account}/${rec.source.region}`;
     const scope = running.get(key) ?? new Map<string, EvidenceRecord["eid"]>();
     scope.set(id, rec.eid);
@@ -387,13 +491,39 @@ export async function sweepVulnSources(
         : { role: role.data, at },
     );
   }
-  for (const account of Object.keys(plan.regions_by_account).sort() as AccountId[]) {
-    for (const region of [...(plan.regions_by_account[account] ?? [])].sort()) {
+  const lanes = scanLimits(ctx.run.config).region_concurrency;
+  const pod = new Semaphore(SOFTWARE_READ.regions_at_once);
+  const waiting = { all: 0 };
+  const scopes = (Object.keys(plan.regions_by_account).sort() as AccountId[]).flatMap((account) => {
+    // The sweep's own slots: a call that still hangs from the collection holds none of them.
+    const slots = new Semaphore(lanes);
+    const regions = [...(plan.regions_by_account[account] ?? [])].sort();
+    const mine = { waiting: regions.length };
+    waiting.all += regions.length;
+    return regions.map((region) => ({ account, region, slots, mine }));
+  });
+  const parts = await Promise.all(
+    scopes.map(async ({ account, region, slots, mine }) => {
+      const out = emptySweep();
+      const leaveQueue = () => {
+        mine.waiting--;
+        waiting.all--;
+      };
       if (ctx.broker.scope(account, region) === null) {
+        leaveQueue();
         out.scopes.unread++;
         for (const source of SWEEP_SOURCES) out.receipts.push(emptyEntry(source, account, region));
-        continue;
+        return out;
       }
+      const freeAccount = await slots.acquire();
+      const freePod = await pod.acquire();
+      leaveQueue();
+      // The rounds of Regions still to come each keep a share of what is left of the reading time.
+      const later = Math.max(Math.ceil(mine.waiting / lanes), Math.ceil(waiting.all / SOFTWARE_READ.regions_at_once));
+      const left = Math.max(0, input.deadline_ms - ctx.run.clock.now());
+      const deadline_ms =
+        input.deadline_ms - later * Math.min(SOFTWARE_READ.waiting_ms, Math.floor(left / (later + 1)));
+      const calls = ctx.limits.budget(account);
       const log = ctx.log.child({ account: logId("account_id", account), region: logId("region", region) });
       const scopeCtx: ScopeContext = {
         run_id: ctx.run.run_id,
@@ -401,11 +531,12 @@ export async function sweepVulnSources(
         region,
         clock: ctx.run.clock,
         limiters: c.limiters,
+        signal,
         retry: DEFAULT_RETRY,
         budget: {
-          api_calls: new MirroredApiBudget(ctx.limits.budget(account)),
+          api_calls: new MirroredApiBudget(calls),
           bytes_per_collector: scanLimits(ctx.run.config).bytes_per_collector,
-          deadline_ms: input.deadline_ms,
+          deadline_ms,
         },
         log,
       };
@@ -415,17 +546,20 @@ export async function sweepVulnSources(
         const podRunning = new Set(pods.flatMap((g) => g.digests.map((d) => d.digest)));
         const instances = running.get(`${account}/${region}`);
         const r = await collectVulnSources(scopeCtx, clients, sink, {
+          inspector: { window_pages: SOFTWARE_READ.inspector_window_pages },
           ssm: { known_instances: [...(instances?.keys() ?? [])] },
           ecr: { mode: "sweep" },
           // what the cluster's pods run joins what ECS runs, so their images' findings are read too.
           running: podRunning,
+          runningRefs: pods.flatMap((g) => g.digests),
           runningFrom: runningDigests,
-          maxCalls,
+          ...(input.max_calls === undefined ? {} : { maxCalls: input.max_calls }),
           // ListFunctions only where Inspector's coverage does not already give runtime and layers.
           lambdaFromInspector: true,
           // dataservices collector reads the data services in collect_aws; they are not read twice.
           dataservices: false,
         });
+        assertRecording(c);
         out.scopes.read++;
         const basic = ecrBasicPackages(r.ecr);
         out.packages.push(
@@ -488,10 +622,10 @@ export async function sweepVulnSources(
           const override =
             t.task_role?.startsWith(`arn:${cluster[1]}:iam::${account}:role/`) === true ? t.task_role : undefined;
           const definition =
-            t.definition === undefined ? undefined : definitions.get(`${account}/${region}/${c.keyed(t.definition)}`);
+            t.definition === undefined ? undefined : definitions.get(`${account}/${region}/${keyed(t.definition)}`);
           const role =
             override !== undefined
-              ? c.keyed(override)
+              ? keyed(override)
               : definition != null && definition.at <= Date.parse(t.created_at)
                 ? definition.role
                 : undefined;
@@ -521,7 +655,12 @@ export async function sweepVulnSources(
         if (ids.length > 0) {
           const scope = ctx.broker.scope(account, region);
           if (scope !== null) {
-            const rows = await readEcsTaskNetworks(scopeCtx, ctx.clients.client("ec2", scope), ids);
+            const rows = await readEcsTaskNetworks(
+              scopeCtx,
+              clientUntil(ctx.clients.client("ec2", scope), signal),
+              ids,
+            );
+            assertRecording(c);
             out.taskEnis.push({ account, region, rows });
           }
         }
@@ -549,7 +688,10 @@ export async function sweepVulnSources(
           const rows = items.filter((i) => i.kind === kind).map((i) => i.raw);
           out.inspector.push({ account, region, api: INSPECTOR_APIS[kind], kind, rows });
         }
-        out.receipts.push(...receiptsOf(account, region, r, basic.unusable));
+        const entries = receiptsOf(account, region, r, basic.unusable);
+        out.receipts.push(...entries);
+        const cut = cutReceipt(account, region, entries, calls.remaining <= 0, ctx.run.clock);
+        if (cut !== null) out.cut.push(cut);
         log.info("vulns.sources.read", {
           packages: r.inspector2.packages.length + r.ssm.packages.length + basic.rows.length,
           platforms: r.lambda.platforms.length + r.beanstalk.platforms.length,
@@ -557,11 +699,30 @@ export async function sweepVulnSources(
           duration_ms: Math.max(0, ctx.run.clock.now() - started),
         });
       } catch (e) {
+        assertRecording(c);
         log.warn("vulns.sources.unread", { error: errorInfo(e) });
         out.scopes.unread++;
         for (const source of SWEEP_SOURCES) out.receipts.push(emptyEntry(source, account, region));
+      } finally {
+        freePod();
+        freeAccount();
       }
-    }
-  }
-  return out;
+      return out;
+    }),
+  );
+  return {
+    packages: parts.flatMap((p) => p.packages),
+    platforms: parts.flatMap((p) => p.platforms),
+    images: parts.flatMap((p) => p.images),
+    taskEnis: parts.flatMap((p) => p.taskEnis),
+    instances: parts.flatMap((p) => p.instances),
+    lambdaUnscanned: parts.flatMap((p) => p.lambdaUnscanned),
+    inspector: parts.flatMap((p) => p.inspector),
+    receipts: parts.flatMap((p) => p.receipts),
+    cut: parts.flatMap((p) => p.cut),
+    scopes: {
+      read: parts.reduce((n, p) => n + p.scopes.read, 0),
+      unread: parts.reduce((n, p) => n + p.scopes.unread, 0),
+    },
+  };
 }

@@ -14,7 +14,7 @@ export const RUN_NOW_WORDS = {
   /** The reason box: a field of its own, with a name, a hint and what happens to the words. */
   why_label: "Why you want a scan now",
   why_hint: "For example: changed a security group, want it checked",
-  why_note: "Required, one line, up to 200 characters. It is kept with the request in the ledger.",
+  why_note: "Required, one line, up to 200 characters. It is kept with the request in the signed record.",
   /** Runs, AI checks column, for a run that called no model. */
   no_model_calls: "no model called",
   /** Beside the button while a full scan runs. */
@@ -38,7 +38,7 @@ export const RUN_NOW_WORDS = {
       : `Your request from ${from} expired before the scanner's next check; sign again.`,
   // No verdict and the signed window has closed: no check read it, so the scans themselves may not be running.
   lapsed: (from: string): string =>
-    `Your request from ${from} was not taken: its window closed and no check recorded a verdict for it. If the scheduled scans are running, sign again.`,
+    `Your request from ${from} was not taken: its window closed and no check recorded a result for it. If the scheduled scans are running, sign again.`,
   // No verdict yet, and the minimum gap outlasts the next check: that check answers the request, and says so here.
   gapAhead: (until: string, next: string, gapSeconds: number): string =>
     `A scan started less than ${minutes(gapSeconds)} minutes ago, so this install's minimum gap lasts until ${until}, past the scanner's next check at ${next}. That check takes this request only if a scheduled scan is due then; otherwise it records it as not taken, and you can sign again after ${until}.`,
@@ -62,8 +62,20 @@ export const RUN_RUNNING_WORDS = {
   row: "Running. What it finds and what it sends are written here when it ends.",
   page: (at: string, how: string, span: string): string =>
     `It started at ${at}${how} and is running: for ${span} so far. What it finds, what it reads and what it sends are written on this page when it ends.`,
-  pod: "Pod",
   first: "the first full scan after install",
+} as const;
+
+// What a scan runs as, by where Warden is hosted, and what the console can say of one that has written no summary yet.
+export const scanHostWords = (ecs: boolean) => (ecs ? ON_ECS : ON_EKS);
+const ECS_UNFINISHED =
+  "The scan task has not finished writing its run summary yet. Check the stopped or running scanner task in Amazon ECS.";
+const ON_ECS = { unit: "task", label: "Task", active: ECS_UNFINISHED, unseen: ECS_UNFINISHED } as const;
+const ON_EKS = {
+  unit: "pod",
+  label: "Pod",
+  active: "The scan has not finished writing its run summary yet. The scan job is still active.",
+  unseen:
+    "The scan has not finished writing its run summary yet. Cluster access is unconfirmed, so the console cannot tell whether the scan job is still running. Check the scanner job in your cluster.",
 } as const;
 
 // Runs, Alerts column: what the run's own notification round recorded, and nothing it did not. The record says how many

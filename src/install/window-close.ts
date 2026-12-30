@@ -265,6 +265,15 @@ export async function sealSample1(
   });
 }
 
+/** The manifest a sealed window was opened under: its close names the terminal proof, and that proof the manifest. */
+export async function sealedRetainedManifest(blobs: ProofStore, sealed: Sample) {
+  const [, source] = readWindowCloseEvidence(closeManifest, decodeBlob(await verifiedBlob(blobs, sealed.manifest)));
+  const terminal = decodeBlob(await verifiedBlob(blobs, source[14]));
+  if (!Array.isArray(terminal) || terminal[0] !== "terminal-epochs-v3" || typeof terminal[1] !== "string")
+    throw hold("The sealed deployment has no readable terminal proof.");
+  return readRetainedManifest(blobs, terminal[1], sealed.sourceEpoch);
+}
+
 async function material(port: Closing, head: CloseHead, approval: Approval): Promise<CloseMaterial> {
   const s = head.state.sample;
   if (!s || "kind" in s) throw hold("The deploy window has no ordinary close sample.");
@@ -483,13 +492,13 @@ export function finalizingClaims(port: Closing & { readonly untag: (keys: readon
         return actual;
       };
       await check();
+      /** The complete inventory, then the fence and authority: the head it returns was read after every fact. */
       const observe = async (pairs: Pairs) => {
-        const { current } = await check();
-        const found = await port.inventory(current.state.lease?.until);
-        const fuse = checkedInventory(current.state, found, pairs);
+        const found = await port.inventory(head.state.lease?.until);
+        const fuse = checkedInventory(head.state, found, pairs);
         if (fuse !== sealed.fuse) throw hold("The retained deploy fuse changed after the close was claimed.");
-        await check();
-        return fuse;
+        const { current } = await check();
+        return { fuse, current };
       };
       let running = false;
       return Object.freeze({
@@ -550,8 +559,7 @@ export function finalizingClaims(port: Closing & { readonly untag: (keys: readon
                         time.lower < pending.lastSignedAmzDate + CLOSE_SIGNED_HORIZON_MS)
                     )
                       throw hold("The signed IAM request does not match the sealed deploy-window cleanup.");
-                    await observe(retained.pairs);
-                    head = await journal.replace((await check()).current, {
+                    head = await journal.replace((await observe(retained.pairs)).current, {
                       ...head.state,
                       pending: {
                         ...pending,
@@ -579,7 +587,7 @@ export function finalizingClaims(port: Closing & { readonly untag: (keys: readon
                 throw error;
               }
             }
-            const finalFuse = await observe([]);
+            const { fuse: finalFuse } = await observe([]);
             const final = await save(
               blobs,
               windowCloseBytes([
@@ -592,8 +600,7 @@ export function finalizingClaims(port: Closing & { readonly untag: (keys: readon
                 finalFuse,
               ]),
             );
-            const verified = (await check()).current;
-            await observe([]);
+            const verified = (await observe([])).current;
             const released = await journal.replace(verified, {
               ...verified.state,
               phase: "released",

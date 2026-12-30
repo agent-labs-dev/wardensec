@@ -85,7 +85,7 @@ it("names a partial quick look's reason and actual start delay", async () => {
   const h = await consoleWithLooks();
   const page = (await h.get(VIEWER, "/runs")).body;
   const row = page.match(/<tr><td>12 Sep 2026, 09:30:24 UTC.*?<\/tr>/s)?.[0];
-  expect(row).toContain("partly read");
+  expect(row).toContain("not all read");
   expect(row).toContain("The live-event read did not complete. Started 324 s late.");
 });
 

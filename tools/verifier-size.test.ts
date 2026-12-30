@@ -218,7 +218,123 @@ import { ROOT, trustPathBuild } from "./build-lambda.js";
 // loaded tip, a replayed manifest re-checks each target live, a signed act's cap slots name the act so a retry
 // reuses them, and the entry-refused log event joins the catalogue.
 // Measured at 62,583 total, 29,491 verifier and 20,120 kernel lines with no slack.
-const BUDGET = Object.freeze({ total: 62_583, verifier: 29_491, kernel: 20_120 });
+// +94 total, one of them in the verifier. The shared AWS clients send a throttled or failed read again inside the
+// caller's own deadline, signed afresh (awslite/retry.ts), and send every write once. The verifier's paced trail
+// lookups turn that off. Measured at 62,677 total, 29,492 verifier and 20,120 kernel lines with no slack.
+// +758 kernel, all in the total: the release archive now holds v0.1.0's six trust files (data, 757 lines with their
+// index and manifest), so a later release still reads an install that adopted v0.1.0, and the fold takes a release's
+// params.json hash from its verified release.txt when no adoption signed one.
+// Measured at 63,429 total, 29,486 verifier and 20,878 kernel lines.
+// +97 total: awslite VPC endpoint policy bounds, proxy TLS connect deadline, and retry budget caps across
+// src/awslite/{http,proxy,retry,protocol,s3}.ts and src/net/http.ts. Verifier and kernel lines are unchanged.
+// Measured at 63,526 total, 29,486 verifier and 20,878 kernel lines.
+// +76 verifier: an undo restores the network and metadata before the instance goes back into service
+// (reconcile.ts serviceLast), restores the security groups that are left and names the deleted ones (hands/ec2.ts),
+// waits for a draining instance and names a group at its maximum size (hands/asg.ts), and the trail check reads a
+// scaling group's write only when it moves this instance (hands/transport.ts).
+// Measured at 63,602 total, 29,568 verifier and 20,878 kernel lines with no slack.
+// +83 total, +76 verifier: a pod's isolation is offered, made and confirmed only while no other network policy admits the
+// pod's traffic. hands/kube.ts +72 (the namespace's policies read, one selector judged against the pod's labels, the
+// same check before each write and before a confirmation), hands/containment.ts +4 (the check a confirmation asks, which
+// an undo never does), and the words for each refusal and for a hold someone lifts (defend/words.ts, plan-words.ts) +7.
+// Measured at 63,685 total, 29,644 verifier and 20,878 kernel lines with no slack.
+// +20, all in the verifier: a pod whose isolation cannot be shown to hold is refused for that reason and never as gone,
+// for one action and for a case with no step left. plan-refs.ts +8 (the closed reasons), steps-plans.ts +12 (the hand's
+// answer read as one of them, on both paths).
+// Measured at 63,705 total, 29,664 verifier and 20,878 kernel lines with no slack.
+// +34, all in the verifier: a live isolation pages when its shared group is opened or its host gains an interface, and
+// is put back from a third group once it was read back (hands/ec2.ts +2, reassert.ts +21); an overdue box gets one undo
+// before it is given up (revert.ts +2); and a plan step's or firing's refused rollback ends within ten minutes, read as
+// failed only once nothing of it is left (reconcile.ts +9).
+// Measured at 63,739 total, 29,698 verifier and 20,878 kernel lines with no slack.
+// +137 total, +123 verifier: a hold lost and not put back, and an undo that is late, each reach a person as an alert.
+// reassert.ts +34 (the three losses, each paged once; an opened group ends no other host's hold), hands/ec2.ts +20 (the
+// group and the interfaces read around an isolated host, a terminated host read as gone), hands/common.ts and
+// hands/transport.ts +1 each; reconcile.ts +33 and revert.ts +13 (a late undo recorded once and still tried, an undo
+// given up only after a call was made or its checks had their time); undone-by.ts +5 (an interface move that stands is
+// not hidden by a later write); echo.ts +12 and steps.ts +4 (the alert mail). The words are defend/words.ts +14.
+// Measured at 63,876 total, 29,821 verifier and 20,878 kernel lines with no slack.
+//
+// An undo and a hold say what really happened, and each inverse has one sender: reassert.ts +85 (three rounds per item
+// with an unanswered call counted once, each step judged alone, losses kept beside a failed read, a page for a hold not
+// read); undone-by.ts +39 (which writes can undo a step, from their parameters); hands/ec2.ts +28, hands/transport.ts
+// +12, hands/asg.ts +3 and hands/common.ts +3 (a host read back before it leaves standby, each interface of a gone host
+// read by id, protection by this install's own id); revert.ts +16, reconcile.ts +11 and plan/execute.ts +1 (what a run
+// came to decides late or stuck, and a step given up on settles its plan); echo.ts +16 and steps.ts +7 (a plan's hold
+// mail); steps-plans.ts +12 (a protected host's refusal pages); steps-hold.ts +7 (one trail lookup per item). The words
+// are defend/words.ts +4.
+// Measured at 64,120 total, 30,061 verifier and 20,878 kernel lines with no slack.
+//
+// +200 verifier, all in the total: live holds are undone, renewed and checked between a release's adoption and its stack
+// step; the verifier's own pause stops acts, plans, follow items and standing orders until a signed resume ends it; a
+// firing's slots name their claimant, so a lost record is finished or paged and a spent order leaves the event to the
+// next; and an access entry's principal is checked against the protected list by its unique id.
+// Measured at 63,905 total, 29,864 verifier and 20,878 kernel lines with no slack.
+// +141 total, +132 verifier: recovery makes no first call for an act, a plan step or a firing under any pause, and says
+// so by mail and in the plan's outcome (steps-acts.ts -2, steps.ts +12, echo.ts +3, plan/execute.ts +4); a hold undone or
+// an order left waiting in an unfinished upgrade pages once (upgrade-gap.ts +48, notice-claim.ts +15, main.ts +4,
+// reassert.ts +4, steps-hold.ts +3); a follow clause's closing check goes on past one sweep's reads (follow/step.ts +16);
+// another principal's use of a fence policy is counted (hands/iam-fence.ts +5, trail-confirm.ts +2); and the console
+// reads the end of the verifier's own pause from the verifier's rule (authority.ts +18). Outside it +9: the words
+// (defend/words.ts +8) and the closed event list's defend.fence.outside line.
+// Measured at 64,046 total, 29,996 verifier and 20,878 kernel lines with no slack.
+// +80 total, +78 verifier: an event a pause discards is recorded, so no later delivery of it fires, and paged with a
+// count (standing/firing.ts +25, standing/step.ts +28, upgrade-gap.ts +25, and the words in defend/words.ts +2);
+// recovery sends a first call again only when nothing new is barred or a change of its own is proven (reconcile.ts +11,
+// steps-hold.ts +1, steps-acts.ts -11); and the orders function reads the authority again after each wait on its queue,
+// before it replays or judges anything (main.ts -1).
+// Measured at 64,126 total, 30,074 verifier and 20,878 kernel lines with no slack.
+// The two sets of changes above were each measured from 63,705 total and 29,664 verifier lines; together they add up,
+// with no line of either lost.
+// Measured at 64,541 total, 30,471 verifier and 20,878 kernel lines with no slack.
+// +46 total, all verifier. Stop a changed restore before a rollback can return the host to service, and
+// index paused events before discarding them so a lost count can be recovered.
+// Measured at 64,587 total, 30,517 verifier and 20,878 kernel lines with no slack.
+// +6 total, all verifier. Recheck the host within the restore read-back window before a mismatch stops the undo.
+// Measured at 64,593 total, 30,523 verifier and 20,878 kernel lines with no slack.
+// +18, all in the verifier: a Defend event that needs a person and cannot be worded pages with fixed words instead of
+// nothing, decided by the ledger entry (echo.ts unwordedAlert, steps.ts NEEDS_PERSON and needsPerson), and the console
+// origin that no mail reads is gone with its refusal.
+// Measured at 64,611 total, 30,541 verifier and 20,878 kernel lines with no slack.
+// +1 total: the log event for a health file a worker could not touch joins the catalogue (src/obs/events.ts).
+// Measured at 64,612 total, 30,541 verifier and 20,878 kernel lines with no slack.
+// +13 total, all verifier. A discard under a pause fills the event's slot too, up to 10,000 slots, so v0.1.0 never acts
+// on it after a rollback (standing/firing.ts +4, main.ts +3), and a lost count still knows such a slot from a claim
+// (upgrade-gap.ts -3); and a call CloudFormation makes for a caller without history is held for a person, never acted on
+// (standing/trigger.ts +9).
+// Measured at 64,625 total, 30,554 verifier and 20,878 kernel lines with no slack.
+// +38 total, all verifier. A discard takes a numbered place below the cap, so concurrent wakes never fill past it, and
+// an event whose slot write failed stays on its queue until the slot is filled (standing/firing.ts +20, main.ts -1); a
+// discard is counted only once it reads back as its own (standing/step.ts +10); and T3 and T4 hold a call CloudFormation
+// made for its caller (standing/trigger.ts +9).
+// Measured at 64,663 total, 30,592 verifier and 20,878 kernel lines with no slack.
+// +10 total, all verifier. A discard is recorded before its place is taken and names where that search began, so an event
+// whose write failed finds its own place again below the slots held by then (standing/firing.ts +10).
+// Measured at 64,673 total, 30,602 verifier and 20,878 kernel lines with no slack.
+// +13 total, +13 kernel: the fold keeps the order it applied the adoptions in, and names the two releases each setting
+// is judged by, the one it names and the one in force where it was signed, so a return is held when an older release
+// could not read one.
+// +8 total, +8 kernel: a vetoed decision says until when a countermand can restore it, by the same rule the stand-down's
+// own view uses, so a return is held while a vetoed adoption can still come back.
+// -1 total, -1 kernel: a vetoed decision always carries the end of its countermand window, and each reader compares it
+// with its own reading of the time, so a clock that runs ahead cannot hide a veto that can still be reversed.
+// Measured at 64,693 total, 30,602 verifier and 20,898 kernel lines with no slack.
+// +5 total, all verifier: a plan step's write that met a server error stays unanswered unless a retry succeeds, so its
+// undo is never skipped as if nothing had been written (plan/retry.ts).
+// Measured at 64,698 total, 30,607 verifier and 20,898 kernel lines with no slack.
+// +22 total, all verifier: any 5xx leaves a plan step's write unanswered, a throttling code on one included, and no
+// retry is sent at or after the box's end (plan/retry.ts +5); recovery sends no forward call past the box
+// (reconcile.ts +1); and a step left in flight keeps its throttle wait for recovery to record (plan/execute.ts +16).
+// Measured at 64,720 total, 30,629 verifier and 20,898 kernel lines with no slack.
+// +35 total, all verifier: a plan step's box is measured by a monotonic clock and its own sleeps beside the wall clock,
+// so a wall clock set back never gives a write more time (plan/retry.ts +20, steps-plan-acts.ts +1, plan/execute.ts
+// +2); and a wait that ended before the step had a session is recorded too (plan/execute.ts +12).
+// Measured at 64,755 total, 30,664 verifier and 20,898 kernel lines with no slack.
+// +11 total, all verifier: the hands ask a plan step's deadline again before each write, so a wall clock set back while
+// they read gives that write no more time (plan/retry.ts +6, hands/transport.ts +3, reconcile.ts +1); and a step whose
+// box ends before its first call says why it was not started (plan/execute.ts +1).
+// Measured at 64,766 total, 30,675 verifier and 20,898 kernel lines with no slack.
+const BUDGET = Object.freeze({ total: 64_766, verifier: 30_675, kernel: 20_898 });
 
 /** The lines of a TypeScript source that hold a token: comments and whitespace are trivia, so they never count. */
 function codeLines(text: string): number {

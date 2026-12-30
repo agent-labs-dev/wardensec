@@ -216,8 +216,11 @@ export const V035: Rule = {
       const user = users.get(userH);
       if (user === undefined || inUse.length < SHARED_KEYS) continue;
       const created = inUse.flatMap((k) => (k.created === null ? [] : [k.created]));
-      if (created.length < SHARED_KEYS || Math.max(...created) - Math.min(...created) < SHARED_APART_DAYS * DAY_MS)
-        continue;
+      if (created.length < SHARED_KEYS) continue;
+      // Every rotation of an older key makes two keys far apart: the newer one must have outlived a rotation too.
+      const newest = Math.max(...created);
+      const apart = SHARED_APART_DAYS * DAY_MS;
+      if (newest - Math.min(...created) < apart || now - newest < apart) continue;
       out.push(
         finding(
           V035,

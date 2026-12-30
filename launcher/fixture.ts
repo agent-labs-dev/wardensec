@@ -54,13 +54,22 @@ export const ROOT2 = rootText({
 });
 
 /** `date` is the release's index line date; `created`, its release.txt commit time, is that date unless given. */
-export type Rel = { name: string; seq: number; date: string; created?: string; channel: "stable" | "candidate" };
+export type Rel = {
+  name: string;
+  seq: number;
+  date: string;
+  created?: string;
+  channel: "stable" | "candidate";
+  /** The release's own launcher file. The stand-in releaseFiles makes is under stored signatures and signs no helpers. */
+  launcher?: string;
+};
 export type IndexSpec = {
   serial: number;
   prev: string;
   root?: number;
   expires?: string;
   releases: Rel[];
+  /** Release names, revoked for a security flaw. A name can carry another reason: "v1.1.0 broken". */
   revoke?: string[];
   /** `withdraw <seq>` lines, after the revokes. */
   withdraw?: number[];
@@ -79,7 +88,7 @@ export function indexText(o: IndexSpec, shaOf: (r: Rel) => string): Buffer {
       `issued ${o.issued ?? ago(10 * DAY)}`,
       `expires ${o.expires ?? iso(NOW + 30 * DAY)}`,
       ...o.releases.map((r) => `release ${r.name} ${r.seq} ${shaOf(r)} ${r.date} ${r.channel}`),
-      ...(o.revoke ?? []).map((n) => `revoke ${n} cve`),
+      ...(o.revoke ?? []).map((n) => (n.includes(" ") ? `revoke ${n}` : `revoke ${n} cve`)),
       ...(o.withdraw ?? []).map((n) => `withdraw ${n}`),
       `minimum ${o.minimum ?? 0}`,
       `installer ${sha("installer")}`,
@@ -89,11 +98,16 @@ export function indexText(o: IndexSpec, shaOf: (r: Rel) => string): Buffer {
   );
 }
 
+/** The launcher line that signs the two local look helpers, as tools/launcher.ts writes it. */
+export function trialPins(viewer: string, host: string): string {
+  return `set -eu; WD_TRIAL_HELPER_SHA256=${sha(viewer)} WD_TRIAL_HOST_SHA256=${sha(host)}`;
+}
+
 /** The files of one release: small stand-ins for the images, and the launcher file itself. */
 export type ReleaseFiles = { warden: Buffer; "release.json": Buffer; [name: string]: Buffer };
 export function releaseFiles(r: Rel): ReleaseFiles {
   return {
-    warden: Buffer.from(`#!/bin/sh\necho launcher ${r.name}\n`),
+    warden: Buffer.from(r.launcher ?? `#!/bin/sh\necho launcher ${r.name}\n`),
     // The stub engine reads the ids a load produces from the image file itself.
     "image-linux-amd64.oci.tar": Buffer.from(`ids ${imageIds(r, "amd64").join(" ")}\n`),
     "image-linux-arm64.oci.tar": Buffer.from(`ids ${imageIds(r, "arm64").join(" ")}\n`),

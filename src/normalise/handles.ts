@@ -124,19 +124,28 @@ export interface HandleTableOptions {
 // normaliser never sees the key.
 export type KeyedHasher = (value: string) => KeyedHash;
 
+export interface RekeyingHasher {
+  keyed: KeyedHasher;
+  // prev → current, for every value `keyed` hashed.
+  rekey: Map<KeyedHash, KeyedHash>;
+  // A hasher over its own copy of the map. What this one hashes afterwards stays out of that copy.
+  detach: () => RekeyingHasher;
+}
+
 // Wraps the current hasher so every value hashed this run is also hashed under the previous key, recording prev →
 // current.
 export function withRekey(
   current: KeyedHasher,
   prev: KeyedHasher,
-): { keyed: KeyedHasher; rekey: Map<KeyedHash, KeyedHash> } {
-  const rekey = new Map<KeyedHash, KeyedHash>();
+  known: ReadonlyMap<KeyedHash, KeyedHash> = new Map(),
+): RekeyingHasher {
+  const rekey = new Map(known);
   const keyed: KeyedHasher = (value) => {
     const h = current(value);
     rekey.set(prev(value), h);
     return h;
   };
-  return { keyed, rekey };
+  return { keyed, rekey, detach: () => withRekey(current, prev, rekey) };
 }
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";

@@ -12,7 +12,7 @@ padding:var(--s-3) var(--s-5);border:var(--hairline) solid var(--line-3);border-
 .case-bar-more .case-bar-basis{flex-basis:auto}
 .case-bar-exposed{color:inherit}
 .case-bar-live{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-3);font:var(--w-regular) var(--t-13)/1.3 var(--mono)}
-.live-dot{display:inline-block;width:8px;height:8px;background:var(--fg-1);opacity:.4}
+.live-dot{display:inline-block;width:8px;height:8px;background:var(--fg-1);opacity:.5}
 .cc.cc-pulse .live-dot{opacity:1}
 .cc.stale .live-dot{background:var(--fg-3);opacity:1}
 .case-bar.case-suspected{border-color:var(--fg-1)}
@@ -40,7 +40,9 @@ main .case-bar p.case-bar-since{flex-basis:100%;margin:0;max-width:none;font-siz
 .cc-cases+.delivery-line>a{display:inline-flex;align-items:center;min-height:var(--h-button)}
 .cc-cases+.delivery-line time{white-space:nowrap}
 
-/* the headline and its figures */
+/* the headline and its figures; under attack the head is the same red band as on Home */
+.cc-headline.case-attack{margin:0 0 var(--s-4);padding:var(--s-4) var(--s-5);border-left:6px solid var(--attack-line);border-radius:var(--r);background:var(--attack-fill)}
+.cc-headline.case-attack .page-head{margin-bottom:0}
 .cc-headline h1{max-width:42ch;text-wrap:balance;margin:0 0 var(--s-2)}
 .cc-headline p.cc-count{margin:0 0 var(--s-2);max-width:none;font-size:var(--t-15);color:var(--fg-2)}
 .cc-headline p.cc-created{margin:0 0 var(--s-2);max-width:none;font-size:var(--t-15);color:var(--fg-2)}
@@ -52,9 +54,8 @@ main .case-bar p.case-bar-since{flex-basis:100%;margin:0;max-width:none;font-siz
 .cc-note{font-size:var(--t-13);color:var(--fg-3)}
 .cc .muted-line{color:var(--fg-3)}
 .cc .mono{font-family:var(--mono)}
-.cc-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:0 var(--s-4);align-items:start}
-.cc-foot{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-@media (max-width:1100px){.cc-grid,.cc-foot{grid-template-columns:minmax(0,1fr)}}
+.cc-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 var(--s-4);align-items:start}
+@media (max-width:1100px){.cc-grid{grid-template-columns:minmax(0,1fr)}}
 .cc-section h2{margin-top:0}
 .cc .count{color:var(--fg-3);font-weight:var(--w-regular);font-variant-numeric:tabular-nums}
 
@@ -64,7 +65,7 @@ main .case-bar p.case-bar-since{flex-basis:100%;margin:0;max-width:none;font-siz
 .plan-meta{font-size:var(--t-13);color:var(--fg-3)}
 main ol.steps{list-style:none;padding:0;margin:var(--s-2) 0 var(--s-3);max-width:none}
 main ol.steps li.step{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:var(--s-2);margin:0;padding:var(--s-15) 0;
-border-top:var(--hairline) solid var(--line-1);font-size:var(--t-13);line-height:var(--lh-row);color:var(--fg-2)}
+border-top:var(--hairline) solid var(--line-1);font-size:var(--t-15);line-height:var(--lh-row);color:var(--fg-2)}
 .step-n{display:inline-flex;align-items:center;justify-content:center;width:var(--s-6);height:var(--s-6);background:var(--bg-2);border:var(--hairline) solid var(--line-1);border-radius:var(--r);font-family:var(--mono);color:var(--fg-1)}
 .step-result{display:block;color:var(--fg-3)}
 .step-status{font:var(--w-semibold) var(--t-13)/1.6 var(--mono);color:var(--fg-3);white-space:nowrap}
@@ -144,7 +145,8 @@ main table.actors td:empty,main table.evidence td:empty{display:none}
 }
 
 /* the swarm lineage tree */
-.lineage-wrap{overflow-x:auto;margin:0 0 var(--s-3)}
+/* The tree is drawn at its own size, so its letters stay 13px; a wide one scrolls inside this frame. */
+.lineage-wrap{overflow-x:auto;margin:0 0 var(--s-3);padding:var(--s-3);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
 svg.lineage{display:block;min-width:560px;height:auto}
 .lineage text{font:var(--w-regular) var(--t-13)/1 var(--mono);fill:var(--fg-3)}
 .lineage text.ln-gen{font:var(--w-semibold) var(--t-13)/1 var(--sans);fill:var(--fg-1)}
@@ -210,7 +212,7 @@ main ol.case-list{list-style:none;padding:0;margin:0 0 var(--s-5);max-width:none
 /* The list's frame is a floor (:where adds nothing), so a status border below always wins: an attack row is red. */
 main :where(ol.case-list) li.case-row{margin:0 0 var(--s-3);border:var(--hairline) solid var(--line-1);border-left-width:4px;border-radius:var(--r);background:var(--bg-1)}
 li.case-row.case-suspected{border-left-color:var(--fg-1)}
-li.case-row.case-attack{border-color:var(--attack-line)}
+li.case-row.case-attack{border-color:var(--attack-line);background:var(--attack-fill)}
 li.case-row.case-blind{border-color:var(--wd-caution)}
 /* The link carries the row's padding, so the row itself takes none: two paddings left 40px of ground on its left. */
 main ol.case-list li.case-row{padding:0}
@@ -230,7 +232,7 @@ main .case-row p.case-headline{margin:var(--s-2) 0 var(--s-3);font:var(--type-se
 @media (max-width:1100px){.case-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:600px){.case-facts{grid-template-columns:minmax(0,1fr)}}
 .case-facts dt{font-size:var(--t-13);color:var(--fg-3)}
-.case-facts dd{margin:0;font-size:var(--t-13);color:var(--fg-1)}
+.case-facts dd{margin:0;font-size:var(--t-15);color:var(--fg-1)}
 .case-facts .muted{color:var(--fg-3)}
 main .case-row p.case-conf{margin:0;font-size:var(--t-13);color:var(--fg-3)}
 

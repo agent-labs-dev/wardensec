@@ -14,6 +14,7 @@ export type ScannedFindings = Parameters<typeof boardFeatureStates>[1];
 import type { Feature, LiveSnapshot } from "../model/cases.js";
 import { quotedHtml } from "../model/cases.js";
 import { PROACTIVE_WORDS } from "../words/proactive.js";
+import { STATUS_WORDS } from "../words/status.js";
 import { findingPath } from "./findings.js";
 
 // ---- what Warden costs ----
@@ -52,7 +53,7 @@ export function costsSection(
 
 // ---- make Warden better ----
 
-const STATE_WORDS = { off: "Off", partial: "Partly on", unknown: "Not checked", on: "On" } as const;
+const STATE_WORDS = { off: "Off", partial: "Partly on", unknown: STATUS_WORDS.unknown, on: "On" } as const;
 
 function advisorRow(r: AdvisorRow, unchecked: boolean): string {
   const path = r.finding === undefined ? null : findingPath(r.finding.fid);
@@ -84,13 +85,6 @@ export function unadoptedPackRows(board: DashboardInput | null, adopted?: readon
     }
   }
   return rows;
-}
-
-export function homePackSection(board: DashboardInput | null, adopted?: readonly string[] | null): string {
-  const rows = unadoptedPackRows(board, adopted);
-  return rows.length === 0
-    ? ""
-    : `<section class="now-sect more-sect" data-sect="pack-inputs" id="pack-inputs"><h2>Make Warden better</h2><ol class="features">${rows.join("")}</ol></section>`;
 }
 
 function observedFeaturePrice(f: Feature, catalog: readonly AdvisorRow[]): string {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { canon } from "../authority/kernel/canon.js";
 import { adoptFields } from "../console/stocked-releases.js";
 import { AwsCallError, type AwsCaller } from "../install/aws-call.js";
@@ -25,10 +25,20 @@ import {
   upgradeBillingScope,
 } from "./deployment-review.js";
 
+// The same nonces in every run. The first one of a test repeats one byte. A plan of several stacks needs different ones,
+// because its order follows from them.
+const random = vi.hoisted(() => ({ draws: 0 }));
 vi.mock("node:crypto", async (load) => ({
   ...(await load<typeof import("node:crypto")>()),
-  randomBytes: (size: number) => Buffer.alloc(size, 0xa7),
+  randomBytes: (size: number) => {
+    const bytes = Buffer.alloc(size, 0xa7);
+    bytes.writeUInt32BE((0xa7a7a7a7 + random.draws++) >>> 0);
+    return bytes;
+  },
 }));
+beforeEach(() => {
+  random.draws = 0;
+});
 
 it("preserves the adoption bytes read by the pre-deployment console", () => {
   const legacy = readFileSync(

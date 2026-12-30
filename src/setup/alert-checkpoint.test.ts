@@ -236,6 +236,28 @@ describe("A1: waitForAlertCheckpoint, the run's one wait for a person", () => {
     }
   });
 
+  it.each([
+    ["AccessDenied", 403, "Ask your AWS administrator"],
+    ["Throttling", 429, "Wait for AWS to respond again"],
+  ])("explains %s when reading the deploy window without exposing the provider message", async (code, status, next) => {
+    const error = new AwsCallError("iam", "ListAttachedRolePolicies", code, status, "provider detail");
+    const t = base({ state: () => "pending", deployGrant: () => Promise.reject(error) });
+    const out = await waitForAlertCheckpoint(t.input);
+    expect(out).toMatchObject({ state: "stopped", waited: false });
+    if (out.state !== "stopped") throw new Error("expected a stop");
+    expect(out.stop.replace(/\s+/g, " ")).toContain(`iam:ListAttachedRolePolicies (HTTP ${status}, ${code})`);
+    expect(out.stop.replace(/\s+/g, " ")).toContain(next);
+    expect(out.stop).not.toContain("provider detail");
+  });
+
+  it("uses the session outcome when the deploy-window read sees an expired session", async () => {
+    const error = new AwsCallError("iam", "ListAttachedRolePolicies", "ExpiredToken", 403);
+    const t = base({ state: () => "pending", deployGrant: () => Promise.reject(error) });
+    expect(await waitForAlertCheckpoint(t.input)).toMatchObject({ state: "session", waited: false, polls: 0 });
+    expect(t.said.flat().join(" ")).toContain("session expired while checking the deploy window");
+    expect(t.c.waits).toEqual([]);
+  });
+
   it("ends the wait at its bound with each topic's exact status and the resume command, the window closed", async () => {
     const t = base({ state: (topic) => (topic === NOTICE_TOPIC_NAME ? "confirmed" : "pending") });
     const out = await waitForAlertCheckpoint(t.input);

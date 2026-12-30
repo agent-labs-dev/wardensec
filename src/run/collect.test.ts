@@ -19,6 +19,7 @@ import { SnapshotManifest, stateKeys } from "../model/manifest.js";
 import { keyedHasher } from "../normalise/__fixtures__/ctx.js";
 import { emberSetSignal } from "../normalise/ember-observation.js";
 import { withRekey } from "../normalise/handles.js";
+import { loadCatalog } from "../rules/catalog.js";
 import { emptyAggregates } from "../state/aggregates.js";
 import type { Snapshot } from "../state/s3.js";
 import { makeTempDir } from "../testing/__fixtures__/temp.js";
@@ -34,6 +35,7 @@ import {
 import { IDC_USER, LITE_REQUESTS, parameterCalls, secretsCalls } from "./__fixtures__/estate-identity.js";
 import { policyCalls } from "./__fixtures__/estate-policies.js";
 import {
+  bucketsHeld,
   c1bControlFor,
   clustersIn,
   collectorFor,
@@ -43,6 +45,7 @@ import {
   permissionSetsMemory,
   permissionSetsReadBefore,
   S3_CONTROL_UNROUTED,
+  S3_DETAIL_BUCKETS,
   S3_SLICE_CALLS,
   SECOND_WAVE_RESERVE_SHARE,
   SETS_HISTORY_MAX,
@@ -218,6 +221,60 @@ describe("trailBucketFor", () => {
 
   it("names the code the unrouted S3 Control read is declared with", () => {
     expect(S3_CONTROL_UNROUTED).toBe("S3ControlUnrouted");
+  });
+});
+
+it("publishes the daily bucket limit the scan keeps", () => {
+  const what = loadCatalog().rules.find((r) => r.id === "V-015")?.what;
+  expect(what).toContain(`up to ${S3_DETAIL_BUCKETS} per account a day`);
+});
+
+describe("bucketsHeld", () => {
+  const current = keyedHasher("current-key");
+  const previous = keyedHasher("previous-key");
+  const bucket = (eid: string, name: string, key = current) => ({
+    eid,
+    kind: "s3.bucket",
+    resource: { stable_id_h: key(name) },
+  });
+  const finding = (ref: string, over: Partial<Finding> = {}) => ({
+    rule_id: "V-015",
+    state: "OPEN",
+    account: HUB,
+    facts: { bucket_ref: ref },
+    ...over,
+  });
+  const composition = (evidence: unknown[], findings: unknown[]) =>
+    ({
+      baselineSnapshot: { evidence },
+      baselineBoard: { findings },
+      rekey: undefined,
+    }) as unknown as Pick<Composition, "baselineBoard" | "baselineSnapshot" | "rekey">;
+
+  it("names the buckets with an open V-015 finding in this account, and no others", () => {
+    const evidence = ["open", "resolved", "other-rule", "other-account", "clean"].map((n) => bucket(`e-${n}`, n));
+    const c = composition(evidence, [
+      finding("e-open"),
+      finding("e-resolved", { state: "RESOLVED" }),
+      finding("e-other-rule", { rule_id: "V-024" }),
+      finding("e-other-account", { account: MEMBER }),
+    ]);
+    expect([...bucketsHeld(c, HUB)]).toEqual([current("open")]);
+    expect(bucketsHeld({ ...c, baselineBoard: null }, HUB).size).toBe(0);
+    expect(bucketsHeld({ ...c, baselineSnapshot: null }, HUB).size).toBe(0);
+  });
+
+  it("names the buckets with an open outside grant, by the record the finding cites", () => {
+    const grant = (ref: string) => finding(ref, { rule_id: "V-011", facts: {}, evidence: [{ ref }] } as object);
+    const queue = { ...bucket("e-queue", "queue"), kind: "sqs.queue" };
+    const c = composition([bucket("e-shared", "shared"), queue], [grant("e-shared"), grant("e-queue")]);
+    expect([...bucketsHeld(c, HUB)]).toEqual([current("shared")]);
+  });
+
+  it("carries a bucket hashed under the previous key to the current one", () => {
+    const c = composition([bucket("e-open", "open", previous)], [finding("e-open")]);
+    const rekey = new Map([[previous("open"), current("open")]]);
+    expect([...bucketsHeld({ ...c, rekey }, HUB)]).toEqual([current("open")]);
   });
 });
 

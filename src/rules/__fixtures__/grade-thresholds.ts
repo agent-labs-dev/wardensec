@@ -3,6 +3,7 @@ import type { RuleCtxInput } from "../ctx.js";
 import { ACCOUNT, baseInput, event, REGION, REGION2, regionalInput } from "./estate.js";
 import { flowEgressRecord, flowSourceRecord } from "./flow.js";
 import { changeOf, keys } from "./V-006.js";
+import { h32, orgRecords, POD_IDENTITY_ACTIONS, podIdentityRecord, roleRecord } from "./V-009.js";
 import { flowReceipts, sweepEvents } from "./V-017.js";
 import { ALICE_H, NEW_NET, warmAggregates } from "./V-017a.js";
 import { configChangeEstate, poolSeedingEstate, walkAndBurstEstate } from "./V-020a.js";
@@ -246,4 +247,44 @@ export const thresholdRows: Row[] = [
     name: `a workload uses only ${field}`,
     input: () => v031Input([postureRecord("k8s.workload", "host", { [field]: true })]),
   })),
+  {
+    id: "V-017",
+    name: "one write among calls in ten Regions during a minute",
+    input: () => {
+      const [first] = sweepEvents({ writes: 1 });
+      if (!first) throw Error("missing sweep event");
+      return logs(
+        repeat(first, 10).map((e, i) => ({
+          ...e,
+          read_only: i > 0,
+          region: `us-test-${String.fromCharCode(97 + i)}-1`,
+        })),
+      );
+    },
+  },
+  {
+    id: "V-009",
+    name: "any principal of the organization that was read",
+    input: () =>
+      baseInput({
+        evidence: [
+          ...orgRecords(),
+          roleRecord("shared", [
+            { any: true, condition: [{ op: "StringEquals", key: "aws:PrincipalOrgID", values: [h32("o-example")] }] },
+          ]),
+        ],
+      }),
+  },
+  {
+    id: "V-009",
+    name: "an unprivileged role an association binds to a pod",
+    input: () =>
+      baseInput({
+        evidence: [
+          ...orgRecords(),
+          roleRecord("worker", [{ action: POD_IDENTITY_ACTIONS, service: ["pods.eks.amazonaws.com"] }]),
+          podIdentityRecord("worker"),
+        ],
+      }),
+  },
 ];

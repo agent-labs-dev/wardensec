@@ -24,7 +24,7 @@ async function wiredHarness() {
 }
 
 describe("shell error shape, bad query handling, and fragment safety", () => {
-  it("renders one canonical error shape with distinct 404 vs 405 causes and canonical Back to Home label", async () => {
+  it("renders one canonical error shape with distinct 404 vs 405 causes and a way on from each", async () => {
     const h = await wiredHarness();
     const cases = [
       { kind: "unknown route", run: () => h.get(VIEWER, "/no-such-page"), status: 404 },
@@ -37,14 +37,18 @@ describe("shell error shape, bad query handling, and fragment safety", () => {
       expect(res.status, tc.kind).toBe(tc.status);
       expect(res.body, tc.kind).toContain("data-error-page");
       expect(res.body, tc.kind).toContain(`data-error-status="${tc.status}"`);
-      expect(res.body, tc.kind).toContain("Back to Home");
+      expect(res.body, tc.kind).toContain(
+        tc.status === 404
+          ? '<p class="error-back"><a href="/">Home</a><a href="/findings">Findings</a></p>'
+          : '<a href="/">Back to Home</a>',
+      );
       expect(res.body, tc.kind).not.toContain("Back to Now");
       const cause = /<p class="error-cause">([^<]+)<\/p>/.exec(res.body)?.[1] ?? "";
       expect(cause.length, tc.kind).toBeGreaterThan(10);
       causes.push(cause);
     }
     expect(causes[0]).not.toBe(causes[1]);
-    expect(causes[1]).not.toContain("There is nothing here.");
+    expect(causes[1]).not.toContain("The link may be old or mistyped.");
   });
 
   it("ignores unknown query parameters on /assurance with a canonical notice and Clear link instead of 400", async () => {

@@ -33,7 +33,7 @@ Each is enforced in code, so none of them is negotiable at 03:00.
    the register. [Settings, Watching](/settings#watching) shows it in the clusters row with its Seen column.
 4. **The signing hostname is what every decision is signed for.** Changing it requires launching the console endpoint stack with
    `SigningHostnameChange=discard-every-decision`, and every decision ever recorded stops applying, for good. Neither
-   move needs it if you keep the domain. If you cannot keep the domain, read [Move 2](#move-2--a-new-hub-account) to the
+   move needs it if you keep the domain. If you cannot keep the domain, read the section "Move 2: a new hub account" below to the
    end before you start: this is the only irreversible thing here.
 5. **One instance per account, so there is no overlap window.** The ledger group is one log group per account and the
    dead-man's filter carries no instance dimension, so a second instance posting into the same account keeps the first
@@ -41,7 +41,7 @@ Each is enforced in code, so none of them is negotiable at 03:00.
 
 ---
 
-## Move 1 — a new home cluster, same hub account
+## Move 1: a new home cluster, same hub account
 
 Nothing about the evidence changes. What changes is every value derived from a cluster or a VPC, and those fail closed in
 different places: some at boot, some at the first post, one only under load.
@@ -134,7 +134,7 @@ leaving; everything in AWS stays, because it is the same account.
 
 ---
 
-## Move 2 — a new hub account
+## Move 2: a new hub account
 
 Everything above, plus a new environment side, and one thing you cannot carry.
 

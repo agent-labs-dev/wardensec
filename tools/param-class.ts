@@ -432,6 +432,15 @@ export const CLASSES: Record<string, ParamClass> = {
   SpokeRoleName: d("neutral", "Fixed by the release; watched account are created with this name."),
   // The organisation stack, run by the organisation's administrator.
   TargetOus: k("widens", "The OUs whose accounts get the read role and forwarder, and the guard's member copy."),
+  MemberRegions: d(
+    "quiets",
+    "The other regions with a live forwarder in every member account; its administrator names them on the stack's form.",
+  ),
+  ExistingResourcePolicy: d(
+    "neutral",
+    "Whether the organization has its own resource policy; with yes, its administrator merges Warden's two statements.",
+  ),
+  HubGuards: d("widens", "Its administrator lifts both guards from the hub account during a removal, never the gate."),
   CallAs: d("neutral", "Who runs the member StackSet: the management account, or a delegated StackSets administrator."),
   AdminDoorUntil: d(
     "widens",

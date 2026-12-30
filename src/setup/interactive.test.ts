@@ -17,6 +17,7 @@ import {
   readChangeSetConfirmation,
   readLocalChoice,
   readWalkChoice,
+  trackStackOperation,
 } from "./interactive.js";
 
 // The walk's vocabulary, on its own. The loop that uses it is driven end to end in walk.interactive.test.ts; this
@@ -138,6 +139,40 @@ describe("the change set is AWS's answer, and it is a second thing to read", () 
 describe("Ctrl-C", () => {
   it("says when this run had not asked CloudFormation to execute", async () => {
     expect((await interruptLines(newProgress())).join(" ")).toContain("had not asked CloudFormation to execute");
+  });
+
+  it("says a request in flight is unknown, whatever an earlier step's stack reads", async () => {
+    const readOperation = () => Promise.resolve("UPDATE_COMPLETE");
+    const walk = { act: "A11" as const, stackId: "earlier", readOperation };
+    const stops = [
+      () => false,
+      () => {
+        throw new Error("the journal could not be written");
+      },
+    ];
+    for (const stop of stops) {
+      const said = (await interruptLines({ ...walk, request: { stop } })).join(" ");
+      expect(said).toContain("does not know yet whether AWS started it");
+      expect(said).not.toMatch(/had not asked|idle/);
+    }
+    expect((await interruptLines({ ...walk, stackId: null, request: { stop: () => true } })).join(" ")).toContain(
+      "had not asked CloudFormation to execute",
+    );
+  });
+
+  it("stops a request prepared after Ctrl-C, and forgets one AWS accepted", async () => {
+    const progress = newProgress();
+    const hooks = trackStackOperation(progress, () => Promise.resolve("UPDATE_IN_PROGRESS"));
+    if (!hooks.onPrepared || !hooks.onExecuted) throw new Error("nothing is tracked");
+    let stopped = 0;
+    const request = { stop: () => ++stopped > 0 };
+    hooks.onPrepared(request);
+    expect(stopped).toBe(0);
+    hooks.onExecuted("stack");
+    expect((await interruptLines(progress)).join(" ")).toContain("still in progress");
+    expect(stopped).toBe(0);
+    hooks.onPrepared(request);
+    expect(stopped).toBe(1);
   });
 
   it.each([

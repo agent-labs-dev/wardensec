@@ -1,9 +1,11 @@
 import type { Transport } from "../awslite/http.js";
+import { list, opt, req, str, struct } from "../awslite/shape.js";
 import { amzDate, canonicalRequest } from "../awslite/sigv4.js";
 import { albPolicyClient } from "../awslite/svc/alb-policy.js";
 import { cloudFrontInventoryClient } from "../awslite/svc/cloudfront-inventory.js";
 import { classicElbClient } from "../awslite/svc/elb-classic.js";
 import type { ServiceOptions } from "../awslite/svc/service.js";
+import { parseXmlBody, readXml } from "../awslite/xml.js";
 import type { AuthorityTable, ManifestLimits, Operation, Scope } from "./contract.js";
 import { type OriginHandleField, projectDistribution, validateProjection } from "./projections.js";
 import { classicPolicyNames, classifyResponse, constructRequest, validateHeaders } from "./wire.js";
@@ -17,6 +19,44 @@ interface Ports {
   readonly transport: Transport;
   readonly now?: ServiceOptions["now"];
   readonly handle: (consumer: string, values: Readonly<Record<string, unknown>>) => string;
+}
+
+// The shared listener decoder omits default actions. Read just these fields
+// from the same bounded response, in the same order. No rule or target data leaves the broker.
+const listenerActions = struct({
+  DescribeListenersResult: req(
+    struct({
+      Listeners: opt(
+        list(
+          struct({
+            ListenerArn: req(str({ maxLength: 2048 })),
+            DefaultActions: opt(
+              list(
+                struct({
+                  Type: opt(str({ maxLength: 64 })),
+                  RedirectConfig: opt(struct({ Protocol: opt(str({ maxLength: 64 })) })),
+                }),
+                { maxItems: 100 },
+              ),
+            ),
+          }),
+          { maxItems: 400 },
+        ),
+      ),
+    }),
+  ),
+});
+
+function listenerRedirects(body: Buffer) {
+  const { Listeners } = readXml(parseXmlBody(body), listenerActions).DescribeListenersResult;
+  return (Listeners ?? []).map(({ ListenerArn, DefaultActions }) => ({
+    arn: ListenerArn,
+    redirectsToHttps: !DefaultActions?.length
+      ? null
+      : DefaultActions.length === 1 &&
+        DefaultActions[0]?.Type === "redirect" &&
+        DefaultActions[0].RedirectConfig?.Protocol === "HTTPS",
+  }));
 }
 
 class ClassifiedResponse extends Error {
@@ -52,6 +92,7 @@ export async function readInventory(
       amzDate: amzDate((ports.now ?? (() => new Date()))()),
     },
   );
+  let redirects: ReturnType<typeof listenerRedirects> = [];
   const transport: Transport = async (actual) => {
     validateHeaders(actual.headers, ports.limits, true);
     if (
@@ -71,6 +112,7 @@ export async function readInventory(
     });
     const outcome = classifyResponse(operation, result, ports.limits);
     if (outcome !== "success") throw new ClassifiedResponse(outcome);
+    if (operation.id === "pq.elbv2.listeners") redirects = listenerRedirects(result.body);
     return result;
   };
   const client: ServiceOptions = {
@@ -107,8 +149,9 @@ export async function readInventory(
       case "pq.elbv2.listeners": {
         const result = await albPolicyClient(client).describeListenerConfigurations(text("loadBalancer", "arn"), page);
         return projection(
-          result.items.map(({ mutualAuthentication: tls, ...row }) => ({
+          result.items.map(({ mutualAuthentication: tls, ...row }, index) => ({
             ...row,
+            redirectsToHttps: redirects[index]?.arn === row.arn ? redirects[index].redirectsToHttps : null,
             listener: ports.handle("pq.elbv2.certificates", { arn: row.arn }),
             policySource:
               row.sslPolicy === null ? null : ports.handle("pq.elbv2.ssl-policies", { sslPolicy: row.sslPolicy }),

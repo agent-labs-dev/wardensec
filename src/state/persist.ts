@@ -42,6 +42,7 @@ import { objectsListBytes, type RunObjectEntry } from "./rc.js";
 import {
   type FindingsBoard,
   HTML_CONTENT_TYPE,
+  type ListedObject,
   OBJECTS_LIST_MAX_BYTES,
   type PostRecord,
   type Snapshot,
@@ -71,6 +72,9 @@ export interface DashboardWrite {
   summary: DashboardRunSummary;
   // The console renders from it. Written before the pages.
   input?: DashboardInput;
+  // List this run's copy of `input` with the run objects, unless persist meets a fault of its own: the next run then
+  // believes what it says of a refused report.
+  seal_input?: boolean;
   account_reads?: AccountReads;
   proposals?: readonly Proposal[];
   proposalGeneration?: number;
@@ -288,13 +292,26 @@ export function stoppedSummary(runId: RunId, setAsideBy: RunId): DashboardRunSum
   };
 }
 
+// A run with no report has nothing to send: NO_DIGEST is the refusal again, and any other degrading code is a fault.
+function onlyReportMissing(codes: ReadonlySet<PersistCode>, post: PostResult): boolean {
+  return degradingCodes([...codes]).every((code) => code === "FAILED_POST" && post.push_status === "NO_DIGEST");
+}
+
 // An unparseable history restarts the trend rather than hold the board hostage; other read failures are the step's.
-async function writeDashboard(store: StateStore, log: ObsLog, d: DashboardWrite): Promise<void> {
+async function writeDashboard(
+  store: StateStore,
+  log: ObsLog,
+  d: DashboardWrite,
+  list: (o: ListedObject) => void,
+): Promise<void> {
   const history = await store.getDashboardHistoryForMerge();
   const reason = history.reason ?? (history.value?.incomplete ? "invalid fields" : undefined);
   if (reason) log.warn("persist.history.unreadable", { code: "STATE_OBJECT_INVALID", reason });
   // The run page first: a failure after it leaves a harmless orphan page, never a dead run link.
-  if (d.input !== undefined) await store.putDashboardInput(d.input.run.run_id, d.input);
+  if (d.input !== undefined) {
+    const written = await store.putDashboardInput(d.input.run.run_id, d.input);
+    if (d.seal_input === true) list(written);
+  }
   await store.putBytes(d.run_key, d.run, HTML_CONTENT_TYPE);
   await store.putDashboardHistory(appendHistory(history.value?.history ?? null, d.summary, d.set_aside), history.etag);
   await store.putDashboardIndex(d.index);
@@ -310,6 +327,7 @@ export async function persistRun(deps: PersistDeps, plan: PersistPlan): Promise<
   const listed = new Map<string, RunObjectEntry>();
   // For the telemetry's footprint.
   const footprint = { objects: 0, bytes: 0 };
+  const sealedInputs: ListedObject[] = [];
   for (const o of plan.early_objects ?? []) {
     listed.set(o.key, { key: o.key, sha256: o.sha256, bytes: o.bytes });
     if (o.refused === true) continue;
@@ -534,7 +552,7 @@ export async function persistRun(deps: PersistDeps, plan: PersistPlan): Promise<
     if (dashboard !== undefined) {
       order.push("dashboard");
       try {
-        await writeDashboard(deps.store, log, dashboard);
+        await writeDashboard(deps.store, log, dashboard, (o) => sealedInputs.push(o));
         steps.dashboard = "DONE";
       } catch (e) {
         steps.dashboard = "FAILED";
@@ -580,6 +598,16 @@ export async function persistRun(deps: PersistDeps, plan: PersistPlan): Promise<
       ...(post.full_baseline === undefined ? {} : { full_baseline: post.full_baseline }),
     };
     postWritten = await attempt("post_record", "STATE_WRITE_FAILED", (sink) => deps.store.putPost(record, sink));
+
+    // Listed only now, when every write that could have failed before the seal has been tried.
+    // The run's write record also holds a failure whose writer caught it and went on, and a write still in flight.
+    if (
+      sealedInputs.length > 0 &&
+      onlyReportMissing(codes, post) &&
+      !plan.early_objects?.some((o) => o.refused === true) &&
+      (await deps.store.runWrites.allLanded(deps.signal))
+    )
+      for (const o of sealedInputs) listed.set(o.key, o);
 
     // (d'): last write-once object; sealed whether or not the put lands; missing or differing is RUN_OBJECT_REWRITTEN.
     objects = [

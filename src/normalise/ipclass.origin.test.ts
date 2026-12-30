@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type EventRecord, EventRecord as EventRecordSchema } from "../model/index.js";
 import { ACCOUNT, event } from "../rules/__fixtures__/estate.js";
 import { linkEvents } from "./events.js";
-import { inheritOrigins, ORIGIN_WINDOW_MS, originClass } from "./ipclass.js";
+import { inheritOrigins, ORIGIN_WINDOW_MS, originClass, stackStartsFor } from "./ipclass.js";
 
 // Intelligence `from_outside`: a call with invokedBy inherits the class of the originating call when the trail carries
 // it; a stack's writes inherit the CreateStack caller's class.
@@ -104,6 +104,61 @@ describe("origin inheritance", () => {
     const out = inheritOrigins([call, other, plain]);
     expect(out[1]?.src.origin_class).toBeUndefined();
     expect(out[2]?.src.origin_class).toBeUndefined();
+  });
+
+  describe("across many accounts", () => {
+    const accounts = Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(12, "0"));
+    // Every account runs the same stacks with the same role hash at the same times, so only the account tells them
+    // apart; two starts share a time, where the first in the trail wins.
+    const starts = [0, 10, 20, 20, 30].flatMap((at, i) =>
+      accounts.map((account) =>
+        stackCall({
+          account,
+          at,
+          role_h: i === 1 ? OTHER_ROLE_H : ROLE_H,
+          ip: i % 2 === 0 ? "tor_exit" : "org_egress",
+        }),
+      ),
+    );
+    const writes = [-5, 5, 15, 20, 25, 45, 500].flatMap((at) =>
+      accounts.map((account) => stackWrite({ account, at, issuer_h: ROLE_H })),
+    );
+
+    it("gives each write the latest start of its own account that could have made it", () => {
+      const trail = [...writes, ...starts];
+      const out = inheritOrigins(trail);
+      let linked = 0;
+      for (const [i, write] of writes.entries()) {
+        const latest = stackStartsFor(write, trail).reduce<EventRecord | undefined>(
+          (best, s) => (best === undefined || Date.parse(s.time) > Date.parse(best.time) ? s : best),
+          undefined,
+        );
+        expect(out[i]?.src.origin_tid).toBe(latest?.tid);
+        expect(out[i]?.src.origin_class).toBe(latest?.src.ip_class);
+        if (latest !== undefined) {
+          expect(latest.account).toBe(write.account);
+          linked += 1;
+        }
+      }
+      expect(linked).toBe(5 * accounts.length);
+      expect(out.slice(writes.length)).toEqual(starts);
+    });
+
+    it("never reads another account's starts for a write", () => {
+      let reads = 0;
+      const counted = starts.map((s) =>
+        Object.defineProperty({ ...s }, "time", {
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            return s.time;
+          },
+        }),
+      );
+      inheritOrigins([...counted, ...writes]);
+      // One read to order each start, then at most the five starts of the write's own account.
+      expect(reads).toBeLessThanOrEqual(starts.length + writes.length * 5);
+    });
   });
 
   it("is applied by linkEvents", () => {

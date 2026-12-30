@@ -177,9 +177,36 @@ describe("an EC2 resource the index lists", () => {
     expect(await tagState(readers({ "s3:GetBucketTagging": notFound("NoSuchBucket") }), arn, PLACE)).toEqual({
       is: "gone",
     });
-    expect(await tagState(readers({ "s3:GetBucketTagging": notFound("AccessDenied") }), arn, PLACE)).toMatchObject({
-      is: "unread",
+  });
+
+  it("says a bucket's read was refused only for a permission denial, never for a failed call", async () => {
+    const bucket = `arn:aws:s3:::wardensec-apply-${ACCOUNT}-q2r3s4t5`;
+    const read = (code: string, status: number) =>
+      tagState(
+        readers({
+          "s3:GetBucketTagging": () => {
+            throw new SdkError(code, status);
+          },
+        }),
+        bucket,
+        PLACE,
+      );
+    const unread = { is: "unread", read: expect.stringMatching(/^aws s3api get-bucket-tagging /) as string };
+    expect(await read("AccessDenied", 403)).toEqual({ ...unread, denied: true });
+    for (const [code, status] of [
+      ["InternalError", 500],
+      ["SlowDown", 503],
+      ["AccessDenied", 500],
+      ["ExpiredToken", 400],
+      ["RequestTimeTooSkewed", 403],
+    ] as const)
+      expect(await read(code, status), code).toEqual(unread);
+    const lost = readers({
+      "s3:GetBucketTagging": () => {
+        throw new Error("socket hang up");
+      },
     });
+    expect(await tagState(lost, bucket, PLACE)).toEqual(unread);
   });
 });
 

@@ -14,8 +14,8 @@ export const COVERAGE_WORDS = Object.freeze({
   held: "Forwarder enrolled. Hub consent is unconfirmed. Review the signed scope.",
   management_unproven: "No full scan has recorded yet what Selected management reads delivered.",
   management_lede:
-    "Configuration and receipts are from the last accepted full scan. The exact forwarding route of each receipt is unknown. Actions without receipts remain unproven. A hub outside the global Region uses its global watchers stack. Regional STS calls are observed only where AWS emits them.",
-  no_receipt: "No receipt observed in the window.",
+    "From the last completed full scan. Events without recorded coverage are listed as not checked. A hub outside the global Region uses its global watchers stack. Regional STS calls are observed only where AWS emits them.",
+  no_receipt: "Not checked: nothing recorded in the window.",
   live_incomplete: " Live event read incomplete.",
   over_limit: "Additional scopes are outside the display limit.",
 });

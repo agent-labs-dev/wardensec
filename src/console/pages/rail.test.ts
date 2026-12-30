@@ -107,7 +107,7 @@ describe("the rail follows the navigation layout", () => {
     const owned: Record<string, readonly string[]> = {
       // the Keepers page is Settings › People now (/keepers redirects there, asserted below). Coverage and Clusters are
       // Settings › Watching now (they redirect there, asserted below).
-      "/settings": ["/passkeys"],
+      "/settings?tab=people": ["/passkeys"],
       // Harden left the rail with the other proposals' owner; Risks links to it.
       "/posture": ["/harden"],
     };
@@ -133,7 +133,9 @@ describe("the rail follows the navigation layout", () => {
       // After the first signature Install opens on health, and every other section is one link to its own page.
       expect(main, section).toContain(`id="${section}"`);
       if (section !== "health") expect(main, section).toContain(`href="/install/reference/${section}"`);
-      expect((await h.get(ALICE, from)).headers.location, from).toBe(`/install#${section}`);
+      // The footprint's old address opens that page itself; the others land on the overview.
+      const to = section === "footprint" ? "/install/reference/footprint" : `/install#${section}`;
+      expect((await h.get(ALICE, from)).headers.location, from).toBe(to);
     }
     // nothing reads the older decision ledger, so /decisions answers 301 to the Ledger itself.
     expect((await h.get(ALICE, "/ledger")).body).not.toContain('href="#earlier"');

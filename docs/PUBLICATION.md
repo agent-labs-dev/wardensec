@@ -1,5 +1,9 @@
 # Publish or withdraw a signed test result
 
+Who this is for: an operator with a working Warden install who wants to publish (or withdraw) a signed test
+result (`.wdproof`). Everyone else can skip this page; installation and daily operation live in
+[operations](operations.md).
+
 Start with a signed `.wdproof` file and a working Warden install. Put the signed file in its own directory and run the commands from that directory. Save signer downloads there too. You need a passkey listed in the signed file. Before submitting, set up the DNS records described below.
 
 Your AWS session reads the install’s signed records, its release evidence and its run history. Reading the run history requires `logs:DescribeLogStreams` and `logs:GetLogEvents` on the install’s ledger log group.
@@ -28,7 +32,7 @@ A cancellation recorded after the last check cannot stop a request already sent,
 
 This invocation uses a fresh operator session to read the ledger again. It checks the original approval and the hold before sending. The command prints the public address after it reads back the matching signed publication. If the connection fails, rerun the same command. It checks the public record before retrying the write.
 
-The service checks DNS before publishing. Set one TXT record under `_wardensec-proof.<domain>` for each signing key in the file, in the form `v=wdp2; key=<fingerprint>`. Run the signed file’s independent verifier with `--json` to list every signing key’s fingerprint as `spki_sha256` under `keys`; its plain output prints the statement-signing key’s TXT record value in the DNS check line.
+The service checks DNS before publishing. Set one TXT record under `_wardensec-proof.<domain>` for each signing key in the file, in the form `v=wdp2; key=<fingerprint>`. `warden authority sign-offline --publication result.wdproof` prints the record name and the exact value for every signing key on its `DNS key record` line. Do not use a CNAME.
 
 ## Withdraw
 

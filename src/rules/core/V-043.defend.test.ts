@@ -91,6 +91,14 @@ function run(events: EventRecord[], recorded: readonly SignedActSession[] = sess
 const aboveInfo = (fs: readonly Finding[]) =>
   fs.filter((f) => f.severity.floor !== "info").map((f) => `${String(f.facts.check)}:${String(f.severity.floor)}`);
 
+// The act role's unproven calls are one High row, however many sessions made them, and it cites every call.
+const expectOneHighCiting = (events: readonly EventRecord[], fs: readonly Finding[]): void => {
+  expect(aboveInfo(fs)).toEqual(["FIRST_PRIVILEGED_USE:high"]);
+  const row = fs.find((f) => f.severity.floor === "high");
+  expect(row?.facts).toMatchObject({ principal_h: keyed(ACT_ROLE), events: events.length });
+  expect(row?.evidence.map((c) => c.ref).sort()).toEqual(events.map((e) => e.tid).sort());
+};
+
 describe("V-043 and Defend's signed acts", () => {
   it("reads each session of the signed act and its undo from the ledger: key, role, account, operations, target", () => {
     expect(sessions.map((s) => [s.mode, s.access_key_id, s.apis.join(" ")])).toEqual([
@@ -108,7 +116,8 @@ describe("V-043 and Defend's signed acts", () => {
   });
 
   it("names the same calls at full severity with no signed record in the ledger", () => {
-    expect(aboveInfo(run(signed(), []))).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+    const calls = signed();
+    expectOneHighCiting(calls, run(calls, []));
   });
 
   it("names a call on another target than the act names", () => {
@@ -118,7 +127,8 @@ describe("V-043 and Defend's signed acts", () => {
   });
 
   it("names a call an hour after the session's life, and one under a key the ledger never recorded", () => {
-    expect(aboveInfo(run(signed(60 * 60_000)))).toEqual(Array(4).fill("FIRST_PRIVILEGED_USE:high"));
+    const late = signed(60 * 60_000);
+    expectOneHighCiting(late, run(late));
     const borrowed = call({ name: "TagRole", key: "ASIAEXAMPLEBORROWED1", at: "2026-10-09T12:02:30Z" });
     expect(aboveInfo(run([borrowed]))).toEqual(["FIRST_PRIVILEGED_USE:high"]);
   });
@@ -164,13 +174,14 @@ describe("V-043 and a signed response plan", () => {
   });
 
   it("names them at full severity without the plan's accepted signatures, for a drill, or on another target", () => {
-    const high = Array(4).fill("FIRST_PRIVILEGED_USE:high");
     const unsigned = signedActSessions(planEntries.filter((e) => e.kind !== "plan_accepted") as never);
-    expect(aboveInfo(run(planned(), unsigned, PLAN_NOW))).toEqual(high);
+    const calls = planned();
+    expectOneHighCiting(calls, run(calls, unsigned, PLAN_NOW));
     const drill = signedActSessions(
       planEntries.map((e) => (e.kind === "plan_accepted" ? { ...e, drill: true } : e)) as never,
     );
-    expect(aboveInfo(run(planned(), drill, PLAN_NOW))).toEqual(high);
-    expect(aboveInfo(run(planned(0, OTHER_NAME_H), planSessions, PLAN_NOW))).toEqual(high);
+    expectOneHighCiting(calls, run(calls, drill, PLAN_NOW));
+    const elsewhere = planned(0, OTHER_NAME_H);
+    expectOneHighCiting(elsewhere, run(elsewhere, planSessions, PLAN_NOW));
   });
 });

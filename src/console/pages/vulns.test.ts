@@ -23,6 +23,7 @@ import {
   countsOf,
   FIX_NOW_CARDS,
   groupings,
+  LONG_TAIL_PAGE,
   readFilters,
   type VulnPageOptions,
   vulnsBody,
@@ -35,7 +36,7 @@ const body = (m: VulnPageModel | null, o: Partial<VulnPageOptions> = {}) =>
   vulnsBody(m === null ? { kind: "first_run" } : { kind: "model", model: m }, { ...opts, ...o });
 
 function gates(fragment: string, where: string): void {
-  // The screen as a reader has it: the body inside the shell, whose foot carries the glossary that defines keeper (W14).
+  // The screen as a reader has it: the body inside the shell, whose foot carries the glossary that defines keeper.
   const html = `${fragment}${glossaryHtml()}`;
   const text = screenText(html);
   expect(plainViolations(text, { keepers: 1 }), where).toEqual([]);
@@ -102,7 +103,7 @@ describe("the page in each state", () => {
     expect(text).not.toContain("Could not tell exposure: the graph has not read this cluster.");
     expect(text).toContain("Update to 8.3.14 or later; released 6 hours ago.");
     expect(text).toContain("A fix this young may not have been tried widely.");
-    expect(text).toContain("3 advisories on 2 running images, functions and machines");
+    expect(text).toContain("3 advisories on 2 resources");
     expect(text).toContain("No signs of use were found in the last 30 days of API calls.");
     expect(html).toMatch(/<a class="button" href="[^"]+">Open<\/a>/);
     for (const format of ["csv", "json"]) {
@@ -167,6 +168,13 @@ describe("the page in each state", () => {
     const quiet = (await h.get(ALICE, "/vulnerabilities")).body;
     expect(quiet).not.toContain('href="/harden#');
     expect(quiet).not.toContain("/harden#");
+  });
+
+  it("says a function is reachable, and that the packages of the version its API runs were not confirmed", () => {
+    const html = body(model({ units: [unit(1, { why: [{ kind: "internet", via: "", version_unread: true }] })] }));
+    expect(screenText(html)).toContain(
+      "Reachable from the internet. Its API may run a published version of the function, directly or through an alias. Warden did not confirm which packages that version holds, so the function counts as reachable.",
+    );
   });
 
   it("says 'could not tell exposure' when that is the reason", () => {
@@ -416,19 +424,19 @@ describe("filters and groupings", () => {
     expect(html).not.toContain(">global<");
   });
 
-  // Past the first hundred rows the rest sit behind one fold: the count says how the matches are laid out.
-  it("says where the matches past the first hundred are", () => {
+  it("says how many match, and that they stand on more than one page", () => {
     const first = rows[0];
     if (first === undefined) throw new Error("fixture rows");
     const many = Array.from({ length: 301 }, (_, i) => ({ ...first, handle: `${first.handle}-${i}` }));
     const text = screenText(body(model({ long_tail: many })));
-    expect(text).toContain("301 match; the first 100 are listed here, the other 201 below.");
-    expect(text).not.toContain("301 of 301 shown");
+    expect(text).toMatch(/301 matches on \d+ resources?/);
+    expect(text).toMatch(/Page 1 of \d+/);
+    expect(text).not.toContain("301 of 301");
   });
 
   it("shows how many of the long tail the filters leave, and says so when none", () => {
     const html = body(model({ long_tail: rows }), { filters: { exploited: "wild" } });
-    expect(screenText(html)).toContain("1 of 3 shown");
+    expect(screenText(html)).toContain("1 of 3 matches on 1 resource");
     expect(screenText(body(model({ long_tail: rows }), { filters: { account: "acct-C" } }))).toContain(
       "matches these filters",
     );
@@ -494,6 +502,30 @@ describe("the routes", () => {
     }
     const h = await harness("throws");
     expect(screenText((await h.get(ALICE, "/vulnerabilities")).body)).toContain("could not be read just now");
+  });
+
+  it("follows Next to the resources after the first page, with the filters kept, and Previous back", async () => {
+    const rows = Array.from({ length: LONG_TAIL_PAGE + 1 }, (_, n) => tail(100 + n));
+    const h = await harness(model({ units: [], long_tail: rows }));
+    const listed = (html: string) => {
+      const list = html.slice(html.indexOf('id="long-tail"'), html.indexOf("data-pagination"));
+      return [...list.matchAll(/host-(\d+)/g)].map((m) => m[1]);
+    };
+    const go = (html: string, rel: string) =>
+      (new RegExp(`rel="${rel}" href="([^"#]+)`).exec(html)?.[1] ?? "").replaceAll("&amp;", "&");
+    const first = (await h.get(VIEWER, "/vulnerabilities?confidence=likely")).body;
+    const next = go(first, "next");
+    expect(next).toContain("page=2");
+    expect(next).toContain("confidence=likely");
+    const second = (await h.get(VIEWER, next)).body;
+    expect(second).not.toContain("data-query-ignored");
+    expect(new Set(listed(first)).size).toBe(LONG_TAIL_PAGE);
+    expect(new Set(listed(second)).size).toBe(1);
+    expect(listed(first)).not.toContain(listed(second)[0]);
+    expect(go(second, "next")).toBe("");
+    expect(listed((await h.get(VIEWER, go(second, "prev"))).body)).toEqual(listed(first));
+    for (const bad of ["0", "x", "1234567"])
+      expect((await h.get(VIEWER, `/vulnerabilities?page=${bad}`)).body, bad).toContain("data-query-ignored");
   });
 
   it("phone layout: every table cell carries its heading, the page has the viewport tag and no fixed widths", async () => {

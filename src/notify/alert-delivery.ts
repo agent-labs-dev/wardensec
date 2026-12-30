@@ -62,6 +62,8 @@ export interface TopicRead {
 
 export interface AlertDelivery {
   readonly kind: AlertDeliveryKind;
+  /** What the subscriptions say alone: a silence alarm that cannot page is the `kind`, and hides who is subscribed. */
+  readonly subscribed: AlertDeliveryKind;
   readonly status: string;
   readonly sentence: string;
   readonly todo: string;
@@ -167,6 +169,7 @@ export function alertDelivery(f: AlertDeliveryFacts): AlertDelivery {
   const beside = kind !== subscribed && subscribed !== "unread" ? ` ${W.subscriptions_beside(counted)}` : "";
   return {
     kind,
+    subscribed,
     status: kind === subscribed ? words : W.status[kind],
     sentence: `${W.sentence[kind]}${beside}`,
     todo: W.todo[kind],

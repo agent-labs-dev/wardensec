@@ -4,7 +4,7 @@ import { albCognito, readConsoleEdge, secretsManagerReads } from "../../selfchec
 import { DEADMAN_APIS, deadmanReads, readDeadman } from "../../selfcheck/deadman.js";
 import { parentDelegationLookup } from "../../selfcheck/delegation.js";
 import { collectAwsStage, MirroredApiBudget } from "../collect.js";
-import { compositionOf, degrade } from "../composition.js";
+import { assertCollecting, compositionOf, degrade } from "../composition.js";
 import { defendChecksAfter } from "../defend-checks.js";
 import { worstState } from "../exit.js";
 import { footprintAfter } from "../footprint-step.js";
@@ -23,6 +23,7 @@ export function consoleEdgeReadsAfter(inner: Stage, deps: StageDeps): Stage {
     const edgeConfig = ctx.run.config.config.console;
     if (plan === undefined || !albCognito(edgeConfig)) return outcome;
     const c = compositionOf(a);
+    assertCollecting(c);
     const deadlineMs = ctx.run.clock.now() + ctx.deadline.remaining();
     const edgeRead = await scanRead("console_edge_reads", () =>
       readConsoleEdge({
@@ -57,6 +58,7 @@ export function consoleEdgeReadsAfter(inner: Stage, deps: StageDeps): Stage {
         },
       }),
     );
+    assertCollecting(c);
     if (edgeRead.kind !== "ok") {
       a.receipts.push(
         failedReadReceipt(
@@ -92,6 +94,7 @@ export function deadmanReadsAfter(inner: Stage, deps: StageDeps): Stage {
     const plan = a.plan;
     if (plan === undefined || !ctx.run.config.config.aws.enabled) return outcome;
     const c = compositionOf(a);
+    assertCollecting(c);
     const { hub_account: account, home_region: region } = plan;
     const incomplete = (error: unknown) => {
       a.receipts.push(
@@ -142,6 +145,7 @@ export function deadmanReadsAfter(inner: Stage, deps: StageDeps): Stage {
         pagerTopic: `arn:${ctx.run.config.config.partition}:sns:${region}:${account}:wardensec-pager`,
       });
     });
+    assertCollecting(c);
     if (deadmanResult.kind !== "ok") {
       return incomplete(deadmanResult.kind === "gap" ? deadmanResult.gap.error : new Error("deadman unread"));
     }

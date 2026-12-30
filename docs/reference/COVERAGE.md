@@ -9,7 +9,7 @@ Generated from the rule registry; do not edit. `npx tsx tools/coverage-list.ts -
 | Rule | Title | Grade | Graded by | Inputs read | Context that may lower the grade |
 |---|---|---|---|---|---|
 | V-001 | Credential-shaped inline value in workload configuration | low to critical | Warden | iam.access_key, k8s.configmap, k8s.pod, k8s.workload | none |
-| V-002 | Audit-logging and detection posture and tamper | info to critical | Warden | cloudtrail.trail, eks.cluster, ev:tamper, guardduty.detector, kms.key, s3.bucket | none |
+| V-002 | Audit-logging and detection posture and tamper | info to critical | Warden | cloudtrail.trail, eks.cluster, ev:tamper, guardduty.detector, kms.key, s3.bucket; when present: ev:exposure/DeleteBucketPublicAccessBlock, ev:exposure/PutBucketAcl, ev:exposure/PutBucketPolicy, ev:exposure/PutBucketPublicAccessBlock | none |
 | V-003 | New or privileged principals | info to critical | Warden | ev:deploy, ev:identity, ev:key, iam.policy, iam.role, iam.user | none |
 | V-004 | Access-key anomalies | high to critical | Warden | ev:key, iam.access_key, iam.user | none |
 | V-005 | KMS Sign behavior | high to critical | Warden | ev:sign/Decrypt, ev:sign/Encrypt, ev:sign/GetPublicKey, ev:sign/Sign | none |
@@ -39,7 +39,7 @@ Generated from the rule registry; do not edit. `npx tsx tools/coverage-list.ts -
 | V-021 | Network-position trust | medium to high | Warden | ec2.address, ec2.nat_gateway, ec2.security_group; when present: k8s.ingress, k8s.service; Known good: network.org_egress_cidrs | declared_egress |
 | V-022 | Root and console hygiene | info to critical | Warden | ev:identity, iam.credential_report, iam.role, iam.saml_provider, iam.user | none |
 | V-023 | Registry exfiltration and provenance | low to high | Warden | ecr.repository, k8s.pod, k8s.workload | none |
-| V-024 | Persistence and alert-cut | info to critical | Warden | config.recorder, ev:alarm_path, ev:alert_cut, ev:deploy, ev:tamper/CreateFilter, ev:tamper/UpdateFilter, insp.status | none |
+| V-024 | Persistence and alert-cut | info to critical | Warden | config.recorder, ev:alarm_path, ev:alert_cut, ev:deploy, ev:tamper/CreateFilter, ev:tamper/UpdateFilter, insp.status; when present: ev:exposure/SetTopicAttributes | none |
 | V-025 | Coverage and self-integrity | info to critical | Warden |  | none |
 | V-026 | Compute and AI hijack | high to critical | Warden | ev:compute/CreateComputeEnvironment, ev:compute/CreateEmailIdentity, ev:compute/CreateFleet, ev:compute/CreateFoundationModelAgreement, ev:compute/CreateNotebookInstance, ev:compute/CreateTrainingJob, ev:compute/DeleteGuardrail, ev:compute/DeleteModelInvocationLoggingConfiguration, ev:compute/PutAccountDetails, ev:compute/PutFoundationModelEntitlement, ev:compute/PutUseCaseForModelAccess, ev:compute/RequestSpotFleet, ev:compute/RequestSpotInstances, ev:compute/RunInstances, ev:compute/UpdateAccountSendingEnabled, ev:compute/VerifyDomainIdentity, ev:compute/VerifyEmailIdentity | none |
 | V-027 | S3 impact and exfiltration | high to critical | Warden | cloudtrail.trail, ev:bucket_impact, ev:object_data, ev:tamper/PutBucketLifecycle, ev:tamper/PutBucketLifecycleConfiguration, flow.egress_peer | none |
@@ -67,11 +67,11 @@ Generated from the rule registry; do not edit. `npx tsx tools/coverage-list.ts -
 | V-051 | Baseline posture checks | low to critical | Warden | accessanalyzer.inventory, config.recorder, ec2.ebs_defaults, ec2.instance, ec2.security_group, ec2.volume, iam.access_key, kms.key, rds.instance; when present: ec2.eni, eks.nodegroup | no_interface_users, no_regional_storage_references |
 | V-052 | Numbered intent marker in a CloudTrail name | low to low | Warden | ev:write_sample | none |
 | V-100 | Low-severity hygiene checks | low to low | Warden | account.contact, iam.group, iam.password_policy, iam.role, iam.user, rds.instance, s3.bucket, secretsmanager.secret | none |
-| LR-01 | Catches anyone stopping or changing a trail, a detector, a config recorder or flow logs, even when the attempt is refused. | set by the match | Live event | live events forwarded from each watched Region | none |
-| LR-02 | Catches any touch of one of your decoys, even when the attempt is refused. | set by the match | Live event | live events forwarded from each watched Region | none |
+| LR-01 | Catches anyone stopping or changing a trail, detector, config recorder or flow logs, or cutting a finding feed or cluster audit log, even when refused. | set by the match | Live event | live events forwarded from each watched Region | none |
+| LR-02 | Catches any write with a decoy, and in the home Region a decoy secret or parameter read, role assumption or key identity check, even when refused. | set by the match | Live event | live events forwarded from each watched Region | none |
 | LR-03 | Checks successful IAM key or login profile creation and profile updates, and excludes creation for the caller's own user. | set by the match | Live event | live events forwarded from each watched Region | none |
 | LR-04 | Catches one line of identities creating three or more users, roles, keys or console passwords within 10 minutes. | set by the match | Live event | live events forwarded from each watched Region | none |
-| LR-05 | Catches administrator rights being granted, and role trust being opened to an account outside your accounts. | set by the match | Live event | live events forwarded from each watched Region | none |
+| LR-05 | Catches administrator rights granted, rights to rewrite one's own policy, and role trust opened outside your accounts or to a public identity provider. | set by the match | Live event | live events forwarded from each watched Region | none |
 | LR-06 | Flags external snapshot and image shares, public grants, bucket policy or block changes requiring verification and unauthenticated function URLs. | set by the match | Live event | live events forwarded from each watched Region | none |
 | LR-07 | Catches GPU instances launched, more than 20 instances by one principal, or launches in three or more regions within 10 minutes. | set by the match | Live event | live events forwarded from each watched Region | none |
 | LR-08 | Catches root activity, console sign-ins without MFA and bursts of failed console sign-ins. | set by the match | Live event | live events forwarded from each watched Region | none |

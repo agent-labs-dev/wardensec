@@ -21,6 +21,7 @@ export const technique: Technique = {
         {
           rule: "V-010",
           title: "Standing admin: Allow on any action and any resource without a restricting condition",
+          min: "high",
         },
       ],
     },

@@ -4,6 +4,7 @@ import { releaseCommand, shortCommand } from "../release/command.js";
 import { type Act, type ActId, whatVerifierReads } from "./act.js";
 import { ONE_KEYSTROKE, readApproval } from "./approve.js";
 import { aboutMinutes } from "./card.js";
+import type { PreparedRequest } from "./execute.js";
 import { isPerformedAct, performedNoTerminal } from "./performed.js";
 import { indented, walkStep } from "./walk.js";
 
@@ -38,6 +39,9 @@ export interface WalkProgress {
   act: ActId | null;
   // The stack operation AWS has been asked to execute. Once this is set, Ctrl-C stops the watching and nothing else.
   stackId: string | null;
+  // The execute this step has prepared and AWS has not answered.
+  request?: PreparedRequest | undefined;
+  interrupted?: true;
   readOperation?: (stack: string) => Promise<string | undefined>;
   resume?: string;
 }
@@ -53,18 +57,34 @@ export function trackStackOperation(
   return progress === undefined
     ? {}
     : {
+        onPrepared: (request: PreparedRequest) => {
+          progress.request = request;
+          if (progress.interrupted) request.stop();
+        },
         onExecuted: (stackId: string) => {
+          progress.request = undefined;
           progress.stackId = stackId;
           progress.readOperation = readOperation;
         },
       };
 }
 
+function stopsUnsent(request: PreparedRequest): boolean {
+  try {
+    return request.stop();
+  } catch {
+    return false;
+  }
+}
+
 // "watch lost (Ctrl-C)" row, said at the moment it happens rather than found in a table afterwards.
 export async function interruptLines(progress: WalkProgress): Promise<string[]> {
-  const { stackId, readOperation, resume } = progress;
+  const { stackId, readOperation, resume, request } = progress;
+  progress.interrupted = true;
   let detail = "This run had not asked CloudFormation to execute a change.";
-  if (stackId !== null) {
+  if (request && !stopsUnsent(request)) {
+    detail = "Setup was asking CloudFormation to execute a change. Warden does not know yet whether AWS started it.";
+  } else if (stackId !== null) {
     const status = await readOperation?.(stackId).catch(() => undefined);
     if (status === undefined || !/^[A-Z][A-Z_]*_(?:IN_PROGRESS|COMPLETE|FAILED)$/.test(status)) {
       detail = "Warden could not read whether the stack operation is still in progress.";

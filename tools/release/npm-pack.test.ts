@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -120,6 +120,72 @@ describe("npm-pack", () => {
     expect(notices.equals(noticesText(checkoutLockfiles(ROOT)))).toBe(true);
   });
 
+  it("publishes only an installer that both files of the trust record list, the one the package names included", () => {
+    const workflowPath = join(ROOT, ".github/workflows/npm-publish.yml");
+    if (isPublicSnapshot()) {
+      expect(existsSync(workflowPath)).toBe(false);
+      return;
+    }
+    const workflow = parseYaml(readFileSync(workflowPath, "utf8"));
+    const step = (workflow.jobs.pack.steps as { id?: string; run?: string }[]).find((s) => s.id === "published");
+    const served = dir();
+    const serve = (url: string, body: string) => {
+      const path = join(served, url.replace("https://", ""));
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, body);
+    };
+    // curl over a directory: the URL is the last argument, and a missing file fails as an HTTP error does under -f.
+    const bin = dir();
+    writeFileSync(
+      join(bin, "curl"),
+      [
+        "#!/bin/sh",
+        'while [ $# -gt 1 ]; do case "$1" in -o) out=$2 ;; -w) code=200 ;; esac; shift; done',
+        `cat "${served}/\${1#https://}" >"$out" || exit 22`,
+        'printf %s "$code"',
+        "",
+      ].join("\n"),
+    );
+    chmodSync(join(bin, "curl"), 0o755);
+    const env = workflow.env as { INSTALLER_URL: string; TRUST_RECORD_URL: string; RELEASES_URL: string };
+    const release = "v0.1.0";
+    const commit = "c".repeat(40);
+    const line = `installer sha256 ${sha(STUB)}\n`;
+    const other = `installer sha256 ${"0".repeat(64)}\n`;
+    serve(env.INSTALLER_URL, STUB);
+    serve(`${env.RELEASES_URL}/${release}/release.txt`, `release ${release}\ncommit ${commit}\nchannel stable\n`);
+    const run = (top: string, hybrid: string) => {
+      serve(`${env.TRUST_RECORD_URL}/ROOTS.txt`, top);
+      serve(`${env.TRUST_RECORD_URL}/hybrid/ROOTS.txt`, hybrid);
+      const temp = dir();
+      return spawnSync("bash", ["-c", step?.run ?? "exit 1"], {
+        encoding: "utf8",
+        env: {
+          ...env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          RELEASE: release,
+          INSTALLER_SHA256: sha(STUB),
+          GITHUB_SHA: commit,
+          GITHUB_OUTPUT: join(temp, "output"),
+          RUNNER_TEMP: temp,
+        },
+      });
+    };
+    const both = run(other + line, line);
+    expect(both.status, both.stderr + both.stdout).toBe(0);
+    for (const [top, hybrid, file] of [
+      [line, other, "hybrid/ROOTS.txt"],
+      [other, line, "ROOTS.txt"],
+    ] as const) {
+      const refused = run(top, hybrid);
+      expect(refused.status).toBe(1);
+      expect(refused.stdout).toBe(`${file} in the trust record has no line: ${line}`);
+    }
+    // The address the package gives people is one of the two.
+    const named = /TRUST_RECORD = "([^"]+)"/.exec(readFileSync(join(ROOT, "launcher/npm/wardensec.cjs"), "utf8"))?.[1];
+    expect(named).toBe(`${env.TRUST_RECORD_URL}/hybrid/ROOTS.txt`);
+  });
+
   it("keeps the workflow that verifies package contents before publication private", () => {
     const workflowPath = join(ROOT, ".github/workflows/npm-publish.yml");
     if (isPublicSnapshot()) {
@@ -145,6 +211,24 @@ describe("npm-pack", () => {
       expect(script).toContain('[ "$local_integrity" = "$INTEGRITY" ] ||');
     }
     expect(write.indexOf('npm publish "$tgz"')).toBeGreaterThan(write.indexOf('[ "$local_integrity"'));
+    // The launcher's hash as the pack job derives it, from the commit and before npm-pack.ts runs.
+    const derive = (workflow.jobs.pack.steps as { id?: string; run?: string }[]).find((s) => s.id === "launcher");
+    const bin = dir();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\n[ "$1" = show ] && exec cat "${ROOT}/\${2#abc:}"\nexit 1\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const derived = spawnSync("bash", ["-c", derive?.run ?? "exit 1"], {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        RELEASE: `v${p.version}`,
+        INSTALLER_SHA256: inst.sha256,
+        GITHUB_SHA: "abc",
+        GITHUB_OUTPUT: join(bin, "output"),
+        RUNNER_TEMP: bin,
+      },
+    });
+    expect(derived.status, derived.stderr + derived.stdout).toBe(0);
+    const launcher = /^sha256=([0-9a-f]{64})\n$/.exec(readFileSync(join(bin, "output"), "utf8"))?.[1];
     const names = tar(["-tzf", p.tarball]).stdout.toString().trim().split("\n").sort();
     expect(/expected=\(([^)]+)\)/.exec(check)?.[1]?.trim().split(/\s+/).sort()).toEqual(names);
     const run = (integrity: string) =>
@@ -156,6 +240,7 @@ describe("npm-pack", () => {
           VERSION: p.version,
           INTEGRITY: integrity,
           INSTALLER_SHA256: inst.sha256,
+          LAUNCHER_SHA256: launcher,
           TARBALL_DIR: out,
         },
       });
@@ -163,14 +248,34 @@ describe("npm-pack", () => {
     expect(valid.status, valid.stderr + valid.stdout).toBe(0);
     expect(run("wrong").status).toBe(1);
     expect(tar(["-xzf", p.tarball, "-C", out]).status).toBe(0);
+    const repacked = (files: string[]) => {
+      expect(tar(["-czf", p.tarball, ...files], out).status).toBe(0);
+      return run("sha512-" + createHash("sha512").update(readFileSync(p.tarball)).digest("base64"));
+    };
+    expect(repacked(names).status).toBe(0);
+    // A pack job whose dependencies were changed can only alter what this commit does not fix.
+    for (const [file, change, message] of [
+      ["bin/wardensec.cjs", (s: string) => `${s}\n`, "launcher is not the one this commit fills in"],
+      ["install.sh", (s: string) => `${s}\n`, "install.sh is not the one the tag names"],
+      ["package.json", (s: string) => s.replace('"bin/wardensec.cjs"', '"LICENSE"'), "does not run the launcher"],
+      ["package.json", (s: string) => s.replace("{", '{"directories":{"bin":"."},'), "package.json has directories"],
+      ["package.json", (s: string) => s.replace("{", '{"scripts":{"install":"x"},'), "package.json has scripts"],
+    ] as const) {
+      const path = join(out, "package", file);
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, change(original));
+      const result = repacked(names);
+      expect(result.status, message).toBe(1);
+      expect(result.stdout + result.stderr).toContain(message);
+      writeFileSync(path, original);
+    }
     writeFileSync(join(out, "package/extra"), "");
     for (const files of [
       names.filter((name) => name !== "package/THIRD-PARTY-NOTICES.txt"),
       [...names, "package/extra"],
       [...names, "package/THIRD-PARTY-NOTICES.txt"],
     ]) {
-      expect(tar(["-czf", p.tarball, ...files], out).status).toBe(0);
-      const result = run("sha512-" + createHash("sha512").update(readFileSync(p.tarball)).digest("base64"));
+      const result = repacked(files);
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("the six package files");
     }
@@ -241,7 +346,8 @@ describe("npm-pack", () => {
     expect(r.stdout).toBe("name=install.sh\n[a]\n[b c]\n[]\ntyped\n");
     const help = spawnSync("node", [join(out, "package/bin/wardensec.cjs"), "--help"], { encoding: "utf8" });
     expect(help.status).toBe(0);
-    expect(help.stdout.split("\n")[0]).toBe("wardensec 0.1.0-alpha.1: runs the Warden installer this package carries.");
+    expect(help.stdout.split("\n")[0]).toBe("Usage: npx wardensec --to=<release> --now");
+    expect(help.stdout).toContain("wardensec 0.1.0-alpha.1 runs the Warden installer this package carries.");
     expect(statSync(join(out, "package/bin/wardensec.cjs")).mode & 0o111).not.toBe(0);
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bucket as feedBucket } from "../advisories/__fixtures__/bucket.js";
 import { advisory } from "../advisories/__fixtures__/feed.js";
 import { identityOf, type RecordLine } from "../advisories/format.js";
@@ -25,6 +25,7 @@ import { BLOCK_SET_V4 } from "./actions/ipset.js";
 import { actionOf } from "./actions/table.js";
 import { defendAuthority } from "./authority.js";
 import { actHash } from "./challenge.js";
+import { eventSlotKey } from "./follow/act.js";
 import * as inputs from "./inputs.js";
 import { authenticEvent } from "./intake/authentic.js";
 import { bodiesKeyOf, entryOf, INDEX_ROOT, indexKey, serialiseBodies, serialiseIndex } from "./intake/event-index.js";
@@ -43,6 +44,7 @@ import { requestHours } from "./steps-acts.js";
 import { PLAN_SIGS_PREFIX, SIGNED_PLANS_PREFIX } from "./steps-plan-acts.js";
 import { CASE_PLANS_PREFIX, CASES_PREFIX } from "./steps-plans.js";
 import { DefendStore } from "./store.js";
+import { pauseAs, pauseLedger, signResume } from "./testing/__fixtures__/pause.js";
 import { VerifierWorld } from "./testing/__fixtures__/world.js";
 import { actor, caseOf, inventory, NO_CONSUMERS, podTarget } from "./testing/case-input.js";
 import { signAct } from "./testing/judge.js";
@@ -369,6 +371,8 @@ describe("a pause stops a tranche accepted before it", () => {
 });
 
 describe("signed plans are judged and executed through the verifier's entry", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("a session cutoff step reaches the account's session cutoff writer: the held waiting step met by a second approver's signature", async () => {
     const w = new VerifierWorld({ held: "account", keepers: 2, witness: false });
     const alice = w.fake.addUser("alice");
@@ -391,6 +395,8 @@ describe("signed plans are judged and executed through the verifier's entry", ()
     for (let n = 0; n < 12; n++) put(w, `${ROOT}${PLAN_SIGS_PREFIX}${h}/000000000000000${n}.json`, "{}", t + 45_000);
     cosign(w, plan, t + 50_000);
 
+    // The world's clock is its own, so the monotonic one is held to it.
+    vi.spyOn(performance, "now").mockImplementation(() => w.at);
     const r = await sweep(w, t + 70_000, memos);
     expect("outcomes" in r.result && r.result.outcomes.act_requests).toBe("ok");
     expect(kinds(w)).toEqual(
@@ -406,12 +412,14 @@ describe("signed plans are judged and executed through the verifier's entry", ()
     expect(w.invokes.length).toBeGreaterThan(0);
     const inv = w.invokes[0] as (typeof w.invokes)[number];
     expect(inv).toMatchObject({ fn: "wardensec-fence-writer", qualifier: "live", answer: { outcome: "ok" } });
+    // The writer attaches nothing once the step's box has ended.
+    const cursor = entriesOf(w).find((e) => e.kind === "plan_cursor" && (e.cursor as Obj).n === fence?.n);
     expect(inv.payload).toMatchObject({
       op: "write",
       principal_arn: alice.arn,
       principal_id: alice.id,
       act12: h.slice(0, 12),
-      write_until_ms: null,
+      write_until_ms: Date.parse(String(cursor?.expires_at)),
     });
     expect(alice.attached.includes(fencePolicyArn(alice.arn, INSTALL_ID))).toBe(true);
     const fenceSession = w.assumes.find(
@@ -427,6 +435,29 @@ describe("signed plans are judged and executed through the verifier's entry", ()
       (e) => e.kind === "plan_step_outcome" && e.act_hash === h && (e.step as Obj).n === fence?.n,
     );
     expect(outcome?.step).toMatchObject({ outcome: "applied" });
+  });
+
+  it("a wall clock set back after a step starts brings the writer's deadline forward by as much", async () => {
+    const w = new VerifierWorld({ held: "account", keepers: 2, witness: false });
+    const alice = w.fake.addUser("alice");
+    const c = caseOf([actor("alice", "principal", principal("iam.user", alice.arn), { role_in_case: "origin" })], {
+      case_id: "1".repeat(64),
+      case_sha256: "2".repeat(64),
+    });
+    const memos = w.memos();
+    const t = w.at;
+    const plan = await builtPlan(w, c, t, memos);
+    const fence = plan.steps.find((s) => s.act === "aws.iam.user.fence");
+    sign(w, plan, t + 20_000);
+    cosign(w, plan, t + 50_000);
+    const cursor = () => entriesOf(w).find((e) => e.kind === "plan_cursor" && (e.cursor as Obj).n === fence?.n);
+    // By the monotonic clock, 1.5 seconds more have passed since the step started than the wall clock shows.
+    vi.spyOn(performance, "now").mockImplementation(() => w.at + (cursor() === undefined ? 0 : 1_500));
+    await sweep(w, t + 70_000, memos);
+    expect(w.invokes[0]?.payload).toMatchObject({
+      op: "write",
+      write_until_ms: Date.parse(String(cursor()?.expires_at)) - 1_500,
+    });
   });
 
   it.each(["forward", "recovery", "inverse"] as const)(
@@ -740,7 +771,7 @@ function createUser(
     requestParameters: { userName: name },
     responseElements: { user: { path: "/", userName: name, userId: user.id, arn: user.arn } },
     requestID: "11111111-2222-4333-8444-555555555555",
-    eventID: `0f0e0d0c-0b0a-4908-8706-0504030201${String(n).padStart(2, "0")}`,
+    eventID: `0f0e0d0c-0b0a-4908-8706-050403020${String(n).padStart(3, "0")}`,
     readOnly: false,
     eventType: "AwsApiCall",
     managementEvent: true,
@@ -944,6 +975,233 @@ describe("a signed plan's follow clause, its contain timeline and its approver t
     // The next sweep sees the event recorded: it is never judged again, never acted on.
     await sweep(w, t + 120_000, memos);
     expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toHaveLength(1);
+  });
+
+  it("contains, on the next sweep, a firing whose record lost its place in the ledger after the event was claimed", async () => {
+    const { w, app, memos, t, h } = await signedFollow();
+    const gina = w.fake.addUser("gina");
+    const minute = Math.floor((t + 25_000) / MINUTE) * MINUTE;
+    intake(w, [createUser(app, gina, t + 25_000, 7)], minute, t + 40_000);
+    const real = Ledger.prototype.append;
+    let lost = 0;
+    const spy = vi.spyOn(Ledger.prototype, "append").mockImplementation(function (this: Ledger, draft) {
+      if (draft.kind !== "follow_fired") return real.call(this, draft);
+      lost++;
+      return Promise.resolve({ ok: false as const, reason: "lost_race" as const });
+    });
+    try {
+      await sweep(w, t + 60_000, memos);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lost).toBe(1);
+    const claimed = w.state.objects.filter((o) => o.key.includes("/slots/event/"));
+    expect(claimed.map((o) => (JSON.parse(o.body.toString("utf8")) as Obj).plan)).toEqual([h]);
+    expect(w.fake.users.get("gina")?.attached).toEqual([]);
+    await sweep(w, t + 120_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toMatchObject([
+      { act_hash: h, follow: { outcome: "followed", n: 1, held: 0 } },
+    ]);
+    expect(w.fake.users.get("gina")?.attached).toEqual([DENY_ALL]);
+    // Contained once: the sweeps after it start nothing more.
+    await sweep(w, t + 180_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "plan_cursor" && (e.cursor as Obj).tranche === "follow")).toHaveLength(
+      1,
+    );
+  });
+
+  /** Runs sweeps in which every firing's record loses its place in the ledger. */
+  async function losing<T>(run: () => Promise<T>): Promise<T> {
+    const real = Ledger.prototype.append;
+    const spy = vi.spyOn(Ledger.prototype, "append").mockImplementation(function (this: Ledger, draft) {
+      if (draft.kind !== "follow_fired") return real.call(this, draft);
+      return Promise.resolve({ ok: false as const, reason: "lost_race" as const });
+    });
+    try {
+      return await run();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  /** A signed follow whose firing claimed the event that made `name`, its record lost. */
+  async function claimedUnrecorded(name: string, n: number) {
+    const setup = await signedFollow();
+    const { w, app, memos, t } = setup;
+    const made = w.fake.addUser(name);
+    intake(w, [createUser(app, made, t + 25_000, n)], Math.floor((t + 25_000) / MINUTE) * MINUTE, t + 40_000);
+    await losing(() => sweep(w, t + 60_000, memos));
+    expect(w.state.objects.filter((o) => o.key.includes("/slots/event/"))).toHaveLength(1);
+    return setup;
+  }
+
+  it("pages a claimed firing with no record once the clause has ended, and contains nothing", async () => {
+    const { w, memos, h, plan } = await claimedUnrecorded("jack", 10);
+    const until = Date.parse(plan.follow?.until ?? "");
+    await sweep(w, until + 60_000, memos);
+    await sweep(w, until + 120_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toMatchObject([
+      { act_hash: h, follow: { outcome: "follow_held", held: 1, page: true } },
+    ]);
+    expect(w.fake.users.get("jack")?.attached).toEqual([]);
+    expect(w.published.some((m) => m.subject === `Warden HELD ${h.slice(0, 12)}`)).toBe(true);
+  });
+
+  it("reaches a claimed firing with no record behind more events than one closing sweep reads", async () => {
+    const { w, app, memos, t, h, plan } = await signedFollow();
+    const older = Array.from({ length: 210 }, (_, i) => createUser(app, w.fake.addUser(`o${i}`), t + 20_000, 100 + i));
+    const made = w.fake.addUser("nina");
+    const minute = Math.floor((t + 25_000) / MINUTE) * MINUTE;
+    intake(w, [...older, createUser(app, made, t + 25_000, 14)], minute, t + 40_000);
+    for (const body of older) {
+      const { detail } = JSON.parse(body) as { detail: { eventID: string } };
+      put(w, `${ROOT}${eventSlotKey(detail.eventID)}`, canon({ v: 1, kind: "slot" }), t + 45_000);
+    }
+    await losing(() => sweep(w, t + 60_000, memos));
+    const until = Date.parse(plan.follow?.until ?? "");
+    await sweep(w, until + 60_000, memos);
+    await sweep(w, until + 120_000, memos);
+    await sweep(w, until + 180_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toMatchObject([
+      { act_hash: h, follow: { outcome: "follow_held", held: 1, page: true } },
+    ]);
+  });
+
+  const heldOnce = [{ follow: { outcome: "follow_held", held: 1, page: true } }];
+
+  it("pages a claimed firing with no record when the plan is undone first, and contains nothing", async () => {
+    const setup = await claimedUnrecorded("liam", 12);
+    const { w, memos } = setup;
+    const at = (await losing(() => approveShareUndo(setup))) + 60_000;
+    await sweep(w, at, memos);
+    await sweep(w, at + 60_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toMatchObject(heldOnce);
+    expect(w.fake.users.get("liam")?.attached).toEqual([]);
+  });
+
+  it.each(["the verifier's own", "a signed"])("pages a claimed firing with no record under %s pause", async (whose) => {
+    const { w, t } = await claimedUnrecorded("mona", 13);
+    w.L.wait(t + 70_000 - w.L.t);
+    if (whose === "a signed")
+      publish(w, () => w.L.put("defend.pause", K1, { reason: "Hold." }, { key: w.key, link: "anchor" }));
+    else await pauseLedger(w, t + 70_000);
+    await sweep(w, t + 120_000, w.memos());
+    await sweep(w, t + 180_000, w.memos());
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toMatchObject(heldOnce);
+    expect(w.fake.users.get("mona")?.attached).toEqual([]);
+  });
+
+  it("reaches a new event behind a sweep's worth that other firings claimed", async () => {
+    const { w, app, memos, t } = await signedFollow();
+    const minute = Math.floor((t + 25_000) / MINUTE) * MINUTE;
+    const older = Array.from({ length: 50 }, (_, i) => createUser(app, w.fake.addUser(`old${i}`), t + 20_000, 20 + i));
+    const kate = w.fake.addUser("kate");
+    intake(w, [...older, createUser(app, kate, t + 25_000, 11)], minute, t + 40_000);
+    for (const body of older) {
+      const { detail } = JSON.parse(body) as { detail: { eventID: string } };
+      put(w, `${ROOT}${eventSlotKey(detail.eventID)}`, canon({ v: 1, kind: "slot" }), t + 45_000);
+    }
+    await sweep(w, t + 60_000, memos);
+    expect(w.fake.users.get("kate")?.attached).toEqual([DENY_ALL]);
+  });
+
+  it("leaves an event another plan claimed to that plan", async () => {
+    const { w, app, memos, t } = await signedFollow();
+    const hugo = w.fake.addUser("hugo");
+    const minute = Math.floor((t + 25_000) / MINUTE) * MINUTE;
+    const event = createUser(app, hugo, t + 25_000, 8);
+    intake(w, [event], minute, t + 40_000);
+    const { detail } = JSON.parse(event) as { detail: { eventID: string } };
+    const slot = canon({ v: 1, kind: "slot", plan: "f".repeat(64) });
+    put(w, `${ROOT}${eventSlotKey(detail.eventID)}`, slot, t + 45_000);
+    await sweep(w, t + 60_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toEqual([]);
+    expect(w.fake.users.get("hugo")?.attached).toEqual([]);
+  });
+
+  it("contains nothing new under the verifier's own pause, and takes the waiting event once Defend is resumed", async () => {
+    const { w, app, memos, t } = await signedFollow();
+    await sweep(w, t + 60_000, memos);
+    await pauseLedger(w, t + 70_000);
+    const iris = w.fake.addUser("iris");
+    const minute = Math.floor((t + 75_000) / MINUTE) * MINUTE;
+    intake(w, [createUser(app, iris, t + 75_000, 9)], minute, t + 80_000);
+    await sweep(w, t + 120_000, w.memos());
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toEqual([]);
+    expect(w.fake.users.get("iris")?.attached).toEqual([]);
+    signResume(w, t + 130_000);
+    await sweep(w, t + 240_000, w.memos());
+    expect(kinds(w)).toContain("resumed");
+    expect(entriesOf(w).filter((e) => e.kind === "follow_fired")).toHaveLength(1);
+    expect(w.fake.users.get("iris")?.attached).toEqual([DENY_ALL]);
+  });
+
+  it("keeps a signed plan waiting while the verifier's own pause stands, and runs it once Defend is resumed", async () => {
+    const { w, memos, t, h } = await signedFollow();
+    await pauseLedger(w, t + 40_000);
+    await sweep(w, t + 60_000, memos);
+    expect(kinds(w)).toEqual(["paused"]);
+    expect(w.fake.roles.get("app")?.attached).toEqual([]);
+    signResume(w, t + 70_000);
+    await sweep(w, t + 180_000, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "plan_accepted" && e.act_hash === h)).toHaveLength(1);
+    expect(w.fake.roles.get("app")?.attached).toEqual([DENY_ALL]);
+  });
+
+  it.each(["the verifier's own", "a signed"] as const)(
+    "under %s pause, a step started before it that made no call makes none and ends not started",
+    async (whose) => {
+      const { w, memos, t, h } = await signedFollow();
+      const aws = w.aws.bind(w);
+      w.aws = (...a) => {
+        const real = aws(...a);
+        const assumeRole: typeof real.sts.assumeRole = (i) =>
+          i.roleSessionName.startsWith("wd-a-") ? Promise.reject(new Error("throttled")) : real.sts.assumeRole(i);
+        return { ...real, sts: { ...real.sts, assumeRole } };
+      };
+      await sweep(w, t + 60_000, memos);
+      w.aws = aws;
+      expect(kinds(w)).toContain("plan_cursor");
+      expect(kinds(w)).not.toContain("intent");
+      await pauseAs(w, whose, t + 70_000);
+      for (const min of [2, 5, 12, 13]) await sweep(w, t + min * MINUTE, w.memos());
+      expect(kinds(w)).not.toContain("intent");
+      expect(w.fake.roles.get("app")?.attached).toEqual([]);
+      expect(
+        entriesOf(w)
+          .filter((e) => e.kind === "plan_step_outcome" && e.act_hash === h)
+          .map((e) => e.step),
+      ).toEqual([{ n: 1, outcome: "not_started", why: "paused" }]);
+    },
+  );
+
+  it("between a release's adoption and its stack step a signed plan waits, and an accepted one starts no step", async () => {
+    const { w, memos, t, h } = await signedFollow();
+    const gap = async (ms: number) => {
+      w.at = ms;
+      w.state.clock = () => ms;
+      const wiring = w.wiring({ standing_orders: () => Promise.resolve("ok") }, memos);
+      await verifierWake({ ...wiring, env: () => ({ ...w.env, WD_RELEASE: "v9.9.9" }) });
+      w.state.clock = null;
+    };
+    await gap(t + 60_000);
+    expect(kinds(w)).toEqual([]);
+    // The adopted verifier takes the plan, and dies before its first step starts.
+    const real = Ledger.prototype.append;
+    const spy = vi.spyOn(Ledger.prototype, "append").mockImplementation(function (this: Ledger, draft) {
+      if (draft.kind !== "plan_cursor") return real.call(this, draft);
+      return Promise.resolve({ ok: false as const, reason: "lost_race" as const });
+    });
+    try {
+      await sweep(w, t + 120_000, memos);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(entriesOf(w).filter((e) => e.kind === "plan_accepted" && e.act_hash === h)).toHaveLength(1);
+    await gap(t + 180_000);
+    expect(kinds(w)).not.toContain("plan_cursor");
+    expect(w.fake.roles.get("app")?.attached).toEqual([]);
+    await sweep(w, t + 240_000, memos);
+    expect(w.fake.roles.get("app")?.attached).toEqual([DENY_ALL]);
   });
 
   it("writes a terminal plan's contain timeline once, which the console's strip reads, beside its terminal notice", async () => {
@@ -1891,93 +2149,112 @@ describe("the separate scheduled plan handler", () => {
     return { w, c, first, wake, plans };
   }
 
-  it("rebuilds scoped pod, EKS entry and bucket steps through the scheduled observation ports", async () => {
-    const account = TARGET_ACCOUNT,
-      region = "us-east-1",
-      cluster = "prod";
-    const arn = `arn:aws:eks:${region}:${account}:cluster/${cluster}`;
-    const w = new VerifierWorld({ held: "account", clusters: [arn], classes: ["identity", "contain", "exposure"] });
-    const pod: DefendTarget = { ...podTarget("api"), cluster_arn: arn };
-    const a = actor("work", "workload", { kind: "k8s.pod", target: pod, node: null, role: null });
-    const c = caseOf([a]);
-    const entry: DefendTarget = {
-      cloud: "aws",
-      type: "eks.access_entry",
-      account,
-      region,
-      cluster,
-      principal_arn: `arn:aws:iam::${account}:role/app`,
-      arn: `arn:aws:eks:${region}:${account}:access-entry/prod/role/${account}/app/1`,
-    };
-    const bucket: DefendTarget = {
-      cloud: "aws",
-      type: "s3.bucket",
-      region: "global",
-      account,
-      arn: "arn:aws:s3:::shop-assets",
-      bucket: "shop-assets",
-    };
-    const edge = { by: a.actor_id, attacker_created: false, shared_role_test_passed: false, because: a.because };
-    const edges: SecureEdge[] = [
-      { ...edge, kind: "open_bucket", target: bucket },
-      { ...edge, kind: "grant_access_entry", target: entry },
-    ];
-    const now = new Date(w.at).toISOString().replace(".000Z", "Z");
-    const input = planInput(c, { edges });
-    const first = built(
-      buildResponsePlan({
-        ...input,
-        now,
-        plan_id: ulidAt(w.at, 1),
-        instance_id: INSTALL_ID,
-        hub_account_id: ACCOUNT,
-        observations: new Map(
-          [...input.observations].map(([k, o]) => [k, { ...o, dry_run: { ...o.dry_run, at: now } }]),
+  // The signed list may name a cluster access entry's role by its unique id alone, which only a read of the role shows.
+  it.each([
+    [false, ["aws.eks.access_entry.suspend", "aws.s3.bucket.block_public", "k8s.pod.isolate"]],
+    [true, ["aws.s3.bucket.block_public", "k8s.pod.isolate"]],
+  ])(
+    "rebuilds scoped steps through the scheduled observation ports; the entry's role protected: %s",
+    async (listed, acts) => {
+      const account = TARGET_ACCOUNT,
+        region = "us-east-1",
+        cluster = "prod";
+      const arn = `arn:aws:eks:${region}:${account}:cluster/${cluster}`;
+      const w = new VerifierWorld({
+        held: "account",
+        clusters: [arn],
+        classes: ["identity", "contain", "exposure"],
+        settings: listed ? { protected_add: ["AROAPROTECTED0000000"] } : {},
+      });
+      w.fake.addRole("app", { id: "AROAPROTECTED0000000" });
+      const pod: DefendTarget = { ...podTarget("api"), cluster_arn: arn };
+      const a = actor("work", "workload", { kind: "k8s.pod", target: pod, node: null, role: null });
+      const c = caseOf([a]);
+      const entry: DefendTarget = {
+        cloud: "aws",
+        type: "eks.access_entry",
+        account,
+        region,
+        cluster,
+        principal_arn: `arn:aws:iam::${account}:role/app`,
+        arn: `arn:aws:eks:${region}:${account}:access-entry/prod/role/${account}/app/1`,
+      };
+      const bucket: DefendTarget = {
+        cloud: "aws",
+        type: "s3.bucket",
+        region: "global",
+        account,
+        arn: "arn:aws:s3:::shop-assets",
+        bucket: "shop-assets",
+      };
+      const edge = { by: a.actor_id, attacker_created: false, shared_role_test_passed: false, because: a.because };
+      const edges: SecureEdge[] = [
+        { ...edge, kind: "open_bucket", target: bucket },
+        { ...edge, kind: "grant_access_entry", target: entry },
+      ];
+      const now = new Date(w.at).toISOString().replace(".000Z", "Z");
+      const input = planInput(c, { edges });
+      const first = built(
+        buildResponsePlan({
+          ...input,
+          now,
+          plan_id: ulidAt(w.at, 1),
+          instance_id: INSTALL_ID,
+          hub_account_id: ACCOUNT,
+          observations: new Map(
+            [...input.observations].map(([k, o]) => [k, { ...o, dry_run: { ...o.dry_run, at: now } }]),
+          ),
+        }),
+      );
+      expect(first.steps).toHaveLength(3);
+      put(w, `${ROOT}${CASES_PREFIX}${c.case_sha256}.json`, canon(c), w.at);
+      put(w, `${ROOT}defend/plans/${first.plan_id}.json`, canon(first), w.at);
+      put(w, ROOT + currentPlanKey(c.case_id), currentPlanBytes(c.case_id, first.plan_id).toString("utf8"), w.at);
+      indexAll(w, c, w.at);
+      const { wake, plans } = await setup(false, { w, c, first });
+      index(w, [c]);
+      view(w, c);
+      const metadata = { name: pod.name, uid: pod.uid, namespace: pod.namespace, resourceVersion: "7" } as Obj;
+      const getObject = vi.fn((path: string) =>
+        Promise.resolve<Obj>(
+          path.endsWith("/networkpolicies")
+            ? { kind: "NetworkPolicyList", metadata: {}, items: [] }
+            : { kind: "Pod", apiVersion: "v1", metadata, spec: {} },
         ),
-      }),
-    );
-    expect(first.steps).toHaveLength(3);
-    put(w, `${ROOT}${CASES_PREFIX}${c.case_sha256}.json`, canon(c), w.at);
-    put(w, `${ROOT}defend/plans/${first.plan_id}.json`, canon(first), w.at);
-    put(w, ROOT + currentPlanKey(c.case_id), currentPlanBytes(c.case_id, first.plan_id).toString("utf8"), w.at);
-    indexAll(w, c, w.at);
-    const { wake, plans } = await setup(false, { w, c, first });
-    index(w, [c]);
-    view(w, c);
-    const getObject = vi.fn().mockResolvedValue({
-      kind: "Pod",
-      apiVersion: "v1",
-      metadata: { name: pod.name, uid: pod.uid, namespace: pod.namespace, resourceVersion: "7" },
-      spec: {},
-    });
-    const describeEntry = vi.fn().mockResolvedValue({
-      accessEntryArn: entry.arn,
-      principalArn: entry.principal_arn,
-      username: "app",
-      type: "STANDARD",
-      kubernetesGroups: [],
-      tags: {},
-    });
-    const listPolicies = vi.fn().mockResolvedValue({ items: [], next: null });
-    const getBlock = vi.fn().mockResolvedValue({ region, block: null });
-    const write = vi.fn();
-    const aws = w.aws.bind(w);
-    vi.spyOn(w, "aws").mockImplementation((...args) => ({
-      ...aws(...args),
-      kubeAs: () => ({ getObject, write }),
-      entryAs: () => ({ describeEntry, listPolicies, tagEntry: write, updateEntry: write, changePolicy: write }),
-      bucketAs: () => ({ getBlock, setBlock: write }),
-    }));
-    await wake();
-    expect(
-      plans()
-        .find((plan) => plan.plan_id !== first.plan_id)
-        ?.steps.map((s) => s.act)
-        .sort(),
-    ).toEqual(["aws.eks.access_entry.suspend", "aws.s3.bucket.block_public", "k8s.pod.isolate"]);
-    for (const read of [getObject, describeEntry, listPolicies, getBlock]) expect(read).toHaveBeenCalledOnce();
-    expect(write).not.toHaveBeenCalled();
-  });
+      );
+      const describeEntry = vi.fn().mockResolvedValue({
+        accessEntryArn: entry.arn,
+        principalArn: entry.principal_arn,
+        username: "app",
+        type: "STANDARD",
+        kubernetesGroups: [],
+        tags: {},
+      });
+      const listPolicies = vi.fn().mockResolvedValue({ items: [], next: null });
+      const getBlock = vi.fn().mockResolvedValue({ region, block: null });
+      const write = vi.fn();
+      const aws = w.aws.bind(w);
+      vi.spyOn(w, "aws").mockImplementation((...args) => ({
+        ...aws(...args),
+        kubeAs: () => ({ getObject, write }),
+        entryAs: () => ({ describeEntry, listPolicies, tagEntry: write, updateEntry: write, changePolicy: write }),
+        bucketAs: () => ({ getBlock, setBlock: write }),
+      }));
+      await wake();
+      expect(
+        plans()
+          .find((plan) => plan.plan_id !== first.plan_id)
+          ?.steps.map((s) => s.act)
+          .sort(),
+      ).toEqual(acts);
+      // The pod, then the namespace's other network policies.
+      expect(getObject).toHaveBeenCalledTimes(2);
+      expect(getBlock).toHaveBeenCalledOnce();
+      // A protected role's entry is dropped before the cluster is asked about it.
+      for (const read of [describeEntry, listPolicies]) expect(read).toHaveBeenCalledTimes(listed ? 0 : 1);
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
 
   it("re-observes an expired unsigned plan once and publishes a readable current plan without overwriting", async () => {
     const { w, c, first, wake, plans } = await setup();

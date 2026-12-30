@@ -91,7 +91,7 @@ function canonical(tokens: Tok[]): Tok[] {
 function rank(t: Tok | undefined): number {
   if (t === undefined) return END;
   if ("n" in t) return NUMBER;
-  return PRE[t.w] ?? WORD;
+  return (Object.hasOwn(PRE, t.w) ? PRE[t.w] : undefined) ?? WORD;
 }
 
 function compareParsed(a: CpeVersion, b: CpeVersion): Ordering {

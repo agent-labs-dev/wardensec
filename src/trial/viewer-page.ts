@@ -1,9 +1,21 @@
 import { MARK } from "../console/brand-geometry.js";
 import { calloutBox, pageShellHeader } from "../console/components.js";
 import { escHtml, TAG_CLOSE, TAG_OPEN, untrustedHtml } from "../render/escape.js";
+import { LISTENER_POLICIES, SSL_POLICY } from "../verifier/actions/table.js";
 import type { AttemptRecord, Denial, Observation, Receipt } from "./contract.js";
 import type { OpenSnapshot } from "./files.js";
+import { scanActions } from "./operations.js";
 import { receiptKey } from "./receipts.js";
+import {
+  beforeRerun,
+  caveats,
+  countThings,
+  isPartial,
+  offersCloudFront,
+  quietVerdict,
+  recovery,
+  sortFindings,
+} from "./viewer-verdict.js";
 
 const outcomes: Record<Receipt["outcome"] | AttemptRecord["outcome"], string> = {
   complete: "Completed",
@@ -13,7 +25,7 @@ const outcomes: Record<Receipt["outcome"] | AttemptRecord["outcome"], string> = 
   refused: "Read refused",
   denied: "Denied",
   throttled: "Throttled",
-  expired: "Sign-in expired",
+  expired: "Sign-in rejected",
   timeout: "Timed out",
   unavailable: "Service unavailable",
   protocol: "Unexpected response",
@@ -41,8 +53,6 @@ function reasonWords(reason: string): string {
     .join(", ");
 }
 
-export const reopenWords = "Use the one-time link in your terminal. If it expired, run warden try again.";
-
 // Keep the console palette and type stacks local. The viewer loads no fonts or assets.
 const css = `
 :root {
@@ -67,8 +77,12 @@ header,.row { justify-content:space-between }
 header { padding:16px 0; border-bottom:1px solid var(--rule); margin-bottom:24px }
 .brand { gap:10px; font-size:20px; font-weight:600; letter-spacing:-.03em }
 .brand small { border-left:1px solid var(--rule); padding-left:16px; margin-left:6px; letter-spacing:0; font-weight:400 }
-small,.sub,.scope,.limits,.counts,.saved,article p,td,th,summary { color:var(--muted); font-size:13px }
-.sub { margin-top:8px }
+small,.sub,.scope,.limits,.counts,.foot,article p,td,th,summary { color:var(--muted); font-size:13px }
+.sub,.next { margin-top:8px }
+.sub code { display:inline-block }
+.verdict { font-size:20px; font-weight:600; line-height:1.3; margin-top:12px }
+.verdict[data-attention=review] { color:var(--warn) }
+.next { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px }
 .scope { margin:8px 0 12px }
 .scope b,code,time { color:var(--ink) }
 .scope b,code { font:13px/1.45 var(--mono) }
@@ -88,9 +102,11 @@ a,summary { color:var(--ink) }
 .metrics strong.review,.review,.badge[data-status=partial],.badge[data-status=gap] { color:var(--warn) }
 .warn { margin-top:12px; padding:12px 16px; border-left:3px solid var(--warn);
   background:color-mix(in srgb,var(--warn) 8%,var(--panel)) }
+.warn>*+* { margin-top:8px }
+.warn code { display:inline-block }
+.warn ul { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr)) }
+.warn li { border:0; margin:0; padding:2px 0 }
 .limits { margin-top:12px }
-.limits h2,.limits p { display:inline; font-size:inherit }
-.limits h2 { margin-right:8px; color:var(--ink) }
 article { padding:12px 16px }
 article+article,article+details,details article,li { border-top:1px solid var(--rule) }
 .check { display:grid; grid-template-columns:minmax(0,1fr) 40% 108px; gap:12px; align-items:center }
@@ -103,20 +119,30 @@ article p { margin-top:4px }
 ul { list-style:none; padding:0 }
 li { margin-top:8px; padding-top:8px; font-size:13px; color:var(--muted) }
 li strong { display:block; margin-top:6px; font-size:15px; color:var(--ink) }
+li p { margin-top:4px }
+li b { color:var(--ink) }
+li .estate-name { font:13px/1.45 var(--mono); color:var(--ink) }
+li details { margin-top:4px }
+.results li summary { padding:4px 0 }
+h1 code { font-size:.86em }
+li details[open] .estate-name { display:inline-block; margin-top:4px }
 .estate-name { background:var(--raised); padding:2px 4px; border-radius:4px; box-decoration-break:clone }
 summary { cursor:pointer }
 summary::marker { color:var(--muted) }
 summary:hover { color:var(--hover) }
 .results summary { padding:12px 16px; color:var(--muted) }
 .results summary:hover { background:var(--raised); color:var(--ink) }
-.saved h2 { color:var(--ink) }
-.saved dl { display:grid; grid-template-columns:auto 1fr; gap:8px 20px; margin:12px 0 }
-dd,th[scope] { color:var(--ink) }
+.foot { margin-top:32px; padding-top:16px; border-top:1px solid var(--rule) }
+th[scope] { color:var(--ink) }
 table { table-layout:fixed; border-spacing:0; width:100% }
 th,td { text-align:left; vertical-align:top; padding:10px 16px }
 th { font-weight:400; width:52% }
 tbody th,td { border-top:1px solid var(--rule) }
 td details[open] summary { margin-bottom:8px }
+.how { margin-top:24px }
+.how>summary { font-size:15px; color:var(--ink) }
+.how .scope,.how>p { margin:12px 0 }
+.how>p { color:var(--muted); font-size:13px }
 @media(max-width:900px) {
   .check { grid-template-columns:1fr auto; gap:4px 8px; align-items:baseline }
   .check .badge { grid-column:2; grid-row:1 }
@@ -137,10 +163,7 @@ td details[open] summary { margin-bottom:8px }
   .metrics strong { font-size:20px; margin:0 }
   .metrics div+div { display:flex; flex-direction:column; justify-content:space-between; padding:8px 2px }
   .metrics div+div strong { margin-top:4px }
-  .saved code { display:inline-block }
   article,.results summary,th,td { padding:12px }
-  .saved dl { grid-template-columns:1fr; gap:4px }
-  dd+dt { margin-top:8px }
   th { width:46% }
 }
 `;
@@ -151,11 +174,40 @@ function page(nonce: string, title: string, body: string, script = "", action = 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escHtml(title)}</title><style nonce="${nonce}">${css}</style></head><body><main>${header}${body}</main>${script}</body></html>`;
 }
 
-export function launchPage(nonce: string): string {
+// The command stands apart from its sentence, so a narrow page never breaks it at the dashes.
+const rerunNote = (retained: boolean) =>
+  beforeRerun(retained).replace("warden try --clear", "<code>warden try --clear</code>");
+
+// The one next step when the page cannot be shown, with the command ready to paste. The viewer that answers still blocks
+// a new look, so what clears the way comes before the button.
+const expired = (retained: boolean) =>
+  `<h1>This link has expired. Run <code id="command">warden try</code> again.</h1>
+  <p class="sub">${rerunNote(retained)}</p>
+  <p class="next"><button type="button" id="copy">Copy <code>warden try</code></button><small id="copied" role="status"></small></p>`;
+
+// Copies the command, or selects it where the browser refuses the clipboard, so there is always a way to take it.
+const copyScript = `
+    const copy = document.getElementById("copy");
+    if (copy) copy.addEventListener("click", async () => {
+      const said = document.getElementById("copied");
+      try {
+        await navigator.clipboard.writeText("warden try");
+        said.textContent = "Copied.";
+      } catch {
+        window.getSelection().selectAllChildren(document.getElementById("command"));
+        said.textContent = "Selected. Copy it with your keyboard.";
+      }
+    });`;
+
+export function launchPage(nonce: string, retained: boolean): string {
   const script = `<script nonce="${nonce}">
     const token = window.location.hash.slice(1);
     window.history.replaceState(null, "", window.location.pathname);
-    const unavailable = () => { document.getElementById("link-error").hidden = false; };
+    const unavailable = () => {
+      document.getElementById("link-error").hidden = false;
+      const opening = document.getElementById("opening");
+      if (opening) opening.hidden = true;
+    };${copyScript}
     if (!token) unavailable();
     else fetch("exchange", {
       method: "POST", body: token, credentials: "same-origin", redirect: "error"
@@ -166,27 +218,26 @@ export function launchPage(nonce: string): string {
   </script>`;
   return page(
     nonce,
-    "Warden local snapshot",
-    pageShellHeader("Warden local snapshot", { subtitle: reopenWords }) +
-      '<p class="warn" id="link-error" role="alert" hidden>This one-time link could not be opened. It may have expired or already been used. Return to the open tab or <a href="coverage">reopen the snapshot in this browser</a>. If the viewer has closed, run <code>warden try</code> again in your terminal.</p>',
+    "Warden local report",
+    `<div id="opening"><h1>Opening your report</h1></div>
+    <div id="link-error" role="alert" hidden>${expired(retained)}
+    <p class="sub">Already opened it here? <a href="coverage">Go back to the report</a>.</p></div>`,
     script,
   );
 }
 
-export function viewerRefusalPage(nonce: string, addressMismatch = false): string {
-  return page(
-    nonce,
-    "Snapshot unavailable",
-    pageShellHeader("Snapshot unavailable") +
-      calloutBox(
-        escHtml(
-          addressMismatch
-            ? "The viewer address does not match. Open the original 127.0.0.1 link. For SSH forwarding, use the same local and remote port shown in the terminal."
-            : reopenWords,
+export function viewerRefusalPage(nonce: string, retained: boolean, addressMismatch = false): string {
+  if (addressMismatch)
+    return page(
+      nonce,
+      "Report unavailable",
+      pageShellHeader("This address does not match the report") +
+        calloutBox(
+          "Open the original 127.0.0.1 link. For SSH forwarding, use the same local and remote port shown in the terminal.",
+          "warn",
         ),
-        "warn",
-      ),
-  );
+    );
+  return page(nonce, "Link expired", expired(retained), `<script nonce="${nonce}">${copyScript}</script>`);
 }
 
 type Check = OpenSnapshot["report"]["checks"][number];
@@ -194,49 +245,99 @@ type Check = OpenSnapshot["report"]["checks"][number];
 const checkWords: Record<Check["status"], string> = {
   complete: "Completed",
   partial: "Partial",
-  gap: "Gap",
+  gap: "Not read",
   "not-applicable": "Not applicable",
   "out-of-scope": "Outside scope",
 };
 
 const titles = new Map([
-  ["sts.identity", "AWS Account Identity"],
-  ["sts.mfa", "Multi-factor Authentication"],
-  ["pq.elbv2.load-balancers", "Application & Network Load Balancers (ELBv2)"],
-  ["pq.elbv2.listeners", "ALB & NLB Listeners"],
-  ["pq.elbv2.tag-keys", "Load Balancer Tags"],
-  ["pq.elbv2.ssl-policies", "TLS Policies"],
-  ["pq.elbv2.certificates", "TLS Certificates"],
+  ["sts.identity", "AWS account identity"],
+  ["sts.mfa", "Multi-factor authentication"],
+  ["pq.elbv2.load-balancers", "Application and Network Load Balancers"],
+  ["pq.elbv2.listeners", "ALB and NLB listeners"],
+  ["pq.elbv2.tag-keys", "Load balancer tags"],
+  ["pq.elbv2.ssl-policies", "TLS policies"],
+  ["pq.elbv2.certificates", "TLS certificates"],
   ["pq.classic.load-balancers", "Classic Load Balancers"],
-  ["pq.classic.policies", "Classic Load Balancer Policies"],
-  ["pq.cloudfront.distributions", "CloudFront Distributions"],
-  ["pq.cloudfront.tenants", "CloudFront Distribution Tenants"],
-  ["pq.cloudfront.groups", "CloudFront Connection Groups"],
-  ["pq.cloudfront.distribution", "CloudFront Distribution Settings"],
-  ["pq.cloudfront.origin-access-control", "CloudFront Origin Access Controls"],
-  ["pq.cloudfront.vpc-origin", "CloudFront VPC Origins"],
+  ["pq.classic.policies", "Classic Load Balancer policies"],
+  ["pq.cloudfront.distributions", "CloudFront distributions"],
+  ["pq.cloudfront.tenants", "CloudFront distribution tenants"],
+  ["pq.cloudfront.groups", "CloudFront connection groups"],
+  ["pq.cloudfront.distribution", "CloudFront distribution settings"],
+  ["pq.cloudfront.origin-access-control", "CloudFront origin access controls"],
+  ["pq.cloudfront.vpc-origin", "CloudFront VPC origins"],
 ]);
 
 const advice: Record<Observation["detailKind"], string> = {
-  review: "Review the listener policy — the published groups do not advertise post-quantum hybrid ML-KEM.",
-  hybrid: "Post-quantum hybrid ready — the published groups include ML-KEM.",
+  review: "Review the listener policy: its published groups do not include post-quantum hybrid ML-KEM.",
+  hybrid: "Post-quantum hybrid ready: the published groups include ML-KEM.",
   network: "Hybrid policy configured. Exact groups unknown.",
   unknown: "Key exchange groups unknown. Check the listener policy.",
-  plainListener: "Plain HTTP listener — unencrypted. Check the redirect or TLS configuration.",
+  plainListener: "Accepts HTTP. No redirect to HTTPS was confirmed.",
   classic: "Classic listener. Hybrid key exchange is unverified.",
   viewerTls: "The published viewer policy includes TLS 1.3.",
   viewerUnknown: "Viewer key exchange unknown.",
   plainViewer: "CloudFront viewer allows HTTP (allow-all). Review the viewer protocol policy.",
 };
 
+const adviceFor = ({ detailKind, attention }: Observation) =>
+  detailKind === "plainListener" && attention === "ok"
+    ? "Redirects HTTP to HTTPS by default. Other listener rules were not checked."
+    : advice[detailKind];
+
+// The code chip marks the boundary here. Remove only the renderer's delimiters, after it has escaped the value, marked
+// controls, withheld links and isolated direction.
+const label = (name: string) =>
+  untrustedHtml(name, { max: 2048 }).replace(`>${TAG_OPEN}`, ">").replace(`${TAG_CLOSE}</code>`, "</code>");
+
+// AWS's own TLS policy names, whole and in one of three closed shapes. "TLSv1.2_2021" reads as a domain to the renderer
+// that defuses links, so a name of exactly this shape is escaped and shown as AWS writes it. Any other value, whatever
+// it resembles, still takes the untrusted path.
+const CLOUDFRONT_POLICY = /^(?:SSLv3|TLSv1|TLSv1(?:\.[1-3])?_20[0-9]{2})$/;
+function policyName(name: string): string {
+  if (!SSL_POLICY.test(name) && !CLOUDFRONT_POLICY.test(name)) return label(name);
+  return `<bdi class="untrusted"><code class="estate-name" translate="no">${escHtml(name)}</code></bdi>`;
+}
+
+// The load balancer a subject names, from the shapes AWS gives its ARN, its listeners' ARNs and its own DNS name. A
+// subject of any other shape is shown whole.
+const BALANCER_ARN =
+  /^arn:aws(?:-[a-z]+)*:elasticloadbalancing:[a-z0-9-]{1,32}:[0-9]{12}:(?:loadbalancer|listener)\/(app|net)\/([A-Za-z0-9-]{1,32})\/[0-9a-f]{16}(?:\/[0-9a-f]{16})?$/;
+const ALB_DNS = /^(?:internal-)?([A-Za-z0-9-]{1,32})-[0-9]{1,12}\.[a-z0-9-]{1,32}\.elb\.amazonaws\.com(?:\.cn)?$/;
+const NLB_DNS = /^([A-Za-z0-9-]{1,32})-[0-9a-f]{16}\.elb\.[a-z0-9-]{1,32}\.amazonaws\.com(?:\.cn)?$/;
+type Kind = keyof typeof LISTENER_POLICIES;
+function balancer(subject: string): { kind: Kind; name: string; full: string } | null {
+  const arn = BALANCER_ARN.exec(subject);
+  if (arn?.[2] !== undefined)
+    return { kind: arn[1] === "net" ? "network" : "application", name: arn[2], full: "Full ARN" };
+  const alb = ALB_DNS.exec(subject)?.[1];
+  if (alb !== undefined) return { kind: "application", name: alb, full: "Full address" };
+  const nlb = NLB_DNS.exec(subject)?.[1];
+  return nlb === undefined ? null : { kind: "network", name: nlb, full: "Full address" };
+}
+
+// The policy Defend itself moves this kind of listener to. Of the two it accepts, the one that needs the least of the
+// clients: the last in the product's table.
+function target(item: Observation, kind: Kind | undefined): string {
+  if (item.detailKind !== "review") return "";
+  const policy = LISTENER_POLICIES[kind ?? (item.protocol === "TLS" ? "network" : "application")].at(-1) ?? "";
+  const clients = policy.includes("TLS13-1-3-")
+    ? "It accepts TLS 1.3 only, so test older clients first."
+    : "It still accepts TLS 1.2 clients.";
+  return `<p>Recommended policy: <code class="estate-name">${policy}</code>. ${clients}</p>`;
+}
+
 function observation(item: Observation): string {
-  // The code chip marks the boundary here. Remove only the renderer's delimiters,
-  // after it has escaped the value, marked controls, withheld links and isolated direction.
-  const label = (name: string) =>
-    untrustedHtml(name, { max: 2048 }).replace(`>${TAG_OPEN}`, ">").replace(`${TAG_CLOSE}</code>`, "</code>");
-  return `<li>${label(item.subject)}${item.protocol ? ` · ${label(item.protocol)}` : ""}
-    ${item.port == null ? "" : ` · port ${item.port}`}${item.policy ? ` · Policy ${label(item.policy)}` : ""}
-    <strong class="${item.attention}">${advice[item.detailKind]}</strong></li>`;
+  const lb = balancer(item.subject);
+  const facts = [
+    lb === null ? label(item.subject) : `<b>${label(lb.name)}</b>`,
+    item.protocol ? label(item.protocol) : "",
+    item.port == null ? "" : `port ${item.port}`,
+    item.policy ? `Policy ${policyName(item.policy)}` : "",
+  ].filter((part) => part !== "");
+  return `<li>${facts.join(" · ")}
+    <strong class="${item.attention}">${adviceFor(item)}</strong>${target(item, lb?.kind)}
+    ${lb === null ? "" : `<details><summary>${lb.full}</summary>${label(item.subject)}</details>`}</li>`;
 }
 
 const utc = new Intl.DateTimeFormat("en-GB", {
@@ -252,6 +353,11 @@ function reportTime(value: string | number): string {
   const date = new Date(value);
   const iso = date.toISOString();
   return `<time datetime="${iso}" title="${iso}">${utc.format(date)} UTC</time>`;
+}
+
+function clockTime(value: number): string {
+  const iso = new Date(value).toISOString();
+  return `<time datetime="${iso}" title="${iso}">${iso.slice(11, 16)} UTC</time>`;
 }
 
 function receiptTable(report: OpenSnapshot["report"]): string {
@@ -321,56 +427,88 @@ function checkResults(checks: readonly Check[]): string {
     ${empty.length ? `<details><summary>${summary}</summary>${empty.map(checkRow).join("")}</details>` : ""}</div>`;
 }
 
-export function coveragePage(nonce: string, snapshot: OpenSnapshot): string {
+// The answer first: what needs attention, counted by the kind of thing a person would open to fix it.
+function verdict({ report, retained }: OpenSnapshot): string {
+  const { review } = sortFindings(report);
+  const caveat = caveats(report)
+    .map((line) => `<p class="sub">${line}</p>`)
+    .join("");
+  if (review.length)
+    return `<p class="verdict" data-attention="review">${countThings(review)} ${review.length === 1 ? "needs" : "need"} attention</p>${caveat}`;
+  const { headline, detail, command } = quietVerdict(report);
+  const next =
+    command === undefined ? "" : ` <code>${escHtml(command)}</code></p><p class="sub">${rerunNote(retained)}`;
+  return `<p class="verdict">${headline}</p>${detail === undefined ? "" : `<p class="sub">${detail}${next}</p>`}${caveat}`;
+}
+
+// Why the numbers above are not the whole answer, and the one thing that would complete them.
+function coverageNote({ report, retained }: OpenSnapshot, unread: boolean): string {
+  const fix = recovery(report);
+  if (!fix && !isPartial(report)) return "";
+  const code = (text: string) => `<code>${escHtml(text)}</code>`;
+  const state = unread
+    ? "<strong>Nothing was read.</strong> This is not a clean result."
+    : "<strong>Partial coverage.</strong> Some reads failed or reached a limit. Attention counts cover only examined resources.";
+  const steps = fix
+    ? `<p>${fix.advice} ${code(fix.command)} again${fix.permissions.length ? ":" : "."}</p>
+    ${fix.permissions.length ? `<ul aria-label="Permissions to ask for">${fix.permissions.map((name) => `<li>${code(name).replace(":", ":<wbr>")}</li>`).join("")}</ul>` : ""}
+    ${fix.elsewhere ? `<p>Meant another sign-in or Region? Run ${code(fix.elsewhere)}</p>` : ""}
+    <p>${rerunNote(retained)}</p>`
+    : "";
+  return `<div class="warn"><p>${state}</p>${steps}</div>`;
+}
+
+// Where the report is and when it goes. A kept report outlives its page, so the two ends are said apart.
+function footer(snapshot: OpenSnapshot, closesAt: number | undefined): string {
+  const by = closesAt === undefined ? "" : `, or by ${clockTime(closesAt)}`;
+  const words = snapshot.retained
+    ? `This page closes when you finish${by}. The report stays on this machine until you run <code>warden try --clear</code>, or until the first run after ${reportTime(snapshot.expiresAt)}.`
+    : `This report is only on this machine. It is deleted when you finish${by}.`;
+  return `<footer class="foot">${words}</footer>`;
+}
+
+/** `closesAt` is when the viewer closes this page if nobody loads it again. */
+export function coveragePage(nonce: string, snapshot: OpenSnapshot, closesAt?: number): string {
   const { report } = snapshot;
   const { account, region, partition } = report.scope;
   const count = (status: Check["status"]) => report.checks.filter((row) => row.status === status).length;
-  const reviews = report.checks.reduce(
-    (sum, row) => sum + (row.items?.filter((item) => item.attention === "review").length ?? 0),
-    0,
-  );
-  const assessed =
-    report.checks.some((row) => (row.status === "complete" || row.status === "partial") && row.items !== undefined) &&
-    report.receipts.some((row) => row.operation !== "sts.identity" && row.completed > 0);
+  const reviews = sortFindings(report).review.length;
+  const { kind } = quietVerdict(report);
+  const known = reviews > 0 || ["clear", "empty"].includes(kind);
+  const unread = kind === "unread";
   const partialCount = count("partial");
   const gaps = count("gap");
-  const partial =
-    gaps + partialCount > 0 ||
-    report.localRefusals.length > 0 ||
-    report.receipts.some((row) => row.outcome !== "complete");
   const metric = (label: string, value: number | string, warn = false) =>
     `<div>${label}<strong${warn ? ' class="review"' : ""}>${value}</strong></div>`;
   const strip = `<section aria-label="What needs attention"><div class="metrics">
-    ${metric("Needs attention", reviews || assessed ? reviews : "Unknown", reviews > 0)}
+    ${metric("Needs attention", known ? reviews : "Unknown", reviews > 0)}
     ${metric("Completed", count("complete"))}${metric("Partial", partialCount, partialCount > 0)}
-    ${metric("Gaps", gaps, gaps > 0)}${metric("Not applicable", count("not-applicable"))}</div>
-    ${partial ? '<p class="warn"><strong>Partial coverage.</strong> Some reads failed or reached a limit. Attention counts cover only examined resources.</p>' : ""}
+    ${metric("Not read", gaps, gaps > 0)}${metric("Not applicable", count("not-applicable"))}</div>
+    ${coverageNote(snapshot, unread)}
     </section>`;
   const isolation =
     snapshot.isolation === undefined
       ? ""
-      : `<span class="badge">Container isolation · ${
+      : `<span>Container isolation <b>${
           {
             default: "Default engine user namespace",
             rootless: "Rootless engine",
             remapped: "Remapped engine user namespace",
           }[snapshot.isolation]
-        }</span>`;
+        }</b></span>`;
   const title = report.command === "try" ? "TLS and post-quantum checks" : "Post-quantum readiness";
-  const action = `<div id="action" role="status"><button type="button">Finish &amp; show <code>warden setup</code></button></div>`;
-  const header = `<div class="row"><h1>${title}</h1><small>Captured ${reportTime(report.observedAt)}</small></div>
+  const action = `<div id="action" role="status"><button type="button">Finish${unread ? "" : " &amp; show <code>warden setup</code>"}</button></div>`;
+  const header = `<h1>${title}</h1>${verdict(snapshot)}
     <div class="scope"><span>Account <b>${escHtml(account)}</b></span><span>Region <b>${escHtml(region)}</b></span>
-    <span>Partition <b>${escHtml(partition)}</b></span>${isolation}</div>
-    <p>This report covers TLS and post-quantum settings on load balancers and CloudFront in this account and Region. Warden made no AWS writes.</p>`;
-  const saved = `<section class="saved"><h2>Local snapshot</h2><dl>
-    <dt>What was saved</dt><dd>Scope, release and manifest digests, read receipts and check records.</dd>
-    <dt>Retention</dt><dd>${snapshot.retained ? "Removed on the next run after expiry or by manual removal" : "Removed when the viewer closes"}</dd>
-    <dt>Expires</dt><dd>${reportTime(snapshot.expiresAt)}</dd>
-    <dt>Remove</dt><dd>Click Finish or press Enter in your terminal, then run <code>warden try --clear</code>.</dd></dl>
-    <p>No findings or inventory are sent to us. These checks describe configuration. No handshake was observed.</p></section>`;
-  const coverage = `<section><h2>Coverage</h2>${report.receipts.length ? receiptTable(report) : "<p>No operation receipts were recorded.</p>"}</section>`;
-  const omissions =
-    '<section class="limits"><h2>Outside this snapshot</h2><p>Other accounts and Regions, API Gateway, AppSync, Kubernetes, event history, bucket and database settings, vulnerabilities, and continuous protection.</p></section>';
+    <span>Captured ${reportTime(report.observedAt)}</span></div>`;
+  const how = `<details class="how"><summary>How this was read</summary>
+    <div class="scope"><span>Partition <b>${escHtml(partition)}</b></span>${isolation}
+    <span>Release <b>${escHtml(report.release.release)}</b></span></div>
+    <p>The scan can make only these AWS reads: ${scanActions(offersCloudFront(report))}. No findings or inventory are sent to us.</p>
+    <p>Read list SHA-256 <code>${escHtml(report.release.manifestSha256)}</code></p>
+    ${report.receipts.length ? receiptTable(report) : "<p>No operation receipts were recorded.</p>"}</details>`;
+  const edge = offersCloudFront(report) ? " and on CloudFront across the whole account" : "";
+  const limits = `<p class="limits">Covers only TLS on load balancers in this Region${edge}. Nothing else was read, and Warden made no AWS writes. This checks settings, not live connections.</p>`;
   const script = `<script nonce="${nonce}">
     const button = document.querySelector("button");
     button.addEventListener("click", async () => {
@@ -378,9 +516,9 @@ export function coveragePage(nonce: string, snapshot: OpenSnapshot): string {
       try {
         const result = await fetch("finish", { method: "POST", credentials: "same-origin", redirect: "error" });
         if (!result.ok) throw Error();
-        document.getElementById("action").textContent = "Viewer closed. Return to your terminal for the warden setup command.";
+        document.getElementById("action").textContent = "Viewer closed. Return to your terminal${unread ? "" : " for the warden setup command"}.";
       } catch {
-        document.getElementById("action").textContent = "Check your terminal. If the viewer is still open, press Enter there.";
+        document.getElementById("action").textContent = "Check your terminal. If the report is still open, press Enter there and answer y.";
       }
     });
   </script>`;
@@ -388,7 +526,7 @@ export function coveragePage(nonce: string, snapshot: OpenSnapshot): string {
     nonce,
     `${title} · Warden`,
     // Keep the limits visible before results so a short list cannot be mistaken for a clean account.
-    `${header}${strip}${omissions}<section><h2>What Warden saw</h2>${checkResults(report.checks)}</section>${saved}${coverage}`,
+    `${header}${strip}${limits}<section><h2>What Warden saw</h2>${checkResults(report.checks)}</section>${how}${footer(snapshot, closesAt)}`,
     script,
     action,
   );

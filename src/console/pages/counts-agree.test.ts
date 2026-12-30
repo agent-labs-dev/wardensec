@@ -158,11 +158,11 @@ describe("one stored board, the same numbers on Findings, Rules and a rule's pag
     expect(body).toContain(`${counts.open} open ·`);
     expect(body).toContain(`${counts.rows} findings · full scan`);
     expect(body).toContain(`${counts.openBy.critical} critical`);
-    expect(page.body.split(`data-title="${GD}"`).length - 1).toBe(1);
-    expect(body).toContain("17 regions");
+    expect(page.body.split(`data-check="${GD}"`).length - 1).toBe(1);
+    expect(body).toContain("17 Regions: ");
     expect(body).not.toContain(V012_TITLES.self_gate_role);
     // Worst first, and within critical the way in comes first: root without MFA leads the list.
-    const titles = [...page.body.matchAll(/class="row[^>]*data-title="([^"]+)"/g)].map((m) => m[1]);
+    const titles = [...page.body.matchAll(/class="row[^>]*data-check="([^"]+)"/g)].map((m) => m[1]);
     expect(titles[0]).toBe(ROOT);
   });
 
@@ -208,6 +208,6 @@ describe("one stored board, the same numbers on Findings, Rules and a rule's pag
     const listed = renderFindings(estateBoard(board), new URLSearchParams()).body;
     for (const row of board.findings.filter((x) => x.title === GD)) expect(listed).toContain(`href="/${row.fid}"`);
     const ungrouped = renderFindings(estateBoard(board), new URLSearchParams({ view: "all" })).body;
-    expect(ungrouped.split(`data-title="${GD}"`).length - 1).toBe(REGIONS.length);
+    expect(ungrouped.split(`data-check="${GD}"`).length - 1).toBe(REGIONS.length);
   });
 });

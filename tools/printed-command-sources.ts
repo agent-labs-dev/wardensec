@@ -170,6 +170,26 @@ interface ModuleExports {
   hasStar: boolean;
 }
 
+// An export statement opens with `export` and then `{`, `*` or `type` before either. A source whose every `export` opens
+// a declaration has none, so its exports need no parse. An `export` in a comment or a string only costs a parse.
+const MAY_RE_EXPORT =
+  /\bexport\b(?!\s+(?:(?:const|let|var|function|class|abstract|async|interface|enum|default)\b|type\s+[A-Za-z_$]))/;
+const NO_RE_EXPORTS: ModuleExports = { named: new Map(), ordered: [], hasStar: false };
+
+// A module that may re-export is read twice, for its exports and for its own commands: the first reading leaves its tree
+// for the second, which takes it. The text is compared, so a source supplied by a test never stands in for the file.
+const moduleTrees = new Map<string, ts.SourceFile>();
+function parseModule(file: string, contents: string): ts.SourceFile {
+  const kept = moduleTrees.get(file);
+  if (kept?.text === contents) {
+    moduleTrees.delete(file);
+    return kept;
+  }
+  const tree = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest, true);
+  if (MAY_RE_EXPORT.test(contents)) moduleTrees.set(file, tree);
+  return tree;
+}
+
 const parsedModuleExports = new Map<string, ModuleExports | null>();
 const resolvedCommandImports = new Map<string, CommandImport | undefined>();
 
@@ -182,7 +202,12 @@ function readModuleExports(root: string, module: string): ModuleExports | null {
     parsedModuleExports.set(fullPath, null);
     return null;
   }
-  const target = ts.createSourceFile(tsFile, readFileSync(fullPath, "utf8"), ts.ScriptTarget.Latest, false);
+  const contents = readFileSync(fullPath, "utf8");
+  if (!MAY_RE_EXPORT.test(contents)) {
+    parsedModuleExports.set(fullPath, NO_RE_EXPORTS);
+    return NO_RE_EXPORTS;
+  }
+  const target = parseModule(tsFile, contents);
   const localImports = new Map<string, { module: string; name: string }>();
   const named = new Map<string, { module: string; name: string }>();
   const ordered: ExportStep[] = [];
@@ -487,7 +512,7 @@ export function sourceSites(file: string, contents: string, root = REPO_ROOT): S
     !/\b(?:command|cmd|CONFIRM_COMMAND|UPGRADE_RESUME|setupHint|goHint|eksAccessHint)\b/.test(contents)
   )
     return out;
-  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest, true);
+  const source = parseModule(file, contents);
   const imports = commandImports(source, root);
   let local: Bindings | undefined;
   const bindings: Bindings = (expression, appended) => {

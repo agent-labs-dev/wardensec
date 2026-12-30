@@ -173,7 +173,11 @@
       "finding_id": null,
       "follow_targets": [],
       "t": null,
-      "refusal": null
+      "refusal": null,
+      "item": null,
+      "outcome": null,
+      "target": null,
+      "mode": null
     },
     {
       "seq": 2,
@@ -186,7 +190,11 @@
       "finding_id": "f/CVDFLCAjXh",
       "follow_targets": [],
       "t": "2026-10-30T12:40:00Z",
-      "refusal": null
+      "refusal": null,
+      "item": null,
+      "outcome": null,
+      "target": null,
+      "mode": null
     },
     {
       "seq": 3,
@@ -199,7 +207,11 @@
       "finding_id": null,
       "follow_targets": [],
       "t": "2026-10-30T12:40:20Z",
-      "refusal": null
+      "refusal": null,
+      "item": 0,
+      "outcome": "ok",
+      "target": "arn:aws:iam::111111111111:role/wardensec-proof/foothold-r20261030a-f2",
+      "mode": "act"
     },
     {
       "seq": 4,
@@ -212,7 +224,11 @@
       "finding_id": null,
       "follow_targets": [],
       "t": "2026-10-30T12:40:30Z",
-      "refusal": null
+      "refusal": null,
+      "item": 1,
+      "outcome": "ok",
+      "target": "arn:aws:iam::111111111111:user/wardensec-proof/user-r20261030a-s07",
+      "mode": "act"
     }
   ],
   "runs": [

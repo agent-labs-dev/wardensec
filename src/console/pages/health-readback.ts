@@ -373,6 +373,9 @@ export function clusterEndpointRows(endpoints: ClusterGroups | null | undefined)
 }
 
 export function afterNeeds(rows: string): readonly [string, string] {
+  // Install puts warnings and a fold of its own between the two halves. The support fold is one piece: they stand
+  // before it, where a warning is seen and no fold hides in a fold.
+  if (rows.startsWith("<details ")) return ["", rows];
   const start = rows.indexOf('<section class="card" id="needs">');
   const end = start < 0 ? -1 : rows.indexOf("</section>", start);
   if (end < 0) return ["", rows];

@@ -25,6 +25,7 @@ import { KEY_CLASS_SHORT } from "../authority/words/keyclass.js";
 import { displayWords } from "../defend/display-words.js";
 import { stepOutcomeWords, unconfirmedCount } from "../defend/plan-words.js";
 import {
+  ACT_ALERT_WORDS,
   ACT_END_WORDS,
   ACT_MAIL_WORDS,
   ACTION_WORDS,
@@ -69,6 +70,8 @@ export type MailFirstWord = (typeof MAIL_FIRST_WORDS)[number];
 export const MAIL_KINDS = Object.freeze([
   "accepted",
   "verified_item",
+  // An item of a signed act that ended before its first call.
+  "never_started",
   "drill_passed",
   "pending_quorum",
   "reverted",
@@ -85,6 +88,8 @@ export const MAIL_KINDS = Object.freeze([
   "held_contested",
   "policy_tampered",
   "revert_held",
+  // A hold lost and not put back, or an undo that is late (defend/words.ts ACT_ALERT_WORDS).
+  "act_alert",
   // A keeper task a revert left, and a follow clause's firing.
   "keeper_task",
   "followed",
@@ -96,9 +101,19 @@ export const MAIL_KINDS = Object.freeze([
 ] as const);
 export type ActMailKind = (typeof MAIL_KINDS)[number];
 
+/** What can happen to a hold: worded by the plan's or firing's hash where no request body is kept. */
+export type HeldKind = "reasserted" | "held_contested" | "policy_tampered" | "revert_held";
+export const HELD_KINDS: readonly string[] = [
+  "reasserted",
+  "held_contested",
+  "policy_tampered",
+  "revert_held",
+] satisfies HeldKind[];
+
 const FIRST: Readonly<Record<Exclude<ActMailKind, "standing_notice">, MailFirstWord>> = Object.freeze({
   accepted: "APPROVED",
   verified_item: "ACTED",
+  never_started: "ALERT",
   drill_passed: "TEST RUN",
   pending_quorum: "SIGN",
   reverted: "REVERTED",
@@ -113,6 +128,7 @@ const FIRST: Readonly<Record<Exclude<ActMailKind, "standing_notice">, MailFirstW
   held_contested: "ALERT",
   policy_tampered: "ALERT",
   revert_held: "ALERT",
+  act_alert: "ALERT",
   keeper_task: "ALERT",
   followed: "ACTED",
   ending: "ENDING",
@@ -220,18 +236,19 @@ export type MailInput =
       readonly key_held?: true;
     }
   | { readonly kind: "verified_item"; readonly act_hash: string }
+  | { readonly kind: "never_started"; readonly act_hash: string }
   | { readonly kind: "bridge_renewal"; readonly act_hash: string }
+  | { readonly kind: "act_alert"; readonly act_hash: string; readonly alert: keyof typeof ACT_ALERT_WORDS }
   | { readonly kind: "revert_failed"; readonly act_hash: string; readonly op: StepOp; readonly reason: string }
+  | { readonly kind: "held_ref"; readonly ref: string; readonly plan: boolean; readonly held: HeldKind }
   | { readonly kind: "paused"; readonly until?: string };
 
 export interface MailContext {
-  /** The console's origin, from config: `https://host`. */
-  readonly console_origin: string;
   readonly genesis_hash?: string | null;
 }
 
 export function mailContext(fold: FoldState | null): MailContext {
-  return { console_origin: fold?.genesis?.console_origin ?? "", genesis_hash: fold?.install?.genesis_hash ?? null };
+  return { genesis_hash: fold?.install?.genesis_hash ?? null };
 }
 
 export interface Mail {
@@ -252,7 +269,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const AWS_CODE = /^[A-Za-z][A-Za-z0-9.]{0,63}$/;
 const MAX_STEPS = 64;
 const UTC = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
-const ORIGIN = /^https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$/;
 const KEY_CLASSES: readonly string[] = Object.keys(KEY_CLASS_SHORT);
 
 type Obj = { readonly [key: string]: Json };
@@ -345,19 +361,32 @@ const SIGNED_WHAT: Readonly<Record<string, string>> = Object.freeze({
 
 /** The message for one event. Throws EchoError on anything out of shape; the caller pages nothing it cannot word. */
 export function pagerMail(input: MailInput, ctx: MailContext): Mail {
-  return framedPagerMail(pagerDraft(input, ctx), ctx.genesis_hash);
+  return framedPagerMail(pagerDraft(input), ctx.genesis_hash);
 }
 
 const OPEN_DEFEND = "Open Defend in your console.";
 
-function pagerDraft(input: MailInput, ctx: MailContext): Mail {
-  if (typeof ctx?.console_origin !== "string" || !ORIGIN.test(ctx.console_origin)) refuse("console origin");
+/** The fixed page for an event that needs a person and that pagerMail refused to word. */
+export function unwordedAlert(ctx: MailContext): Mail {
+  const text = `ALERT\nDefend recorded an event that needs a person. Warden could not read its details.\n${OPEN_DEFEND}`;
+  return framedPagerMail({ subject: "Warden ALERT Defend needs a person", text }, ctx.genesis_hash);
+}
+
+function pagerDraft(input: MailInput): Mail {
   if (input.kind === "paused") {
     only(input, ["kind", "until"]);
     const lines = ["ALERT", "Defend is paused."];
     if (input.until !== undefined) lines.push(`Until: ${utc(input.until, "until")}`);
     lines.push(OPEN_DEFEND);
     return { subject: "Warden ALERT paused", text: lines.join("\n") };
+  }
+  if (input.kind === "held_ref") {
+    only(input, ["kind", "ref", "plan", "held"]);
+    if (typeof input.ref !== "string" || !SHA256.test(input.ref)) refuse("ref");
+    if (!HELD_KINDS.includes(input.held) || typeof input.plan !== "boolean") refuse("held");
+    const ref = act12(input.ref);
+    const lines = [FIRST[input.held], LEAD[input.held], `${input.plan ? "Plan" : "Action"}: ${ref}`, OPEN_DEFEND];
+    return { subject: `Warden ${FIRST[input.held]} ${ref}`, text: lines.join("\n") };
   }
   if (!(MAIL_KINDS as readonly string[]).includes(input.kind)) refuse("kind");
   if (input.kind === "acted") return actedMail(input);
@@ -379,12 +408,20 @@ function pagerDraft(input: MailInput, ctx: MailContext): Mail {
       text: lines.join("\n"),
     };
   }
-  if (input.kind === "bridge_renewal" || input.kind === "verified_item") {
+  if (input.kind === "bridge_renewal" || input.kind === "verified_item" || input.kind === "never_started") {
     only(input, ["kind", "act_hash"]);
     if (typeof input.act_hash !== "string" || !SHA256.test(input.act_hash)) refuse("act_hash");
     const ref = act12(input.act_hash);
     const lines = [FIRST[input.kind], ACT_MAIL_WORDS[input.kind], OPEN_DEFEND];
     return { subject: `Warden ${FIRST[input.kind]} ${ref}`, text: lines.join("\n") };
+  }
+  if (input.kind === "act_alert") {
+    only(input, ["kind", "act_hash", "alert"]);
+    if (typeof input.act_hash !== "string" || !SHA256.test(input.act_hash)) refuse("act_hash");
+    if (!Object.hasOwn(ACT_ALERT_WORDS, input.alert)) refuse("alert");
+    const ref = act12(input.act_hash);
+    const lines = ["ALERT", ACT_ALERT_WORDS[input.alert], `Action: ${ref}`, OPEN_DEFEND];
+    return { subject: `Warden ALERT ${ref}`, text: lines.join("\n") };
   }
   const extra =
     input.kind === "confirm" ? ["words", "valid_until"] : input.kind === "hold" ? ["hold_until"] : ["box_end"];

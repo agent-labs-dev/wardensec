@@ -168,7 +168,7 @@ function advancedSelectors(shape: SelectorShape, data: TrailOpts["data_events"])
       { Field: "resources.type", Equals: ["AWS::S3::Object"] },
     ];
     if (data.buckets !== "all") {
-      fields.push({ Field: "resources.ARN", Equals: data.buckets.map((b) => `arn:aws:s3:::${b}/`) });
+      fields.push({ Field: "resources.ARN", StartsWith: data.buckets.map((b) => `arn:aws:s3:::${b}/`) });
     }
     out.push({ FieldSelectors: fields });
   }

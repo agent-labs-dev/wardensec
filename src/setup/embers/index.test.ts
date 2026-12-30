@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { AWS_SDK_CLIENTS } from "../../install/aws-call.js";
@@ -73,7 +74,14 @@ const notFound = (key: string) => () => {
 };
 
 function estate(
-  o: { hub?: "absent" | "denied" | string; recorded?: boolean; hosting?: string } = {},
+  o: {
+    hub?: "absent" | "denied" | string;
+    recorded?: boolean;
+    deleted?: Date;
+    hosting?: string;
+    users?: string[];
+    names?: string[];
+  } = {},
 ): Record<string, Handler> {
   const hub = o.hub ?? INSTALL;
   return {
@@ -104,7 +112,7 @@ function estate(
         }),
     "iam:ListRoles": () => ({
       Roles: [
-        ...["app-orders-reader", "app-billing-writer", "ops-backup-restore"].map((RoleName) => ({
+        ...(o.names ?? ["app-orders-reader", "app-billing-writer", "ops-backup-restore"]).map((RoleName) => ({
           RoleName,
           Arn: `arn:aws:iam::${ACCOUNT}:role/${RoleName}`,
         })),
@@ -117,16 +125,23 @@ function estate(
     }),
     "secretsmanager:DescribeSecret": (i) => {
       expect(i.SecretId).toBe(`wardensec/${INSTALL}/embers`);
-      return o.recorded === true
-        ? { VersionIdsToStages: { seed: ["AWSPREVIOUS"], v1: ["AWSCURRENT"] } }
-        : { Description: INITIAL_EMBERS_DESCRIPTION, VersionIdsToStages: { seed: ["AWSCURRENT"] } };
+      return {
+        ...(o.deleted === undefined ? {} : { DeletedDate: o.deleted }),
+        ...(o.recorded === true
+          ? { VersionIdsToStages: { seed: ["AWSPREVIOUS"], v1: ["AWSCURRENT"] } }
+          : { Description: INITIAL_EMBERS_DESCRIPTION, VersionIdsToStages: { seed: ["AWSCURRENT"] } }),
+      };
     },
     "iam:ListUsers": () => ({
-      Users: ["svc-billing-api", "svc-orders-worker", "ci-deploy-runner"].map((UserName) => ({ UserName })),
+      Users: (o.users ?? ["svc-billing-api", "svc-orders-worker", "ci-deploy-runner"]).map((UserName) => ({
+        UserName,
+      })),
       IsTruncated: false,
     }),
     "secretsmanager:ListSecrets": () => ({
-      SecretList: ["prod/orders/db", "prod/billing/stripe", "staging/search/api"].map((Name) => ({ Name })),
+      SecretList: (o.names ?? ["prod/orders/db", "prod/billing/stripe", "staging/search/api"]).map((Name) => ({
+        Name,
+      })),
     }),
     "iam:CreateUser": (i) => ({
       User: { UserName: i.UserName, Arn: `arn:aws:iam::${ACCOUNT}:user/${String(i.UserName)}` },
@@ -187,6 +202,79 @@ describe("warden setup embers create", () => {
     const h = harness(estate({ hosting, recorded: true }));
     expect(await setupDispatch(["setup", "embers", "create"], h.deps)).toBe(1);
     expect(h.errors()).toContain("already records a set");
+    const token = createHash("sha256").update(`embers-empty:wardensec/${INSTALL}/embers:v1`).digest("hex");
+    expect(h.errors()).toContain(
+      `aws secretsmanager put-secret-value --region eu-central-1 --secret-id wardensec/${INSTALL}/embers --secret-string '{"v":1,"embers":[]}' --client-request-token ${token}`,
+    );
+    expect(h.errors()).toContain("delete the access key and its IAM user, the role and the secret");
+    expect(h.asked).toEqual([]);
+    expect(h.sdk.sent.filter((action) => /:(Create|Put)/.test(action))).toEqual([]);
+  });
+
+  it.each([true, false])(
+    "makes nothing while the registry is scheduled for deletion, and prints how to restore it (recorded=%s)",
+    async (recorded) => {
+      const h = harness(estate({ recorded, deleted: new Date("2027-01-20T00:00:00Z") }));
+      expect(await setupDispatch(["setup", "embers", "create"], h.deps)).toBe(1);
+      expect(h.errors()).toContain(`wardensec/${INSTALL}/embers is scheduled for deletion in Secrets Manager`);
+      expect(h.errors()).toContain("Nothing was created.");
+      expect(h.errors()).toContain(
+        `aws secretsmanager restore-secret --region eu-central-1 --secret-id wardensec/${INSTALL}/embers`,
+      );
+      expect(h.errors()).toContain("have confirmed that every decoy is deleted");
+      expect(h.errors()).not.toContain("put-secret-value");
+      expect(h.asked).toEqual([]);
+      expect(h.sdk.sent.filter((action) => /:(Create|Put)/.test(action))).toEqual([]);
+    },
+  );
+
+  it("shows the cost and the removal order before the question", async () => {
+    const h = harness(estate(), { answer: "no" });
+    expect(await setupDispatch(["setup", "embers", "create"], h.deps)).toBe(1);
+    expect(h.text()).toContain("COST    about $0.40 a month for the secret, at list price.");
+    expect(h.text()).toContain("The IAM user and role are free.");
+    expect(h.text()).toContain("REMOVE  Delete these before you uninstall Warden.");
+    expect(h.text()).not.toContain("NETWORK");
+    expect(h.text()).not.toContain("SKIPS");
+    expect(h.sdk.sent.filter((action) => /:(Create|Put)/.test(action))).toEqual([]);
+  });
+
+  it("names a skipped kind before the question and again in the result", async () => {
+    const h = harness(estate({ users: [] }));
+    const skipped = "an IAM user with an access key: this account has too few distinct IAM user names to copy.";
+    let shown = "";
+    const prompt = h.deps.prompt;
+    h.deps.prompt = () => ({
+      ...(prompt?.() as ReturnType<NonNullable<typeof prompt>>),
+      ask: () => {
+        shown = h.text();
+        return Promise.resolve("yes");
+      },
+    });
+    expect(await setupDispatch(["setup", "embers", "create"], h.deps), h.errors()).toBe(0);
+    expect(shown).toContain(`SKIPS   ${skipped}`);
+    expect(shown).toContain("MAKES   one IAM role trusted by this account, one Secrets Manager secret");
+    expect(shown).toContain("The IAM role is free.");
+    const result = h.text().slice(shown.length);
+    expect(result).toContain("Made 2 decoys");
+    expect(result).toContain(skipped);
+    expect(h.sdk.sent).not.toContain("iam:CreateUser");
+  });
+
+  it("names a skipped kind when a later creation fails", async () => {
+    const handlers = estate({ users: [] });
+    delete handlers["secretsmanager:CreateSecret"];
+    const h = harness(handlers);
+    expect(await setupDispatch(["setup", "embers", "create"], h.deps)).toBe(1);
+    expect(h.errors()).toContain("after 1 decoy was made");
+    expect(h.errors()).toContain("too few distinct IAM user names to copy");
+  });
+
+  it("asks nothing and makes nothing in an account with no names to copy", async () => {
+    const h = harness(estate({ users: [], names: [] }));
+    expect(await setupDispatch(["setup", "embers", "create"], h.deps)).toBe(1);
+    expect(h.asked).toEqual([]);
+    expect(h.errors()).toContain("needs a few more names of its own");
     expect(h.sdk.sent.filter((action) => /:(Create|Put)/.test(action))).toEqual([]);
   });
 

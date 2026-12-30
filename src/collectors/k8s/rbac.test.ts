@@ -389,6 +389,12 @@ describe("an EKS role that is the platform's only in the shape EKS ships", () =>
       );
     expect(await grant(clusterRolesSpec, role)).toBeDefined();
     expect(await grant(clusterRoleBindingsSpec, binding)).toBeDefined();
+    expect(rules[1]?.verbs).toEqual(["get", "list", "create", "delete"]);
+    const policies = (verbs: string[]) => ({ ...role, rules: [rules[0], { ...rules[1], verbs }, rules[2]] });
+    // An upgraded install keeps v0.1.0's role until its administrator applies the new one. That is not drift.
+    expect(await grant(clusterRolesSpec, policies(["get", "create", "delete"]))).toBeDefined();
+    expect(await grant(clusterRolesSpec, policies(["get", "list", "create", "delete", "patch"]))).toBeUndefined();
+    expect(await grant(clusterRolesSpec, policies(["get", "list"]))).toBeUndefined();
     for (const change of [
       { rules: [...rules, rules[0]] },
       { rules: [{ ...rules[0], verbs: ["*"] }, ...rules.slice(1)] },

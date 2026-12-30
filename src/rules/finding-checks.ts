@@ -158,7 +158,11 @@ export const FINDING_CHECKS: Readonly<
   },
   "V-004": {
     fact: "code",
-    groups: [trail("burst", "post_revocation", "post_revocation_unobserved"), joined("mint", "multi_active")],
+    groups: [
+      trail("burst", "post_revocation", "post_revocation_unobserved"),
+      joined("mint", "multi_active"),
+      inventory("quarantined"),
+    ],
   },
   "V-005": {
     fact: "code",
@@ -200,6 +204,7 @@ export const FINDING_CHECKS: Readonly<
         "bare_principal_id",
         "web_identity_unbound",
         "web_identity_wildcard_sub",
+        "web_identity_repo_scoped_sub",
         "oidc_provider_dangling",
         "pod_identity_default_sa",
         "pod_identity_assoc_diff",

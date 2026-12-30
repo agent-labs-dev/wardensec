@@ -290,7 +290,7 @@
         "resource": {
           "type": "AWS::Organizations::Organization",
           "stable_id_h": "a58862b56c3d90db4f0b8fc079b24d8b",
-          "handle": "res-56"
+          "handle": "res-57"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -320,7 +320,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "2a33349e7e606a8ad2e30e3c84521f93",
-          "handle": "res-57"
+          "handle": "res-58"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -354,7 +354,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "fbc809103c8e6620641bab4ff052a20f",
-          "handle": "res-58"
+          "handle": "res-59"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -374,8 +374,8 @@
       },
       {
         "eid": "e/HyBMrJp2Rz2F",
-        "ahash": "d8d00b686b36c3488778a3ae66428b0d5705997bd7e71411ade75698be90eea8",
-        "vhash": "5b585cdd19c5dc3397af3d62e165a90310ea360e84ad8e872a9a16459c40765a",
+        "ahash": "7e37e9058699996e0e05e68f587a3ad1e448982942e0d3f0c0850e58fd1fc631",
+        "vhash": "8ad8b63056e9f5ff158d2c2fe0a6f6eb100d9b12664b69417092c80905b2fed8",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -388,7 +388,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "0cd86723caadcd9ea4bf258b58f81c5b",
-          "handle": "res-59"
+          "handle": "res-60"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -415,7 +415,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -450,11 +449,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-08T05:00:00.000Z",
             "Region": "us-east-1"
@@ -476,7 +475,7 @@
           "fingerprint": "f37b4e23731cca6119661eb45db8d0a95f5f57bb52358794f115714b00fdc4bf",
           "rule_id": "V-041",
           "rule_version": "1.0",
-          "title": "IAM role with no recorded use in 90 days; no in-scope consumer found",
+          "title": "IAM role with no recorded use in 90 days; consumer status unknown",
           "mode": "state",
           "pack": "core",
           "severity": {
@@ -493,7 +492,7 @@
           "region": "global",
           "resources": [
             {
-              "handle": "res-52",
+              "handle": "res-53",
               "type": "AWS::IAM::Role",
               "asset_class": "identity"
             }
@@ -511,11 +510,11 @@
                 "material.RoleLastUsedRead",
                 "material.RolePolicyList"
               ],
-              "ahash_at_eval": "39a781e4c040caf6af1400c675fd3041a31e71c31691f8875479e06c248bd2f6"
+              "ahash_at_eval": "e31349e75339fc11e7832de1548c5c1e09120727e572f047bc5c7ae95858e2c8"
             }
           ],
           "facts": {
-            "check": "role_idle",
+            "check": "role_idle_consumer_unknown",
             "role_class": "customer",
             "privilege": "scoped",
             "org_role": "management",
@@ -535,11 +534,11 @@
             "consumer_pod_identity": 0,
             "consumer_irsa_service_accounts": 0,
             "consumer_eks_clusters": 0,
-            "consumer_scope": "complete",
-            "consumer_gap": "none",
+            "consumer_scope": "partial",
+            "consumer_gap": "account_consumers_unread",
             "trust_services_only": false,
             "resource_policy_scope": "partial",
-            "removal_path": "delete",
+            "removal_path": "quarantine_then_delete",
             "claims_nonuse": true
           },
           "attack": {
@@ -564,7 +563,7 @@
             "identity_ref": false,
             "resource_policy_ref": false,
             "off_estate_consumers": "unknown",
-            "scope_complete": true
+            "scope_complete": false
           }
         }
       ]

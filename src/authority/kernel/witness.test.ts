@@ -16,7 +16,7 @@ import { type FoldState, fold } from "./fold.js";
 import type { Json } from "./strictjson.js";
 import { CHECKPOINT_CTX, readWitnessBind, verifyCheckpoint, type WitnessBinding } from "./witness.js";
 
-// The Witness as the kernel sees it: `witness.bind` (root, 72 hours) puts the checkpoint key in the ledger; checkpoints
+// The Witness as the kernel sees it: `witness.bind` (root.long) puts the checkpoint key in the ledger; checkpoints
 // verify with that key only; a checkpoint naming another install or a different record at an accepted position is
 // WITNESS_DISAGREES; none fresh within 30 minutes is WITNESS_SILENT; with `signing.notice_hold`, a record that does not
 // float matures only once a checkpoint names it (W-A3).

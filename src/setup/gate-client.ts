@@ -396,7 +396,14 @@ export interface LocalStackOps {
     changeSetId: string;
     clientToken: string;
   } | null>;
-  executeChangeSet(input: { changeSetId: string; stackId: string; clientToken: string; region: string }): Promise<void>;
+  executeChangeSet(input: {
+    changeSetId: string;
+    stackId: string;
+    clientToken: string;
+    region: string;
+    /** Called as the request is handed to AWS, with what its signature adds to this clock. A throw stops it. */
+    onSend?: ((clockOffsetMs: number) => void) | undefined;
+  }): Promise<void>;
   /** Deletes a change set this process made and will not execute; one that is already gone is not an error. */
   deleteChangeSet(input: { changeSetId: string; stackId: string; region: string }): Promise<void>;
   enableTerminationProtection?(stackId: string, region: string): Promise<void>;

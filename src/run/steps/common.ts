@@ -63,7 +63,7 @@ import { linkChain, reportHash } from "../../state/index.js";
 import { type GenesisRead, type WatchStart, watchingSinceOf } from "../../state/manifest.js";
 import type { CourierSigner, WebhookNetwork } from "../../witness/courier/webhook.js";
 import type { HubStackFacts } from "../agents/ports.js";
-import { type PriorAgents, readPriorAgents } from "../agents/result.js";
+import { type PriorAgents, readUnchainedAgents } from "../agents/result.js";
 import type { AgentsSeams } from "../agents/seams.js";
 import type { AuthorityRun, AuthoritySources } from "../authority.js";
 import type { CaseTargets } from "../case-targets.js";
@@ -210,6 +210,7 @@ export function ensureComposition(ctx: StepContext, a: RunArtifacts, deps: Stage
   const current: KeyedHasher = (v) => keyring.hash(v);
   let keyed = current;
   let rekey: Map<KeyedHash, KeyedHash> | undefined;
+  let detachRekey: Composition["detachRekey"];
   if (keyring.rotating) {
     const r = withRekey(current, (v) => {
       const h = keyring.hashPrev(v);
@@ -218,6 +219,7 @@ export function ensureComposition(ctx: StepContext, a: RunArtifacts, deps: Stage
     });
     keyed = r.keyed;
     rekey = r.rekey;
+    detachRekey = r.detach;
   }
   // Fails closed: a build that lost a baked file cannot classify, and says so before it reads anything.
   const ipRanges = loadAwsRanges();
@@ -232,6 +234,7 @@ export function ensureComposition(ctx: StepContext, a: RunArtifacts, deps: Stage
     policy,
     keyed,
     rekey,
+    ...(detachRekey === undefined ? {} : { detachRekey }),
     handles: new HandleTable(deps.handleRng === undefined ? {} : { rng: deps.handleRng }),
     assets: new AssetClassifier(config.policy.assets.classes),
     eventObservations: new Map(),
@@ -346,6 +349,7 @@ export function ensureComposition(ctx: StepContext, a: RunArtifacts, deps: Stage
     dashboard: null,
     chain: null,
     failure: null,
+    onlyReportRefused: false,
     persist: null,
   };
   setComposition(a, c);
@@ -669,16 +673,26 @@ export function casesOf(c: Composition): CasesResult | null {
   return CASES.get(c) ?? null;
 }
 
-const PRIOR_AGENTS = new WeakMap<Composition, PriorAgents>();
+// `used` once a step has chained the record or acted on it: from then on it is what this run says, whatever a read that
+// is still running finds.
+const PRIOR_AGENTS = new WeakMap<Composition, { readonly value: PriorAgents; readonly used: boolean }>();
 
-/** The previous run's agents record as late meta read it, for the persist step to chain. */
-export function setPriorAgents(c: Composition, v: PriorAgents): void {
-  PRIOR_AGENTS.set(c, v);
+/** Holds the previous run's agents record for the steps that need it; returns what the run holds, which use fixes. */
+export function setPriorAgents(c: Composition, v: PriorAgents): PriorAgents {
+  const held = PRIOR_AGENTS.get(c);
+  if (held?.used === true) return held.value;
+  PRIOR_AGENTS.set(c, { value: v, used: false });
+  return v;
 }
 
-/** What the persist step chains of the previous run's agents; none before late meta read it. */
+/**
+ * The previous run's agents record as late meta read it: `unreadable` while that read is unfinished, none when none was
+ * owed. The first use fixes it, so the ledger record and the agents step cannot be told two different things.
+ */
 export function priorAgentsOf(c: Composition): PriorAgents {
-  return PRIOR_AGENTS.get(c) ?? { kind: "none" };
+  const value = PRIOR_AGENTS.get(c)?.value ?? { kind: "none" };
+  PRIOR_AGENTS.set(c, { value, used: true });
+  return value;
 }
 
 /**
@@ -725,17 +739,27 @@ export function advisorySeeds(store: EvidenceStore, prior: PriorAgents): CaseSee
  */
 export async function loadPriorAgents(ctx: StepContext, c: Composition): Promise<PriorAgents> {
   const held = PRIOR_AGENTS.get(c);
-  if (held !== undefined) return held;
+  if (held !== undefined) return held.value;
+  const head = c.heads?.head ?? null;
   let prior: PriorAgents = { kind: "none" };
-  const modelRule = signedModelRuleDeclared(c.authority?.state);
+  // The held fold too: a scan that could not read the authority turns the agents off, and still owes this read.
+  const modelRule = signedModelRuleDeclared(c.authority?.state) || signedModelRuleDeclared(c.authority?.held);
   if (
     (!ctx.run.config.installedScanner || modelRule) &&
     c.store !== null &&
     ctx.run.config.config.scan.profile === "full"
   ) {
-    prior = await readPriorAgents(c.store, c.heads?.head?.run_id ?? null, c.keyed);
+    // Held before the read starts: late meta's time can end first, and the steps after it must then charge the run and
+    // read its record again, never take it for a run that left nothing.
+    if (head !== null) setPriorAgents(c, { kind: "unread", run_id: head.run_id, cause: "unreadable" });
+    prior = await readUnchainedAgents({
+      store: c.store,
+      ledger: c.ledger,
+      head,
+      keyed: c.keyed,
+      nowMs: ctx.run.clock.now(),
+    });
     if (prior.kind === "unread") ctx.log.warn("agents.prior.unread", { code: "AGENTS_RESULT_UNREAD" });
   }
-  PRIOR_AGENTS.set(c, prior);
-  return prior;
+  return setPriorAgents(c, prior);
 }

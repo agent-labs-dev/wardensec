@@ -142,6 +142,12 @@ function journalBytes(state: Journal) {
   return bytes;
 }
 export class WindowJournalConflict extends WindowDiagnostic {}
+/** The journal's own server time was too old to decide a write by. Nothing was written, so the step can run again. */
+export class WindowClockStale extends WindowJournalHold {
+  constructor() {
+    super("The serial deployment journal's server time is stale. Run `warden setup recover --window`.");
+  }
+}
 /** The legacy reader saw an explicit serial protocol discriminator. */
 export class SerialWindowJournalFound extends WindowJournalHold {}
 export class CloseWindowJournalFound extends WindowJournalHold {}
@@ -156,7 +162,10 @@ type Snapshot = { state: Journal; etag: string; version: string };
 type Stored = { versionId: string | null; etag: string | null };
 type Written = ({ ok: true } & Stored) | { ok: false };
 export interface WindowJournalStore {
+  /** A read S3 did not answer because of its own passing fault. */
   retryableRead?(error: unknown): boolean;
+  /** Waits before another attempt, after the numbered one failed. */
+  pause?(attempt: number): Promise<void>;
   getObject(
     bucket: string,
     key: string,
@@ -166,13 +175,74 @@ export interface WindowJournalStore {
   putObjectIfMatch(bucket: string, key: string, bytes: Uint8Array, etag: string): Promise<Written>;
 }
 
+const STORE_ATTEMPTS = 4;
+/** 200, 400 and 800 ms: one passing S3 fault never costs a lease, and a lasting one stops within two seconds of waits. */
+export const storePause = (attempt: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 200 * 2 ** (attempt - 1)));
+
+/** One object read, tried again only while the store calls the failure S3's own passing fault. */
+export async function steadyRead<T>(
+  store: Pick<WindowJournalStore, "retryableRead" | "pause">,
+  read: () => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= STORE_ATTEMPTS || !store.retryableRead?.(error)) throw error;
+      await store.pause?.(attempt);
+    }
+  }
+}
+
+/**
+ * One conditional write, tried again after a passing S3 fault. The condition is what makes that safe: it names the
+ * version this writer read, so a repeat can never replace another writer's object. A faulted attempt may still have
+ * landed, and then the repeat's own condition fails: only this writer's exact bytes under the key prove that, and
+ * anything else there, or a read that fails, is never reported as written.
+ */
+export async function steadyWrite(
+  store: Pick<WindowJournalStore, "getObject" | "pause">,
+  target: { readonly bucket: string; readonly key: string; readonly bytes: Uint8Array },
+  transient: (error: unknown) => boolean,
+  send: () => Promise<Written>,
+): Promise<Written> {
+  let fault: { readonly error: unknown } | undefined;
+  for (let attempt = 1; ; attempt++) {
+    let result: Written;
+    try {
+      result = await send();
+    } catch (error) {
+      if (attempt >= STORE_ATTEMPTS || !transient(error)) throw error;
+      fault = { error };
+      await store.pause?.(attempt);
+      continue;
+    }
+    if (result.ok || fault === undefined) return result;
+    const { error } = fault;
+    const { bucket, key, bytes } = target;
+    // Another writer's object may be longer than ours: it is a conflict, not an unreadable answer.
+    const maxBytes = Math.max(bytes.length, CLOSE_BLOB_LIMIT);
+    const held = await store.getObject(bucket, key, { maxBytes }).catch(() => {
+      throw error;
+    });
+    return held?.body.equals(bytes) ? { ok: true, etag: held.etag, versionId: held.versionId } : result;
+  }
+}
+
 const CLOSE_BLOB_LIMIT = 131_072;
 
 /** Use the same expected-owner, versioned release store as the conditional journal. */
 export function closeWindowBlobs(store: WindowJournalStore, bucket: string) {
+  // Evidence is addressed by its own SHA-256 and never replaced, so bytes this process read back once are the bytes.
+  const verified = new Map<string, Buffer>();
   async function get(digest: string) {
+    const held = verified.get(digest);
+    if (held) return Buffer.from(held);
     if (!/^[0-9a-f]{64}$/.test(digest)) throw new WindowJournalHold("The window evidence address is invalid.");
-    const found = await store.getObject(bucket, `gate/window-receipts/${digest}`, { maxBytes: CLOSE_BLOB_LIMIT });
+    const found = await steadyRead(store, () =>
+      store.getObject(bucket, `gate/window-receipts/${digest}`, { maxBytes: CLOSE_BLOB_LIMIT }),
+    );
     if (
       !found?.etag ||
       !found.versionId ||
@@ -181,12 +251,14 @@ export function closeWindowBlobs(store: WindowJournalStore, bucket: string) {
       windowCloseDigest(found.body) !== digest
     )
       throw new WindowJournalHold("The immutable deployment window evidence is missing or unreadable.");
+    verified.set(digest, Buffer.from(found.body));
     return found.body;
   }
   async function save(bytes: Uint8Array) {
     if (bytes.length === 0 || bytes.length > CLOSE_BLOB_LIMIT)
       throw new WindowJournalHold("The deployment window evidence exceeds its storage bound.");
     const digest = windowCloseDigest(bytes);
+    if (verified.has(digest)) return digest;
     const written = await store.putObjectIfAbsent(bucket, `gate/window-receipts/${digest}`, bytes);
     if (written.ok && (!written.etag || !written.versionId || written.versionId === "null"))
       throw new WindowJournalHold("The deployment window evidence did not receive a version.");
@@ -206,7 +278,7 @@ export function windowJournal(store: WindowJournalStore, bucket: string) {
     const held = await readStoredVersion(
       async () => {
         try {
-          const object = await store.getObject(bucket, key, { maxBytes: 4096 });
+          const object = await steadyRead(store, () => store.getObject(bucket, key, { maxBytes: 4096 }));
           if (!object) return null;
           if (!object.etag || !object.versionId || object.versionId === "null")
             throw new WindowDiagnostic("The window journal version is unread.");
@@ -900,8 +972,7 @@ function versionedWindowJournal<Record extends JournalIdentity>(
       ...(versionId === undefined ? {} : { versionId }),
     });
     const ended = monotonic();
-    if (!Number.isFinite(ended - began) || ended < began)
-      throw new WindowJournalHold("The serial deployment journal's server time is stale.");
+    if (!Number.isFinite(ended - began) || ended < began) throw new WindowClockStale();
     if (!found) return null;
     const modified = found.lastModified?.getTime();
     const date = typeof found.date === "string" ? Date.parse(found.date) : NaN;
@@ -929,16 +1000,27 @@ function versionedWindowJournal<Record extends JournalIdentity>(
       observation: { date, began, ended },
     };
   }
-  // A post-idle GET can consume the entire clock budget. Time each new observation independently.
+  // S3 never changes the bytes under a VersionId, so one verified read of a pinned version stands for the process.
+  // Its clock observation ages like any other: `clock` refuses it once it is old.
+  const pinned = new Map<string, JournalHead<Record>>();
   async function readVersion(versionId?: string): Promise<JournalHead<Record> | null> {
+    const held = versionId === undefined ? undefined : pinned.get(versionId);
+    if (held) return held;
+    const head = await observe(versionId);
+    if (head && versionId !== undefined) pinned.set(versionId, head);
+    return head;
+  }
+  // A post-idle GET can consume the entire clock budget. Time each new observation independently.
+  async function observe(versionId?: string): Promise<JournalHead<Record> | null> {
     let slow: JournalHead<Record> | undefined;
     for (let attempt = 1; attempt <= 3; attempt++) {
       let head: JournalHead<Record> | null;
       try {
         head = await readOnce(versionId);
       } catch (error) {
-        if (attempt < 3 && store.retryableRead?.(error)) continue;
-        throw error;
+        if (attempt >= 3 || !store.retryableRead?.(error)) throw error;
+        await store.pause?.(attempt);
+        continue;
       }
       if (slow && (!head || !sameHead(slow, head)))
         throw new WindowJournalConflict("Another execution changed the serial deployment journal.");
@@ -950,11 +1032,11 @@ function versionedWindowJournal<Record extends JournalIdentity>(
           date < slow.observation.date ||
           date - slow.observation.date > ended - slow.observation.began + maxClockDelay)
       )
-        throw new WindowJournalHold("The serial deployment journal's server time is stale.");
+        throw new WindowClockStale();
       if (ended - began <= maxClockDelay) return head;
       slow = head;
     }
-    throw new WindowJournalHold("The serial deployment journal's server time is stale.");
+    throw new WindowClockStale();
   }
   const read = () => readVersion();
   function clock(head: Pick<JournalHead<Record>, "observation">) {
@@ -962,7 +1044,7 @@ function versionedWindowJournal<Record extends JournalIdentity>(
     const age = monotonic() - ended;
     const rtt = ended - began;
     if (!Number.isFinite(age) || !Number.isFinite(rtt) || Math.min(age, rtt) < 0 || Math.max(age, rtt) > maxClockDelay)
-      throw new WindowJournalHold("The serial deployment journal's server time is stale.");
+      throw new WindowClockStale();
     return { lower: date - 1000, upper: date + 1000 + rtt + age };
   }
   async function current(head: HeadIdentity): Promise<JournalHead<Record>> {

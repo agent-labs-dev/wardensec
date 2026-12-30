@@ -397,11 +397,21 @@ describe("a root file", () => {
       good.replace(`reset 41 ${"ab".repeat(32)}`, `reset 41 ${"ab".repeat(32)}\nreset 42 ${"cd".repeat(32)}`),
       good.replace(`reset 41 ${"ab".repeat(32)}`, `reset 0 ${"ab".repeat(32)}`),
       good.replace(`reset 41 ${"ab".repeat(32)}`, `reset 41 ${"AB".repeat(32)}`),
+      ...["x", "-1", "1.5", "041", "1e3"].map((n) => good.replace("reset 41 ", `reset ${n} `)),
+      good.replace(`reset 41 ${"ab".repeat(32)}`, `reset 41 ${"ab".repeat(31)}`),
+      good.replace(`reset 41 ${"ab".repeat(32)}`, "reset 41"),
+      good.replace(`reset 41 ${"ab".repeat(32)}`, `reset 41 ${"ab".repeat(32)} 7`),
       // Lines keep their order: retire after distrust, reset last.
       good.replace(`retire ${gone.kid} 7\nreset`, `reset`).replace("end\n", `retire ${gone.kid} 7\nend\n`),
     ]) {
       expect(parse(Buffer.from(bad))).toBe("ROOT_GRAMMAR");
     }
+    // The highest serial a reset may name, and the first it may not: the launcher draws the same line.
+    const named = (n: number) => parseRoot(Buffer.from(good.replace("reset 41 ", `reset ${n} `)));
+    const highest = named(999_999_999);
+    expect(highest.ok && highest.root.reset).toEqual({ serial: 999_999_999, sha256: "ab".repeat(32) });
+    for (const n of [1_000_000_000, 2_147_483_647, Number.MAX_SAFE_INTEGER])
+      expect(named(n)).toEqual({ ok: false, code: "ROOT_GRAMMAR" });
     // A retired key cannot come back in any role.
     const back = g2.release[0] as TestSigner;
     expect(parse(rootText({ serial: 2, ...g2, retire: [[back.kid, 5]] }))).toBe("ROOT_RETIRED_KEY_LISTED");

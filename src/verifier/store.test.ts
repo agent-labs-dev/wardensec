@@ -219,7 +219,7 @@ it("two wakes publishing the same held row deliver one notice", async () => {
     topic: {
       publish: (s: string) => Promise.resolve(void sent.push(s)),
     },
-    mail: { console_origin: "https://console.example.test" },
+    mail: {},
     log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   });
   await Promise.all([publishActMail(ports()), publishActMail(ports())]);

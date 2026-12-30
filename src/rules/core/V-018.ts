@@ -1,3 +1,4 @@
+import { baselinePrincipal, NAMES_LEARNED, roleHistory } from "../../diff/aggregates.js";
 import type {
   AccountId,
   BehavioralAggregates,
@@ -10,7 +11,8 @@ import type {
   Region,
   SourceRef,
 } from "../../model/index.js";
-import { fingerprintFor, ruleMajor, sha256Hex, UserHandle } from "../../model/index.js";
+import { fingerprintFor, foreignNetwork, ruleMajor, sha256Hex, UserHandle } from "../../model/index.js";
+import { type JoinedReads, joinBatchReads, namedResources } from "../../normalise/named-secrets.js";
 import { citeEvent, lastCallOf, makeFinding } from "../build.js";
 import { gateChecks, HELD_MAX_AGE_HOURS } from "../checks.js";
 import { isVerifiedTrue, verified } from "../facts/index.js";
@@ -119,6 +121,8 @@ export const CROSS_REGION_CODES: ReadonlySet<Code> = new Set([
   "STORE_LISTING_NEW",
   "KMS_DECRYPT_SPIKE",
 ]);
+// The behavioral checks that compare calls, not secrets: a role is one principal across its sessions.
+const BY_ROLE: ReadonlySet<Code> = new Set(["STORE_LISTING_NEW", "PARAMETER_PATH_DECRYPT", "KMS_DECRYPT_SPIKE"]);
 export const LOG_CODES: ReadonlySet<Code> = new Set([
   "SECRET_READS_REFUSED",
   "SECRET_BURST",
@@ -173,6 +177,8 @@ function judged(e: EventRecord): boolean {
 interface Baseline {
   // Retained days before today on which the family drained in the account.
   days: number;
+  // Those of them that also learned the secrets a call named only in its request.
+  named: number;
   // principal_h|event_name, principal_h|resource_h seen on those days.
   calls: ReadonlySet<string>;
   pairs: ReadonlySet<string>;
@@ -200,12 +206,14 @@ export function baselineOf(
   const rolePairs = new Set<string>();
   const busiest = new Map<KeyedHash, number>();
   let days = 0;
+  let named = 0;
   let since: string | undefined;
   for (const [day, agg] of Object.entries(aggregates?.daily ?? {})) {
     if (day >= today) continue;
     const read = agg.drained[`${historyKey(RULE_ID, account, region, "maturity")}|${family}`] === 1;
     if (!read) continue;
     days++;
+    if (Object.hasOwn(agg.role_secret_pairs, NAMES_LEARNED)) named++;
     if (since === undefined || day < since) since = day;
     const daily = new Map<KeyedHash, number>();
     for (const [k, n] of Object.entries(agg.principal_event)) {
@@ -217,7 +225,7 @@ export function baselineOf(
     for (const k of Object.keys(agg.role_secret_pairs)) rolePairs.add(k);
     for (const [p, n] of daily) busiest.set(p, Math.max(busiest.get(p) ?? 0, n));
   }
-  return { days, calls, pairs, rolePairs, busiest, ...(since === undefined ? {} : { since }) };
+  return { days, named, calls, pairs, rolePairs, busiest, ...(since === undefined ? {} : { since }) };
 }
 
 // ---- findings ----
@@ -230,6 +238,8 @@ interface Group {
   // What the window measured: distinct secrets or parameters, calls, or the spike's baseline.
   distinct?: number;
   busiest?: number;
+  // The window counts secrets named only in a request: its history is the days that learned such names.
+  byName?: boolean;
   crossRegion?: boolean;
   window_minutes?: number;
   // A burst check's bursts in the read window, the latest cited; and whether a read of its names was capped.
@@ -260,7 +270,14 @@ function conditionKeys(code: string, principal: string, account: string, region?
   return [code, `p:${principal}`, `acct:${account}`, ...(region ? [region] : [])];
 }
 
-function finding(rule: Rule, ctx: RuleCtx, g: Group, base: Baseline, membership: MembershipOf): Finding {
+function finding(
+  rule: Rule,
+  ctx: RuleCtx,
+  g: Group,
+  base: Baseline,
+  membership: MembershipOf,
+  reads: JoinedReads,
+): Finding {
   const head = g.events[0] as EventRecord;
   const behavioral = !LOG_CODES.has(g.code);
   const learning = behavioral && base.days < WARM_DAYS;
@@ -280,16 +297,29 @@ function finding(rule: Rule, ctx: RuleCtx, g: Group, base: Baseline, membership:
     })
     .slice(0, MAX_SESSIONS);
   const byResource = new Map<string, EventRecord>();
-  if (g.code === "SECRET_BURST") {
+  // Every secret of the window is cited before a second read of any.
+  if (g.code === "SECRET_BURST" || g.code === "SECRET_SWEEP_NEW") {
     for (const e of g.events) {
-      for (const r of e.resources) if (!byResource.has(r.arn_h)) byResource.set(r.arn_h, e);
+      for (const r of resourcesOf(e)) if (!byResource.has(r)) byResource.set(r, e);
     }
   }
   const regional = g.crossRegion ? [...new Map(g.events.map((e) => [e.region, e])).values()] : [];
-  const evidence = [...new Set([...regional, ...shown.map((s) => s.e), ...byResource.values(), ...g.events])].slice(
-    0,
-    MAX_CITATIONS,
-  );
+  // A batch's own call is cited too: it alone records the address, client and key its secrets were read with. One
+  // goes before the secrets, the others after every secret.
+  const [batch, ...batches] = new Set(g.events.flatMap((e) => reads.batchOf.get(e.tid) ?? []));
+  const evidence = [
+    ...new Set(
+      [
+        // First, in the order of the session resources: evidence-view.ts pairs the two by position.
+        ...shown.map((s) => s.e),
+        ...regional,
+        ...(batch === undefined ? [] : [batch]),
+        ...byResource.values(),
+        ...batches,
+        ...g.events,
+      ].map((e) => reads.recorded.get(e.tid) ?? e),
+    ),
+  ].slice(0, MAX_CITATIONS);
   const memberships = g.events.map(membership);
   const outside = memberships.includes("not_member");
   const judgedOn = g.code === "SECRET_READS_REFUSED" ? g.events : g.events.filter((e) => e.error_code === undefined);
@@ -318,7 +348,7 @@ function finding(rule: Rule, ctx: RuleCtx, g: Group, base: Baseline, membership:
   });
   const facts: Facts = {
     code: g.code,
-    principal_h: grouped ? (head.principal.session_issuer_h ?? g.principal) : head.principal.arn_h,
+    principal_h: grouped ? (head.principal.session_issuer_h ?? g.principal) : readerOf(g.code, head),
     sync_identity_h: g.principal,
     ...(grouped && role !== undefined
       ? { role_instance_h: role, sessions: sessions.size, sessions_shown: shown.length }
@@ -384,9 +414,11 @@ function finding(rule: Rule, ctx: RuleCtx, g: Group, base: Baseline, membership:
 // ---- the checks ----
 
 const principalOf = (e: EventRecord): string => e.principal.arn_h;
-const resourcesOf = (e: EventRecord): string[] => e.resources.map((r) => r.arn_h);
+const readerOf = (code: Code, e: EventRecord): KeyedHash =>
+  BY_ROLE.has(code) ? baselinePrincipal(e) : e.principal.arn_h;
+const resourcesOf = (e: EventRecord): string[] => namedResources(e).map((r) => r.arn_h);
 
-// Without a resource, the id asked for: a per-run handle no baseline day vouches for.
+// Without a keyed name, the id asked for: a per-run handle no baseline day vouches for.
 function secretsOf(e: EventRecord): string[] {
   const named = resourcesOf(e);
   if (named.length > 0) return named;
@@ -424,6 +456,7 @@ function sourceOf(e: EventRecord): string {
     e.principal.account,
     e.src.ip_h,
     e.vpc_endpoint === true,
+    foreignNetwork(e),
     e.request.role_ua_h ?? e.ua_class,
   ]);
 }
@@ -625,9 +658,14 @@ const JUDGE: Readonly<Record<Code, Windowed>> = {
     const unread = (e: EventRecord): string[] =>
       sync.routine.has(e.tid) ? [] : resourcesOf(e).filter((r) => !knownTo(e, base(e), r));
     const fresh = events.filter((e) => e.error_code === undefined && unread(e).length > 0);
-    const w = densestHour(fresh, unread, NEW_PAIRS_PER_HOUR);
+    // After an upgrade the older days learned listed resources only. What those days can judge is judged first, so
+    // secrets known only by name never turn a finding with a full history back into one that is still learning.
+    const early = (e: EventRecord) => e.resources.length === 0 && base(e).named < Math.min(base(e).days, WARM_DAYS);
+    const listed = fresh.filter((e) => !early(e));
+    const settled = densestHour(listed, unread, NEW_PAIRS_PER_HOUR);
+    const w = settled ?? (listed.length === fresh.length ? null : densestHour(fresh, unread, NEW_PAIRS_PER_HOUR));
     if (w === null) return null;
-    return { events: w, distinct: new Set(w.flatMap(unread)).size };
+    return { events: w, distinct: new Set(w.flatMap(unread)).size, byName: w.some(early) };
   },
   SECRET_BURST: (events, base, historyFrom, prior, sync, watched, membership, heldFrom) => {
     const routine = scheduled(events, heldFrom, watched, prior === undefined ? undefined : Date.parse(prior.first));
@@ -656,24 +694,47 @@ const JUDGE: Readonly<Record<Code, Windowed>> = {
     };
   },
   STORE_LISTING_NEW: (events, base, _history, _prior, _sync, _watched, membership) => {
-    const fresh = events.filter((e) => !base(e).calls.has(`${principalOf(e)}|${e.event_name}`));
+    const fresh = events.filter((e) => !base(e).calls.has(`${baselinePrincipal(e)}|${e.event_name}`));
     const w = reconHour(fresh, LIST_CALLS_PER_HOUR, membership);
     return w === null ? null : { events: w };
   },
   PARAMETER_PATH_DECRYPT: (events, base) => {
     const fresh = events.filter(
-      (e) => e.request.withDecryption === true && !base(e).calls.has(`${principalOf(e)}|${e.event_name}`),
+      (e) => e.request.withDecryption === true && !base(e).calls.has(`${baselinePrincipal(e)}|${e.event_name}`),
     );
     return fresh.length === 0 ? null : { events: fresh };
   },
   KMS_DECRYPT_SPIKE: (events, base, _history, _prior, _sync, _watched, membership) => {
-    const direct = events.filter((e) => e.invoked_by === undefined);
-    const first = direct[0];
-    if (!first) return null;
-    const regionalMaxima = new Map(direct.map((e) => [e.region, base(e).busiest.get(e.principal.arn_h) ?? 0]));
+    const all = events.filter((e) => e.invoked_by === undefined);
+    if (all.length === 0) return null;
+    // A role no earlier day counted has no volume of its own to compare its sessions' sum with: each session is judged
+    // alone, and the row is the worst one that reaches the floor, a flagged call before a larger count.
+    if (!all.some((e) => base(e).busiest.has(baselinePrincipal(e)))) {
+      const sessions = new Map<string, EventRecord[]>();
+      for (const e of all) {
+        const list = sessions.get(principalOf(e));
+        if (list === undefined) sessions.set(principalOf(e), [e]);
+        else list.push(e);
+      }
+      const windows = [...sessions.values()].flatMap((es) => {
+        const w = reconHour(es, DECRYPT_SPIKE_FLOOR, membership);
+        return w === null ? [] : [w];
+      });
+      const rank = (w: readonly EventRecord[]): number => (w.some((e) => flagged(e, membership)) ? 1 : 0);
+      const [worst] = windows.sort((a, b) => rank(b) - rank(a) || b.length - a.length);
+      return worst === undefined ? null : { events: worst, busiest: 0 };
+    }
+    const regionalMaxima = new Map(all.map((e) => [e.region, base(e).busiest.get(baselinePrincipal(e)) ?? 0]));
     const busiest = Math.min(...regionalMaxima.values());
     const threshold = Math.max(DECRYPT_SPIKE_FLOOR, DECRYPT_SPIKE_FACTOR * busiest);
-    const w = reconHour(direct, threshold, membership);
+    // The role's own volume explains its workload's calls. It explains nothing about calls from a listed address.
+    const w =
+      reconHour(all, threshold, membership) ??
+      reconHour(
+        all.filter((e) => HOSTILE.has(e.src.ip_class)),
+        DECRYPT_SPIKE_FLOOR,
+        membership,
+      );
     return w === null ? null : { events: w, busiest };
   },
   INSTANCE_SECRET_HARVEST: (events, _base, _history, _prior, _sync, _watched, membership) => {
@@ -711,7 +772,8 @@ export const V018: Rule = {
     empty: ["fixtures/rules/V-018/empty/events-receipt-failed.json"],
   },
   evaluate(ctx) {
-    const events = [...ctx.events].sort(byTime);
+    const reads = joinBatchReads(ctx.events);
+    const events = [...reads.events].sort(byTime);
     const sync = secretSyncContext(ctx);
     const membership: MembershipOf = (e) => membershipOf(ctx, e);
     const aliases = aliasesOf(ctx, events);
@@ -723,7 +785,7 @@ export const V018: Rule = {
       let b = baselines.get(k);
       if (b === undefined) {
         b = baselineOf(
-          regionalHistory(ctx, RULE_ID, account, region),
+          roleHistory(regionalHistory(ctx, RULE_ID, account, region), events),
           ctx.clock.now,
           account,
           region,
@@ -757,7 +819,7 @@ export const V018: Rule = {
         if (read || ((own(e) || ownRole(e, reader)) && ownWork(code, e))) continue;
         const grouped = code === "SECRET_BURST" || code === "SECRET_SWEEP_NEW" || code === "SECRET_READS_REFUSED";
         const role = grouped ? roleInstance(e) : undefined;
-        const canonical = grouped ? identityOf(e) : e.principal.arn_h;
+        const canonical = grouped ? identityOf(e) : readerOf(code, e);
         const region = LOG_CODES.has(code) ? undefined : e.region;
         const scopes = CROSS_REGION_CODES.has(code) ? [region, undefined] : [region];
         for (const scope of scopes) {
@@ -805,7 +867,10 @@ export const V018: Rule = {
       if (verdict === null) continue;
       const regional = [...new Map((verdict.events ?? b.events).map((e) => [e.region, e])).values()];
       if (b.crossRegion && regional.length < 2) continue;
-      const base = regional.map(baseOf).reduce((least, observed) => (observed.days < least.days ? observed : least));
+      const history = (b: Baseline): Baseline => (verdict.byName === true ? { ...b, days: b.named } : b);
+      const base = regional
+        .map((e) => history(baseOf(e)))
+        .reduce((least, observed) => (observed.days < least.days ? observed : least));
       const capped =
         b.code === "SECRET_BURST" && namesCapped(ctx.coverage, b.account, READS.SECRET_BURST[0]?.names ?? []);
       const last = verdict.bursts?.at(-1)?.events.at(-1);
@@ -827,6 +892,7 @@ export const V018: Rule = {
           },
           base,
           membership,
+          reads,
         ),
       );
     }

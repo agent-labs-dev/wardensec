@@ -34,6 +34,7 @@ import { newFacts } from "../steps.js";
 import { envelope, indexOf, MemorySlots, ORDER_HASH, order, T0 } from "./__fixtures__/night.js";
 import { createRole, loginProfile } from "./__fixtures__/templates.js";
 import { acceptMessage } from "./accept.js";
+import { DISCARD_SLOTS, eventSlotKey, storeSlots } from "./firing.js";
 import { authoriseFiringHistory } from "./firing-history.js";
 import { foldCreators } from "./night-baseline.js";
 import {
@@ -1168,6 +1169,437 @@ describe("a managed order beside night watch", () => {
     expect(sealEntry(draft, null, seed)).toMatchObject({
       kind: "held_firing",
       hold: "store_failed",
+    });
+  });
+
+  it("records a key another trigger's firing claimed once, whichever order its own message then reaches", async () => {
+    const minted = (s: number, key: string): Raw => {
+      const raw = createAccessKey(eve, "svcbravo", { eventTime: iso(T0 + s * 1000), eventID: uuid() });
+      const accessKey = { ...(raw.responseElements as { accessKey: object }).accessKey, accessKeyId: key };
+      return { ...raw, responseElements: { accessKey } };
+    };
+    const [y, x] = [minted(120, "AKIAEXAMPLE000000071"), minted(150, "AKIAEXAMPLE000000072")];
+    const bodies = [createUser("svcbravo", 0), y, x].map(envelope);
+    const w = world();
+    // IAM answers for no owner, so night watch claims both keys on the newer mint and then holds them.
+    const nobody = { ...act(), owner: () => Promise.resolve(null) };
+    const drain = (body: string) =>
+      drainNight(
+        withOrders(ports(bodies, body, [], { w, act: nobody, fired: [], history: "new" }), (base) => [...base, t1()]),
+        () => true,
+      );
+    await drain(envelope(x));
+    const id = String(y.eventID).toLowerCase();
+    const about = () => w.entries.filter((e) => (e.event as { event_id: string }).event_id === id);
+    expect(about().map((e) => [e.kind, e.order])).toEqual([["held_firing", ORDER_HASH]]);
+    expect(await drain(envelope(y))).toMatchObject({ held: 0, failed: 0 });
+    expect(about()).toHaveLength(1);
+  });
+
+  const mint = () => envelope(createAccessKey(eve, "svcbravo", { eventTime: iso(T0 + 120_000), eventID: uuid() }));
+  /** Drains over one world, each with its orders in force or halted by a pause, and what each deleted and alarmed. */
+  function pausable(body = mint()) {
+    const w = world();
+    const fired: NightFiring[] = [];
+    type Over = Partial<NightStepPorts> & { readonly undeletable?: boolean };
+    const drain = async (halted: boolean, delivered = body, { undeletable, ...over }: Over = {}) => {
+      const deleted: string[] = [];
+      const alarms: [string, number][] = [];
+      const p = withOrders(ports([body], delivered, [], { w, act: act(), fired, history: "new" }), () => [t1()]);
+      const [q] = p.queues;
+      if (q === undefined) throw new Error("no queue");
+      const report = await drainNight(
+        {
+          ...p,
+          queues: [{ receive: q.receive, delete: async (h) => (undeletable ? 0 : deleted.push(...h)) }],
+          scope: () => {
+            const sc = p.scope();
+            return sc === null || !halted ? sc : { ...sc, orders: [], halted: sc.orders };
+          },
+          alarm: (code, count) => void alarms.push([code, count]),
+          ...over,
+        },
+        () => true,
+      );
+      return { report, deleted, alarms };
+    };
+    return { w, fired, drain };
+  }
+
+  describe("a trigger that arrives under a pause", () => {
+    const counted = (n: number) => [["DEFEND_PAUSED", n]];
+
+    it("fires nothing when it is delivered again after Defend resumes", async () => {
+      const { w, fired, drain } = pausable();
+      expect(await drain(true)).toMatchObject({ report: { discarded: 1 }, deleted: ["r1"], alarms: counted(1) });
+      const again = await drain(false);
+      expect(again).toMatchObject({ report: { fired: 0, ignored: 1, discarded: 0 }, deleted: ["r1"], alarms: [] });
+      expect([w.entries, fired, [...w.manifests]]).toEqual([[], [], []]);
+      // The same event with no pause before it does fire.
+      const open = pausable();
+      expect((await open.drain(false)).report.fired).toBe(1);
+    });
+
+    it("is counted once across wakes whose delete failed, and still fires nothing", async () => {
+      const { fired, drain } = pausable();
+      expect((await drain(true, undefined, { undeletable: true })).alarms).toEqual(counted(1));
+      const second = await drain(true, undefined, { undeletable: true });
+      expect(second).toMatchObject({ report: { discarded: 0, ignored: 1 }, alarms: [] });
+      expect(await drain(false)).toMatchObject({ report: { fired: 0 }, deleted: ["r1"], alarms: [] });
+      expect(fired).toEqual([]);
+    });
+
+    it("is counted even when the queue then fails the drain", async () => {
+      const { drain } = pausable();
+      const alarms: [string, number][] = [];
+      const body = mint();
+      const queue = {
+        receive: async () => [{ receiptHandle: "r1", body }],
+        delete: () => Promise.reject(new Error("queue unavailable")),
+      };
+      const alarm = (code: string, count: number) => void alarms.push([code, count]);
+      await expect(drain(true, body, { queues: [queue], alarm })).rejects.toThrow("queue unavailable");
+      expect(alarms).toEqual(counted(1));
+    });
+
+    it("counts each new trigger once, beside duplicates and events no order watches", async () => {
+      const { drain } = pausable();
+      const [a, b] = [mint(), mint()];
+      const batch = (...bodies: string[]) => {
+        const left = bodies.map((body, i) => ({ receiptHandle: `r${i}`, body }));
+        return { queues: [{ receive: async () => left.splice(0, 10), delete: async () => 1 }] };
+      };
+      const idle = envelope(createUser("svcbravo", 120));
+      const elsewhere = envelope({
+        ...createAccessKey(eve, "svcbravo", { eventTime: iso(T0 + 120_000), eventID: uuid() }),
+        awsRegion: "eu-west-1",
+      });
+      expect((await drain(true, a, batch(idle, elsewhere))).alarms).toEqual([]);
+      expect((await drain(true, a, batch(a, a, idle, b))).alarms).toEqual(counted(2));
+      expect((await drain(true, a, batch(a, b))).alarms).toEqual([]);
+    });
+
+    it("stays on its queue while its discard cannot be recorded or the authority cannot be read", async () => {
+      const { w, fired, drain } = pausable();
+      const discard = vi.spyOn(w.slots, "discard").mockRejectedValue(new Error("throttled"));
+      expect(await drain(true)).toMatchObject({ report: { failed: 1, discarded: 0 }, deleted: [], alarms: [] });
+      discard.mockRestore();
+      const unread = { refresh: () => Promise.resolve(false) };
+      for (const halted of [true, false])
+        expect(await drain(halted, undefined, unread)).toMatchObject({ report: { failed: 1 }, deleted: [] });
+      expect([w.entries, fired, w.slots.keys.size, w.slots.discards.size]).toEqual([[], [], 0, 0]);
+    });
+
+    it("leaves a claim that landed first to be settled as a claim, uncounted", async () => {
+      const { w, fired, drain } = pausable();
+      const { discard } = w.slots;
+      vi.spyOn(w.slots, "discard").mockImplementation(async (key) => {
+        await w.slots.putIfAbsent(key, MANAGED_HASH);
+        return discard.call(w.slots, key);
+      });
+      const got = await drain(true);
+      expect(got).toMatchObject({ report: { discarded: 0, held: 1 }, deleted: ["r1"] });
+      expect(got.alarms).toEqual([["DEFEND_ORDER_HELD", 0]]);
+      expect(w.entries.map((e) => [e.kind, e.hold])).toEqual([["held_firing", "store_failed"]]);
+      expect(fired).toEqual([]);
+    });
+
+    it.each(["claim", "discard"] as const)(
+      "is never both claimed and unseen by the other side (%s first)",
+      async (first) => {
+        const kept = new Map<string, string>();
+        const slots = storeSlots({
+          putOnce: async (rel, text) => (kept.has(rel) ? "exists" : (kept.set(rel, text), "written")),
+          read: async (rel) =>
+            kept.has(rel) ? { state: "present", text: kept.get(rel) as string } : { state: "absent" },
+        });
+        const slot = eventSlotKey(uuid());
+        expect(await slots.claimant?.(slot)).toBeNull();
+        const claim = () => slots.putIfAbsent(slot, MANAGED_HASH);
+        if (first === "claim") expect(await claim()).toBe(true);
+        expect(await slots.discard?.(slot)).toBe(true);
+        expect(await slots.discard?.(slot)).toBe(false);
+        if (first === "discard") expect(await claim()).toBe(false);
+        expect(await slots.claimant?.(slot)).toBe(MANAGED_HASH);
+        // The sweep lists every slot, so a discard is kept elsewhere.
+        expect([...kept.keys()].filter((k) => k.startsWith("defend/slots/"))).toEqual([slot]);
+      },
+    );
+  });
+
+  describe("a discarded event's own slot, for a rollback to v0.1.0, which reads no discards", () => {
+    /** The write-once store, and `v010`: a claim as v0.1.0 makes it, by this put alone. */
+    function kept() {
+      const held = new Map<string, string>();
+      const store = {
+        putOnce: (rel: string, text: string): Promise<"written" | "exists"> => {
+          if (held.has(rel)) return Promise.resolve("exists");
+          held.set(rel, text);
+          return Promise.resolve("written");
+        },
+        read: (rel: string) => {
+          const text = held.get(rel);
+          return Promise.resolve(text === undefined ? { state: "absent" } : { state: "present", text });
+        },
+      };
+      const under = (prefix: string) => [...held.keys()].filter((k) => k.startsWith(prefix));
+      const v010 = (key: string) => store.putOnce(key, canon({ v: 1, kind: "slot" }));
+      return { held, store, under, v010 };
+    }
+    const events = (n: number) => Array.from({ length: n }, () => eventSlotKey(uuid()));
+
+    const discarded = async (slots: ReturnType<typeof storeSlots>, key: string) => [
+      await slots.discard?.(key),
+      await slots.fill?.(key),
+    ];
+
+    it("is filled up to the cap, so v0.1.0 cannot claim the event; past it only the discard is kept", async () => {
+      const { held, store, under, v010 } = kept();
+      const slots = storeSlots(store, undefined, DISCARD_SLOTS - 2);
+      const keys = events(3);
+      for (const key of keys) expect(await discarded(slots, key)).toEqual([true, true]);
+      expect(under("defend/slots/")).toEqual(keys.slice(0, 2));
+      for (const key of keys.slice(0, 2)) expect(held.get(key)).toBe('{"by":"discarded","kind":"slot","v":1}');
+      expect(under("defend/notices/discards/event/")).toHaveLength(3);
+      for (const key of keys) expect(await slots.claimant?.(key)).toBe("discarded");
+      expect(await Promise.all(keys.map(v010))).toEqual(["exists", "exists", "written"]);
+    });
+
+    it.each([DISCARD_SLOTS, DISCARD_SLOTS + 1, undefined])(
+      "is never filled at the cap (%s held), and the discard still stands",
+      async (listed) => {
+        const { store, under } = kept();
+        const slots = storeSlots(store, undefined, listed);
+        const [key] = events(1) as [string];
+        expect(await discarded(slots, key)).toEqual([true, true]);
+        expect(under("defend/slots/")).toEqual([]);
+        expect(await slots.claimant?.(key)).toBe("discarded");
+        expect(await slots.putIfAbsent(key, MANAGED_HASH)).toBe(false);
+      },
+    );
+
+    it("never replaces a claim that landed first", async () => {
+      const { store } = kept();
+      const slots = storeSlots(store, undefined, 0);
+      const [key] = events(1) as [string];
+      expect(await slots.putIfAbsent(key, MANAGED_HASH)).toBe(true);
+      expect(await discarded(slots, key)).toEqual([true, true]);
+      expect(await slots.claimant?.(key)).toBe(MANAGED_HASH);
+    });
+
+    it("keeps the discard and its place when the slot cannot be written, and fills it from any later wake", async () => {
+      const { store, under } = kept();
+      const putOnce = (rel: string, text: string) =>
+        rel.startsWith("defend/slots/") ? Promise.reject(new Error("throttled")) : store.putOnce(rel, text);
+      const [first, second] = events(2) as [string, string];
+      const failing = storeSlots({ ...store, putOnce }, undefined, DISCARD_SLOTS - 2);
+      expect(await discarded(failing, first)).toEqual([true, false]);
+      expect([under("defend/slots/"), await failing.claimant?.(first)]).toEqual([[], "discarded"]);
+      // Another event takes the last place. The first still has its own, though the listing then shows one slot left.
+      expect(await discarded(storeSlots(store, undefined, DISCARD_SLOTS - 2), second)).toEqual([true, true]);
+      expect(await storeSlots(store, undefined, DISCARD_SLOTS - 1).fill?.(first)).toBe(true);
+      expect(under("defend/slots/")).toEqual([second, first]);
+      const [third] = events(1) as [string];
+      expect(await discarded(storeSlots(store, undefined, DISCARD_SLOTS - 1), third)).toEqual([true, true]);
+      expect(under("defend/slots/")).toHaveLength(2);
+    });
+
+    it.each([
+      ["discard", "never landed"],
+      ["place", "never landed"],
+      ["place", "landed unanswered"],
+      ["slot", "never landed"],
+    ] as const)("still fills an event whose %s write %s, after another event filled the next slot", async (at, how) => {
+      const { held, store, under, v010 } = kept();
+      const prefix = {
+        discard: "defend/notices/discards/event/",
+        place: "defend/notices/discards/places/",
+        slot: "defend/slots/",
+      }[at];
+      const putOnce = async (rel: string, text: string) => {
+        if (!rel.startsWith(prefix)) return store.putOnce(rel, text);
+        if (how === "landed unanswered") await store.putOnce(rel, text);
+        throw new Error("503");
+      };
+      const [first, second, third] = events(3) as [string, string, string];
+      const failing = storeSlots({ ...store, putOnce }, undefined, DISCARD_SLOTS - 2);
+      if (at === "discard") await expect(failing.discard?.(first)).rejects.toThrow("503");
+      else expect(await discarded(failing, first)).toEqual([true, false]);
+      expect(await discarded(storeSlots(store, undefined, DISCARD_SLOTS - 2), second)).toEqual([true, true]);
+      expect(under("defend/slots/")).toEqual([second]);
+      // The event comes back when the listing shows one slot more. Only its first record counts it.
+      expect(await discarded(storeSlots(store, undefined, DISCARD_SLOTS - 1), first)).toEqual([at === "discard", true]);
+      expect(held.get(first)).toBe('{"by":"discarded","kind":"slot","v":1}');
+      expect(await discarded(storeSlots(store, undefined, DISCARD_SLOTS), third)).toEqual([true, true]);
+      expect(under("defend/slots/")).toEqual([second, first]);
+      expect(under("defend/notices/discards/places/")).toHaveLength(2);
+      expect(await Promise.all([first, second, third].map(v010))).toEqual(["exists", "exists", "written"]);
+    });
+
+    it("finds its one place again behind many others, and never takes a second", async () => {
+      const { store, under } = kept();
+      const places = () => under("defend/notices/discards/places/");
+      const failing = (prefix: string) => ({
+        ...store,
+        putOnce: (rel: string, text: string) =>
+          rel.startsWith(prefix) ? Promise.reject(new Error("503")) : store.putOnce(rel, text),
+      });
+      const [key, ...others] = events(131) as [string, ...string[]];
+      const noPlace = storeSlots(failing("defend/notices/discards/places/"), undefined, 100);
+      expect(await discarded(noPlace, key)).toEqual([true, false]);
+      const wake = storeSlots(store, undefined, 100);
+      for (const other of others.slice(0, 120)) expect(await discarded(wake, other)).toEqual([true, true]);
+      expect(await storeSlots(failing("defend/slots/"), undefined, 220).fill?.(key)).toBe(false);
+      expect(places()).toHaveLength(121);
+      const later = storeSlots(store, undefined, 220);
+      for (const other of others.slice(120)) expect(await discarded(later, other)).toEqual([true, true]);
+      expect(await storeSlots(store, undefined, 230).fill?.(key)).toBe(true);
+      expect([places().length, under("defend/slots/").length]).toEqual([131, 131]);
+    });
+
+    it("keeps the message until it is filled, under the pause or after it, and counts the event once", async () => {
+      for (const later of [true, false]) {
+        const { w, fired, drain } = pausable();
+        const fill = vi.fn(() => Promise.resolve(false));
+        const slots = Object.assign(w.slots, { fill });
+        const first = await drain(true, undefined, { slots });
+        expect(first).toMatchObject({ report: { discarded: 1, failed: 1, ignored: 0 }, deleted: [] });
+        expect(first.alarms).toEqual([["DEFEND_PAUSED", 1]]);
+        const second = await drain(later, undefined, { slots });
+        expect(second).toMatchObject({ report: { discarded: 0, failed: 1, ignored: 0 }, deleted: [], alarms: [] });
+        fill.mockResolvedValue(true);
+        const third = await drain(later, undefined, { slots });
+        expect(third).toMatchObject({ report: { discarded: 0, failed: 0, ignored: 1 }, deleted: ["r1"], alarms: [] });
+        expect([fill.mock.calls.length, fired, w.entries]).toEqual([3, [], []]);
+      }
+    });
+  });
+
+  describe("when the verifier's own pause lands after a firing claimed its event", () => {
+    /** The first delivery, its entry lost; then the pause, under which the orders judge nothing. */
+    async function claimedThenPaused(body = mint()) {
+      const { w, fired, drain } = pausable(body);
+      w.failAt = 1;
+      expect((await drain(false)).deleted).toEqual([]);
+      expect(w.entries).toEqual([]);
+      delete w.failAt;
+      return { w, fired, drain };
+    }
+    const rows = (w: World) => w.entries.map((e) => [e.kind, e.order, e.hold]);
+    const once = [["held_firing", MANAGED_HASH, "store_failed"]];
+
+    it.each([true, false])("records it held once, with its manifest kept: %s, and acts on nothing", async (kept) => {
+      const { w, fired, drain } = await claimedThenPaused();
+      expect(w.manifests.size).toBe(1);
+      if (!kept) w.manifests.clear();
+      const got = await drain(true);
+      expect(got.report).toMatchObject({ fired: 0, held: 1, failed: 0, alarms: ["DEFEND_ORDER_HELD"] });
+      expect(got.deleted).toEqual(["r1"]);
+      expect(rows(w)).toEqual(once);
+      await drain(true);
+      await drain(false);
+      expect(rows(w)).toEqual(once);
+      expect(fired).toEqual([]);
+    });
+
+    it("keeps the message while its record cannot be written or its claim cannot be read", async () => {
+      const { w, drain } = await claimedThenPaused();
+      w.failAt = 1;
+      expect(await drain(true)).toMatchObject({ report: { failed: 1 }, deleted: [] });
+      delete w.failAt;
+      const read = vi.spyOn(w.slots, "claimant").mockRejectedValue(new Error("throttled"));
+      expect(await drain(true)).toMatchObject({ report: { failed: 1 }, deleted: [] });
+      read.mockRestore();
+      expect(rows(w)).toEqual([]);
+    });
+
+    it("discards an event no firing claimed, unjudged", async () => {
+      const { w, drain } = await claimedThenPaused();
+      const got = await drain(true, mint());
+      expect(got).toMatchObject({ report: { received: 1, ignored: 0, discarded: 1, held: 0 }, deleted: ["r1"] });
+      expect(w.entries).toEqual([]);
+    });
+  });
+
+  it("settles a claim by an order out of force once, however many orders its event then reaches", async () => {
+    const body = envelope(createAccessKey(eve, "svcbravo", { eventTime: iso(T0 + 120_000), eventID: uuid() }));
+    const w = world();
+    const drain = (orders: LiveNightOrder[]) =>
+      drainNight(
+        withOrders(ports([body], body, [], { w, act: act(), fired: [], history: "new" }), () => orders),
+        () => true,
+      );
+    w.failAt = 1;
+    await drain([t1()]);
+    w.manifests.clear();
+    delete w.failAt;
+    const later = ["c", "d"].map((x) => ({ ...t1(), order_hash: x.repeat(64) }));
+    for (let i = 0; i < 3; i++) await drain(later);
+    expect(w.entries.map((e) => [e.kind, e.order, e.hold])).toEqual([["held_firing", "c".repeat(64), "store_failed"]]);
+  });
+
+  describe("beside an order whose hour is spent", () => {
+    const mint = (id = uuid()) =>
+      envelope(createAccessKey(eve, "svcbravo", { eventTime: iso(T0 + 120_000), eventID: id }));
+    const rows = (w: World) => w.entries.map((e) => [e.kind, e.order, e.hold]);
+    const OTHER = "e".repeat(64);
+    /** Two orders on one template: the first signed for one act an hour, and that act taken. */
+    async function spent() {
+      const base = t1();
+      if (base.order.subtype !== "managed") throw new Error("not a managed order");
+      const first = { ...base, order: { ...base.order, caps: { ...base.order.caps, per_hour: 1 } } };
+      const second = { ...base, order_hash: OTHER };
+      const w = world();
+      const drain = (body: string, orders: LiveNightOrder[], fired: NightFiring[] = []) =>
+        drainNight(
+          withOrders(ports([body], body, [], { w, act: act(), fired, history: "new" }), () => orders),
+          () => true,
+        );
+      expect(await drain(mint(), [first])).toMatchObject({ fired: 1 });
+      w.entries.splice(0);
+      w.manifests.clear();
+      return { w, first, second, drain };
+    }
+
+    it("judges the event under the next order in the same delivery, and records each once", async () => {
+      const { w, first, second, drain } = await spent();
+      const body = mint();
+      const fired: NightFiring[] = [];
+      expect(await drain(body, [first, second], fired)).toMatchObject({ fired: 1, held: 1, failed: 0 });
+      const want = [
+        ["held_firing", MANAGED_HASH, "budget"],
+        ["standing_fired", OTHER, undefined],
+      ];
+      expect(rows(w)).toEqual(want);
+      expect(fired.map((f) => f.order.order_hash)).toEqual([OTHER]);
+      await drain(body, [first, second]);
+      expect(rows(w)).toEqual(want);
+    });
+
+    it("fires the next order on redelivery when the sweep ended after the first order's hold", async () => {
+      const { w, first, second, drain } = await spent();
+      const body = mint();
+      expect(await drain(body, [first])).toMatchObject({ fired: 0, held: 1 });
+      expect(await drain(body, [first, second])).toMatchObject({ fired: 1, failed: 0 });
+      expect(rows(w)).toEqual([
+        ["held_firing", MANAGED_HASH, "budget"],
+        ["standing_fired", OTHER, undefined],
+      ]);
+    });
+
+    it("still pages a claim of the next order that left no manifest", async () => {
+      const { w, first, second, drain } = await spent();
+      const body = mint();
+      w.failAt = 2;
+      await drain(body, [first, second]);
+      expect(rows(w)).toEqual([["held_firing", MANAGED_HASH, "budget"]]);
+      w.manifests.clear();
+      delete w.failAt;
+      await drain(body, [first, second]);
+      expect(rows(w)).toEqual([
+        ["held_firing", MANAGED_HASH, "budget"],
+        ["held_firing", OTHER, "store_failed"],
+      ]);
     });
   });
 

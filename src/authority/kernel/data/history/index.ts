@@ -4,8 +4,21 @@
 //
 // This file imports only the JSON beside it.
 
+import h0 from "./4e518da3b2b8ed16fc85f70ce77695c56480ad52c0aceb68305bc3a4f5dca1e2.json" with { type: "json" };
+import h1 from "./03eb294d9f4e222511b252ce197f78e922ad7bb77dae0e70b96e064895dbeee8.json" with { type: "json" };
+import h2 from "./971e36685f2aba0dc062caa7be018925bcd5ab43bbfc800da6d3e20414473941.json" with { type: "json" };
+import h3 from "./6589d5e5d2a08331f30fdddaed983d4e2d6a1631e51205be0726bd0eeb1bafcc.json" with { type: "json" };
+import h4 from "./a6fe9ec6e26a38d99fca418b69826e0238b7a2bb319ff05eb153a6fcfd1fa28d.json" with { type: "json" };
+import h5 from "./eb4315070c68877a7cea9f86ef1d8a6fee0a650de09e5304cdb57c03b1f0d6b7.json" with { type: "json" };
 import releases from "./releases.json" with { type: "json" };
 
-export const HISTORY_FILES: Readonly<Record<string, unknown>> = Object.freeze({});
+export const HISTORY_FILES: Readonly<Record<string, unknown>> = Object.freeze({
+  "4e518da3b2b8ed16fc85f70ce77695c56480ad52c0aceb68305bc3a4f5dca1e2": h0,
+  "03eb294d9f4e222511b252ce197f78e922ad7bb77dae0e70b96e064895dbeee8": h1,
+  "971e36685f2aba0dc062caa7be018925bcd5ab43bbfc800da6d3e20414473941": h2,
+  "6589d5e5d2a08331f30fdddaed983d4e2d6a1631e51205be0726bd0eeb1bafcc": h3,
+  a6fe9ec6e26a38d99fca418b69826e0238b7a2bb319ff05eb153a6fcfd1fa28d: h4,
+  eb4315070c68877a7cea9f86ef1d8a6fee0a650de09e5304cdb57c03b1f0d6b7: h5,
+});
 
 export const HISTORY_RELEASES: Readonly<Record<string, unknown>> = Object.freeze(releases as Record<string, unknown>);

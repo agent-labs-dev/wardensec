@@ -141,7 +141,13 @@ export type FollowUpReadKind = FollowUpRead["read"];
 
 // A1.10: a sentence with slots; the narrative gate holds its characters, words and slots.
 export const SlotSentence = z.strictObject({
-  text: z.string().min(1).max(TURN_LIMITS.sentence_chars),
+  text: z
+    .string()
+    .min(1)
+    .max(TURN_LIMITS.sentence_chars)
+    .describe(
+      "One sentence. Identifiers in braces, {user-3}; numbers only as {n:s2.within_minutes}; no other digits. Each must come from a cited statement.",
+    ),
   cites: z.array(StatementId).min(TURN_LIMITS.sentence_cites_min).max(TURN_LIMITS.sentence_cites_max),
 });
 export type SlotSentence = z.infer<typeof SlotSentence>;

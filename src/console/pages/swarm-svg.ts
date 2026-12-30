@@ -1,6 +1,6 @@
-import { quarantineName } from "../../defend/plan-words.js";
+import { DECOY, WITH_DECOY } from "../../model/decoy-words.js";
 import { escHtml } from "../../render/dashboard.js";
-import { type Actor, type Case, SWARM_LINK_EDGES, type SwarmView } from "../model/cases.js";
+import { type Actor, type Case, quarantineShown, SWARM_LINK_EDGES, type SwarmView } from "../model/cases.js";
 import { CASE_PAGE_WORDS as W } from "../words/case-response.js";
 import { CONTAINED_STATES } from "./case-words.js";
 
@@ -68,8 +68,8 @@ export function actorAnchor(actorId: string): string {
  * characters, so two keys that share a prefix ("AKIAEXAMPLESWARM0002", "…0003") never look the same.
  */
 export function label(raw: string, max = LABEL_CHARS): string {
-  const q = quarantineName(raw);
-  // quarantineName fences with ‹›; cut inside the fence so the fence always closes.
+  const q = quarantineShown(raw);
+  // quarantineShown fences with ‹›; cut inside the fence so the fence always closes.
   const inner = [...q.replace(/^‹/, "").replace(/›$/, "")];
   const cut =
     inner.length > max ? `${inner.slice(0, max - 1 - TAIL).join("")}…${inner.slice(-TAIL).join("")}` : inner.join("");
@@ -139,9 +139,9 @@ function nodeSvg(p: Placed, extra: string): string {
   const mark = markWords(state);
   const kind = fitKind(a === undefined ? "actor" : kindWords(a), mark);
   const value = a === undefined ? "" : a.value.estate;
-  const title = `${a?.what ?? kind} ${quarantineName(value)}: ${held ? "contained" : mark}`;
+  const title = `${a?.what ?? kind} ${quarantineShown(value)}: ${held ? "contained" : mark}`;
   const workload = a?.kind === "workload" ? " ln-workload" : "";
-  return `<a href="#${actorAnchor(p.id)}" class="ln-node ln-${state}${held ? " ln-held" : ""}${workload}${extra}" data-k="${escHtml(p.id)}" data-s="${state}"><title>${escHtml(title)}</title><rect x="${r(p.x)}" y="${r(p.y)}" width="${NODE_W}" height="${NODE_H}" rx="2"/><text class="ln-kind" x="${r(p.x + 8)}" y="${r(p.y + 15)}">${escHtml(kind)}<tspan class="ln-mark" x="${r(p.x + NODE_W - 8)}" text-anchor="end">${escHtml(mark)}</tspan></text><text class="ln-value" x="${r(p.x + 8)}" y="${r(p.y + 31)}">${label(value)}</text></a>`;
+  return `<a href="#${actorAnchor(p.id)}" class="ln-node ln-${state}${held ? " ln-held" : ""}${workload}${extra}" data-k="${escHtml(p.id)}" data-s="${state}"><title>${escHtml(title)}</title><rect x="${r(p.x)}" y="${r(p.y)}" width="${NODE_W}" height="${NODE_H}" rx="2"/><text class="ln-kind" x="${r(p.x + 8)}" y="${r(p.y + 15)}">${escHtml(kind)}<tspan class="ln-mark" x="${r(p.x + NODE_W - 8)}" text-anchor="end">${escHtml(mark)}</tspan></text><text class="ln-value" x="${r(p.x + 8)}" y="${r(p.y + 31)}">${label(value === WITH_DECOY ? DECOY : value)}</text></a>`;
 }
 
 interface Tree {
@@ -286,7 +286,7 @@ export function swarmSvg(c: Case): string {
   const held = lineageNodes.filter((n) => CONTAINED_STATES.has(n.state)).length;
   const linkedWords = linkedIds.length === 0 ? "" : ` ${linkedIds.length} more linked by behavior, drawn apart.`;
   const summary = `How it spread: ${lineageNodes.length} things over ${generations} ${generations === 1 ? "wave" : "waves"}, ${held} contained${swarm.still_growing ? ", still growing" : ""}.${linkedWords}`;
-  return `<svg class="lineage" viewBox="0 0 ${r(width)} ${r(height)}" width="100%" role="img" aria-labelledby="lineage-title" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg"><title id="lineage-title">${escHtml(summary)}</title>${gutter}${band}${edges}${nodes}${overflow}${growing}</svg>`;
+  return `<svg class="lineage" viewBox="0 0 ${r(width)} ${r(height)}" width="${r(width)}" role="img" aria-labelledby="lineage-title" preserveAspectRatio="xMidYMin meet" xmlns="http://www.w3.org/2000/svg"><title id="lineage-title">${escHtml(summary)}</title>${gutter}${band}${edges}${nodes}${overflow}${growing}</svg>`;
 }
 
 /**
@@ -309,8 +309,8 @@ export function lineageList(c: Case): string {
     const by =
       from === undefined
         ? ""
-        : `<span class="ll-from">${escHtml(W.created_by)} ${escHtml(quarantineName(from.value.estate))}</span>`;
-    return `<li class="ll-item ll-${state}${held ? " ll-held" : ""}"><a href="#${actorAnchor(id)}"><span class="ll-kind">${escHtml(kind)}</span><span class="ll-mark">${escHtml(markWords(state))}</span><span class="ll-name">${escHtml(quarantineName(a?.value.estate ?? ""))}</span></a>${by}</li>`;
+        : `<span class="ll-from">${escHtml(W.created_by)} ${escHtml(quarantineShown(from.value.estate))}</span>`;
+    return `<li class="ll-item ll-${state}${held ? " ll-held" : ""}"><a href="#${actorAnchor(id)}"><span class="ll-kind">${escHtml(kind)}</span><span class="ll-mark">${escHtml(markWords(state))}</span><span class="ll-name">${escHtml(quarantineShown(a?.value.estate ?? ""))}</span></a>${by}</li>`;
   };
   const wave = (name: string, ids: readonly string[], depth: number, cls = ""): string => {
     const held = ids.filter((id) =>

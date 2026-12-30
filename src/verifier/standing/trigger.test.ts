@@ -111,8 +111,62 @@ describe("T2 fresh-identity", () => {
     expect(judge("T2-fresh-identity", createUser(mallory(), "eve"))).toMatchObject({ outcome: "match", by: ["event"] });
   });
 
+  describe("a user CloudFormation made", () => {
+    const STACK = "cloudformation.amazonaws.com";
+    const stack = (caller: Raw) => createUser({ ...caller, invokedBy: STACK }, "eve");
+    const missed = (why: string) => ({ outcome: "no_match", why, clause: null });
+
+    it("is held for a person when its caller is new or its history cannot be read, and never fires", () => {
+      expect(judge("T2-fresh-identity", stack(mallory()))).toEqual({
+        outcome: "hold",
+        by: ["event"],
+        hold: "clause_unknown",
+        creator: expect.objectContaining({ unusual: true }),
+        burst_count: 0,
+      });
+      expect(judge("T2-fresh-identity", stack(mallory()), { history: null })).toMatchObject({
+        outcome: "hold",
+        hold: "clause_unknown",
+        creator: { unusual: false, why: "history_unknown" },
+      });
+      // The same call without the stack does fire: only the stack holds it.
+      expect(judge("T2-fresh-identity", createUser(mallory(), "eve"))).toMatchObject({ outcome: "match" });
+    });
+
+    it("stays silent for a caller with history", () => {
+      expect(judge("T2-fresh-identity", stack(helpdesk()))).toEqual(missed("where_false"));
+    });
+
+    it("stays silent when CloudFormation called as itself, whatever else the identity names", () => {
+      const service = { type: "AWSService", invokedBy: STACK };
+      for (const identity of [service, { ...mallory(), ...service }, { ...helpdesk(), ...service }]) {
+        const raw = createUser(identity, "eve");
+        for (const history of [historyEvidence(raw), null])
+          expect(judge("T2-fresh-identity", raw, { history })).toEqual(missed("where_false"));
+      }
+    });
+
+    it("stays silent for an excluded caller, a failed call, and any other service", () => {
+      expect(judge("T2-fresh-identity", stack(pipeline()))).toEqual(missed("excluded"));
+      const failed = { ...stack(mallory()), errorCode: "AccessDenied" };
+      expect(judge("T2-fresh-identity", failed)).toEqual(missed("not_listed"));
+      for (const invokedBy of ["sso.amazonaws.com", `${STACK}.example`]) {
+        const raw = createUser({ ...mallory(), invokedBy }, "eve");
+        expect(judge("T2-fresh-identity", raw), invokedBy).toEqual(missed("where_false"));
+      }
+    });
+
+    it("is a miss when the template's condition fails for another reason too", () => {
+      const t = template("T2-fresh-identity");
+      const where = { all: [t.trigger.where, { exists: "vpcEndpointId" }] } as typeof t.trigger.where;
+      const narrowed = { ...t, trigger: { ...t.trigger, where } };
+      const raw = stack(mallory());
+      expect(judgeTrigger(narrowed, delivered(raw), ctx(raw))).toEqual(missed("where_false"));
+    });
+  });
+
   it("never fires on a call AWS made for itself, the pipeline, or a help desk with history", () => {
-    const viaService = createUser({ ...mallory(), invokedBy: "cloudformation.amazonaws.com" }, "eve");
+    const viaService = createUser({ ...mallory(), invokedBy: "sso.amazonaws.com" }, "eve");
     expect(judge("T2-fresh-identity", viaService)).toMatchObject({ outcome: "no_match", why: "where_false" });
     expect(judge("T2-fresh-identity", createUser(pipeline(), "svc-build"))).toMatchObject({ why: "excluded" });
     expect(judge("T2-fresh-identity", createUser(helpdesk(), "newhire"))).toMatchObject({
@@ -134,6 +188,23 @@ describe("caller triggers", () => {
         outcome: "hold",
         hold: "creator_usual",
       });
+    }
+    // The same new caller through a CloudFormation stack is held for a person, whatever its history shows.
+    for (const [id, call] of [
+      ["T3-escalation", (caller: Raw) => attachUserPolicy(caller, "ops", "AdministratorAccess")],
+      ["T4-console-door", (caller: Raw) => loginProfile(caller, "CreateLoginProfile", "bob")],
+    ] as const) {
+      const stack = call({ ...mallory(), invokedBy: "cloudformation.amazonaws.com" });
+      expect(judge(id, call(mallory()), { caller: baselines([]) }), id).toMatchObject({ outcome: "match" });
+      expect(judge(id, stack, { caller: baselines([]) }), id).toEqual({
+        outcome: "hold",
+        by: ["clause"],
+        hold: "clause_unknown",
+        creator: expect.objectContaining({ unusual: true }),
+        burst_count: 0,
+      });
+      expect(judge(id, stack, { caller: baselines(["mallory"]) }), id).toMatchObject({ hold: "creator_usual" });
+      expect(judge(id, stack, { caller: null }), id).toMatchObject({ hold: "creator_unknown" });
     }
     const stop = trailCall(mallory(), "cloudtrail", "StopLogging", { name: "org-trail" });
     expect(judge("T6-trail-tamper", stop)).toMatchObject({ outcome: "hold", hold: "clause_unknown" });

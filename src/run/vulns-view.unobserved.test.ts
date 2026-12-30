@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ReceiptBuilder } from "../collectors/receipt.js";
+import { diffEvidence } from "../diff/evidence.js";
+import { computeLifecycle } from "../diff/lifecycle.js";
+import { type Finding, type IsoDateTime, sha256Hex } from "../model/index.js";
+import { healthyReceipts } from "../rules/__fixtures__/estate.js";
 import { vulnInput } from "../rules/__fixtures__/vulns.js";
 import { buildRuleCtx, RuleCtxInput } from "../rules/ctx.js";
 import { runEngine } from "../rules/engine.js";
 import { CODES as LIFE, V048 } from "../rules/vulns/V-048.js";
 import { CODES as UPDATES, V049 } from "../rules/vulns/V-049.js";
+import { inventoryScopes } from "../vulns/view.js";
 import { platformCells } from "./vulns-view.js";
 
 // Proof or silence: the run's vulnerability view carries OK vuln.eks and vuln.data cells from the EKS and RDS
@@ -40,6 +45,63 @@ describe("the platform cells vouch for what was read, not for facts nobody built
     expect(absent.has(UPDATES.cache)).toBe(true);
     expect(absent.has(UPDATES.search)).toBe(true);
     expect(absent.has(UPDATES.db)).toBe(false);
+  });
+});
+
+describe("an RDS receipt that names a database whose engine was not judged", () => {
+  const declaring = (subject: string) => {
+    const b = new ReceiptBuilder("rds" as never, { account: ACCOUNT as never, region: "us-east-1" as never });
+    b.declared({
+      code: "DatabaseEngineNotJudged",
+      subject,
+      counted: 1,
+      total: 1,
+      members_hash: sha256Hex("arn") as never,
+    });
+    return b.finish();
+  };
+  const unjudged = () => declaring("database_engines");
+  const now = "2026-09-08T06:00:00Z" as IsoDateTime;
+  const open = {
+    finding_id: "F-0000000000000001",
+    fingerprint: "a".repeat(64),
+    rule_id: "V-048",
+    rule_version: "1.0",
+    title: "Database engine past its end of support",
+    mode: "state",
+    state: "PERSISTING",
+    account: ACCOUNT,
+    region: "us-east-1",
+    first_seen: "2026-09-01T06:00:00Z",
+    last_seen: "2026-09-07T06:00:00Z",
+    age_days: 6,
+    facts: { check: "ENGINE_SUPPORT", product: "rds" },
+    evidence: [],
+    resources: [],
+  } as unknown as Finding;
+  const stateWith = (cells: ReturnType<typeof platformCells>) =>
+    computeLifecycle({
+      current: [],
+      baseline: [open],
+      now,
+      receipts: healthyReceipts(),
+      diff: diffEvidence({ current: [], baseline: [], receipts: healthyReceipts() }),
+      needsOf: () => V048.needs,
+      checkNeeds: () => ["sw.platform"],
+      vulnCells: cells,
+    }).findings.map((f) => f.state);
+
+  it("is read whole and still leaves the data cell partial", () => {
+    expect(unjudged().status).toBe("OK");
+    expect(platformCells([unjudged()]).map((c) => [c.cell, c.status])).toEqual([["vuln.data", "PARTIAL"]]);
+    // A gap in something else a receipt declares is not a gap in the engines.
+    expect(platformCells([declaring("something_else")]).map((c) => c.status)).toEqual(["OK"]);
+  });
+
+  it("holds the open engine findings of its account and Region instead of resolving them", () => {
+    expect(inventoryScopes(open, platformCells([unjudged()]))).toBeNull();
+    expect(stateWith(platformCells([unjudged()]))).toEqual(["UNOBSERVED"]);
+    expect(stateWith(platformCells([ok("rds")]))).toEqual(["RESOLVED"]);
   });
 });
 

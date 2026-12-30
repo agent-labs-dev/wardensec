@@ -35,6 +35,7 @@ import {
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { GENESIS_CLAIM_KEY } from "../../authority/kernel/genesis-claim.js";
 import { AwsError } from "../../awslite/http.js";
+import { ORG_POLICIES_STAY } from "../../footprint/organization-words.js";
 import { SURVIVOR_SENTENCES } from "../../footprint/uninstall-words.js";
 import { FakeCluster } from "../../gate/kube/__fixtures__/apiserver-defaults.js";
 import { readStoppedAuthority, uninstallOperations } from "../../gate/retire/uninstall.js";
@@ -56,6 +57,7 @@ import {
   windowPolicySets,
 } from "../../install/deploy-window.js";
 import { callerWindowPort, openHeldWindow } from "../../install/deploy-window-caller.js";
+import { INITIAL_EMBERS_DESCRIPTION, resetToken } from "../../install/embers.js";
 import { FENCE_POLICY_KIND, fenceArn } from "../../install/fence-policy.js";
 import { refOf } from "../../install/kube/address.js";
 import { stackEvidence } from "../../install/removal-evidence.js";
@@ -146,8 +148,11 @@ describe("warden uninstall of an install that stopped before the first signature
         asks.length = 0;
       }
       interrupted = false;
-      expect((await run(e, world, "abcd2345", { names, verifyFrozenCluster: verify, asks })).r.state).toBe("removed");
+      const removed = await run(e, world, "abcd2345", { names, verifyFrozenCluster: verify, asks });
+      expect(removed.r.state).toBe("removed");
       expect(asks).toEqual([]);
+      // The organization's policies are said to stay whatever the cluster still holds.
+      expect(removed.text).toContain(ORG_POLICIES_STAY);
     },
   );
 
@@ -7739,6 +7744,10 @@ describe("regional audit stacks from the hub's RegionalAuditRegions", () => {
         if (body.op === "uninstall.spool-lock") return Promise.resolve(jsonAnswer({ ok: true, data: false }));
       }
       const target = String(req.headers["x-amz-target"] ?? "");
+      if (target === "secretsmanager.DescribeSecret")
+        return Promise.resolve(
+          jsonAnswer({ Description: INITIAL_EMBERS_DESCRIPTION, VersionIdsToStages: { seed: ["AWSCURRENT"] } }),
+        );
       if (req.host === "events.eu-west-1.amazonaws.com" && target === "AWSEvents.DescribeRule") {
         return Promise.resolve(
           jsonAnswer({
@@ -7974,3 +7983,280 @@ it.each(["abcd2345", "other234"])(
     if (install === "abcd2345") expect(text).not.toContain("Not captured before install");
   },
 );
+
+describe("a stopped install whose hub still holds the decoy registry", () => {
+  const PATH = `wardensec/${ID}/embers`;
+  const recorded = { VersionIdsToStages: { seed: ["AWSPREVIOUS"], v1: ["AWSCURRENT"] } };
+  const initial = { Description: INITIAL_EMBERS_DESCRIPTION, VersionIdsToStages: { seed: ["AWSCURRENT"] } };
+  const reset = { VersionIdsToStages: { v1: ["AWSPREVIOUS"], [resetToken(PATH, "v1")]: ["AWSCURRENT"] } };
+  const deleting = { DeletedDate: 1793000000 };
+  const clear = `aws secretsmanager put-secret-value --region ${REGION} --secret-id ${PATH} --secret-string '{"v":1,"embers":[]}' --client-request-token ${resetToken(PATH, "v1")}`;
+  const restore = `aws secretsmanager restore-secret --region ${REGION} --secret-id ${PATH}`;
+  const cases = [
+    ["EKS", "recorded", recorded, "DecoysRecorded", clear],
+    ["ECS", "recorded", recorded, "DecoysRecorded", clear],
+    ["EKS", "scheduled for deletion with a set", { ...recorded, ...deleting }, "DecoysDeleting", restore],
+    ["ECS", "scheduled for deletion with a set", { ...recorded, ...deleting }, "DecoysDeleting", restore],
+    ["EKS", "scheduled for deletion and empty", { ...initial, ...deleting }, "DecoysDeleting", restore],
+    ["EKS", "unreadable", "denied", "DecoysUnread", "secretsmanager:DescribeSecret answered AccessDeniedException"],
+    ["ECS", "unreadable", "denied", "DecoysUnread", "secretsmanager:DescribeSecret answered AccessDeniedException"],
+  ] as const;
+  type Registry = Readonly<Record<string, unknown>> | "denied" | "missing";
+
+  async function stopped(hosting: string, status = "CREATE_COMPLETE") {
+    const { e, world } = await stoppedAfterA02();
+    const stack = { status: "CREATE_COMPLETE", parameters: { InstallId: ID }, outputs: {}, role: DEPLOY };
+    if (hosting === "ECS") {
+      e.stacks.delete("wardensec-cluster");
+      e.stacks.set("wardensec-ecs", stack);
+    }
+    e.stacks.set(hub, { ...stack, status });
+    const names = memoryNamesIo();
+    const asks: string[] = [];
+    const go = (decoyRegistry: () => Registry, o: Partial<NonNullable<Parameters<typeof run>[3]>> = {}) =>
+      run(e, world, ID, { names, asks, decoyRegistry, ...o });
+    const deletes = () => e.aws.calls.filter((c) => c.action === "DeleteStack").map((c) => String(c.input.StackName));
+    return { e, world, go, asks, deletes };
+  }
+
+  it.each(cases)("stops the %s removal before the question while it is %s", async (hosting, _, answer, code, said) => {
+    const w = await stopped(hosting);
+    const before = [...w.e.stacks.keys()];
+    let claims = 0;
+    const { r, text } = await w.go(() => answer, {
+      stopUnsigned: () => {
+        claims++;
+        return Promise.resolve("stopped");
+      },
+    });
+    expect(r.state, text).toBe("unconfirmed");
+    if (code !== "DecoysUnread") expect(r).toEqual({ state: "unconfirmed", detail: code });
+    expect(text).toContain(said);
+    expect(w.asks).toEqual([]);
+    expect(claims).toBe(0);
+    expect(w.deletes()).toEqual([]);
+    expect([...w.e.stacks.keys()]).toEqual(before);
+  });
+
+  it.each(cases)(
+    "removes nothing on %s when the registry is %s by the time the question is answered",
+    async (hosting, _, answer, _code, said) => {
+      const w = await stopped(hosting);
+      const before = [...w.e.stacks.keys()];
+      let now: Registry = initial;
+      const { r, text } = await w.go(() => now, {
+        atPrompt: () => {
+          now = answer;
+        },
+      });
+      expect(r.state, text).toBe("unconfirmed");
+      expect(text).toContain(said);
+      expect(w.asks).toHaveLength(1);
+      expect(w.deletes()).toEqual([]);
+      expect([...w.e.stacks.keys()]).toEqual(before);
+    },
+  );
+
+  it.each(cases)(
+    "keeps the %s hub when the registry is %s just before the hub's delete, and finishes once it is cleared",
+    async (hosting, _, answer, code, said) => {
+      const w = await stopped(hosting);
+      let now: Registry = initial;
+      const first = await w.go(() => now, {
+        onLine: (line) => {
+          if (line === `Waiting for AWS to finish deletion of ${hub}.`) now = answer;
+        },
+      });
+      expect(first.r, first.text).toMatchObject({ state: "stopped", at: hub });
+      expect(first.text).toContain(code);
+      expect(first.text).toContain(said);
+      expect(w.e.stacks.has(hub)).toBe(true);
+      expect(w.deletes().filter((id) => id.includes(`/${hub}/`))).toEqual([]);
+      // The refused delete left its deploy window to expire.
+      w.world.nowMs += LEASE_TTL_SECONDS * 1000 + 1000;
+      const second = await w.go(() => reset);
+      expect(second.r.state, second.text).toBe("removed");
+      expect(w.asks).toHaveLength(1);
+      expect(w.e.stacks.size).toBe(0);
+    },
+  );
+
+  it.each(["initial", "reset", "missing"])("goes on and says nothing when the registry is %s", async (is) => {
+    const w = await stopped("EKS");
+    const { r, text } = await w.go(() => ({ initial, reset })[is as "initial"] ?? "missing");
+    expect(r.state, text).toBe("removed");
+    expect(text).not.toContain("DECOYS");
+  });
+
+  it("goes on when the hub's failed creation rolled its unwritten registry back, and stops if a set was written", async () => {
+    const unwritten = await stopped("EKS", "ROLLBACK_COMPLETE");
+    const { r, text } = await unwritten.go(() => ({ ...initial, ...deleting }));
+    expect(r.state, text).toBe("removed");
+    const written = await stopped("EKS", "ROLLBACK_COMPLETE");
+    const held = await written.go(() => ({ ...recorded, ...deleting }));
+    expect(held.r, held.text).toEqual({ state: "unconfirmed", detail: "DecoysDeleting" });
+    expect(written.deletes()).toEqual([]);
+  });
+
+  it.each(["CREATE_FAILED", "ROLLBACK_FAILED", "ROLLBACK_COMPLETE"])(
+    "stops when a hub in %s has a cleared registry scheduled for deletion",
+    async (status) => {
+      const w = await stopped("EKS", status);
+      const cleared = { ...reset, Description: INITIAL_EMBERS_DESCRIPTION };
+      const { r, text } = await w.go(() => ({ ...cleared, ...deleting }));
+      expect(r, text).toEqual({ state: "unconfirmed", detail: "DecoysDeleting" });
+      expect(text).toContain(restore);
+      expect(w.asks).toEqual([]);
+      expect(w.deletes()).toEqual([]);
+    },
+  );
+
+  it("stops when an unexecuted hub creation stands beside a registry scheduled for deletion", async () => {
+    const w = await stopped("EKS", "REVIEW_IN_PROGRESS");
+    const held = await w.go(() => ({ ...initial, ...deleting }));
+    expect(held.r, held.text).toEqual({ state: "unconfirmed", detail: "DecoysDeleting" });
+    expect(held.text).toContain(restore);
+    expect(w.asks).toEqual([]);
+    expect(w.deletes()).toEqual([]);
+    const { r, text } = await w.go(() => "missing");
+    expect(r.state, text).toBe("removed");
+  });
+
+  it("keeps an unexecuted hub creation when the registry is written just before its delete", async () => {
+    const w = await stopped("EKS", "REVIEW_IN_PROGRESS");
+    let now: Registry = "missing";
+    const { r, text } = await w.go(() => now, {
+      onLine: (line) => {
+        if (line === `Starting removal of ${hub}.`) now = recorded;
+      },
+    });
+    expect(r, text).toMatchObject({ state: "stopped", at: hub });
+    expect(text).toContain("DecoysRecorded");
+    expect(w.deletes().filter((id) => id.includes(`/${hub}/`))).toEqual([]);
+    expect(w.e.stacks.has(hub)).toBe(true);
+  });
+
+  it.each(cases)(
+    "sends no new delete on %s when the hub's running delete fails with the registry %s, and finishes once it is cleared",
+    async (hosting, _, answer, code, said) => {
+      const w = await stopped(hosting);
+      const live = w.e.stacks.get(hub);
+      assert(live);
+      const names = memoryNamesIo();
+      const sent: unknown[] = [];
+      const event = (ResourceStatus: string) =>
+        w.e.events.set(hub, [
+          ...(w.e.events.get(hub) ?? []),
+          {
+            LogicalResourceId: hub,
+            ResourceType: "AWS::CloudFormation::Stack",
+            ResourceStatus,
+            ClientRequestToken: String(sent[0]),
+          },
+        ]);
+      const aws: StoppedDeps["aws"] = {
+        call(service, action, input, output, opts) {
+          if (action === "DeleteStack" && String(input.StackName).includes(`/${hub}/`)) {
+            sent.push(input.ClientRequestToken);
+            if (sent.length === 1) {
+              live.status = "DELETE_IN_PROGRESS";
+              live.deleting = 1000;
+              event("DELETE_IN_PROGRESS");
+              return Promise.reject(new AwsCallError(service, action, "Timeout", null));
+            }
+          }
+          return w.e.aws.call(service, action, input, output, opts);
+        },
+      };
+      const first = await w.go(() => initial, { aws, names });
+      expect(first.r, first.text).toMatchObject({ state: "stopped", at: hub });
+      expect(live.status).toBe("DELETE_IN_PROGRESS");
+      expect(sent).toHaveLength(1);
+
+      w.world.nowMs += LEASE_TTL_SECONDS * 1000 + 1000;
+      let now: Registry = initial;
+      const second = await w.go(() => now, {
+        aws,
+        names,
+        onLine: (line) => {
+          if (line !== `Starting removal of ${hub}.`) return;
+          expect(live.status).toBe("DELETE_IN_PROGRESS");
+          live.status = "DELETE_FAILED";
+          event("DELETE_FAILED");
+          now = answer;
+        },
+      });
+      expect(live.status).toBe("DELETE_FAILED");
+      expect(sent, second.text).toHaveLength(1);
+      expect(second.r, second.text).toMatchObject({ state: "stopped", at: hub });
+      expect(second.text).toContain(code);
+      expect(second.text).toContain(said);
+      expect(second.text).toContain("The hub was not removed.");
+      expect(w.e.stacks.has(hub)).toBe(true);
+
+      w.world.nowMs += LEASE_TTL_SECONDS * 1000 + 1000;
+      const third = await w.go(() => reset, { aws, names });
+      expect(third.r.state, third.text).toBe("removed");
+      expect(sent).toHaveLength(2);
+      expect(w.e.stacks.size).toBe(0);
+    },
+  );
+
+  it("waits for the hub's running delete whatever the registry holds", async () => {
+    const w = await stopped("EKS");
+    const live = w.e.stacks.get(hub);
+    assert(live);
+    const names = memoryNamesIo();
+    let sent = 0;
+    const aws: StoppedDeps["aws"] = {
+      call(service, action, input, output, opts) {
+        if (action !== "DeleteStack" || !String(input.StackName).includes(`/${hub}/`))
+          return w.e.aws.call(service, action, input, output, opts);
+        sent++;
+        live.status = "DELETE_IN_PROGRESS";
+        live.deleting = 1000;
+        w.e.events.set(hub, [
+          {
+            LogicalResourceId: hub,
+            ResourceType: "AWS::CloudFormation::Stack",
+            ResourceStatus: "DELETE_IN_PROGRESS",
+            ClientRequestToken: String(input.ClientRequestToken),
+          },
+        ]);
+        return Promise.reject(new AwsCallError(service, action, "Timeout", null));
+      },
+    };
+    const first = await w.go(() => initial, { aws, names });
+    expect(first.r, first.text).toMatchObject({ state: "stopped", at: hub });
+    w.world.nowMs += LEASE_TTL_SECONDS * 1000 + 1000;
+    const token = w.e.events.get(hub)?.[0]?.ClientRequestToken;
+    const second = await w.go(() => recorded, {
+      aws,
+      names,
+      onLine: (line) => {
+        if (line !== `Waiting for AWS to finish deletion of ${hub}.`) return;
+        void w.e.aws.call(
+          "cloudformation",
+          "DeleteStack",
+          { StackName: w.e.stackIdOf(hub), ClientRequestToken: token },
+          z.unknown(),
+        );
+      },
+    });
+    expect(second.r.state, second.text).toBe("removed");
+    expect(second.text).not.toContain("DECOYS");
+    expect(sent).toBe(1);
+  });
+
+  it("does not read the registry when no hub stack is left", async () => {
+    const w = await stopped("EKS");
+    w.e.stacks.delete(hub);
+    let reads = 0;
+    const { r, text } = await w.go(() => {
+      reads++;
+      return recorded;
+    });
+    expect(r.state, text).toBe("removed");
+    expect(reads).toBe(0);
+  });
+});

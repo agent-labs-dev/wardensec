@@ -233,6 +233,14 @@ export interface LedgerRec {
   follow_targets: string[];
   t: string | null;
   refusal: string | null;
+  /** The act's item this entry is about, as its calls number it; a plan step's own number for its outcome. */
+  item: number | null;
+  /** What the entry records: a call's, a plan step's or a follow firing's outcome. */
+  outcome: string | null;
+  /** The ARN that item was signed to act on; null when it cannot be resolved, or is a Kubernetes object. */
+  target: string | null;
+  /** Whether the entry's call carries the act out or undoes it: both are recorded as `applied`. */
+  mode: "act" | "revert" | null;
 }
 
 export interface RunMark {

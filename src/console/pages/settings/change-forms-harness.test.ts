@@ -13,6 +13,7 @@ import { checkDraft, fillDraftForm } from "../../../signer/__fixtures__/draft-ro
 import { manifestFor } from "../../../state/__fixtures__/fakes.js";
 import { keeperId, Ledger, newKey, RP_ID } from "../../../testing/authority-ledger.js";
 import { defendTestLicense, TEST_LICENSE_KEYS } from "../../../testing/license-keys.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, DAY, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { describeReceipts, gapActionFor, stepBudgetAction } from "../../words/run-gaps.js";
@@ -90,7 +91,7 @@ describe("Settings, Rules, and Runs forms through the shared harness", () => {
   it("computes effect, wait dates, undo, and AWS impact across Settings change forms", async () => {
     const { h, L, a } = await signedHarness();
     const t1 = L.t;
-    const settings1 = (await h.get(ALICE, "/settings")).body;
+    const settings1 = (await everySection(h, ALICE)).body;
 
     // Every standard policy key shown on Settings — including scope pickers — carries computed change-effect guidance
     // on its own change page, naming the actual AWS stack targets for derived keys and "nothing." only for non-derived keys.
@@ -132,7 +133,7 @@ describe("Settings, Rules, and Runs forms through the shared harness", () => {
     expect(sbomChange.body).toContain(escHtml("AWS cannot limit this permission to Warden's bucket."));
     expect(awsChangesLine("scope.regions")).toContain("main AWS stack");
     expect(awsChangesLine("scope.regions")).toContain("egress Regions");
-    expect(awsChangesLine("scope.regions")).toContain("global reconciliation");
+    expect(awsChangesLine("scope.regions")).toContain("the stack that checks AWS's global services");
     expect(awsChangesLine("scope.regions")).not.toContain("regional event-forwarding stacks");
     expect(awsChangesLine("scope.accounts")).toContain("organization stack");
     expect(awsChangesLine("scope.accounts")).toContain("Defend's member stacks");
@@ -201,7 +202,7 @@ describe("Settings, Rules, and Runs forms through the shared harness", () => {
     // Advance the clock by 5 days and verify both computed dates advance (never static prose).
     L.t = t1 + 5 * DAY;
     h.clock.now = new Date(L.t);
-    const settings2 = (await h.get(ALICE, "/settings")).body;
+    const settings2 = (await everySection(h, ALICE)).body;
     const inviteDate2 = /data-invite-earliest[^>]*>([^<]+)</.exec(settings2)?.[1] ?? "";
     const slackDate2 = /data-slack-earliest[^>]*>([^<]+)</.exec(settings2)?.[1] ?? "";
     expect(inviteDate2).not.toBe(inviteDate1);

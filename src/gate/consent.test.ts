@@ -3,14 +3,8 @@ import type { AdoptionView, FoldState } from "../authority/kernel/fold.js";
 import { defendOn } from "../console/routes/defend.js";
 import { TRUST_PATH_FILES } from "../release/files.js";
 import { DEFEND_LICENSE_WORDS, parseGateRequest, STACKS } from "./api.js";
-import {
-  type ConsentInput,
-  decideConsent,
-  defendEnabled,
-  defendLicensed,
-  newestAdopted,
-  type ReleaseFacts,
-} from "./apply/consent.js";
+import { type ConsentInput, decideConsent, defendEnabled, defendLicensed, type ReleaseFacts } from "./apply/consent.js";
+import { bindingAdoption } from "./apply/rollback.js";
 
 // Consent. After genesis a plan runs without new adoption only for the newest effectively adopted release, or a
 // rollback to one effectively adopted earlier at or above the adopted floor and the index minimum. Otherwise it needs
@@ -251,9 +245,13 @@ describe("D-G4 consent", () => {
   // ledger's adopted release does; while it is only active it is no consent.
   it("an authority-form adoption is consent for the install service only once effective", () => {
     const authorityForm = adoption(B, 1, "effective", { release_seq: null });
-    expect(newestAdopted([adoption(A, 0, "effective"), authorityForm], () => true)?.release_sha256).toBe(B);
+    const bound = (...rows: AdoptionView[]) => {
+      const walk = bindingAdoption(rows, () => true, input().facts);
+      return walk.ok ? walk.binding?.adoption.release_sha256 : walk;
+    };
+    expect(bound(adoption(A, 0, "effective"), authorityForm)).toBe(B);
     const held = adoption(B, 1, "active", { release_seq: null });
-    expect(newestAdopted([adoption(A, 0, "effective"), held], () => true)?.release_sha256).toBe(A);
+    expect(bound(adoption(A, 0, "effective"), held)).toBe(A);
     const r = decideConsent(
       input({ adoptions: [adoption(A, 0, "effective"), adoption(B, 1, "active", { release_seq: null })] }),
     );

@@ -5,7 +5,7 @@ import type { RunListing } from "../state/s3.js";
 import { firstScanPending, firstScanRunning, firstScanStage, jobRuns, readFirstScan } from "./first-scan.js";
 import { sentenceText } from "./model/cases.js";
 import { computeNow, notWatchingAlone, nowJson, type WatchFacts, watchVerdict } from "./now.js";
-import { liveHead, notRunningSection } from "./pages/now.js";
+import { liveSections } from "./pages/now.js";
 
 // A new install's first full scan, from its start to its bound: the install is starting while that scan may still be
 // running and nothing has failed; a scan that failed, stopped or ran past the Job's deadline is Not watching.
@@ -61,7 +61,17 @@ describe("Now while the first full scan runs", () => {
     ...over,
   });
 
-  it("says Warden is starting, since when, that nothing failed, in a calm band; the header says the same", () => {
+  const home = (n: ReturnType<typeof notWatchingAlone>) =>
+    liveSections({
+      page: "now",
+      snapshot: null,
+      board: null,
+      boardNotice: "",
+      now: new Date(SIGNED + 17 * MIN),
+      notWatching: n,
+    });
+
+  it("says Warden is starting, since when, that nothing failed; Home says only that the first scan runs", () => {
     const v = watchVerdict(facts());
     expect(v).toEqual({ watching: false, cause: "starting", since: "2026-11-13T04:05:00.000Z" });
     const n = notWatchingAlone(facts());
@@ -69,16 +79,12 @@ describe("Now while the first full scan runs", () => {
     expect(sentenceText(n?.headline ?? [])).toBe(
       "Warden is starting: its first full scan has been running since 04:05 UTC, for 16 min. Nothing has failed.",
     );
-    expect(sentenceText(n?.cause ?? [])).toContain("Nothing is read in full yet.");
-    const band = notRunningSection(false, n, SIGNED + 17 * MIN, null);
-    expect(band).toContain('class="band-word">Starting<');
-    expect(band).toContain("state-waiting");
-    expect(band).not.toContain('role="alert"');
-    expect(band).not.toContain("Not watching");
-    expect(band).not.toContain("Agent not running");
-    expect(band).not.toContain("Fix");
-    expect(liveHead(null, SIGNED + 17 * MIN, false, "running")).toContain("Starting");
-    expect(liveHead(null, SIGNED + 17 * MIN, false, "running")).not.toContain("Agent not running");
+    expect(sentenceText(n?.cause ?? [])).toContain("The first full scan is still running.");
+    const page = home(n);
+    expect(page).toContain("<h1>Your first scan is running. Results come when it ends.</h1>");
+    expect(page).toContain("state-waiting");
+    expect(page).not.toContain('role="alert"');
+    expect(page).not.toMatch(/Not watching|Agent not running|Fix/);
     expect(nowJson(n).key).toBe("starting.0.0.0.0.0");
   });
 
@@ -95,7 +101,9 @@ describe("Now while the first full scan runs", () => {
     const n = notWatchingAlone(facts({ first: undefined }));
     expect(n?.waiting).toBeUndefined();
     expect(sentenceText(n?.headline ?? [])).toContain("Warden is not watching: no scan has read every account.");
-    expect(notRunningSection(false, n, SIGNED + 17 * MIN, null)).toContain("Not watching");
+    // Home's title claims no scan and no result, and the state line below it says why.
+    expect(home(n)).toContain("<h1>No full scan has finished yet.</h1>");
+    expect(home(n)).not.toMatch(/is running|No problems|No critical/);
     expect(nowJson(n).key).toBe("not_watching.0.0.0.0.0");
   });
 
@@ -107,38 +115,6 @@ describe("Now while the first full scan runs", () => {
     expect(n.state).toBe("not_watching");
     expect(n.waiting).toBe("running");
     expect(sentenceText(n.headline)).toContain("Warden is starting");
-  });
-});
-
-describe("a paging alarm Health names", () => {
-  it("is named on Now in every state, never only inside the closed fold under an attack", async () => {
-    const { DemoScenario } = await import("./__fixtures__/scenarios.js");
-    const { stateSection } = await import("./pages/now.js");
-    const START = Date.parse("2026-10-19T14:00:00Z");
-    let wall = START;
-    const sc = new DemoScenario("attack", { wall: () => wall });
-    wall = sc.clock.start + 40 * 1000;
-    const s = await sc.snapshot();
-    const at = Date.parse(s.at);
-    const watch: WatchFacts = {
-      at,
-      tickMs: 24 * 3600_000,
-      lastCompleteAt: s.now.last_full_read_at,
-      alarms: [
-        {
-          name: "wardensec-defend-deadman",
-          since: new Date(at - 20 * MIN).toISOString(),
-          readAt: new Date(at - 10 * MIN).toISOString(),
-          starting: false,
-        },
-      ],
-    };
-    const html = stateSection(s, at, watch);
-    expect(html).toContain("state-under_attack");
-    const line = html.indexOf("the paging alarm wardensec-defend-deadman was firing");
-    expect(line).toBeGreaterThan(-1);
-    const fold = html.indexOf('<details class="scope-more"');
-    expect(fold === -1 || line < fold).toBe(true);
   });
 });
 

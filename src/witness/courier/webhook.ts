@@ -272,6 +272,8 @@ export type PinnedRequest = WebhookPin & {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
   readonly timeoutMs: number;
+  /** Aborted, the request is torn down, or never starts. */
+  readonly signal?: AbortSignal;
 };
 
 const PROXY_AUTHORITY = /^http:\/\/(?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::[0-9]+)?\/?$/i;
@@ -319,12 +321,23 @@ function connection(r: PinnedRequest): Pick<RequestOptions, "agent" | "lookup"> 
  */
 export function pinnedPost(r: PinnedRequest): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {
+    if (r.signal?.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
     let settled = false;
     const done = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      r.signal?.removeEventListener("abort", onAbort);
       fn();
+    };
+    // A request still waiting for its tunnel reports no error when it is destroyed, so this settles by itself.
+    const onAbort = (): void => {
+      const e = new Error("aborted");
+      req.destroy(e);
+      done(() => reject(e));
     };
     const req = request(
       {
@@ -349,6 +362,7 @@ export function pinnedPost(r: PinnedRequest): Promise<{ status: number }> {
     const timer = setTimeout(() => {
       req.destroy(new Error("timeout"));
     }, r.timeoutMs);
+    r.signal?.addEventListener("abort", onAbort, { once: true });
     req.on("error", (e) => done(() => reject(e)));
     req.end(r.body);
   });
@@ -366,6 +380,8 @@ export interface WebhookNetwork {
   readonly proxyFor?: (hostname: string) => string | null;
   readonly resolve: (hostname: string) => Promise<readonly ResolvedAddress[]>;
   readonly transport: (r: PinnedRequest) => Promise<{ status: number }>;
+  /** Aborted, nothing starts, nothing is waited for, and a request in flight is torn down. */
+  readonly signal?: AbortSignal;
 }
 
 type WebhookRoute =
@@ -402,21 +418,28 @@ export interface WebhookDeps extends WebhookNetwork {
   readonly timeoutMs?: number;
   /** The instant (epoch ms, by `now`) past which nothing starts and nothing is waited for. Absent, there is none. */
   readonly deadline?: number;
+  /** One request and no retry: the caller keeps its own tries, each with a delivery id of its own. */
+  readonly singleAttempt?: true;
 }
 
-/** Settles with `work`, or rejects once `ms` have passed: a lookup or a transport that never answers holds nobody. */
-async function within<T>(work: Promise<T>, ms: number | null): Promise<T> {
-  if (ms === null) return await work;
+/** Settles with `work`, or rejects once `ms` have passed or `signal` aborts: work that never answers holds nobody. */
+export async function within<T>(work: Promise<T>, ms: number | null, signal?: AbortSignal): Promise<T> {
+  if (ms === null && signal === undefined) return await work;
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   try {
     return await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("deadline")), Math.max(1, ms));
+        if (ms !== null) timer = setTimeout(() => reject(new Error("deadline")), Math.max(1, ms));
+        onAbort = () => reject(new Error("aborted"));
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
       }),
     ]);
   } finally {
     clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -445,7 +468,7 @@ export type WebhookSendOutcome =
     }
   | { readonly status: "refused"; readonly reason: "url" | "address"; readonly attempts: 0 };
 
-/** Sends `payload` to one target: URL rule, one resolution, the address rule, then up to three signed attempts. */
+/** Sends `payload` to one target: URL rule, one resolution, the address rule, then one to three signed attempts. */
 export async function sendWebhook(
   target: WebhookTarget,
   payload: string,
@@ -458,10 +481,10 @@ export async function sendWebhook(
   const left = (): number | null => (deps.deadline === undefined ? null : deps.deadline - deps.now());
   const passed = (delay: number): boolean => {
     const ms = left();
-    return ms !== null && delay >= ms;
+    return deps.signal?.aborted === true || (ms !== null && delay >= ms);
   };
   if (passed(0)) return { status: "failed", reason: "network", attempts: 0 };
-  const route = await within(webhookRoute(checked.url, deps), left()).catch(
+  const route = await within(webhookRoute(checked.url, deps), left(), deps.signal).catch(
     () => ({ ok: false, reason: "resolve" }) as const,
   );
   if (!route.ok) {
@@ -473,9 +496,10 @@ export async function sendWebhook(
   const keyId = courierKeyId(deps.signer.spki);
 
   let last: WebhookSendOutcome = { status: "failed", reason: "network", attempts: 0 };
-  for (const [index, delay] of WEBHOOK_RETRY_DELAYS_MS.entries()) {
+  const delays = deps.singleAttempt === true ? [0] : WEBHOOK_RETRY_DELAYS_MS;
+  for (const [index, delay] of delays.entries()) {
     if (passed(delay)) return last;
-    if (delay > 0) await deps.sleep(delay);
+    if (delay > 0) await within(deps.sleep(delay), null, deps.signal).catch(() => undefined);
     const attempts = index + 1;
     // Signed per attempt: a retry carries its own time.
     const t = Math.floor(deps.now() / 1000);
@@ -504,12 +528,23 @@ export async function sendWebhook(
       "wardensec-delivery": `${deliveryId}/${target.target_id}`,
       "wardensec-signature": `k=${keyId};t=${t};s=${sig.toString("base64url")}`,
     };
+    // The wait and the signing may have used up the time.
+    if (passed(0)) return last;
     const timeoutMs = Math.max(1, Math.min(deps.timeoutMs ?? WEBHOOK_TIMEOUT_MS, left() ?? Number.POSITIVE_INFINITY));
     let status: number;
     try {
       ({ status } = await within(
-        deps.transport({ url: checked.url, hostname, ...route.pin, headers, body: payload, timeoutMs }),
+        deps.transport({
+          url: checked.url,
+          hostname,
+          ...route.pin,
+          headers,
+          body: payload,
+          timeoutMs,
+          ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+        }),
         left(),
+        deps.signal,
       ));
     } catch (error) {
       const denied = proxyRefusalStatus(error);

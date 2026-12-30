@@ -26,7 +26,9 @@ import {
 } from "../../authority/kernel/quorum.js";
 import { type Json, parseStrict } from "../../authority/kernel/strictjson.js";
 import { KEY_CLASSES, type KeyClass } from "../../authority/kernel/webauthn.js";
+import { wholeSecondNow } from "../../authority/time.js";
 import { KEY_CLASS_SHORT } from "../../authority/words/keyclass.js";
+import { INVITE_EMAIL_WORDS } from "../words/invite-email.js";
 import { PEOPLE_WORDS } from "../words/settings.js";
 
 // Pre-draft trust checks for Settings › People and its authority draft routes.
@@ -78,7 +80,7 @@ export function isFloorPolicyKey(key: string): key is FloorPolicyKey {
 
 /** Credential ids with a freeze in force at `nowMs` (or at the fold's time when `nowMs` is omitted). */
 export function activeFreezes(state: FoldState, nowMs?: number): ReadonlySet<string> {
-  const now = nowMs === undefined ? null : { early: nowMs, late: nowMs };
+  const now = nowMs === undefined ? null : wholeSecondNow(nowMs);
   const out = new Set<string>();
   for (const f of state.freezes) {
     if (!f.in_force) continue;
@@ -270,6 +272,8 @@ export function peoplePrecheckRefusal(
   fields: string,
   nowMs: number,
 ): string | null {
+  // The route leaves an invite's fields empty when the typed address is one no sign-in can be made for.
+  if ((kind === "keeper.invite" || kind === "people.set") && fields === "") return INVITE_EMAIL_WORDS.refused;
   if (
     kind !== "keeper.remove" &&
     kind !== "credential.revoke" &&

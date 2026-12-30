@@ -4,6 +4,7 @@
 import { lockRowFor } from "../../authority/kernel/kinds/index.js";
 import { quorumNeed } from "../../authority/kernel/quorum.js";
 import { soloLockSeconds } from "../../authority/kernel/solo.js";
+import { stackSetOf } from "../../footprint/expected.js";
 import {
   defendExecutorsAbsent,
   defendStacksAbsent,
@@ -75,6 +76,7 @@ export async function readUninstall(
     fp.inventory.rows.some(
       ({ origin }) =>
         origin === "stack:wardensec-member-defend" ||
+        stackSetOf(origin.slice("stack:".length)) === "wardensec-member-defend" ||
         origin.startsWith("stack:wardensec-defend-cluster-") ||
         origin.startsWith("defend:"),
     );

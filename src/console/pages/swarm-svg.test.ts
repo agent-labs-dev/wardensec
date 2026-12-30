@@ -151,6 +151,15 @@ describe("the swarm lineage tree", () => {
     expect(svg).not.toMatch(/style=/);
   });
 
+  it("says that a node is a decoy in words that fit the node", async () => {
+    const c = await attackCase();
+    const words = "someone with one of your decoys";
+    const svg = swarmSvg({ ...c, actors: c.actors.map((a) => ({ ...a, value: estate(words) })) });
+    expect(svg).toContain(">‹one of your decoys›</text>");
+    expect(svg).toContain(`‹${words}›`);
+    expect(svg).not.toContain("U+0020");
+  });
+
   it("is empty for a case that is not a swarm", async () => {
     const c = await attackCase();
     expect(swarmSvg({ ...c, swarm: null })).toBe("");

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { FoldClock } from "../authority/time.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
@@ -5,7 +6,8 @@ import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { entryOf } from "../console/pages/rule-wizard.js";
 import { emberHash } from "../embers/registry.js";
 import { FieldPolicy } from "../fieldpolicy/policy.js";
-import { expectedRows, liveOf } from "../footprint/__fixtures__/uninstall.js";
+import { expectedRows, liveOf, templateBody } from "../footprint/__fixtures__/uninstall.js";
+import { expectedFromTemplate } from "../footprint/expected.js";
 import { buildInventory } from "../footprint/inventory.js";
 import { LANE, recorder, world } from "../lane/__fixtures__/worker.js";
 import { parseLaneMessage } from "../lane/event.js";
@@ -13,8 +15,10 @@ import { ACCT, type Ev, event, messageBody, OTHER, ROLE, T0, USER, uuid } from "
 import { laneCycle } from "../lane/run.js";
 import { emptyDailyAggregate } from "../model/aggregates.js";
 import { EMBER_TYPE_LABELS, type EmberRegistry } from "../model/config.js";
+import type { EvidenceRecord } from "../model/evidence.js";
 import { CUSTOM_HITS_PREFIX } from "../model/lane-custom-hits.js";
 import { GENESIS_CHAIN_HASH, stateKeys } from "../model/manifest.js";
+import type { AccountId } from "../model/primitives.js";
 import { role, rule } from "../rules/custom/__fixtures__/estate.js";
 import { principalLookup } from "../rules/custom/caller.js";
 import type { Wdc1Rule } from "../rules/custom/types.js";
@@ -22,6 +26,7 @@ import { ESTATE_CONFIG_YAML } from "../run/__fixtures__/estate.js";
 import { readAndFold } from "../run/authority.js";
 import { eventContextFor } from "../run/collect.js";
 import { readLaneCustomHits } from "../run/lane-custom-hits.js";
+import type { OrgResolution } from "../run/scope.js";
 import { BUCKET, fakeBucket, ledgerFor, manifestFor, RUN_A, RUN_B, silentLog } from "../state/__fixtures__/fakes.js";
 import { StateStore } from "../state/s3.js";
 import { HOUR, keeperId, Ledger, newKey } from "../testing/authority-ledger.js";
@@ -30,13 +35,17 @@ import { signPolicy } from "../testing/policy-change.js";
 import {
   INSTALLER_ROLE_NAME,
   inventoryArns,
+  LANE_ESTATE_REFRESH_MS,
   laneBaseline,
   laneCustomRules,
   laneEmbersOf,
+  laneEstateOf,
+  laneEstateRefresher,
   laneEventContext,
   laneRuleContext,
   laneRuleExtrasFor,
   laneScope,
+  listedEndpoints,
   refreshSpokeSessions,
   resolveInstallHosting,
   type SpokeBroker,
@@ -416,10 +425,18 @@ describe("the lane's rule context in production", () => {
       live: liveOf(rows),
       model_ceiling_day_usd: 5,
     });
-    const arns = inventoryArns(JSON.parse(JSON.stringify(inv)));
-    const want = inv.rows.filter((r) => !r.quarantined && r.id.startsWith("arn:")).map((r) => r.id);
-    expect(want.length).toBeGreaterThan(0);
-    expect([...arns].sort()).toEqual([...new Set(want)].sort());
+    const arns = inventoryArns(JSON.parse(JSON.stringify(inv)), "aws");
+    const listed = inv.rows.filter((r) => !r.quarantined && r.id.startsWith("arn:")).map((r) => r.id);
+    expect(listed.length).toBeGreaterThan(0);
+    const roles = inv.rows.flatMap((r) =>
+      r.kind === "AWS::IAM::Role" && !r.quarantined && "account" in r.place
+        ? [`arn:aws:iam::${r.place.account}:role/${r.id}`]
+        : [],
+    );
+    expect(roles.length).toBeGreaterThan(0);
+    const network = inv.rows.filter((r) => /^(?:sg|vpce)-[0-9a-f]+$/.test(r.id)).map((r) => r.id);
+    expect(network).toContain("sg-00000000000000001");
+    expect([...arns].sort()).toEqual([...new Set([...listed, ...roles, ...network])].sort());
     expect(
       laneRuleContext(
         config,
@@ -433,8 +450,239 @@ describe("the lane's rule context in production", () => {
         "1",
       ).ownResourceArns,
     ).toBe(arns);
-    expect(inventoryArns(null).size).toBe(0);
-    expect(inventoryArns({ v: 1, rows: [{ id: "arn:aws:s3:::x" }] }).size).toBe(0);
+    expect(inventoryArns(null, "aws").size).toBe(0);
+    expect(inventoryArns({ v: 1, rows: [{ id: "arn:aws:s3:::x" }] }, "aws").size).toBe(0);
+  });
+
+  // The ids the console's edge and Defend's network have in a stack, through the inventory, to a refused call.
+  it("reports refused tampering with the network, certificate and DNS records an inventory lists", async () => {
+    const ids: Readonly<Record<string, string>> = {
+      DefendVpc: "vpc-0a1b2c3d4e5f60711",
+      PrivateRouteTable: "rtb-0a1b2c3d4e5f60712",
+      VerifierSecurityGroup: "sg-0a1b2c3d4e5f60713",
+      StsEndpoint: "vpce-0a1b2c3d4e5f60714",
+      PrivateSubnetA: "subnet-0a1b2c3d4e5f60715",
+      PrivateSubnetARoutes: "rtbassoc-0a1b2c3d4e5f60716",
+      NatGateway: "nat-0a1b2c3d4e5f60717",
+      ClusterSgIngress: "sgr-0a1b2c3d4e5f60718",
+      Certificate: `arn:aws:acm:us-east-1:${ACCT}:certificate/0b1c2d3e-1111-4222-8333-444455556666`,
+      CaaRecords: "Console.example.com",
+      PublicZone: "Z0123456789ABCDEFGHIJ",
+      PrivateDefaultRoute: "rtb-0a1b2c3d4e5f60712|0.0.0.0/0",
+    };
+    const rows = (["base", "defend", "edge"] as const).flatMap((template) =>
+      expectedFromTemplate({
+        template,
+        stack: `wardensec-${template}`,
+        place: { account: ACCT, region: "us-east-1" },
+        body: templateBody(template),
+      }),
+    );
+    const read = liveOf(rows);
+    const stacks = new Map(
+      [...read.stacks].map(([stack, s]) => [
+        stack,
+        {
+          ...s,
+          resources: (s.resources ?? []).map((r) => ({ ...r, physical_id: ids[r.logical_id] ?? r.physical_id })),
+        },
+      ]),
+    );
+    const { inventory: inv } = buildInventory({
+      install_id: "q2r3s4t5",
+      at: "2026-10-20T08:00:00Z",
+      release: "v1.4.0",
+      expected: rows,
+      live: { ...read, stacks },
+      model_ceiling_day_usd: 5,
+    });
+    const own = inventoryArns(JSON.parse(JSON.stringify(inv)), "aws");
+    const listed = Object.keys(ids).filter((id) =>
+      own.has(id === "CaaRecords" ? "console.example.com" : (ids[id] ?? "")),
+    );
+    expect(listed).toEqual(Object.keys(ids).filter((id) => id !== "PrivateDefaultRoute"));
+    const ctx = ctxWith({ embers: null, ownResourceArns: own });
+    // A console whose name lies in the customer's own zone: that inventory lists the record and no zone.
+    const inCustomersZone = ctxWith({
+      embers: null,
+      ownResourceArns: new Set([...own].filter((id) => id !== ids.PublicZone)),
+    });
+    const calls: readonly (readonly [string, string, Record<string, unknown>])[] = [
+      ["ec2", "RevokeSecurityGroupEgress", { groupId: ids.VerifierSecurityGroup }],
+      ["ec2", "ModifySecurityGroupRules", { ModifySecurityGroupRulesRequest: { GroupId: ids.VerifierSecurityGroup } }],
+      ["ec2", "ModifyVpcEndpoint", { ModifyVpcEndpointRequest: { VpcEndpointId: ids.StsEndpoint } }],
+      ["ec2", "DeleteVpc", { vpcId: ids.DefendVpc }],
+      ["ec2", "ReplaceRoute", { routeTableId: ids.PrivateRouteTable }],
+      ["acm", "DeleteCertificate", { certificateArn: ids.Certificate }],
+      ["route53", "DeleteHostedZone", { id: ids.PublicZone }],
+      [
+        "route53",
+        "ChangeResourceRecordSets",
+        {
+          hostedZoneId: "ZCUSTOMEROWNED1",
+          changeBatch: {
+            changes: [{ action: "UPSERT", resourceRecordSet: { name: "console.example.com.", type: "A" } }],
+          },
+        },
+      ],
+    ];
+    let n = 870;
+    for (const [service, name, rp] of calls)
+      expect(
+        (
+          await cycle(
+            { name, source: `${service}.amazonaws.com`, rp, error: "AccessDenied", id: uuid(n++) },
+            rp.hostedZoneId === undefined ? ctx : inCustomersZone,
+          )
+        ).filter((h) => h.rule === "LR-11"),
+        name,
+      ).toEqual([expect.objectContaining({ severity: "critical", reason: "own_resource_write_refused" })]);
+    // The customer's cluster group is not in the inventory. Warden's rule in it is, and its id is what the edit names.
+    const edit = {
+      SecurityGroupRuleId: ids.ClusterSgIngress,
+      SecurityGroupRule: { CidrIpv4: "0.0.0.0/0", IpProtocol: "tcp", FromPort: 8080, ToPort: 8080 },
+    };
+    const group = "sg-0ffffffffffffffff";
+    expect(own.has(group)).toBe(false);
+    for (const SecurityGroupRule of [edit, [edit]])
+      for (const [error, reason] of [
+        ["Client.UnauthorizedOperation", "own_resource_write_refused"],
+        [undefined, "own_resource_write"],
+      ] as const)
+        expect(
+          (
+            await cycle(
+              {
+                name: "ModifySecurityGroupRules",
+                source: "ec2.amazonaws.com",
+                rp: { ModifySecurityGroupRulesRequest: { GroupId: group, SecurityGroupRule } },
+                ...(error === undefined ? {} : { error }),
+                id: uuid(n++),
+              },
+              ctx,
+            )
+          ).filter((h) => h.rule === "LR-11"),
+          reason,
+        ).toEqual([expect.objectContaining({ severity: "critical", reason })]);
+  });
+
+  // An inventory lists a role by its name, as CloudFormation does. The rows here are the shipped templates' own, with
+  // the names the templates give, so a rename or an id read differently fails here and not in an install.
+  describe("tampering with the install service's or the approved setup's permissions", () => {
+    const rows = (["gate", "applier"] as const).flatMap((template) =>
+      expectedFromTemplate({
+        template,
+        stack: `wardensec-${template}`,
+        place: { account: ACCT, region: "us-east-1" },
+        body: templateBody(template),
+      }),
+    );
+    const read = liveOf(rows);
+    const named = {
+      ...read,
+      stacks: new Map(
+        [...read.stacks].map(([stack, s]) => {
+          const declared = (
+            templateBody(stack.replace("wardensec-", "")) as {
+              Resources: Record<string, { Properties?: Record<string, unknown> }>;
+            }
+          ).Resources;
+          const resources = (s.resources ?? []).map((r) => {
+            const props = declared[r.logical_id]?.Properties;
+            if (r.type === "AWS::IAM::Role") return { ...r, physical_id: String(props?.RoleName) };
+            if (r.type === "AWS::IAM::ManagedPolicy")
+              return { ...r, physical_id: `arn:aws:iam::${ACCT}:policy/${String(props?.ManagedPolicyName)}` };
+            return r;
+          });
+          return [stack, { ...s, resources }] as const;
+        }),
+      ),
+    };
+    const { inventory: inv } = buildInventory({
+      install_id: "q2r3s4t5",
+      at: "2026-10-20T08:00:00Z",
+      release: "v1.4.0",
+      expected: rows,
+      live: named,
+      model_ceiling_day_usd: 5,
+    });
+    const ctx = ctxWith({
+      embers: null,
+      ownResourceArns: inventoryArns(JSON.parse(JSON.stringify(inv)), "aws"),
+    });
+    const lr11 = async (e: Ev) => (await cycle(e, ctx)).filter((h) => h.rule === "LR-11");
+    let n = 830;
+    const by = (name: string, rp: Record<string, unknown>, who = ROLE("Builder")): Ev => ({
+      name,
+      who,
+      rp,
+      id: uuid(n++),
+    });
+    const ADMIN_POLICY = "arn:aws:iam::aws:policy/AdministratorAccess";
+    const ROLE_WRITES: readonly (readonly [string, Record<string, unknown>])[] = [
+      ["PutRolePolicy", { policyName: "extra", policyDocument: "{}" }],
+      ["DeleteRolePolicy", { policyName: "extra" }],
+      ["AttachRolePolicy", { policyArn: ADMIN_POLICY }],
+      ["DetachRolePolicy", { policyArn: ADMIN_POLICY }],
+      ["PutRolePermissionsBoundary", { permissionsBoundary: ADMIN_POLICY }],
+      ["DeleteRolePermissionsBoundary", {}],
+      ["UpdateAssumeRolePolicy", { policyDocument: "{}" }],
+      ["DeleteRole", {}],
+    ];
+
+    it.each(["Wardensec-Gate", "Wardensec-Gate-Retire", "Wardensec-Applier", "Wardensec-Applier-Fuse"])(
+      "matches every write to %s as critical, a refused one included",
+      async (roleName) => {
+        for (const [name, rp] of ROLE_WRITES) {
+          expect(await lr11(by(name, { roleName, ...rp })), name).toEqual([
+            expect.objectContaining({ severity: "critical", reason: "own_resource_write" }),
+          ]);
+          expect(await lr11({ ...by(name, { roleName, ...rp }), error: "AccessDenied" }), `${name} refused`).toEqual([
+            expect.objectContaining({ severity: "critical", reason: "own_resource_write_refused" }),
+          ]);
+        }
+      },
+    );
+
+    it.each(["Wardensec-Gate-Measure", "Wardensec-Applier-Grants", "Wardensec-Boundary-Applier"])(
+      "matches a new default version of %s as critical",
+      async (policy) => {
+        const policyArn = `arn:aws:iam::${ACCT}:policy/${policy}`;
+        for (const name of ["CreatePolicyVersion", "SetDefaultPolicyVersion", "DeletePolicyVersion", "DeletePolicy"])
+          expect(await lr11(by(name, { policyArn })), name).toEqual([
+            expect.objectContaining({ severity: "critical" }),
+          ]);
+      },
+    );
+
+    it("matches the gate or the applier widening itself", async () => {
+      for (const roleName of ["Wardensec-Gate", "Wardensec-Applier"])
+        expect(
+          await lr11(by("AttachRolePolicy", { roleName, policyArn: ADMIN_POLICY }, ROLE(roleName))),
+          roleName,
+        ).toEqual([expect.objectContaining({ severity: "critical" })]);
+    });
+
+    it("stays silent for the customer's own roles and the same names in another account", async () => {
+      expect(await lr11(by("PutRolePolicy", { roleName: "Builder", policyName: "extra" }))).toEqual([]);
+      expect(await lr11(by("PutRolePolicy", { roleName: "Wardensec-Gate-x", policyName: "extra" }))).toEqual([]);
+      expect(inventoryArns(JSON.parse(JSON.stringify(inv)), "aws").has(`arn:aws:iam::${ACCT}:role/Builder`)).toBe(
+        false,
+      );
+    });
+
+    it("stays silent for the stack's own update of them", async () => {
+      const deploy = ctxWith({ embers: null, ownResourceArns: ctx.ownResourceArns });
+      const who = { ...ROLE("Wardensec-Deploy"), invokedBy: "cloudformation.amazonaws.com" };
+      const hits = await cycle(by("PutRolePolicy", { roleName: "Wardensec-Gate", policyName: "extra" }, who), deploy);
+      expect(hits.filter((h) => h.rule === "LR-11")).toEqual([]);
+    });
+
+    it("builds a role's ARN in the install's partition", () => {
+      expect(inventoryArns(JSON.parse(JSON.stringify(inv)), "aws-us-gov")).toContain(
+        `arn:aws-us-gov:iam::${ACCT}:role/Wardensec-Gate`,
+      );
+    });
   });
 
   it.each(["eks", "ecs"] as const)(
@@ -759,6 +1007,53 @@ describe("the lane's rule context in production", () => {
 
 // The lane is long-lived, so its member sessions are refreshed before every cycle: a member whose AssumeRole failed
 // once is assumed again, and one member whose credentials throw costs only its own session.
+describe("the endpoints the last run listed", () => {
+  const keyed = (id: string) => `h:${id}`;
+  const record = (id: string) => ({ resource: { stable_id_h: keyed(id) } }) as unknown as EvidenceRecord;
+
+  it("are read once per run, and again when a new run is the newest", async () => {
+    let head = ledgerFor(RUN_A, GENESIS_CHAIN_HASH);
+    const reads: string[] = [];
+    const listed = listedEndpoints({ getLedgerHead: async () => head }, keyed, (at) => {
+      reads.push(at.run_id);
+      return Promise.resolve({
+        status: "read" as const,
+        evidence: [record(at.run_id === RUN_A ? "vpce-0a" : "vpce-0b")],
+      });
+    });
+    expect([await listed("vpce-0a"), await listed("vpce-0b")]).toEqual([true, false]);
+    head = ledgerFor(RUN_B, GENESIS_CHAIN_HASH);
+    expect([await listed("vpce-0a"), await listed("vpce-0b")]).toEqual([false, true]);
+    expect(reads).toEqual([RUN_A, RUN_B]);
+  });
+
+  it("are none before the first run, and none when the run cannot be read", async () => {
+    const none = listedEndpoints({ getLedgerHead: async () => null }, keyed, () => Promise.reject(new Error("unused")));
+    expect(await none("vpce-0a")).toBe(false);
+    const head = ledgerFor(RUN_A, GENESIS_CHAIN_HASH);
+    const unread = listedEndpoints({ getLedgerHead: async () => head }, keyed, async () => ({
+      status: "unreadable",
+      evidence: [],
+    }));
+    expect(await unread("vpce-0a")).toBe(false);
+  });
+
+  it("are read again after a run could not be read, and then kept", async () => {
+    let head = ledgerFor(RUN_A, GENESIS_CHAIN_HASH);
+    const answers = ["read", "unreadable", "read"] as const;
+    let reads = 0;
+    const listed = listedEndpoints({ getLedgerHead: async () => head }, keyed, () => {
+      const status = answers[reads++] ?? "unreadable";
+      return Promise.resolve({ status, evidence: status === "read" ? [record("vpce-0a")] : [] });
+    });
+    expect(await listed("vpce-0a")).toBe(true);
+    head = ledgerFor(RUN_B, GENESIS_CHAIN_HASH);
+    expect(await listed("vpce-0a")).toBe(false);
+    expect([await listed("vpce-0a"), await listed("vpce-0a")]).toEqual([true, true]);
+    expect(reads).toBe(3);
+  });
+});
+
 describe("the lane's member sessions", () => {
   const A = "222222222222";
   const B = "333333333333";
@@ -803,6 +1098,146 @@ describe("the lane's member sessions", () => {
     await refreshSpokeSessions(broker, [A, B], held);
     expect(held.has(A)).toBe(false);
     expect(held.get(B)?.accessKeyId).toBe("B2");
+  });
+});
+
+// The reader runs for weeks, so an account that joins the organization is watched without a restart.
+describe("the lane's estate between cycles", () => {
+  const HUB = "123456789012" as AccountId;
+  const FIRST = "222222222222" as AccountId;
+  const NEW = "333333333333" as AccountId;
+  const config = () => {
+    const loaded = loadConfig({
+      paths: makeEstate({ modelsLock: null, config: ESTATE_CONFIG_YAML }),
+      env: {},
+      needs: NEEDS_RUN,
+    });
+    return {
+      ...loaded,
+      config: { ...loaded.config, accounts: "auto" as const, org: { mode: "delegated" as const } },
+    };
+  };
+  const listing = (...members: AccountId[]): OrgResolution => ({
+    configured: "delegated",
+    mode: "delegated",
+    org_id: "o-abcdefghij",
+    management_account: "999999999999" as AccountId,
+    accounts: [HUB, ...members].map((id) => ({ id, status: "ACTIVE" as const })),
+    api_calls: 2,
+    errors: [],
+    issues: [],
+  });
+  const refresher = (first: OrgResolution, answers: (OrgResolution | Error)[]) => {
+    let now = 1_000_000;
+    let reads = 0;
+    const loaded = config();
+    const warned: { event: string; fields: unknown }[] = [];
+    const estate = laneEstateRefresher({
+      org: first,
+      read: () => {
+        const next = answers[Math.min(reads++, answers.length - 1)];
+        return next instanceof Error || next === undefined ? Promise.reject(next) : Promise.resolve(next);
+      },
+      estateOf: (org) => laneEstateOf(loaded, org, HUB, "1"),
+      clock: () => now,
+      log: { warn: (event: string, fields: unknown) => void warned.push({ event, fields }) } as never,
+    });
+    const pass = (ms: number) => {
+      now += ms;
+    };
+    return { estate, warned, reads: () => reads, pass };
+  };
+
+  it("accepts a new member's events, and knows it as an org account, once the next listing names it", async () => {
+    const t = refresher(listing(FIRST), [listing(FIRST, NEW)]);
+    expect(t.estate.current().scope.accounts.has(NEW)).toBe(false);
+    await t.estate.refresh();
+    expect(t.reads()).toBe(0);
+    t.pass(LANE_ESTATE_REFRESH_MS);
+    await t.estate.refresh();
+    const now = t.estate.current();
+    expect(now.accounts).toEqual(expect.arrayContaining([HUB, FIRST, NEW]));
+    expect(now.scope.accounts.has(NEW)).toBe(true);
+    expect(now.ectx.orgAccounts?.has(NEW)).toBe(true);
+    expect(now.ectx.installDeployers).toEqual(laneEventContext(config(), HUB, [HUB, FIRST, NEW], "1").installDeployers);
+  });
+
+  it("keeps every member when a listing fails or is partial, and reads again within a minute", async () => {
+    const partial: OrgResolution = {
+      ...listing(FIRST),
+      accounts: null,
+      errors: [{ api: "organizations:ListAccounts", code: "TooManyRequestsException", count: 1 }] as never,
+    };
+    const t = refresher(listing(FIRST), [new Error("throttled"), partial, listing(NEW)]);
+    t.pass(LANE_ESTATE_REFRESH_MS);
+    await t.estate.refresh();
+    t.pass(60_000);
+    await t.estate.refresh();
+    expect(t.warned.map((w) => w.event)).toEqual(["lane.cycle.prepare_failed", "lane.cycle.prepare_failed"]);
+    expect(t.warned[1]?.fields).toMatchObject({
+      stage: "prepare",
+      error: { name: "TooManyRequestsException" },
+      wait_ms: 60_000,
+    });
+    expect(t.estate.current().scope.accounts.has(FIRST)).toBe(true);
+    t.pass(60_000);
+    await t.estate.refresh();
+    // A whole listing also drops an account that left.
+    expect(t.estate.current().scope.accounts.has(NEW)).toBe(true);
+    expect(t.estate.current().scope.accounts.has(FIRST)).toBe(false);
+  });
+
+  it("says a lasting refusal once, and again only after a listing worked in between", async () => {
+    const denied: OrgResolution = {
+      ...listing(),
+      accounts: null,
+      errors: [{ api: "organizations:ListAccounts", code: "AccessDeniedException", count: 1 }] as never,
+    };
+    const t = refresher(denied, [denied, denied, denied, listing(FIRST), denied]);
+    for (let i = 0; i < 3; i++) {
+      await t.estate.refresh();
+      t.pass(60_000);
+    }
+    expect(t.reads()).toBe(3);
+    expect(t.warned).toHaveLength(1);
+    await t.estate.refresh();
+    t.pass(LANE_ESTATE_REFRESH_MS);
+    await t.estate.refresh();
+    expect(t.warned).toHaveLength(2);
+    expect(t.estate.current().scope.accounts.has(FIRST)).toBe(true);
+  });
+
+  it("takes an account in no organization as a whole answer", async () => {
+    const none: OrgResolution = { ...listing(), mode: "none", accounts: null };
+    const t = refresher(none, [none]);
+    t.pass(60_000);
+    await t.estate.refresh();
+    expect(t.reads()).toBe(0);
+    t.pass(LANE_ESTATE_REFRESH_MS);
+    await t.estate.refresh();
+    expect(t.reads()).toBe(1);
+    expect(t.warned).toEqual([]);
+  });
+
+  it("reads at the first cycle when the listing at start failed, and never without an organization", async () => {
+    const failed: OrgResolution = { ...listing(), accounts: null, errors: [{} as never] };
+    const t = refresher(failed, [listing(NEW)]);
+    await t.estate.refresh();
+    expect(t.estate.current().scope.accounts.has(NEW)).toBe(true);
+    const single = refresher({ ...listing(), configured: "none", mode: "none" }, [listing(NEW)]);
+    single.pass(LANE_ESTATE_REFRESH_MS * 2);
+    await single.estate.refresh();
+    expect(single.reads()).toBe(0);
+  });
+
+  it("wires the worker to read the scope and the protected roles each cycle, after the listing", () => {
+    const source = readFileSync(new URL("./lane.ts", import.meta.url), "utf8");
+    expect(source).toMatch(/get scope\(\) \{\s+return estate\.current\(\)\.scope;/);
+    expect(source).toMatch(/get protectedArns\(\)/);
+    const cycle = source.slice(source.indexOf("beforeCycle: async () => {"));
+    expect(cycle.indexOf("await estate.refresh()")).toBeGreaterThan(cycle.indexOf("creds = await provider()"));
+    expect(cycle.indexOf("await estate.refresh()")).toBeLessThan(cycle.indexOf("await refreshContext()"));
+    expect(cycle.indexOf("await estate.refresh()")).toBeLessThan(cycle.indexOf("await refreshSpokes()"));
   });
 });
 

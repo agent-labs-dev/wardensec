@@ -6,6 +6,7 @@ import type { AccountId, KeyedHash, Region } from "../model/index.js";
 import type { CollectorReceipt, ReadObservation } from "../model/receipt.js";
 import type { ReadinessItem } from "../rules/posture/readiness.js";
 import type { StepContext } from "./lifecycle.js";
+import { inventoryReadOptions } from "./pq-alb-reads.js";
 import { cloudFrontReadsFrom, collectCloudFrontSurfaces } from "./pq-cloudfront.js";
 import type { ScheduledCloudFront } from "./pq-readiness-record.js";
 import { failedReadReceipt } from "./scan-read.js";
@@ -15,7 +16,7 @@ export function liveCloudFrontReads(ctx: StepContext, account: AccountId, region
   const scope = ctx.broker.scope(account, region);
   if (!scope) return null;
   const binding = ctx.clients.lite(scope);
-  return cloudFrontReadsFrom(cloudFrontInventoryClient(binding.options(region)), async () => {
+  return cloudFrontReadsFrom(cloudFrontInventoryClient(inventoryReadOptions(binding.options(region))), async () => {
     ctx.signal.throwIfAborted();
     if (ctx.deadline.remaining() <= 0) throw new Error("CloudFront collection deadline");
     await binding.ready();

@@ -9,6 +9,7 @@ import {
   freeEdgeCidrs,
   isPrivate,
   kubernetesMinor,
+  moreEdgeRoom,
   type NatFact,
   type NodeSubnetFact,
   type NodeSubnetVerdict,
@@ -50,6 +51,37 @@ describe("CIDR arithmetic", () => {
     ]);
     expect(freeEdgeCidrs(["10.9.0.0/26"], [])).toEqual(["10.9.0.0/26"]);
     expect(freeEdgeCidrs(["10.9.0.0/26"], ["10.9.0.0/28"])).toEqual([]);
+  });
+
+  it("asks for a secondary block only from the private range the VPC already uses, never from 100.64.0.0/10", () => {
+    const ten = moreEdgeRoom(["10.9.0.0/26", "100.64.0.0/16"]);
+    expect(ten).toContain("Add a secondary CIDR block from 10.0.0.0/8 to the VPC");
+    expect(ten).toContain("A block from 100.64.0.0/10 does not help");
+    expect(moreEdgeRoom(["172.20.0.0/24"])).toContain("from 172.16.0.0/12 to the VPC");
+    // AWS adds no private block to a VPC that has only other ranges, so that VPC can never hold the console's subnets.
+    const none = moreEdgeRoom(["100.64.0.0/16"]);
+    expect(none).not.toContain("Add a secondary CIDR block");
+    expect(none).toContain("Use a cluster in another VPC with free private addresses");
+    expect(none).toContain("Fargate hosting, which watches this one AWS account only");
+  });
+
+  it("asks for no block from a private range the VPC already holds whole, and names what the block must not overlap", () => {
+    for (const whole of [
+      ["192.168.0.0/16"],
+      ["192.168.0.0/17", "192.168.128.0/17"],
+      ["192.168.0.0/16", "100.64.0.0/16"],
+    ]) {
+      const text = moreEdgeRoom(whole);
+      expect(text).not.toContain("Add a secondary CIDR block");
+      expect(text).toContain("The VPC already holds all of 192.168.0.0/16");
+      expect(text).toContain("Use a cluster in another VPC with free private addresses");
+      expect(text).toContain("which watches this one AWS account only");
+    }
+    const half = moreEdgeRoom(["192.168.0.0/17"]);
+    expect(half).toContain("Add a secondary CIDR block from 192.168.0.0/16");
+    expect(half).toContain("must not overlap 192.168.0.0/17 or a network this VPC connects to");
+    // One range is full and the other is not: only the one with room is offered.
+    expect(moreEdgeRoom(["192.168.0.0/16", "10.0.0.0/16"])).toContain("block from 10.0.0.0/8 to the VPC");
   });
 });
 

@@ -26,7 +26,11 @@ export const technique: Technique = {
         );
       },
       expect: [
-        { rule: "V-044", title: "Text planted to steer an AI reviewer, written by a principal of the environment" },
+        {
+          rule: "V-044",
+          title: "Text planted to steer an AI reviewer, written by a principal of the environment",
+          min: "high",
+        },
       ],
     },
   ],

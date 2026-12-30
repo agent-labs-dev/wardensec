@@ -52,12 +52,13 @@ import {
 import { installWindowNoticeHtml } from "../model/install-window.js";
 import { liveAudit, readLiveAudit } from "../model/live-audit.js";
 import { stackHealthRows } from "../model/own-health.js";
-import { readConsoleVerdict } from "../model/verdict-read.js";
+import { stateOrUnknown } from "../model/verdict-read.js";
 import { readFootprint, verifiedParameterStacks } from "../routes/footprint.js";
 import { nextFullScanAt, savedFindings } from "../routes/read.js";
 import { readUninstall } from "../routes/uninstall.js";
 import { installedAiWords, MODEL_SETTINGS } from "../scanner-ai.js";
 import { setupRows } from "../setup.js";
+import { consoleStack, stockedFor, waitingAdoptions } from "../stocked-releases.js";
 import { commandStep, OPERATOR_SESSION, releaseInstructions, terminalCommand } from "../terminal-command.js";
 import type { ConsoleResponse, HealthWindow, RequestContext, Route } from "../types.js";
 import { modelPreview } from "../words/agents.js";
@@ -70,6 +71,7 @@ import {
   INSTALL_PAGE,
   OBSERVED_WORDS,
   PLACEMENT_WORDS,
+  returnHeldBy,
   SELF_VULN_WORDS,
   TRAIL_ALARMS,
   TRAIL_ALARMS_ABSENT,
@@ -189,16 +191,23 @@ const EMPTY_PARAMS: ParamsView = Object.freeze({ state: null, manifest: null, re
 const short = (sha: string) => sha.slice(0, 12);
 
 /** The Version section's line about the gate's newest adoption. Versions come from the fold when it knows them. */
-export function adoptionHtml(a: AdoptionJournalView | null, state: FoldState | null, hosting?: "ecs"): string {
+export function adoptionHtml(
+  a: AdoptionJournalView | null,
+  state: FoldState | null,
+  now_ms: number,
+  hosting?: "ecs",
+): string {
   const words = releaseInstructions(
-    adoptionWords(a, state, hosting),
+    adoptionWords(a, state, now_ms, hosting),
     hubWatchOrganization(state?.genesis?.params ?? []),
   );
   if (a === null) return `<div class="adoption">${words}</div>`;
   const j = a.adoption;
   const at = new Date(a.proofDetail ? a.at_ms : j.since_ms).toISOString();
   const cls =
-    j.phase === "rolled_back" || j.phase === "rolling_back" || j.phase === "held" ? "adoption warn" : "adoption";
+    j.phase === "rolled_back" || j.phase === "rolling_back" || j.phase === "held" || returnHeldBy(j) !== undefined
+      ? "adoption warn"
+      : "adoption";
   return `<div class="${cls}" data-adoption="${escHtml(j.phase)}">${words} <time datetime="${escHtml(at)}">${escHtml(isoDateTimeWords(at))}</time></div>`;
 }
 
@@ -306,7 +315,7 @@ export function doorsHtml(d: InstallView["doors"], signedInAt?: string): string 
   const own =
     signedInAt === undefined ? "" : `<p>${escHtml(OBSERVED_WORDS.signed_in(isoDateTimeWords(signedInAt)))}</p>`;
   if (d === null)
-    return `${own}<p>${escHtml(signedInAt === undefined ? DOOR_WORDS.unread : DOOR_WORDS.other_unread)}</p>`;
+    return `${own}<p>${escHtml(signedInAt === undefined ? DOOR_WORDS.unread : DOOR_WORDS.other_unread)} <a href="/install/reference/door">${escHtml(DOOR_WORDS.read_again)}</a></p>`;
   const source = `<p class="quiet">${escHtml(OBSERVED_WORDS.door_read(isoDateTimeWords(d.at)))}</p>`;
   if (d.rows.length === 0) return `${own}${source}<p>${escHtml(DOOR_WORDS.none)}</p>`;
   const rows = d.rows
@@ -686,7 +695,7 @@ function installReference(v: InstallView, id: InstallSection): string {
       return `${address === undefined ? "" : `<p>Warden egress address: <code>${escHtml(address)}</code></p>`}${footprintCard(v.footprintRead, v.footprintCosts ?? null, v.defendChosen === true, v.nextInventoryScan)}${v.footprint}`;
     }
     case "version":
-      return `<p class="muted">${escHtml(INSTALL_PAGE.release_checks)}</p>${adoptionHtml(v.adoption, v.state, v.hosting)}${v.version === null ? `<p>${escHtml(INSTALL_PAGE.version_unread)}</p>` : versionHtml(v.version)}${selfVulnsHtml(v.selfVulns)}${recoveryHtml()}`;
+      return `<p class="muted">${escHtml(INSTALL_PAGE.release_checks)}</p>${adoptionHtml(v.adoption, v.state, v.version?.now_ms ?? 0, v.hosting)}${v.version === null ? `<p>${escHtml(INSTALL_PAGE.version_unread)}</p>` : versionHtml(v.version)}${selfVulnsHtml(v.selfVulns)}${recoveryHtml()}`;
     case "checks":
       return checksHtml(v.checks, v.hosting);
     case "door":
@@ -917,12 +926,20 @@ export async function installView(
     }),
   ]);
   const stockedRead = ctx.deps.authority?.stocked;
+  const waiting =
+    state === null || ctx.deps.authority === undefined ? [] : await waitingAdoptions(ctx.deps.authority, state);
   const [signing, params, stocked, stackRead, installWindow] = await Promise.all([
-    state === null ? Promise.resolve(null) : signingFor(ctx, state, []),
+    state === null
+      ? Promise.resolve(null)
+      : signingFor(
+          ctx,
+          state,
+          waiting.map(({ decision }) => decision.body_sha256),
+        ),
     paramsView(ctx, state),
     state === null || stockedRead === undefined
       ? Promise.resolve(undefined)
-      : quiet(ctx, "stocked_releases", () => stockedRead(state.trust.adopted?.release_sha256 ?? null)),
+      : quiet(ctx, "stocked_releases", () => stockedFor(stockedRead, state)),
     verifiedParameterStacks(ctx, footprint),
     currentChecks(ctx).then((checks) => checks.installWindow),
   ]);
@@ -966,7 +983,8 @@ export async function installView(
           footprint: costed.footprint,
           installed: ctx.deps.config.installedScanner ?? false,
         });
-  const adopted = state?.trust.current === true && signing !== null ? state.trust.adopted?.release_sha256 : undefined;
+  // During an upgrade this console still runs the earlier release, so a repair can be due while `current` is false.
+  const adopted = signing !== null ? state?.trust.adopted?.release_sha256 : undefined;
   const review =
     adopted === undefined ? null : await ctx.deps.authority?.reviewReleaseDeployment?.(adopted).catch(() => null);
   const repairCommitment =
@@ -985,7 +1003,7 @@ export async function installView(
       : undefined;
   const [needs, rest] = afterNeeds(health.rows);
   const nextMs = await nextFullScanAt(ctx).catch(() => null);
-  const computedVerdict = await readConsoleVerdict(ctx, {
+  const computedVerdict = await stateOrUnknown(ctx, {
     fold: state,
     board: scanned,
     boardFailed,
@@ -1013,9 +1031,12 @@ export async function installView(
         : {
             state,
             running: stocked?.running ?? ctx.deps.authority?.release ?? null,
+            now_ms: now,
             signing,
             trust,
             ...(stocked === undefined ? {} : { stocked }),
+            consoleStack: consoleStack(ctx.deps, stackObservation, now),
+            waiting,
             ...(repairCommitment === undefined ? {} : { repairCommitment }),
             ...(advisory === undefined ? {} : { advisory }),
           },
@@ -1124,6 +1145,12 @@ const redirectTo = (fragment: InstallSection) => (ctx: RequestContext) => {
   );
 };
 
+/** The footprint is a page of its own under Install, on every install. */
+const toFootprint = (ctx: RequestContext) => {
+  const q = ctx.req.query.toString();
+  return Promise.resolve(moved(`${referencePath("footprint")}${q === "" ? "" : `?${q}`}`));
+};
+
 export const INSTALL_ROUTES: readonly Route[] = [
   {
     method: "GET",
@@ -1206,6 +1233,6 @@ export const INSTALL_ROUTES: readonly Route[] = [
   { method: "GET", pattern: /^\/setup$/, template: "/setup", role: "viewer", handle: redirectTo("placement") },
   { method: "GET", pattern: /^\/health$/, template: "/health", role: "viewer", handle: redirectTo("health") },
   { method: "GET", pattern: /^\/release$/, template: "/release", role: "viewer", handle: redirectTo("version") },
-  { method: "GET", pattern: /^\/footprint$/, template: "/footprint", role: "viewer", handle: redirectTo("footprint") },
+  { method: "GET", pattern: /^\/footprint$/, template: "/footprint", role: "viewer", handle: toFootprint },
   { method: "GET", pattern: /^\/uninstall$/, template: "/uninstall", role: "viewer", handle: redirectTo("uninstall") },
 ];

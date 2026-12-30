@@ -12,6 +12,7 @@ import { MAX_MAILBOX_OBJECTS } from "../authority/kernel/walk.js";
 import { isClean } from "../authority/lkg.js";
 import type { Folded } from "../authority/snapshot.js";
 import { publishReady } from "../console/authority/proof-forms.js";
+import { WardenError } from "../model/errors.js";
 import { ExitCode } from "../model/exit.js";
 import { sha256Hex } from "../model/primitives.js";
 import { PublicationCheckTimeout } from "../notary/publication-invoke.js";
@@ -48,7 +49,8 @@ import {
   utc,
   verifiedPartial,
 } from "./publication-service.js";
-import { PUBLICATION_SERVICE_WORDS, PUBLICATION_WORDS, publicationDisclosure } from "./words.js";
+import { hasOwnWords, operatorCause, PublicationRefusal } from "./stop-format.js";
+import { CLI_FAILURE_CAUSES, PUBLICATION_SERVICE_WORDS, PUBLICATION_WORDS, publicationDisclosure } from "./words.js";
 
 export interface PublicationPort {
   read(path: string, limit: number, label: string): Buffer;
@@ -56,6 +58,10 @@ export interface PublicationPort {
   observe(ref: PublicationReference): Promise<unknown>;
   submit(bytes: Buffer): Promise<number>;
   out(lines: readonly string[]): void;
+  /** Takes a failure, so stdout holds the report alone. */
+  fail(lines: readonly string[]): void;
+  /** Records an error whose message is not printed. */
+  record?: (error: unknown) => void;
   question?: (prompt: string) => Promise<string>;
   request?: RequestSite;
   clock?: () => number;
@@ -144,16 +150,18 @@ function onlineCheckLines(proof: PartialVerdict): string[] {
 
 function assertLedger(ledger: Folded, file: FileContext, now: number) {
   const report = ledger.report;
-  if (ledger.from !== "aws" || report === null) throw new Error(PUBLICATION_WORDS.missingReadReport);
+  if (ledger.from !== "aws" || report === null) throw new PublicationRefusal(PUBLICATION_WORDS.missingReadReport);
   if (report.unread.length > 0)
-    throw new Error(PUBLICATION_WORDS.unread(report.unread.map((part) => READ_PART_WORDS[part]).join(", ")));
-  if (ledger.input.capped || report.capped !== null) throw new Error(PUBLICATION_WORDS.recordLimit);
+    throw new PublicationRefusal(
+      PUBLICATION_WORDS.unread(report.unread.map((part) => READ_PART_WORDS[part]).join(", ")),
+    );
+  if (ledger.input.capped || report.capped !== null) throw new PublicationRefusal(PUBLICATION_WORDS.recordLimit);
   const gaps = evidenceOf(ledger.state);
-  if (gaps.length > 0) throw new Error(gaps.map(evidenceLine).join(" "));
+  if (gaps.length > 0) throw new PublicationRefusal(gaps.map(evidenceLine).join(" "));
   if (report.unfetched > 0 || ledger.state.degraded === "unfetchable")
-    throw new Error(PUBLICATION_WORDS.unfetchedRecords);
+    throw new PublicationRefusal(PUBLICATION_WORDS.unfetchedRecords);
   if (!isClean(ledger.state) || ledger.input.hub === null || ledger.input.mailbox === null)
-    throw new Error(PUBLICATION_WORDS.invalidChain);
+    throw new PublicationRefusal(PUBLICATION_WORDS.invalidChain);
   if (
     !isNow(ledger.now) ||
     !ledger.aws_answers ||
@@ -161,7 +169,7 @@ function assertLedger(ledger: Folded, file: FileContext, now: number) {
     now - ledger.now.early > MAX_LEDGER_AGE_MS ||
     ledger.now.late - now > MAX_LEDGER_AGE_MS
   )
-    throw new Error(PUBLICATION_WORDS.staleRead);
+    throw new PublicationRefusal(PUBLICATION_WORDS.staleRead);
   const install = ledger.state.install;
   const seal = objectOf(parseStrictJson(file.seal));
   if (
@@ -171,7 +179,7 @@ function assertLedger(ledger: Folded, file: FileContext, now: number) {
     seal.hub_account_id !== install.hub_account_id ||
     seal.generation !== install.generation
   )
-    throw new Error(PUBLICATION_WORDS.otherInstall);
+    throw new PublicationRefusal(PUBLICATION_WORDS.otherInstall);
 }
 
 function stateRefusal(approval: Approval): string | null {
@@ -234,7 +242,7 @@ async function sign(
     const selected = (await question("Choose your approver number: ")).trim();
     choice = choices[Number(selected) - 1];
   }
-  if (!choice) throw new Error(PUBLICATION_WORDS.inactiveApprover);
+  if (!choice) throw new PublicationRefusal(PUBLICATION_WORDS.inactiveApprover);
   const link = await makeSigningLink(
     ledger,
     operation,
@@ -244,50 +252,77 @@ async function sign(
   );
   port.out([PUBLICATION_WORDS.signingLink(link.url)]);
   const path = (await question(PUBLICATION_WORDS.signedRecordPath)).trim();
-  if (!path || !insideWork(path)) throw new Error(PUBLICATION_WORDS.recordOutsideDirectory);
+  if (!path || !insideWork(path)) throw new PublicationRefusal(PUBLICATION_WORDS.recordOutsideDirectory);
   const raw = port.read(path, MAX_RECORD_BYTES, "signed approval");
   if (!(await isSignedResponse(raw, link.body, context.file, operation)))
-    throw new Error(PUBLICATION_WORDS.wrongSignedResponse);
+    throw new PublicationRefusal(PUBLICATION_WORDS.wrongSignedResponse);
   const code = await port.submit(raw);
   const current = await port.ledger();
   assertLedger(current, context, (port.clock ?? Date.now)());
   const approval = await findApproval(current, operation, context.file, target, link.body);
   if (!approval)
-    throw new Error(code === ExitCode.OK ? PUBLICATION_WORDS.acceptedButMissing : PUBLICATION_WORDS.recordNotConfirmed);
+    throw new PublicationRefusal(
+      code === ExitCode.OK ? PUBLICATION_WORDS.acceptedButMissing : PUBLICATION_WORDS.recordNotConfirmed,
+    );
   return { approval, ledger: current };
+}
+
+function assertRecordedApproval(
+  approval: NonNullable<Awaited<ReturnType<typeof findApproval>>>,
+  state: FoldState,
+  expires: number,
+  now: number,
+) {
+  if (approval.decision.status === "pending") {
+    if (now + holdHorizonMs(state) >= expires) throw new PublicationRefusal(PUBLICATION_WORDS.expiresDuringHold);
+    return;
+  }
+  if (!["locked", "applied"].includes(approval.decision.status))
+    throw new PublicationRefusal(stateRefusal(approval) as string);
+  const until = holdEnds(approval);
+  // Expiry is judged against the hold's own end (the lock's effective time); the settle window after it is the
+  // kernel's maturation lag, not part of the hold the file must outlive to be recorded.
+  const holdEnd = approval.decision.effective_at ?? until;
+  if (holdEnd >= expires) throw new PublicationRefusal(PUBLICATION_WORDS.expiresDuringHold);
 }
 
 async function prepare(
   path: string,
   context: FileContext,
   question: (prompt: string) => Promise<string>,
+  requireTerminal: () => void,
   port: PublicationPort,
 ) {
   const clock = port.clock ?? Date.now;
   const ledger = await port.ledger();
   assertLedger(ledger, context, clock());
   let approval = await findApproval(ledger, "publish", context.file);
-  if (!approval) {
+  if (approval) {
+    assertRecordedApproval(approval, ledger.state, context.expires, clock());
+  } else {
     if (clock() + holdHorizonMs(ledger.state) >= context.expires)
-      throw new Error(PUBLICATION_WORDS.expiresBeforePublication);
+      throw new PublicationRefusal(PUBLICATION_WORDS.expiresBeforePublication);
+    // Before any output: without a prompt nothing can be approved, so stdout stays empty.
+    requireTerminal();
+  }
+  port.out(report(context.proof));
+  port.out(publicPreviewLines(context.proof.statement));
+  port.out(onlineCheckLines(context.proof));
+  if (!approval) {
     port.out(publicationDisclosure(isSoloInstall(ledger.state)));
     if ((await question(PUBLICATION_WORDS.confirmPublish)) !== "publish") {
-      port.out([PUBLICATION_WORDS.publicSharingDeclined]);
+      port.fail([PUBLICATION_WORDS.publicSharingDeclined]);
       return ExitCode.FAILED;
     }
-    approval = (await sign("publish", context, undefined, ledger, question, port)).approval;
+    const signed = await sign("publish", context, undefined, ledger, question, port);
+    approval = signed.approval;
+    assertRecordedApproval(approval, signed.ledger.state, context.expires, clock());
   }
   if (approval.decision.status === "pending") {
-    if (clock() + holdHorizonMs(ledger.state) >= context.expires) throw new Error(PUBLICATION_WORDS.expiresDuringHold);
     port.out([PUBLICATION_WORDS.approvalRecorded, PUBLICATION_WORDS.approvalNeedsQuorum(path)]);
     return ExitCode.OK;
   }
-  if (!["locked", "applied"].includes(approval.decision.status)) throw new Error(stateRefusal(approval) as string);
   const until = holdEnds(approval);
-  // Expiry is judged against the hold's own end (the lock's effective time); the settle window after it is the
-  // kernel's maturation lag, not part of the hold the file must outlive to be recorded.
-  const holdEnd = approval.decision.effective_at ?? until;
-  if (holdEnd >= context.expires) throw new Error(PUBLICATION_WORDS.expiresDuringHold);
   if (until >= context.expires) {
     port.out([PUBLICATION_WORDS.approvalRecorded, PUBLICATION_WORDS.expiresBeforeSubmission]);
     return ExitCode.OK;
@@ -296,20 +331,28 @@ async function prepare(
   return ExitCode.OK;
 }
 
+function failureLine(port: PublicationPort, error: unknown): string {
+  if (error instanceof PublicationRefusal || error instanceof PublicationCheckTimeout) return error.message;
+  const known = error instanceof WardenError;
+  if (!known || !hasOwnWords(error)) port.record?.(error);
+  return known ? operatorCause(error, CLI_FAILURE_CAUSES[error.code]) : PUBLICATION_WORDS.requestFailed;
+}
+
 async function observe(port: PublicationPort, ref: PublicationReference): Promise<PublicationState> {
   let body: ReturnType<typeof objectOf>;
   try {
     body = objectOf(await port.observe(ref));
   } catch (error) {
     if (error instanceof PublicationCheckTimeout) throw error;
-    throw new Error(PUBLICATION_WORDS.recordCheckFailed);
+    throw new PublicationRefusal(PUBLICATION_WORDS.recordCheckFailed);
   }
   if (body?.outcome === "no_such_publication" && body.status === 404 && Object.keys(body).length === 2)
-    throw new Error(PUBLICATION_WORDS.publicationMissing);
+    throw new PublicationRefusal(PUBLICATION_WORDS.publicationMissing);
   const refused = body?.outcome === "refused" && Object.keys(body).length === 3;
-  if (refused && body?.status === 400 && body.reason === "bad_request") throw new Error(PUBLICATION_WORDS.oldInstall);
+  if (refused && body?.status === 400 && body.reason === "bad_request")
+    throw new PublicationRefusal(PUBLICATION_WORDS.oldInstall);
   if (refused && body?.status === 503 && body.reason === "unavailable")
-    throw new Error(PUBLICATION_WORDS.incompleteRead);
+    throw new PublicationRefusal(PUBLICATION_WORDS.incompleteRead);
   const observation = objectOf(body?.publication);
   const hash = /^[0-9a-f]{64}$/;
   const linkOf = (value: unknown) => {
@@ -358,8 +401,8 @@ async function observe(port: PublicationPort, ref: PublicationReference): Promis
         (withdrawal.signed !== null && !signedRecord(withdrawal.signed)) ||
         typeof withdrawal.signer_active !== "boolean"))
   )
-    throw new Error(PUBLICATION_WORDS.unconfirmedRead);
-  if (!sameLink(start, end)) throw new Error(moved);
+    throw new PublicationRefusal(PUBLICATION_WORDS.unconfirmedRead);
+  if (!sameLink(start, end)) throw new PublicationRefusal(moved);
   return {
     head_start: start,
     head_end: end,
@@ -415,7 +458,7 @@ async function send(
   const operation = step === "withdraw" ? "withdraw" : "publish";
   let ledger = await port.ledger();
   assertLedger(ledger, context, clock());
-  if (step === "resume" && clock() >= context.expires) throw new Error(expired(context.expires));
+  if (step === "resume" && clock() >= context.expires) throw new PublicationRefusal(expired(context.expires));
   let target: string | undefined;
   let publication: Approval | null = null;
   if (step === "withdraw") {
@@ -423,33 +466,34 @@ async function send(
       (entry) => entry.statement_sha256 === context.proof.statement_sha256 && entry.level === "public",
     );
     const live = matching.filter((entry) => entry.withdrawn_at === null);
-    if (live.length > 1) throw new Error(PUBLICATION_WORDS.oneApprovalRequired);
+    if (live.length > 1) throw new PublicationRefusal(PUBLICATION_WORDS.oneApprovalRequired);
     const chosen = live[0] ?? (matching.length === 1 ? matching[0] : undefined);
-    if (!chosen) throw new Error(PUBLICATION_WORDS.oneApprovalRequired);
+    if (!chosen) throw new PublicationRefusal(PUBLICATION_WORDS.oneApprovalRequired);
     target = chosen.body_sha256;
     publication = await findApproval(ledger, "publish", context.file, target);
-    if (publication?.decision.status !== "applied") throw new Error(PUBLICATION_WORDS.originalApprovalMissing);
+    if (publication?.decision.status !== "applied")
+      throw new PublicationRefusal(PUBLICATION_WORDS.originalApprovalMissing);
   }
   let approval = await findApproval(ledger, operation, context.file, target);
   if (!approval) {
     if (step === "resume") {
       const ended = await endedPublishOutcome(ledger, context.file);
-      if (ended === "vetoed") throw new Error(PUBLICATION_WORDS.approvalVetoed);
-      if (ended === "withdrawn") throw new Error(PUBLICATION_WORDS.approvalWithdrawn);
-      if (ended === "taken_back") throw new Error(PUBLICATION_WORDS.approvalTakenBack);
-      throw new Error(PUBLICATION_WORDS.noSignedApproval(path));
+      if (ended === "vetoed") throw new PublicationRefusal(PUBLICATION_WORDS.approvalVetoed);
+      if (ended === "withdrawn") throw new PublicationRefusal(PUBLICATION_WORDS.approvalWithdrawn);
+      if (ended === "taken_back") throw new PublicationRefusal(PUBLICATION_WORDS.approvalTakenBack);
+      throw new PublicationRefusal(PUBLICATION_WORDS.noSignedApproval(path));
     }
     const ref =
       publication?.decision.seq == null || !target ? null : { seq: publication.decision.seq, body_sha256: target };
-    if (!ref) throw new Error(PUBLICATION_WORDS.originalApprovalMissing);
+    if (!ref) throw new PublicationRefusal(PUBLICATION_WORDS.originalApprovalMissing);
     const beforeSigning = await observe(port, ref);
     const refusal = observedRefusal(beforeSigning, step);
-    if (refusal) throw new Error(refusal);
-    if (!sameHead(ledger, beforeSigning)) throw new Error(moved);
+    if (refusal) throw new PublicationRefusal(refusal);
+    if (!sameHead(ledger, beforeSigning)) throw new PublicationRefusal(moved);
     ({ ledger, approval } = await sign(operation, context, target, ledger, question, port));
   }
   if (step === "resume" && approval.decision.status === "pending") {
-    throw new Error(PUBLICATION_WORDS.approvalNeedsQuorum(path));
+    throw new PublicationRefusal(PUBLICATION_WORDS.approvalNeedsQuorum(path));
   }
   const until = holdEnds(approval);
   if (
@@ -457,20 +501,20 @@ async function send(
     ["locked", "applied"].includes(approval.decision.status) &&
     Math.min(ledger.now.early, clock()) < until
   )
-    throw new Error(nextPublication(path, until));
+    throw new PublicationRefusal(nextPublication(path, until));
   const original = publication ?? approval;
-  if (original.decision.seq === null) throw new Error(PUBLICATION_WORDS.approvalPositionMissing);
+  if (original.decision.seq === null) throw new PublicationRefusal(PUBLICATION_WORDS.approvalPositionMissing);
   const ref = { seq: original.decision.seq, body_sha256: original.signed.body_sha256 };
   const initialRefusal = stateRefusal(approval);
-  if (initialRefusal) throw new Error(initialRefusal);
+  if (initialRefusal) throw new PublicationRefusal(initialRefusal);
   const observed = await observe(port, ref);
   const observationRefusal = observedRefusal(observed, step, approval);
-  if (observationRefusal) throw new Error(observationRefusal);
+  if (observationRefusal) throw new PublicationRefusal(observationRefusal);
   ledger = await port.ledger();
   assertLedger(ledger, context, clock());
-  if (!sameHead(ledger, observed)) throw new Error(moved);
+  if (!sameHead(ledger, observed)) throw new PublicationRefusal(moved);
   const exact = await findApproval(ledger, operation, context.file, target, approval.record.body_c14n);
-  if (!exact) throw new Error(moved);
+  if (!exact) throw new PublicationRefusal(moved);
   const selected = exact;
   const check = () => {
     if (step === "resume" && clock() >= context.expires) return expired(context.expires);
@@ -493,16 +537,17 @@ async function send(
   let requestRefused: string | null = null;
   let sent = false;
   const guardedRequest: RequestSite = async (url, init) => {
-    if (requestRefused !== null) throw new Error(requestRefused);
+    if (requestRefused !== null) throw new PublicationRefusal(requestRefused);
     try {
-      if (step === "resume" && clock() >= context.expires) throw new Error(expired(context.expires));
+      if (step === "resume" && clock() >= context.expires) throw new PublicationRefusal(expired(context.expires));
       const latest = await observe(port, ref);
-      if (!samePublicationState(observed, latest)) throw new Error(observedRefusal(latest, step, selected) ?? moved);
-      if (step === "resume" && clock() >= context.expires) throw new Error(expired(context.expires));
+      if (!samePublicationState(observed, latest))
+        throw new PublicationRefusal(observedRefusal(latest, step, selected) ?? moved);
+      if (step === "resume" && clock() >= context.expires) throw new PublicationRefusal(expired(context.expires));
       const refusal = check();
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new PublicationRefusal(refusal);
     } catch (error) {
-      requestRefused = error instanceof Error ? error.message : moved;
+      requestRefused = failureLine(port, error);
       throw error;
     }
     const previouslySent = sent;
@@ -510,7 +555,7 @@ async function send(
     if (step === "resume" && clock() >= context.expires) {
       sent = previouslySent;
       requestRefused = expired(context.expires);
-      throw new Error(requestRefused);
+      throw new PublicationRefusal(requestRefused);
     }
     return request(url, init);
   };
@@ -524,57 +569,64 @@ async function send(
     check,
   });
   if (requestRefused) {
-    if (!sent) throw new Error(requestRefused);
-    port.out([requestRefused]);
+    if (!sent) throw new PublicationRefusal(requestRefused);
+    port.fail([requestRefused]);
   }
-  port.out([result.line]);
+  (result.ok ? port.out : port.fail)([result.line]);
   return result.ok ? ExitCode.OK : ExitCode.FAILED;
+}
+
+function signedText(bytes: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new PublicationRefusal(PUBLICATION_WORDS.originalFileRequired);
+  }
 }
 
 export async function runPublication(step: "prepare" | "resume" | "withdraw", path: string, port: PublicationPort) {
   let terminal: Interface | undefined;
+  const requireTerminal = () => {
+    if (!port.question && !process.stdin.isTTY) throw new PublicationRefusal(PUBLICATION_WORDS.terminalRequired);
+  };
   const question =
     port.question ??
     ((prompt: string) => {
-      if (!process.stdin.isTTY) throw new Error(PUBLICATION_WORDS.terminalRequired);
+      requireTerminal();
       terminal ??= createInterface({ input: process.stdin, output: ownTerminalStdout() });
       return terminal.question(prompt);
     });
   try {
-    if (!insideWork(path)) throw new Error(PUBLICATION_WORDS.fileOutsideDirectory);
+    if (!insideWork(path)) throw new PublicationRefusal(PUBLICATION_WORDS.fileOutsideDirectory);
     const bytes = port.read(path, MAX_WDPROOF_BYTES, "signed file");
     const now = (port.clock ?? Date.now)();
-    const file = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const file = signedText(bytes);
     const doc = objectOf(parseStrictJson(file));
     const validity = objectOf(objectOf(doc?.statement)?.validity);
     const verifiedAt = step === "prepare" ? now : (utc(validity?.issued) ?? now);
     const verdict = await verifyWdproof(bytes, Math.min(verifiedAt, now));
     const proof = verifiedPartial(verdict);
-    if (step === "prepare" || !proof) port.out(report(verdict));
     if (!proof) {
+      port.fail(report(verdict));
       if (verdict.outcome === "not_verified") {
         const expires = utc(validity?.expires);
-        if (verdict.code === "expired" && expires !== null) port.out([expired(expires)]);
+        if (verdict.code === "expired" && expires !== null) port.fail([expired(expires)]);
       } else {
-        port.out([PUBLICATION_SERVICE_WORDS.unverifiedOnlineChecks]);
+        port.fail([PUBLICATION_SERVICE_WORDS.unverifiedOnlineChecks]);
       }
       return ExitCode.FAILED;
-    }
-    if (step === "prepare") {
-      port.out(publicPreviewLines(proof.statement));
-      port.out(onlineCheckLines(proof));
     }
     const statement = canonicalJson(doc?.statement);
     const seal = objectOf(doc?.seal)?.body_c14n;
     const expires = utc(validity?.expires);
     if (!statement || typeof seal !== "string" || expires === null)
-      throw new Error(PUBLICATION_WORDS.originalFileRequired);
+      throw new PublicationRefusal(PUBLICATION_WORDS.originalFileRequired);
     const context = { file, statement, seal, proof, expires, origin: objectOf(doc?.party)?.origin };
     return step === "prepare"
-      ? await prepare(path, context, question, port)
+      ? await prepare(path, context, question, requireTerminal, port)
       : await send(step, path, context, question, port);
   } catch (error) {
-    port.out([error instanceof Error ? error.message : PUBLICATION_WORDS.requestFailed]);
+    port.fail([failureLine(port, error)]);
     return ExitCode.FAILED;
   } finally {
     terminal?.close();

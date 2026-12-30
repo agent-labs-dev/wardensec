@@ -4,7 +4,8 @@
 // not complete:
 //   - a finding first raised (NEW, BASELINE or REOPENED) at HIGH or CRITICAL;
 //   - a self code first raised at HIGH or above;
-//   - state other than COMPLETE.
+//   - state other than COMPLETE. A run that is incomplete only for reads the run before it also missed is quiet, once
+//     that has been mailed: again on a new gap or a worse state, once a day while it lasts, and once when it ends.
 // Alarm mail and authority notices are their own mails. Every mail passes the gate the caller hands in
 // (src/notify/deliver.ts gateMail); a refused mail is replaced by a fixed withheld mail, never by silence.
 //
@@ -77,7 +78,12 @@ export interface TriggerFinding {
   readonly state: string;
   readonly severity: string;
   readonly self_code: string | null;
+  // An open finding this run graded above what the last one did: told like one first raised at that band.
+  readonly rose?: true;
 }
+
+/** Whether a finding is news to its reader: first raised, or back, or graded higher than before. */
+export const isRaised = (f: TriggerFinding): boolean => FIRST_RAISED.has(f.state) || f.rose === true;
 
 export const RUN_MAIL_REASONS = ["incomplete", "severe", "self"] as const;
 export type RunMailReason = (typeof RUN_MAIL_REASONS)[number];
@@ -86,10 +92,70 @@ export type RunMailReason = (typeof RUN_MAIL_REASONS)[number];
 export function runMailReasons(state: string, findings: readonly TriggerFinding[]): RunMailReason[] {
   const out: RunMailReason[] = [];
   if (state !== "COMPLETE") out.push("incomplete");
-  const raised = findings.filter((f) => FIRST_RAISED.has(f.state) && SEVERE.has(f.severity));
+  const raised = findings.filter((f) => isRaised(f) && SEVERE.has(f.severity));
   if (raised.some((f) => f.self_code === null)) out.push("severe");
   if (raised.some((f) => f.self_code !== null)) out.push("self");
   return out;
+}
+
+/** What the mail trigger remembers of the profile's previous run, from its sealed record. */
+export interface PriorRun {
+  readonly state: string;
+  readonly finished: string;
+  /** Every read it missed, one key each; null when its record of them was not read. */
+  readonly gaps: ReadonlySet<string> | null;
+}
+
+/** The previous mails to the notice topic, from the delivery book. */
+export interface MailMemory {
+  readonly history: readonly { readonly at: string; readonly message: string; readonly outcome: string }[];
+  /** A run mail that could not go yet and will be sent again. */
+  readonly waiting: boolean;
+}
+
+const TOLD_FOR_MS = 24 * 3_600_000;
+// The day a run belongs to, counted from 07:00 UTC.
+const mailDay = (ms: number): number => Math.floor((ms - 7 * 3_600_000) / TOLD_FOR_MS);
+// Counts every run mail of the last day, as the history does not tell a recovery from the rest. An outage that changes a
+// few times and lasts overnight stays under it, so its end is still said. The history holds the last eight mails.
+const RECOVERY_MAIL_MAX = 6;
+
+// A refused run mail was replaced by the fixed withheld mail, which says to read the run on the console.
+const runMailsSince = (m: MailMemory, sinceMs: number): number =>
+  m.history.filter(
+    (h) => h.message === "run" && (h.outcome === "delivered" || h.outcome === "refused") && Date.parse(h.at) >= sinceMs,
+  ).length;
+
+/**
+ * Whether an incomplete run says nothing new: the same state as the run before it, no missed read that run did not also
+ * miss, and a run mail in the last day or one waiting to go. The first run after each 07:00 UTC says it again, and so
+ * does every run whose cause is not a missed read, or whose predecessor's reads are not known.
+ */
+export function repeatsKnownGap(
+  now: { readonly state: string; readonly finished: string; readonly gaps: ReadonlySet<string> },
+  prior: PriorRun | null,
+  mails: MailMemory,
+): boolean {
+  if (now.state === "COMPLETE" || prior === null || prior.gaps === null || prior.state !== now.state) return false;
+  if (now.gaps.size === 0) return false;
+  for (const gap of now.gaps) if (!prior.gaps.has(gap)) return false;
+  const at = Date.parse(now.finished);
+  if (mailDay(at) > mailDay(Date.parse(prior.finished))) return false;
+  return mails.waiting || runMailsSince(mails, at - TOLD_FOR_MS) > 0;
+}
+
+/**
+ * Whether a complete run should say that the profile is whole again: the run before it was incomplete and that was
+ * mailed. A profile that keeps failing and recovering stops saying so once a day has held `RECOVERY_MAIL_MAX` run mails.
+ */
+export function recoversKnownGap(
+  now: { readonly state: string; readonly finished: string },
+  prior: PriorRun | null,
+  mails: MailMemory,
+): boolean {
+  if (now.state !== "COMPLETE" || prior === null || prior.state === "COMPLETE") return false;
+  const told = runMailsSince(mails, Date.parse(now.finished) - TOLD_FOR_MS);
+  return (told > 0 || mails.waiting) && told < RECOVERY_MAIL_MAX;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -190,6 +256,19 @@ export function runMailDraft(i: RunMailInput): MailDraft {
   return {
     subject: subjectOf(`${run} ${state}: ${plural(c.new, "new finding", "new findings")}, ${openSubject}`),
     lines: lines.flatMap((line) => wrapWords(line)),
+  };
+}
+
+/** The one mail that ends a run of incomplete checks. */
+export function recoveryMailDraft(profile: "full" | "log", finished: string): MailDraft {
+  const run = profile === "log" ? SCAN_KIND_WORDS.change : SCAN_KIND_WORDS.full;
+  return {
+    subject: subjectOf(`${run} complete again`),
+    lines: [
+      `${run} complete, ${dateTimeWords(Date.parse(finished))}.`,
+      "The one before it did not complete. This one did.",
+      "In Runs, open this scan for its findings.",
+    ].flatMap((line) => wrapWords(line)),
   };
 }
 

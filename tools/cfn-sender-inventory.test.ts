@@ -37,9 +37,11 @@ const routedSites = [
   "src/applier/handler.ts:redeliver UpdateStackInstances",
   "src/setup/bootstrap/deployment.ts:createChangeSet CreateChangeSet",
   "src/setup/network/administrator.ts:createAdministratorNetwork CreateStack",
-  "src/setup/bootstrap/index.ts:make via submitBootstrapChange CreateChangeSet",
+  "src/setup/bootstrap/index.ts:make via submitProposal CreateChangeSet",
+  "src/setup/bootstrap/index.ts:submit via submitProposal CreateChangeSet",
+  "src/setup/bootstrap/index.ts:created via submitProposal CreateChangeSet",
+  "src/setup/bootstrap/index.ts:submitProposal via submitBootstrapChange CreateChangeSet",
   "src/setup/bootstrap/index.ts:submit via submitBootstrapChange CreateChangeSet",
-  "src/setup/bootstrap/index.ts:created via submitBootstrapChange CreateChangeSet",
   "src/applier/handler.ts:execution ExecuteChangeSet",
   "src/applier/handler.ts:updateStackInstances UpdateStackInstances",
   "src/applier/vacant-proposal.ts:result CreateChangeSet",
@@ -95,7 +97,7 @@ const routedSites = [
   "src/setup/bootstrap/gate-code.ts:execute ExecuteChangeSet",
   "src/setup/bootstrap/gate-code.ts:made CreateChangeSet",
   "src/applier/handler.ts:execute SetStackPolicy",
-  "src/applier/handler.ts:execution ContinueUpdateRollback",
+  "src/applier/continue-rollback.ts:execution ContinueUpdateRollback",
   "src/applier/member.ts:result UpdateStackInstances",
   "src/applier/handler.ts:started via applyMemberInstances UpdateStackInstances",
 ];
@@ -300,6 +302,7 @@ const registeredScopes: Readonly<Record<string, readonly string[]>> = {
   "src/run/s3-path-check.ts": ["cfn", "liveS3PathClients"],
   "src/setup/a02.ts": ["bootstrapPortOf", "out"],
   "src/setup/a11.ts": ["chartReleaseBefore"],
+  "src/setup/account-regions.ts": ["enabledRegionsReader"],
   "src/setup/address.ts": ["addressReader", "contextOf"],
   "src/setup/aws.ts": ["setupAws"],
   "src/setup/bootstrap/deployment.ts": ["approvedBootstrapReads", "bootstrapStackOps", "resendSavedProposal"],
@@ -340,8 +343,10 @@ const registeredScopes: Readonly<Record<string, readonly string[]>> = {
   "src/setup/org/door.ts": ["orgAws", "orgReadAws"],
   "src/setup/release-code.ts": ["releaseCodePort"],
   "src/setup/rows.ts": ["build", "rows", "setupRowRunner"],
+  "src/setup/frozen-cluster.ts": ["frozenClusterCheck"], // the stopped uninstall's cluster check, which makes no CloudFormation call
   "src/setup/uninstall-entry.ts": ["adminIn", "base", "regionalAws", "stoppedDepsOf", "survivorReader"],
   "src/setup/uninstall/front-door.ts": ["frontDoorRemovalOf"], // the verified base generation selects the approved administrator window
+  "src/setup/uninstall/organization-guards.ts": ["organizationGuards"], // Organizations policy reads and the approved detach only
   "src/setup/uninstall/serial-removal.ts": ["serialAdminRemovalWindow", "serialStoppedWindow"], // stationary scope for the verified removal session
   "src/setup/uninstall/window-freeze.ts": ["serialFoundationRemoval"], // exact frozen-version and final bucket drain callbacks
   "src/setup/uninstall-gate.ts": ["assume", "uninstallGate", "uninstallSession"],
@@ -358,7 +363,6 @@ const registeredScopes: Readonly<Record<string, readonly string[]>> = {
   "src/setup/a17-walk.ts": ["setupA17Reads"],
   "src/setup/defend.ts": ["setupConfirmPort"],
   "src/setup/ecs-readiness.ts": ["ecsReadiness"],
-  "src/setup/global-watcher-zones.ts": ["enabledRegionsReader"],
   "src/setup/pairing-aws.ts": ["setupPairingMailbox"],
   "src/setup/resolve.ts": ["ebsDefaultKeyReader"],
   "src/setup/s3-path.ts": ["instanceTagsReader", "wardenGroupsReader"],
@@ -376,11 +380,16 @@ const registeredHandoffs: Readonly<Record<string, readonly string[]>> = {
     "installationReads:g.observeReadOnly",
     "reads:g.observeCaller",
   ],
-  "src/applier/handler.ts": ["execute:execution.execute", "handler:execution.execute", "writeStack:write"],
+  "src/applier/continue-rollback.ts": ["continueFailedRollback:execution.execute"],
+  "src/applier/handler.ts": ["execute:execution.execute", "writeStack:write"],
   "src/console/authority/member-deployment.ts": ["read:cfn.describeStackInstance.bind"],
   "src/gate/head-wiring.ts": ["cfnIn:regional.set"],
   "src/install/handler.ts": ["productionDeps:callers.set"],
   "src/gate/stack-observation.ts": ["status:deps.statusOf"],
+  "src/gate/window-close-authority.ts": [
+    "changeSet:describeChangeSet.call", // read-only change-set lookup on the gate's own client
+    "events:describeStackEvents.call", // read-only event pages on the gate's own client
+  ],
   "src/install/uninstall-ports.ts": ["p:invokeRetire(step).then"],
   "src/launch/address.ts": ["chosen:zonesFor", "servingZone:zonesFor"],
   "src/setup/bootstrap/door.ts": [
@@ -505,6 +514,13 @@ function inspectSenderSyntax(
   visit(source);
 }
 
+// Every fixture imports the client, so its parsed files are read once and shared by the fixture programs.
+let clientProgram: ts.Program | undefined;
+function fixtureProgram(file: string, text: string): ts.Program {
+  clientProgram ??= senderProgram([CLIENT]);
+  return senderProgram([file], new Map([[file, text]]), clientProgram);
+}
+
 function rejectProbe(name: string, body: string, lexical = false, line?: number) {
   const file = `tools/review-${name}.ts`;
   const text = [
@@ -521,7 +537,7 @@ function rejectProbe(name: string, body: string, lexical = false, line?: number)
         mutationActions,
         () => undefined,
       );
-    const program = senderProgram([file], new Map([[file, text]]));
+    const program = fixtureProgram(file, text);
     const diagnostics = inspectSenderTypes(program, [file], { mutationActions, clientMethods: new Map() });
     if (diagnostics.length)
       throw new Error(diagnostics.map(({ file, line, reason }) => `${file}:${line}: ${reason}`).join("\n"));
@@ -595,7 +611,7 @@ it("resolves constant computed methods and follows a typed client to an analysed
     "checked(factory.client(options));",
     'factory.client(options)[method]("arn");',
   ].join("\n");
-  const program = senderProgram([file], new Map([[file, text]]));
+  const program = fixtureProgram(file, text);
   const senders: string[] = [];
   const unresolved = inspectSenderTypes(
     program,
@@ -651,12 +667,14 @@ it("holds the production CloudFormation sender inventory to the reconciliation t
     ]),
   );
   // Walk the real program in bounded chunks so one TypeChecker does not accumulate every source file in heap.
-  // Each chunk builds the full program and passes all production paths as analysed targets.
+  // Each chunk's program covers all production paths as analysed targets, over the source files the first one parsed.
   const chunkSize = 550;
   const unresolved: SenderDiagnostic[] = [];
+  let previous: ts.Program | undefined;
   for (let start = 0; start < paths.length; start += chunkSize) {
     const chunk = paths.slice(start, start + chunkSize);
-    const program = senderProgram(paths);
+    const program: ts.Program = senderProgram(paths, undefined, previous);
+    previous = program;
     for (const file of chunk) {
       if (file === resolve(CLIENT)) continue;
       const source = program.getSourceFile(file);
@@ -784,15 +802,17 @@ it("holds the production CloudFormation sender inventory to the reconciliation t
     .map(({ site, at, nodeKey }) => `${at} ${site} (${nodeKey})`);
   expect(unrouted).toEqual([]);
   // Every routed file has a forced-lost-reply test: a test that references its module and holds a lost reply.
-  const testFiles = readdirSync("src", { recursive: true, encoding: "utf8" })
-    .filter((name) => name.endsWith(".test.ts"))
-    .map((name) => `src/${name}`);
   const lostReply = /CFN_OUTCOME_UNKNOWN|reply was lost|lost reply|reply lost/;
+  const lostReplyTests: { test: string; text: string }[] = [];
+  for (const name of readdirSync("src", { recursive: true, encoding: "utf8" })) {
+    if (!name.endsWith(".test.ts")) continue;
+    const text = readFileSync(`src/${name}`, "utf8");
+    if (lostReply.test(text)) lostReplyTests.push({ test: `src/${name}`, text });
+  }
   const untested = [...new Set(routedSites.map((site) => site.split(":")[0] as string))].filter((file) => {
     const base = (file.split("/").at(-1) as string).replace(/\.ts$/, "");
     const dir = file.split("/").slice(0, -1).join("/");
-    return !testFiles.some((test) => {
-      const text = readFileSync(test, "utf8");
+    return !lostReplyTests.some(({ test, text }) => {
       const sibling =
         test.split("/").slice(0, -1).join("/") === dir &&
         test
@@ -800,7 +820,7 @@ it("holds the production CloudFormation sender inventory to the reconciliation t
           .at(-1)
           ?.replace(/\.test\.ts$/, "")
           .split("-")[0] === base.split("-")[0];
-      return (text.includes(`${base}.js`) || sibling) && lostReply.test(text);
+      return text.includes(`${base}.js`) || sibling;
     });
   });
   expect(untested).toEqual([]);
@@ -1184,17 +1204,36 @@ it("rejects comment-only readback text and unresolved inOperationWindow cleanup 
   ).toBe(true);
 });
 
-it("holds the absence of a production gate caller for failed-create deletion", () => {
-  const dormant = resolve("src/gate/recover/aws.ts");
-  const callers = productionSources().flatMap((path) => {
-    const source = sourceFile(path);
-    const imports = source.statements.flatMap((statement) => {
-      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return [];
-      const specifier = statement.moduleSpecifier;
-      if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith(".")) return [];
-      return [resolve(path, "..", specifier.text.replace(/\.js$/, ".ts"))];
-    });
-    return imports.includes(dormant) ? [path] : [];
+const dormantGateModule = resolve("src/gate/recover/aws.ts");
+
+function importsDormantGateModule(path: string, text: string): boolean {
+  // An escape or a line continuation can spell the module name without its plain text, so a backslash needs the parser.
+  if (!text.includes("\\") && !/aws\.[jt]s/.test(text)) return false;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  return source.statements.some((statement) => {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return false;
+    const specifier = statement.moduleSpecifier;
+    if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith(".")) return false;
+    return resolve(path, "..", specifier.text.replace(/\.js$/, ".ts")) === dormantGateModule;
   });
+}
+
+it("holds the absence of a production gate caller for failed-create deletion", () => {
+  const callers = productionSources().filter((path) => importsDormantGateModule(path, readFileSync(path, "utf8")));
   expect(callers).toEqual([]);
+});
+
+it.each([
+  ["a plain import", 'import "./recover/aws.js";', true],
+  ["a source extension", 'import "./recover/aws.ts";', true],
+  ["a unicode escape", String.raw`import "./recover/\u0061ws.js";`, true],
+  ["a code point escape", String.raw`import "./recover/\u{61}ws.js";`, true],
+  ["a hex escape in a re-export", String.raw`export { recoverCfn } from "./recover/aw\x73.js";`, true],
+  ["an escaped type import", String.raw`import type { Recovery } from "./recover/\u0061ws.js";`, true],
+  ["an escaped dot", String.raw`import "./recover/aws\x2ejs";`, true],
+  ["a line continuation", 'import "./recover/aw\\\ns.js";', true],
+  ["an escaped import of another module", String.raw`import "./recover/\u0061wt.js";`, false],
+  ["another module of the same name", 'import "./other/aws.js";', false],
+])("reads %s as the dormant gate module only when it names it", (_, text, expected) => {
+  expect(importsDormantGateModule(resolve("src/gate/caller.ts"), text)).toBe(expected);
 });

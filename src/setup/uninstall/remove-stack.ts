@@ -29,13 +29,13 @@ import {
   windowDeployRoleName,
 } from "../../install/deploy-window.js";
 import {
+  closeBudgetMs,
   type HeldWait,
   type InWindow,
   inOperationWindow,
+  proposalBudgetMs,
   requireSetupStackBudget,
-  SETUP_PROPOSAL_ESTIMATE_MS,
   SetupWindowSessionEnded,
-  WINDOW_CLOSE_BUDGET_MS,
   WindowCleanupError,
   windowSleep,
 } from "../../install/deploy-window-caller.js";
@@ -559,7 +559,7 @@ export class StoppedDeletes {
   }
   private async requireBudget(operationMs?: number): Promise<void> {
     try {
-      requireSetupStackBudget(WINDOW_CLOSE_BUDGET_MS, operationMs);
+      requireSetupStackBudget(closeBudgetMs(), operationMs);
     } catch (error) {
       if (!(error instanceof SetupWindowSessionEnded) || !this.lease) throw error;
       const failure = await this.finish();
@@ -568,7 +568,7 @@ export class StoppedDeletes {
     }
   }
   async proposal<T>(create: () => Promise<T>): Promise<InWindow<T>> {
-    await this.requireBudget(SETUP_PROPOSAL_ESTIMATE_MS);
+    await this.requireBudget(proposalBudgetMs());
     if (this.parked) {
       const lease = this.lease;
       const serial = lease?.journalPort?.serialWindow;

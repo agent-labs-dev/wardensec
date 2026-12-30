@@ -108,9 +108,9 @@ Metadata:
           this account's forwarders to the trail bus (ten management reads only when selected); the trail-bus rules that fill the lane queues; watchers on what this stack created (on EKS the Pod Identity associations, on ECS its tasks and roles, the secrets' policies, the endpoints, the authority bucket's configuration, the notary function, code signing); and on the install itself: the
           Warden stacks, the release store, the cluster's access entries, its audit log's filters and the gate's
           functions. If somebody other than the deploy role changes one, the pager rings, and every installer session
-          is announced. Three more watch the trail bus and page at the call: every StackSet call in this account,
+          is announced. Three more watch the trail bus and page at the call: every StackSet call AWS accepts in this account,
           anyone but CloudFormation assuming its StackSets administration role, and anyone but the install gate or
-          retire operating a Warden stack. One more is a schedule, not a watcher: every five minutes it asks the notary to copy any record
+          retire operating a Warden stack. One more is a schedule: every five minutes it asks the notary to copy any record
           a keeper dropped in the Witness's mailbox into the authority ledger.
         AWS::Lambda::Function: >-
           the authority notary, from this release's zip: it writes a keeper's signed record into the authority bucket
@@ -202,14 +202,11 @@ Metadata:
       failure:
         - when: it reports CREATE_FAILED and rolls back
           leaves:
-            - the secrets wardensec/<InstallId>/scanner, people-key, embers and push-staged, each in its recovery window
-            - two customer-managed keys scheduled for deletion, which bill nothing while they wait
+            - the empty ledger log group /wardensec/ledger/<InstallId>, which is kept and protected from deletion
+            - any of the secrets scanner, people-key, embers and push-staged that AWS holds in a recovery window
           recovery: >-
-            Read the first failure in the stack's events, not the last - the last is usually a consequence. The
-            rollback deletes the buckets, the log group and the key aliases this create made, since they are kept only
-            once a create has finished. The InstallId never changes, so a relaunch takes the same secret names: delete
-            each one left in its recovery window first, with aws secretsmanager delete-secret --secret-id
-            wardensec/<InstallId>/<name> --force-delete-without-recovery, then delete this stack and relaunch.
+            Read the first failure in the stack's events, fix its cause, then run `warden uninstall` and
+            `warden setup go`.
         - when: a second relaunch fails with "already exists" on a private endpoint
           leaves:
             - a second endpoint for the same service, available, billed hourly, and outside the id list the guard policy pins
@@ -1650,7 +1647,8 @@ Resources:
          {"Sid":"NoOtherReader","Effect":"Deny","Principal":"*","Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:PurgeQueue"],"Resource": !GetAtt LanePriorityQueue.Arn,
           "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !GetAtt HubRole.Arn}}}]}
 
-  # Trail writes and sign-ins on the bus, again filtered to an `aws.` source.
+  # Trail writes and sign-ins on the bus, again filtered to an `aws.` source. Data events stop here: on a trail that
+  # records S3 object writes, the lane's own writes to the state bucket would otherwise come back as new events.
   LaneInRule:
     Type: AWS::Events::Rule
     Properties:
@@ -1659,7 +1657,8 @@ Resources:
       EventBusName: wardensec-trail
       State: ENABLED
       EventPattern:
-        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"]}
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"],
+         "detail":{"eventCategory":[{"anything-but":["Data","NetworkActivity"]},{"exists":false}]}}
       Targets: [{Arn: !GetAtt LaneQueue.Arn, Id: lane}]
 
   # Decoys are created in the hub. Deliver candidate reads straight to Watch, outside the Defend event bus.
@@ -1877,8 +1876,8 @@ Resources:
       Description: Any change to the trail bus, its lane rules or the lane queues
       State: ENABLED
       EventPattern:
-        {"source":["aws.events","aws.sqs"],"detail-type":["AWS API Call via CloudTrail"],"detail":{
-         "$or":[{"eventName":["PutRule","DeleteRule","DisableRule","PutTargets","RemoveTargets","PutPermission","RemovePermission"],"requestParameters":{"eventBusName":["wardensec-trail"]}},
+        {"source":["aws.events","aws.sqs"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],
+         "$or":[{"eventName":["PutRule","DeleteRule","DisableRule","PutTargets","RemoveTargets","PutPermission","RemovePermission"],"requestParameters":{"eventBusName":["wardensec-trail",{"suffix":":event-bus/wardensec-trail"}]}},
                 {"eventName":["DeleteEventBus","UpdateEventBus"],"requestParameters":{"name":["wardensec-trail"]}},
                 {"eventName":["SetQueueAttributes","DeleteQueue","PurgeQueue","AddPermission","RemovePermission"],"requestParameters":{"queueUrl":[{"suffix":"/wardensec-lane"},{"suffix":"/wardensec-lane-priority"}]}}],
          "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
@@ -1921,6 +1920,8 @@ Resources:
           - {Id: alert-publish-versions, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/notify/alert-publishes", NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
           - {Id: dashboard-versions, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/dashboard/", NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
           - {Id: change-dashboard-versions, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/profiles/log/dashboard/", NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
+          # Each lease keeps its current version: a holder that stopped is read from it.
+          - {Id: lease-versions, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/leases/", NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
           - {Id: install-ring-expire, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/console/install-checks/", ExpirationInDays: 30, NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
           - {Id: install-ring-delete-markers, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/console/install-checks/", ExpiredObjectDeleteMarker: true}
           - {Id: install-checks-expire, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/console/runs/.install-checks/",
@@ -1929,6 +1930,10 @@ Resources:
           - {Id: lane-counted-hits-expire, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/lane/hits/",
               ExpirationInDays: 30, NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
           - {Id: lane-counted-hits-delete-markers, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/lane/hits/", ExpiredObjectDeleteMarker: true}
+          # Only the previous cycle's window is ever restored.
+          - {Id: lane-window-expire, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/lane/window/",
+              ExpirationInDays: 30, NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}
+          - {Id: lane-window-delete-markers, Status: Enabled, Prefix: !Sub "wardensec/${InstallId}/lane/window/", ExpiredObjectDeleteMarker: true}
           - !If [DefendOn, {Id: defend-heartbeat-versions, Status: Enabled,
               Prefix: !Sub "wardensec/${InstallId}/defend/heartbeat.json",
               NoncurrentVersionExpiration: {NoncurrentDays: !Ref StateRetentionDays}}, !Ref "AWS::NoValue"]
@@ -2458,7 +2463,8 @@ Resources:
           "Condition":{"ArnNotEquals":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${HubRole}"}}}]}
 
   # ---- section 8.8 ledger --------------------------------------------------------------------------------------------
-  # A protected group must also survive rollback of the initial create.
+  # A protected group must also survive rollback of the initial create. Setup removes the empty group after a failed
+  # first create: warden uninstall lifts its protection, then deletes it.
   LedgerLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
@@ -2892,13 +2898,16 @@ Resources:
           AlarmsIfDefendOn: !If [DefendOn, !Sub ",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-intake-backlog\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-deadman\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-invocations\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-creator-history\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-orders-stalled\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-orders-wakes\",\"arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:wardensec-defend-errors\"", ""]
 
   # ---- section 8.14 trail metric filters (only when the trail log group lives here) ----------------------------------
+  # A trail that records S3 object writes also records every object the hub role stores in Warden's own buckets, all day
+  # long. Those do not count: PutObject, by the hub role, in the four buckets its boundary lets it write to. Every other
+  # write counts, an object write in any other bucket included.
   TrailUnexpectedWriteFilter:
     Type: AWS::Logs::MetricFilter
     Condition: TrailInAccount
     Properties:
       LogGroupName: !Ref TrailLogGroupName
       FilterName: "wardensec-unexpected-write"
-      FilterPattern: !Sub '{ ($.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${HubRole}" || $.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${SpokeRoleName}") && ($.readOnly IS FALSE) && ($.eventName != "CreateLogStream") }'
+      FilterPattern: !Sub '{ ($.readOnly IS FALSE) && ($.eventName != "CreateLogStream") && (($.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${SpokeRoleName}") || (($.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${HubRole}") && (($.eventName != "PutObject") || ($.requestParameters.bucketName NOT EXISTS) || (($.requestParameters.bucketName != "wardensec-state-${AWS::AccountId}-${InstallId}") && ($.requestParameters.bucketName != "wardensec-spool-${AWS::AccountId}-${InstallId}") && ($.requestParameters.bucketName != "wardensec-advisories-${AWS::AccountId}-${InstallId}-n") && ($.requestParameters.bucketName != "wardensec-athena-${AWS::AccountId}-*-${InstallId}"))))) }'
       MetricTransformations:
         - {MetricNamespace: Wardensec, MetricName: WardensecUnexpectedWrite, MetricValue: "1", DefaultValue: 0, Unit: Count}
 
@@ -2925,13 +2934,18 @@ Resources:
       AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
       OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
 
+  # AWS also uses an error code for a plain answer. These are part of a healthy scan, so they do not count: no such
+  # object yet (the state store); no policy set on a repository, a function or a backup vault; no scan made of an image;
+  # Inspector off in this Region, or without an administrator; an account without a security contact, a password policy or
+  # a public access block; a bucket without a public access block, a policy, ownership controls or a lifecycle. Every
+  # refusal, throttle and other error counts.
   TrailErrorBurstFilter:
     Type: AWS::Logs::MetricFilter
     Condition: TrailInAccount
     Properties:
       LogGroupName: !Ref TrailLogGroupName
       FilterName: "wardensec-error-burst"
-      FilterPattern: !Sub '{ ($.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${HubRole}" || $.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${SpokeRoleName}") && ($.errorCode = "*") }'
+      FilterPattern: !Sub '{ ($.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${HubRole}" || $.userIdentity.sessionContext.sessionIssuer.arn = "arn:*:iam::*:role/${SpokeRoleName}") && ($.errorCode = "*") && ($.errorCode != "NoSuchKey") && ($.errorCode != "RepositoryPolicyNotFoundException") && ($.errorCode != "ScanNotFoundException") && ($.errorCode != "NoSuchPublicAccessBlockConfiguration") && ($.errorCode != "NoSuchBucketPolicy") && ($.errorCode != "OwnershipControlsNotFoundError") && ($.errorCode != "NoSuchLifecycleConfiguration") && (($.errorCode != "ResourceNotFoundException") || (($.eventName != "GetPolicy*") && ($.eventName != "GetBackupVaultAccessPolicy") && ($.eventName != "GetConfiguration") && ($.eventName != "GetDelegatedAdminAccount") && ($.eventName != "GetAlternateContact"))) && (($.errorCode != "NoSuchEntity*") || ($.eventName != "GetAccountPasswordPolicy")) && (($.errorCode != "ValidationException") || ($.eventName != "GetDelegatedAdminAccount")) }'
       MetricTransformations:
         - {MetricNamespace: Wardensec, MetricName: WardensecErrors, MetricValue: "1", DefaultValue: 0, Unit: Count}
 
@@ -3000,6 +3014,11 @@ Resources:
          {"Sid":"Alarms","Effect":"Allow","Principal":{"Service":"cloudwatch.amazonaws.com"},"Action":"sns:Publish","Resource": !Ref NoticeTopic,
           "Condition":{"StringEquals":{"aws:SourceAccount": !Ref "AWS::AccountId"}}}]}
 
+  # No address on this topic may filter on message attributes. CloudWatch alarms and the run's own notices carry none, and
+  # SNS never passes such a message through a filter, not even through {"exists": false}
+  # (https://docs.aws.amazon.com/sns/latest/dg/attribute-key-matching.html). A slot keeps FilterPolicyScope and
+  # leaves FilterPolicy out: that is how CloudFormation takes the filter of an earlier release off an address that exists
+  # (https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-sns-subscription.html).
   NoticeSubscription:
     Type: AWS::SNS::Subscription
     Condition: CreateNoticeSubscription
@@ -3008,11 +3027,9 @@ Resources:
       Protocol: email
       Endpoint: !Ref NoticeEmail
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
 
   # The owner address: its own subscription, never one of the derived slots below, so no derived
-  # change can remove it. It alone has no filter, so a notice published with `audience: owner` (the genesis
-  # readback, 4.13 rule 4) reaches the owner address and no other; every other notice-topic slot filters that out.
+  # change can remove it.
   OwnerSubscription:
     Type: AWS::SNS::Subscription
     Condition: CreateOwnerSubscription
@@ -3059,7 +3076,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [0, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription2:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription2
@@ -3068,7 +3084,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [1, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription3:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription3
@@ -3077,7 +3092,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [2, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription4:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription4
@@ -3086,7 +3100,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [3, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription5:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription5
@@ -3095,7 +3108,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [4, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription6:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription6
@@ -3104,7 +3116,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [5, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription7:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription7
@@ -3113,7 +3124,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [6, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
   NoticeChannelSubscription8:
     Type: AWS::SNS::Subscription
     Condition: HasNoticeSubscription8
@@ -3122,7 +3132,6 @@ Resources:
       Protocol: email
       Endpoint: !Select [7, !Split [",", !Sub "${NoticeTopicSubscriptions},,,,,,,,"]]
       FilterPolicyScope: MessageAttributes
-      FilterPolicy: {"audience": [{"exists": false}]}
 
   # ---- section 8.12 secrets, CMK, reader roles, resource policies ----------------------------------------------------
   # ConsoleRole is named in the secrets' policies by its constructed ARN rather than by GetAtt. The role's name is
@@ -4041,7 +4050,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.lambda","aws.iam"],"detail-type":["AWS API Call via CloudTrail"],
-         "$or":[
+         "detail":{"errorCode":[{"exists":false}]},"$or":[
           {"detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},{"prefix":"DeleteFunction"}],
             "requestParameters":{"functionName":[{"prefix":"wardensec-sbom"},{"wildcard":"*:function:wardensec-sbom*"}]}}},
           {"detail":{"eventName":["PutRolePolicy","DeleteRolePolicy","AttachRolePolicy","DetachRolePolicy","UpdateAssumeRolePolicy","PutRolePermissionsBoundary","DeleteRolePermissionsBoundary","DeleteRole"],
@@ -4162,7 +4171,7 @@ Resources:
       Description: Any change to Warden's code-signing profile, its code signing config or the signed-code bucket's policy
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+        {"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}]},"$or":[
           {"source":["aws.signer"],"detail":{"eventName":["CancelSigningProfile","RevokeSigningProfile","RevokeSignature","AddProfilePermission","RemoveProfilePermission","PutSigningProfile","TagResource","UntagResource"],
             "requestParameters":{"profileName":[!GetAtt CodeSigningProfile.ProfileName]}}},
           {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateCodeSigningConfig"},{"prefix":"DeleteCodeSigningConfig"}],
@@ -4519,11 +4528,11 @@ Resources:
     Condition: IsEks
     Properties:
       Name: "wardensec-watch-pod-identity"
-      Description: Any *PodIdentityAssociation call on the hub cluster (the wardensec/wardensec association is the hub credential)
+      Description: Any *PodIdentityAssociation call AWS accepts on the hub cluster (the wardensec/wardensec association is the hub credential)
       State: ENABLED
       EventPattern:
         {"source":["aws.eks"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":[{"suffix":"PodIdentityAssociation"}],"requestParameters":{"clusterName":[!Ref ClusterName]}}}
+         "detail":{"errorCode":[{"exists":false}],"eventName":[{"suffix":"PodIdentityAssociation"}],"requestParameters":{"clusterName":[!Ref ClusterName]}}}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
@@ -4553,7 +4562,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.ecs"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"$or":[
+         "detail":{"errorCode":[{"exists":false}],"$or":[
            {"eventName":["RegisterTaskDefinition"],"requestParameters":{"family":[{"prefix":"wardensec-"}]}},
            {"eventName":["DeregisterTaskDefinition"],"requestParameters":{"taskDefinition":[{"prefix":"wardensec-"},{"prefix": !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/wardensec-"}]}},
            {"eventName":["DeleteTaskDefinitions"],"requestParameters":{"taskDefinitions":[{"prefix":"wardensec-"},{"prefix": !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/wardensec-"}]}},
@@ -4586,7 +4595,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.ecs"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"$or":[
+         "detail":{"errorCode":[{"exists":false}],"$or":[
            {"eventName":["RegisterTaskDefinition"],"requestParameters":{"family":[{"anything-but":{"prefix":"wardensec-"}}],
              "$or":[{"taskRoleArn":[{"suffix":"Wardensec-Ecs-Exec"},{"suffix":"Wardensec-Ecs-Exec-Scanner"},{"suffix":"Wardensec-Ecs-Exec-Worker"}]},{"executionRoleArn":[{"suffix":"Wardensec-Ecs-Exec"},{"suffix":"Wardensec-Ecs-Exec-Scanner"},{"suffix":"Wardensec-Ecs-Exec-Worker"}]}]}},
            {"eventName":["RunTask","StartTask"],"requestParameters":{"overrides":{"$or":[{"taskRoleArn":[{"suffix":"Wardensec-Ecs-Exec"},{"suffix":"Wardensec-Ecs-Exec-Scanner"},{"suffix":"Wardensec-Ecs-Exec-Worker"}]},{"executionRoleArn":[{"suffix":"Wardensec-Ecs-Exec"},{"suffix":"Wardensec-Ecs-Exec-Scanner"},{"suffix":"Wardensec-Ecs-Exec-Worker"}]}]}}},
@@ -4613,7 +4622,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.scheduler"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"$or":[
+         "detail":{"errorCode":[{"exists":false}],"$or":[
            {"eventName":["CreateSchedule","UpdateSchedule","DeleteSchedule"],"requestParameters":{"$or":[{"GroupName":["wardensec-ecs"]},{"groupName":["wardensec-ecs"]}]}},
            {"eventName":["CreateScheduleGroup","DeleteScheduleGroup","TagResource","UntagResource"],"requestParameters":{"$or":[{"Name":["wardensec-ecs"]},{"name":["wardensec-ecs"]},{"ResourceArn":[{"suffix":"schedule-group/wardensec-ecs"}]},{"resourceArn":[{"suffix":"schedule-group/wardensec-ecs"}]}]}}],
            "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"}]},
@@ -4637,7 +4646,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.ecs"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["RunTask","StartTask"],
+         "detail":{"errorCode":[{"exists":false}],"eventName":["RunTask","StartTask"],
            "requestParameters":{"$or":[{"cluster":["wardensec", !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/wardensec"]},
                {"taskDefinition":[{"prefix":"wardensec-"},{"prefix": !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/wardensec-"}]}],
              "overrides":{"$or":[{"containerOverrides":{"command":[{"exists":true}]}},{"containerOverrides":{"environment":{"name":[{"exists":true}]}}},
@@ -4656,7 +4665,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.secretsmanager"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["PutResourcePolicy","DeleteResourcePolicy"],"requestParameters":{"secretId":[{"prefix":"wardensec/"},{"wildcard":"*:secret:wardensec/*"}]}}}
+         "detail":{"errorCode":[{"exists":false}],"eventName":["PutResourcePolicy","DeleteResourcePolicy"],"requestParameters":{"secretId":[{"prefix":"wardensec/"},{"wildcard":"*:secret:wardensec/*"}]}}}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
@@ -4671,39 +4680,81 @@ Resources:
       # this rule pages only on the endpoints this stack created. A change to the reused one still widens what
       # Warden's credentials pass through, and nothing re-judges its policy after install, so
       # ReusedS3EndpointNoticeRule below sends a notice for it instead.
+      # A newer EC2 call can carry its ids one level down, under <call>Request, so both shapes are named.
       Description: ModifyVpcEndpoint on a pinned endpoint (the Deny G pins and the endpoint policies)
       State: ENABLED
       EventPattern:
         {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["ModifyVpcEndpoint"],"requestParameters":{"vpcEndpointId": !If [CreateEndpoints,
+         "detail":{"errorCode":[{"exists":false}],"eventName":["ModifyVpcEndpoint"],"requestParameters":{"$or":[
+           {"vpcEndpointId": !If [CreateEndpoints,
              [!Ref StsEndpoint, !Ref LogsEndpoint, !Ref KmsEndpoint, !Ref Ec2Endpoint, !Ref EksEndpoint, !Ref RdsEndpoint, !Ref CloudTrailEndpoint, !Ref GuardDutyEndpoint,
               !Ref MonitoringEndpoint, !Ref SnsEndpoint, !Ref AccessAnalyzerEndpoint, !Ref EventsEndpoint, !Ref SecretsManagerEndpoint,
               !If [CreateS3Endpoint, !Ref S3Endpoint, !Ref "AWS::NoValue"],
               !If [CreateGlobalEndpoints, !Ref IamEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref OrganizationsEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref AccountEndpoint, !Ref "AWS::NoValue"]],
-             !Ref ReuseEndpointIds]}}}
+             !Ref ReuseEndpointIds]},
+           {"ModifyVpcEndpointRequest":{"VpcEndpointId": !If [CreateEndpoints,
+             [!Ref StsEndpoint, !Ref LogsEndpoint, !Ref KmsEndpoint, !Ref Ec2Endpoint, !Ref EksEndpoint, !Ref RdsEndpoint, !Ref CloudTrailEndpoint, !Ref GuardDutyEndpoint,
+              !Ref MonitoringEndpoint, !Ref SnsEndpoint, !Ref AccessAnalyzerEndpoint, !Ref EventsEndpoint, !Ref SecretsManagerEndpoint,
+              !If [CreateS3Endpoint, !Ref S3Endpoint, !Ref "AWS::NoValue"],
+              !If [CreateGlobalEndpoints, !Ref IamEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref OrganizationsEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref AccountEndpoint, !Ref "AWS::NoValue"]],
+             !Ref ReuseEndpointIds]}}]}}}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
           InputTransformer:
             InputTemplate: '"Warden: Check network endpoints (watch-vpc-endpoints). Someone changed one of the VPC endpoints Warden pins. Next: if you or Warden did not make this change, open runbook R-01 in your Warden console; warden status prints its address."'
 
+  # Deleting a pinned endpoint cuts the path a policy change only weakens. Its own rule, because the ids of every
+  # endpoint in both forms of this call and both of the one above are past the 2,048 characters of one pattern.
+  # CloudTrail can write each deleted id as text or as {content, tag}.
+  EndpointDeletionWatcherRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: "wardensec-watch-vpc-endpoint-deletions"
+      Description: DeleteVpcEndpoints on a pinned endpoint
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],
+         "detail":{"errorCode":[{"exists":false}],"eventName":["DeleteVpcEndpoints"],"requestParameters":{"DeleteVpcEndpointsRequest":{"$or":[
+           {"VpcEndpointId": !If [CreateEndpoints,
+             [!Ref StsEndpoint, !Ref LogsEndpoint, !Ref KmsEndpoint, !Ref Ec2Endpoint, !Ref EksEndpoint, !Ref RdsEndpoint, !Ref CloudTrailEndpoint, !Ref GuardDutyEndpoint,
+              !Ref MonitoringEndpoint, !Ref SnsEndpoint, !Ref AccessAnalyzerEndpoint, !Ref EventsEndpoint, !Ref SecretsManagerEndpoint,
+              !If [CreateS3Endpoint, !Ref S3Endpoint, !Ref "AWS::NoValue"],
+              !If [CreateGlobalEndpoints, !Ref IamEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref OrganizationsEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref AccountEndpoint, !Ref "AWS::NoValue"]],
+             !Ref ReuseEndpointIds]},
+           {"VpcEndpointId":{"content": !If [CreateEndpoints,
+             [!Ref StsEndpoint, !Ref LogsEndpoint, !Ref KmsEndpoint, !Ref Ec2Endpoint, !Ref EksEndpoint, !Ref RdsEndpoint, !Ref CloudTrailEndpoint, !Ref GuardDutyEndpoint,
+              !Ref MonitoringEndpoint, !Ref SnsEndpoint, !Ref AccessAnalyzerEndpoint, !Ref EventsEndpoint, !Ref SecretsManagerEndpoint,
+              !If [CreateS3Endpoint, !Ref S3Endpoint, !Ref "AWS::NoValue"],
+              !If [CreateGlobalEndpoints, !Ref IamEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref OrganizationsEndpoint, !Ref "AWS::NoValue"], !If [CreateGlobalEndpoints, !Ref AccountEndpoint, !Ref "AWS::NoValue"]],
+             !Ref ReuseEndpointIds]}}]}}}}
+      Targets:
+        - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Check network endpoints (watch-vpc-endpoint-deletions). Someone deleted one of the VPC endpoints Warden pins. Next: if you or Warden did not make this change, open runbook R-01 in your Warden console; warden status prints its address."'
+
   # The reused S3 gateway endpoint: in the aws:SourceVpce lists that keep Warden's credentials on the estate, and
-  # its owner's. Any change to it is announced as a notice, never a page: R5 judged it once, at install.
+  # its owner's. Any change to it, or its deletion, is announced as a notice, never a page: R5 judged it once, at install.
   ReusedS3EndpointNoticeRule:
     Type: AWS::Events::Rule
     Condition: ReuseS3Endpoint
     Properties:
       Name: "wardensec-watch-reused-s3-endpoint"
-      Description: ModifyVpcEndpoint on the S3 gateway endpoint the hub reuses (a notice, not a page)
+      Description: ModifyVpcEndpoint or DeleteVpcEndpoints on the S3 gateway endpoint the hub reuses (a notice, not a page)
       State: ENABLED
       EventPattern:
         {"source":["aws.ec2"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["ModifyVpcEndpoint"],"requestParameters":{"vpcEndpointId":[!Ref ReuseS3EndpointId]}}}
+         "detail":{"errorCode":[{"exists":false}],"eventName":["ModifyVpcEndpoint","DeleteVpcEndpoints"],"requestParameters":{"$or":[
+           {"vpcEndpointId":[!Ref ReuseS3EndpointId]},
+           {"ModifyVpcEndpointRequest":{"VpcEndpointId":[!Ref ReuseS3EndpointId]}},
+           {"DeleteVpcEndpointsRequest":{"VpcEndpointId":[!Ref ReuseS3EndpointId]}},
+           {"DeleteVpcEndpointsRequest":{"VpcEndpointId":{"content":[!Ref ReuseS3EndpointId]}}}]}}}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
           InputTransformer:
-            InputTemplate: '"Notice: the S3 gateway endpoint Warden reuses changed. Next: check that the change is yours, then run warden status to see that Warden still reads its buckets."'
+            InputTemplate: '"Notice: the S3 gateway endpoint Warden reuses was changed or deleted. Next: check that the change is yours, then run warden status to see that Warden still reads its buckets."'
 
   # The authority bucket's configuration: every reconfiguration its policy reserves to the deploy role,
   # by each event name CloudTrail records it under. Where AWS spells one call two ways, both are listed; a name that
@@ -4717,7 +4768,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.s3"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["PutBucketPolicy","DeleteBucketPolicy","PutObjectLockConfiguration","PutBucketObjectLockConfiguration","PutBucketLifecycle","PutBucketLifecycleConfiguration",
+         "detail":{"errorCode":[{"exists":false}],"eventName":["PutBucketPolicy","DeleteBucketPolicy","PutObjectLockConfiguration","PutBucketObjectLockConfiguration","PutBucketLifecycle","PutBucketLifecycleConfiguration",
            "DeleteBucketLifecycle","PutBucketVersioning","PutBucketEncryption","DeleteBucketEncryption","PutBucketReplication","DeleteBucketReplication","PutBucketNotification",
            "PutBucketNotificationConfiguration","PutBucketOwnershipControls","DeleteBucketOwnershipControls","DeleteBucket"],
            "requestParameters":{"bucketName":[!Ref AuthorityBucket]},
@@ -4739,7 +4790,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.lambda"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
+         "detail":{"errorCode":[{"exists":false}],"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
            {"prefix":"PutFunctionConcurrency"},{"prefix":"DeleteFunction"},{"prefix":"UpdateAlias"},{"prefix":"PublishVersion"}],
            "requestParameters":{"functionName":[{"prefix":"wardensec-authority-notary"},{"wildcard":"*:function:wardensec-authority-notary*"}]},
            "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
@@ -4759,13 +4810,18 @@ Resources:
   # recorded audit events with src/testing/cwfilter.ts. The canonicalArn field is EKS's authenticator's
   # [verify in the first cloud run]; without it the exemption rests on the username, which the access entries set and
   # the guard's ProtectAccessEntries reserves.
+  #
+  # The admission filter names both resources, so a webhook configuration under the same name does not match. The API
+  # server writes a policy's type-check result to its status subresource after every change; no subresource can change
+  # what a policy enforces, so only writes to the object itself match. An ordinary write has no subresource field, which
+  # is why the clause is NOT EXISTS and never != "status".
   AdmissionChangedFilter:
     Type: AWS::Logs::MetricFilter
     Condition: AuditLogs
     Properties:
       FilterName: "wardensec-audit-admission-changed"
       LogGroupName: !Ref ClusterAuditLogGroup
-      FilterPattern: !Sub '{ ($.objectRef.apiGroup = "admissionregistration.k8s.io") && ((($.objectRef.name = "wardensec-images") || ($.objectRef.name = "wardensec-guard")) || (($.verb = "deletecollection") && (($.objectRef.resource = "validatingadmissionpolicies") || ($.objectRef.resource = "validatingadmissionpolicybindings")))) && ($.verb != "get") && ($.verb != "list") && ($.verb != "watch") && ($.stage = "ResponseComplete") && ($.responseStatus.code < 300) && (($.user.username != "wardensec-gate") || ($.user.extra.canonicalArn[0] NOT EXISTS) || ($.user.extra.canonicalArn[0] != "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Kube")) && (($.user.username != "wardensec-retire") || ($.user.extra.canonicalArn[0] NOT EXISTS) || ($.user.extra.canonicalArn[0] != "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire-Kube")) }'
+      FilterPattern: !Sub '{ $.objectRef.apiGroup = "admissionregistration.k8s.io" && ($.objectRef.resource = "validatingadmissionpolicies" || $.objectRef.resource = "validatingadmissionpolicybindings") && ($.objectRef.subresource NOT EXISTS) && ($.verb = "deletecollection" || $.objectRef.name = "wardensec-images" || $.objectRef.name = "wardensec-guard" || $.objectRef.name = "wardensec-guard-connect" || $.objectRef.name = "wardensec-guard-shared" || $.objectRef.name = "wardensec-namespace" || $.objectRef.name = "wardensec-defend-guard") && $.verb != "get" && $.verb != "list" && $.verb != "watch" && $.stage = "ResponseComplete" && $.responseStatus.code < 300 && ($.user.username != "wardensec-gate" || ($.user.extra.canonicalArn[0] NOT EXISTS) || $.user.extra.canonicalArn[0] != "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Kube") && ($.user.username != "wardensec-retire" || ($.user.extra.canonicalArn[0] NOT EXISTS) || $.user.extra.canonicalArn[0] != "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire-Kube") }'
       MetricTransformations:
         - {MetricNamespace: Wardensec/Audit, MetricName: AdmissionChanged, MetricValue: "1"}
 
@@ -4802,8 +4858,8 @@ Resources:
         - {MetricNamespace: Wardensec/Audit, MetricName: AuditHeartbeat, MetricValue: "1"}
 
   # One event pages: 1 of 3 five-minute datapoints, so late audit delivery still lands inside an evaluated window (the
-  # delay bound is [verify in the first cloud run]); no event means no tamper. There is no "expected if someone ran
-  # setup" sentence: the gate's own changes never match.
+  # delay bound is [verify in the first cloud run]); no event means no tamper. The gate's own changes never match.
+  # The cluster administrator's reviewed access update does, and the admission alarm says so.
   AdmissionChangedAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: AuditLogs
@@ -4813,7 +4869,7 @@ Resources:
     Properties:
       AlarmName: "wardensec-admission-changed"
       AlarmDescription: !Sub >-
-        wardensec-admission-changed: on cluster ${ClusterName}, somebody other than the gate created, changed or deleted the wardensec-images or wardensec-guard admission object, and the API server accepted it. First read: warden status, which shows the audit entry's principal; then the event itself in /aws/eks/${ClusterName}/cluster (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
+        wardensec-admission-changed: on cluster ${ClusterName}, somebody other than the gate created, changed or deleted one of Warden's admission policies or bindings, and the API server accepted it. The cluster administrator's access update at an upgrade also pages here. First read: the audit event in CloudWatch Logs, log group /aws/eks/${ClusterName}/cluster; user.username and user.extra.canonicalArn say who acted (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
       Namespace: Wardensec/Audit
       MetricName: AdmissionChanged
       Statistic: Sum
@@ -4835,7 +4891,7 @@ Resources:
     Properties:
       AlarmName: "wardensec-namespace-deleted"
       AlarmDescription: !Sub >-
-        wardensec-namespace-deleted: on cluster ${ClusterName}, somebody other than the retire identity deleted the wardensec namespace. First read: warden status, which shows the audit entry's principal; then the event itself in /aws/eks/${ClusterName}/cluster (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
+        wardensec-namespace-deleted: on cluster ${ClusterName}, somebody other than the retire identity sent a request to delete the wardensec namespace. A refused request pages too. First read: the audit event in CloudWatch Logs, log group /aws/eks/${ClusterName}/cluster; stage and responseStatus.code say whether it was accepted, and user.username and user.extra.canonicalArn say who acted (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
       Namespace: Wardensec/Audit
       MetricName: NamespaceDeleted
       Statistic: Sum
@@ -4857,7 +4913,7 @@ Resources:
     Properties:
       AlarmName: "wardensec-namespace-entered"
       AlarmDescription: !Sub >-
-        wardensec-namespace-entered: on cluster ${ClusterName}, somebody opened an exec, attach or port-forward into a pod in the wardensec namespace. Nobody is exempt, the gate included. First read: warden status, which shows the audit entry's principal; then the event itself in /aws/eks/${ClusterName}/cluster (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
+        wardensec-namespace-entered: on cluster ${ClusterName}, somebody requested an exec, attach or port-forward into a pod in the wardensec namespace. A refused request pages too. Nobody is exempt, the gate included. First read: the audit event in CloudWatch Logs, log group /aws/eks/${ClusterName}/cluster; stage and responseStatus.code say whether the connection opened, and user.username and user.extra.canonicalArn say who acted (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
       Namespace: Wardensec/Audit
       MetricName: NamespaceEntered
       Statistic: Sum
@@ -4881,7 +4937,7 @@ Resources:
     Properties:
       AlarmName: "wardensec-audit-silent"
       AlarmDescription: !Sub >-
-        wardensec-audit-silent: the audit log of cluster ${ClusterName} delivered no event for fifteen minutes. Audit logging was turned off, the log group was replaced, or its metric filter was removed; it is not all quiet. First read: warden status, which shows the audit entry's principal; then the event itself in /aws/eks/${ClusterName}/cluster (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
+        wardensec-audit-silent: the audit log of cluster ${ClusterName} delivered no event for fifteen minutes. Audit logging was turned off, the log group was replaced, or its metric filter was removed; it is not all quiet. First read: the cluster's audit logging setting in the EKS console, then log group /aws/eks/${ClusterName}/cluster in CloudWatch Logs and its metric filters (runbook R-cluster-audit). Runbooks are in your Warden console; warden status prints its address.
       Namespace: Wardensec/Audit
       MetricName: AuditHeartbeat
       Statistic: Sum
@@ -4895,6 +4951,10 @@ Resources:
       OKActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"]
 
   # ---- watchers ----------------------------------------------------------------------------------------------
+  # A rule that sends mail takes only calls that worked (errorCode exists: false). Any key of the account, even one
+  # without a single right, can make refused calls as often as it likes, and AWS switches off a mail address that gets
+  # more than 10 messages a second (https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html). The live
+  # reader still gets the refused calls. tools/mail-rules.test.ts holds every rule to this and names the exceptions.
   # A caller is excluded by the pair `type = AssumedRole` and `issuer = <role>`, never by issuer alone: EventBridge's
   # anything-but does not match an event that lacks the field, so `issuer anything-but X` alone would let an IAM user
   # or the root user through. Each "anyone but X" is therefore two branches: not an assumed role, or another role.
@@ -4925,7 +4985,7 @@ Resources:
       Description: Reconfiguration of the release bucket or repositories, replication into a Warden bucket, or a push by anybody but the installer
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+        {"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}]},"$or":[
           {"source":["aws.s3"],"detail":{"eventName":["PutBucketPolicy","DeleteBucketPolicy","PutBucketVersioning","PutBucketReplication","PutBucketLifecycleConfiguration","PutBucketEncryption"],
             "requestParameters":{"bucketName":[!Sub "wardensec-release-${AWS::AccountId}-${InstallId}"]}}},
           {"source":["aws.s3"],"detail":{"eventName":["PutBucketReplication"],"requestParameters":{"ReplicationConfiguration":{"Rule":{"Destination":{"Bucket":[
@@ -4954,7 +5014,7 @@ Resources:
       Description: Access entries and configuration of the Warden cluster, the audit log group's filters and retention, or the gate's functions, changed by anybody but the deploy role
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+        {"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}]},"$or":[
           {"source":["aws.eks"],"detail":{"eventName":["UpdateClusterConfig"],"requestParameters":{"name":[!Ref ClusterName]},
             "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"}]}}}]}}},
           {"source":["aws.eks"],"detail":{"eventName":["CreateAccessEntry","UpdateAccessEntry","DeleteAccessEntry","AssociateAccessPolicy","DisassociateAccessPolicy"],"requestParameters":{"clusterName":[!Ref ClusterName]},
@@ -4969,21 +5029,26 @@ Resources:
           InputTransformer:
             InputTemplate: '"Warden: Check install access and settings (watch-install). Someone other than Warden''s install changed Warden''s cluster access, its audit log filters or the install service''s functions. Next: if you or Warden did not make this change, open runbook R-cluster-audit in your Warden console; warden status prints its address."'
 
+  # A deletion that AWS refuses because the log group is protected still pages: only a caller with the right to delete
+  # it gets that answer, so the attempt itself is the news. Only the answers named here page. A call refused for want of
+  # that right, throttled or failed inside AWS does not, as any key can make those without end. The live reader reports
+  # the denied ones (LR-11).
   LedgerProtectionRule:
     Type: AWS::Events::Rule
     Properties:
       Name: wardensec-watch-ledger
-      Description: Reports attempts to delete Warden's ledger log group or change its deletion protection
+      Description: Reports a deletion of Warden's ledger log group, or one its protection stopped, and any change of that protection
       State: ENABLED
       EventPattern:
         {"detail-type":["AWS API Call via CloudTrail"],"$or":[
-          {"source":["aws.logs"],"detail":{"eventName":["DeleteLogGroup"],"requestParameters":{"logGroupName":[!Ref LedgerLogGroup]}}},
-          {"source":["aws.logs"],"detail":{"eventName":["PutLogGroupDeletionProtection"],"requestParameters":{"logGroupIdentifier":[!Ref LedgerLogGroup, !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LedgerLogGroup}", !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LedgerLogGroup}:*"]}}}]}
+          {"source":["aws.logs"],"detail":{"errorCode":[{"exists":false},"InvalidParameterException","OperationAbortedException","ValidationException"],
+            "eventName":["DeleteLogGroup"],"requestParameters":{"logGroupName":[!Ref LedgerLogGroup]}}},
+          {"source":["aws.logs"],"detail":{"errorCode":[{"exists":false}],"eventName":["PutLogGroupDeletionProtection"],"requestParameters":{"logGroupIdentifier":[!Ref LedgerLogGroup, !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LedgerLogGroup}", !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LedgerLogGroup}:*"]}}}]}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
           InputTransformer:
-            InputTemplate: '"Warden: someone attempted to delete the ledger log group or change its deletion protection. Next: run warden status to find the console and check the ledger alerts."'
+            InputTemplate: '"Warden: someone tried to delete the ledger log group or changed its deletion protection. Next: run warden status to find the console and check the ledger alerts."'
 
   # Every installer session is announced: a notice (its first word is "Notice:") to the pager, naming the caller and the
   # source identity. wardensec-hub-global carries a copy for sessions served by the global STS endpoint; that STS
@@ -4997,7 +5062,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.sts"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["AssumeRole","AssumeRoleWithSAML","AssumeRoleWithWebIdentity"],"requestParameters":{"roleArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]}}}
+         "detail":{"errorCode":[{"exists":false}],"eventName":["AssumeRole","AssumeRoleWithSAML","AssumeRoleWithWebIdentity"],"requestParameters":{"roleArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]}}}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
@@ -5011,17 +5076,17 @@ Resources:
   # EventBridge sends a match to every target, so no rule can carry words meant for one caller only.
   # https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-transform-target-input.html
   # A StackSet of this account reaches the held accounts' execution role through the administration role, whatever its
-  # name and whenever it was made; the instance calls name no role, so every StackSet call here pages.
+  # name and whenever it was made; the instance calls name no role, so every StackSet call AWS accepts here pages.
   StackSetWatcherRule:
     Type: AWS::Events::Rule
     Properties:
       Name: "wardensec-watch-stacksets"
-      Description: Every StackSet call in the hub account, from any enabled Region, by anybody but the install gate
+      Description: Every StackSet call AWS accepts in the hub account, from any enabled Region, by anybody but the install gate
       EventBusName: wardensec-trail
       State: ENABLED
       EventPattern:
         {"source":["aws.cloudformation"],"detail-type":["AWS API Call via CloudTrail"],"account":[!Ref "AWS::AccountId"],
-         "detail":{"eventSource":["cloudformation.amazonaws.com"],
+         "detail":{"errorCode":[{"exists":false}],"eventSource":["cloudformation.amazonaws.com"],
            "eventName":["CreateStackSet","UpdateStackSet","DeleteStackSet","CreateStackInstances","UpdateStackInstances","DeleteStackInstances","ImportStacksToStackSet","StopStackSetOperation"],
            "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"}]},
              {"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate"}]}}}]}}}
@@ -5044,7 +5109,7 @@ Resources:
       State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS
       EventPattern:
         {"source":["aws.sts"],"detail-type":["AWS API Call via CloudTrail"],"account":[!Ref "AWS::AccountId"],
-         "detail":{"eventSource":["sts.amazonaws.com"],"eventName":["AssumeRole"],
+         "detail":{"errorCode":[{"exists":false}],"eventSource":["sts.amazonaws.com"],"eventName":["AssumeRole"],
            "requestParameters":{"roleArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/AWSCloudFormationStackSetAdministrationRole"]},
            "userIdentity":{"$or":[{"type":[{"anything-but":"AWSService"}]},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"}]}]}}}
       Targets:
@@ -5053,7 +5118,7 @@ Resources:
           InputTransformer:
             InputTemplate: '"Warden: watch-stackset-admin-role. Someone other than CloudFormation used the StackSets administration role. Next: if you or Warden did not make this change, open runbook R-deploy-calls in your Warden console; warden status prints its address."'
 
-  # Whoever may operate a wardensec- stack acts as its service role, so every stack call on one pages at the call,
+  # Whoever may operate a wardensec- stack acts as its service role, so every stack call on one that AWS accepts pages at the call,
   # wherever made: a new wardensec- stack created with RoleARN Wardensec-Deploy inside an open window included. A change set named by ARN names no stack: an execution of a change set whose name starts with the
   # gate's prefix pages whatever StackName it carries (present, absent or another stack's), and every other change set
   # on a wardensec- stack paged when it was created, where StackName is required. Protection turned on removes no
@@ -5069,7 +5134,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.cloudformation"],"detail-type":["AWS API Call via CloudTrail"],"account":[!Ref "AWS::AccountId"],
-         "detail":{"eventSource":["cloudformation.amazonaws.com"],
+         "detail":{"errorCode":[{"exists":false}],"eventSource":["cloudformation.amazonaws.com"],
            "$or":[
              {"eventName":["CreateStack","UpdateStack","CreateChangeSet","ExecuteChangeSet","DeleteStack","ContinueUpdateRollback","CancelUpdateStack","RollbackStack","SetStackPolicy"],
               "requestParameters":{"stackName":[{"prefix":"wardensec-"},{"wildcard": !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/wardensec-*"}]}},

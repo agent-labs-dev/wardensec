@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refusedAdoptionReads } from "../../tools/adoption-asks.js";
 import { applierStackPort } from "../applier/cfn-writer.js";
 import { sealApproval } from "../applier/closure.js";
+import { bindingDeploymentSequence } from "../applier/release.js";
 import { applyDeploymentRequest } from "../applier/request.js";
 import { applyVerifiedStack } from "../applier/stack.js";
 import { readStartingState, startingStateSha256 } from "../applier/starting-state.js";
@@ -43,8 +44,10 @@ import { reviewUpgradeDeployments } from "../setup/deployment-review.js";
 import { headGateClient } from "../setup/gate-client.js";
 import { reviewRuntimeInputs } from "../setup/runtime-review.js";
 import { CREDS } from "../testing/__fixtures__/awslite-fake.js";
+import { HOUR, iso, keeperId, Ledger, newKey, type Placed, setAway } from "../testing/authority-ledger.js";
 import { TEST_LICENSE_KEY_FILE, TEST_LICENSE_KEYS } from "../testing/license-keys.js";
 import { adoptionImage, adoptionRegistry } from "./__fixtures__/adoption-image.js";
+import { V010_ECS_TEMPLATE, v010EcsRender } from "./__fixtures__/ecs-v010.js";
 import {
   ACCOUNT,
   CONTEXT,
@@ -58,6 +61,8 @@ import {
 } from "./__fixtures__/head-world.js";
 import { A, B, DAY, T0 } from "./__fixtures__/stocked.js";
 import { FACT_PARAMETERS, GATE_STACK_NAMES, type GateResponse } from "./api.js";
+import { decideConsent, releaseFacts } from "./apply/consent.js";
+import { bindingAdoption } from "./apply/rollback.js";
 import { gateAliasProof } from "./code-pin.js";
 import { invokeGate } from "./handler.js";
 import * as adoption from "./health-rollback.js";
@@ -65,6 +70,7 @@ import { type JournalSource, readJournal, readJournalAdoption, readJournalAdopti
 import { PRE_GENESIS_STACKS } from "./mode.js";
 import { plannedParams, preGenesisRead } from "./planned-params.js";
 import { verifyStocked } from "./release-load.js";
+import { WAIT_WORDS } from "./release-return.js";
 
 vi.mock("../authority/kernel/licstate.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../authority/kernel/licstate.js")>();
@@ -81,7 +87,19 @@ vi.mock("../authority/kernel/trust.js", async (importOriginal) => {
   };
 });
 
+// The gate's code is the release's own: while the v0.1.0 gate is the one installed, plans are held to its render.
+const gateRender = vi.hoisted(() => ({ v010: false }));
+vi.mock("../runtime/ecs-workload-render.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../runtime/ecs-workload-render.js")>();
+  return {
+    ...real,
+    ecsGeneratedResources: (manifest: string) =>
+      gateRender.v010 ? v010EcsRender() : real.ecsGeneratedResources(manifest),
+  };
+});
+
 beforeEach(() => {
+  gateRender.v010 = false;
   lineStdout.write = null;
   vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 });
@@ -97,8 +115,18 @@ const gateName = "wardensec-gate";
 const taskDefinition = (name: string, revision: number) =>
   `arn:aws:ecs:${REGION}:${ACCOUNT}:task-definition/${name}:${revision}`;
 
-function world(candidate = next, bootstrap = false, legacyGateArchive = false, hosting: "ecs" | "eks" = "ecs") {
-  const w = new HeadWorld(headRelease({ ...previous.opts, legacyGateArchive }));
+/** The hash of a release's install service package, as the Gate stack names it. */
+const zip = (r: HeadWorld["rel"]) => r.m.files["wardensec-gate.zip"]?.sha256 as string;
+
+function world(
+  candidate = next,
+  bootstrap = false,
+  legacyGateArchive = false,
+  hosting: "ecs" | "eks" = "ecs",
+  fromV010 = false,
+) {
+  const files = { ...previous.opts.files, ...(fromV010 ? { "wardensec-ecs.yaml": V010_ECS_TEMPLATE } : {}) };
+  const w = new HeadWorld(headRelease({ ...previous.opts, files, legacyGateArchive }));
   w.L.t = T0 + 2 * DAY;
   w.stack("base", startingValues("base"), {
     InstallId: INSTALL,
@@ -121,7 +149,6 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
     .replaceAll("111111111111", ACCOUNT)
     .replaceAll("abcdefgh", INSTALL);
   w.stack("edge", startingValues("edge"), { UserPoolId: POOL, ValuesForRender: edge });
-  const zip = (r: typeof w.rel) => r.m.files["wardensec-gate.zip"]?.sha256 as string;
   const version = (r: typeof w.rel) => w.gateCodeVersion(r) as string;
   w.stack(
     "gate",
@@ -203,6 +230,8 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
   let corruptGateRead = false;
   let archiveReadDenied = false;
   let runtimeTemplateRead: (() => void) | undefined;
+  let seen: ((req: HttpRequest) => void) | undefined;
+  let applierAheadS = 0;
   let missingAlias = false;
   let loseAliasAfterPlan = false;
   let wrongAliasAfterPlan = false;
@@ -220,6 +249,9 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
   let unhealthy = false;
   let primaryRevision: number | null = null;
   let runtimeRevision = 1;
+  const images = [candidate, previous];
+  // The image each task-definition revision names: the installed release's first, then one per runtime update.
+  const revisionImages = new Map([[1, previous.image.index]]);
   let scanner: { revision: number; imageDigest: string } | undefined;
   let omitTask = false;
   let omitDigest = false;
@@ -231,7 +263,7 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
     }
   };
   setDefinitions(1);
-  w.changesOf.set(runtimeName, [
+  const runtimeChanges = [
     ...Object.values(ECS_WORKLOADS).map(({ id }) => ({
       action: "Modify",
       id: `${id}TaskDefinition`,
@@ -245,10 +277,12 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
       replacement: "False",
     })),
     { action: "Modify", id: "ScannerSchedule", type: "AWS::Scheduler::Schedule", replacement: "False" },
-  ]);
+  ];
+  w.changesOf.set(runtimeName, runtimeChanges);
 
   const taskArn = (i: number) => `arn:aws:ecs:${REGION}:${ACCOUNT}:task/wardensec/${String(i + 1).padStart(32, "0")}`;
   const transport = async (req: HttpRequest): ReturnType<typeof w.transport> => {
+    seen?.(req);
     const activeArchive = w.live("gate").GateZipSha256;
     if (activeArchive && req.host.startsWith(`${w.deployment.name}.s3.`)) archiveShas.set(req, activeArchive);
     if (archiveReadDenied && req.method === "GET" && req.host.startsWith(`${w.deployment.name}.s3.`)) {
@@ -282,28 +316,44 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
           .filter(({ key }) => /^sha256\/[0-9a-f]{64}$/.test(key))
           .map(({ key, body }) => [key.slice(7), body] as const),
       );
+      // Read again for every authorization, as in src/applier/ledger-reader.ts.
+      const ledger = () => ({
+        input: w.L.input({
+          sts_account_id: ACCOUNT,
+          trust: {
+            models: [],
+            release: {
+              release_sha256: w.rel.sha,
+              kernel_sha256: "b".repeat(64),
+              params_sha256: w.rel.m.params_sha256,
+            },
+            manifests,
+          },
+        }),
+        now: w.L.now(0, applierAheadS),
+      });
       const out = await applyDeploymentRequest(
         {
           account: ACCOUNT,
           installId: INSTALL,
-          readLedger() {
-            return Promise.resolve({
-              input: w.L.input({
-                sts_account_id: ACCOUNT,
-                trust: {
-                  models: [],
-                  release: {
-                    release_sha256: w.rel.sha,
-                    kernel_sha256: "b".repeat(64),
-                    params_sha256: w.rel.m.params_sha256,
-                  },
-                  manifests,
-                },
-              }),
-              now: w.L.now(),
-            });
+          readLedger: () => Promise.resolve(ledger()),
+          returns: {
+            async facts(hash) {
+              const held = await verifiedRelease(hash);
+              return held && releaseFacts(held);
+            },
+            console: () => Promise.resolve(hosting === "ecs" ? w.stacks.get(runtimeName)?.status : undefined),
+            installed: () => Promise.resolve(w.live("gate").GateZipSha256 ?? null),
           },
-          verifiedRelease,
+          // As in src/applier/handler.ts: only the release that the verified adoption history ends at.
+          async verifiedRelease(hash) {
+            const { input, now } = ledger();
+            const state = fold(input, now);
+            if (state.degraded !== null || state.trust.adopted?.release_sha256 !== hash) return null;
+            const { adoptions } = state.install_records;
+            const seq = await bindingDeploymentSequence(stockedObjects, FIXTURE_ROOT_1, adoptions, hash, true);
+            return seq === null ? null : verifiedRelease(hash);
+          },
           template(file, digest) {
             const key = deploymentTemplateLocation({
               account: ACCOUNT,
@@ -398,7 +448,7 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
       if (req.path.includes("-kube/") || (retire && missingAlias))
         return { ...response({ message: "function not found" }), status: 404 };
     }
-    const image = adoptionRegistry(req, ACCOUNT, [candidate, previous]);
+    const image = adoptionRegistry(req, ACCOUNT, images);
     if (image !== undefined) {
       w.requests.push(req);
       return image;
@@ -435,7 +485,7 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
               revision: Number(revision),
               taskDefinitionArn: taskDefinition(family as string, Number(revision)),
               containerDefinitions: [
-                { image: `repository@${Number(revision) === 1 ? previous.image.index : next.image.index}` },
+                { image: `repository@${revisionImages.get(Number(revision)) ?? next.image.index}` },
               ],
             },
           });
@@ -527,9 +577,12 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
       new URLSearchParams(req.body.toString()).get("Action") === "ExecuteChangeSet"
     ) {
       const last = w.executed.at(-1);
-      if (last?.stack === gateName && last.params.GateZipSha256 === zip(release)) deployed(release, "2");
-      if (last?.stack === runtimeName && last.params.ReleaseSha256 === release.sha) {
-        setDefinitions(2);
+      const staged = stockedReleases.find((r) => last?.stack === gateName && last.params.GateZipSha256 === zip(r));
+      if (staged) deployed(staged, String(Number(w.liveGate?.version) + 1));
+      const running = stockedReleases.find((r) => last?.stack === runtimeName && last.params.ReleaseSha256 === r.sha);
+      if (running) {
+        setDefinitions(runtimeRevision + 1);
+        revisionImages.set(runtimeRevision, running.m.image.index);
         w.changesOf.set(runtimeName, []);
         if (lostRuntimeReply) {
           runtimeReceiptUnavailable = true;
@@ -544,21 +597,18 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
   const options = { region: REGION, credentials: () => CREDS, transport };
   const cfn = cloudFormationClient(options);
   const aliases = { aliases: lambdaClient(options), versions: lambdaVersionsClient(options) };
+  const stockedObjects = { get: (key: string) => Promise.resolve(w.release.latest(key)?.body ?? null) };
   const verifiedRelease = async (hash: string) => {
-    const confirmed = await verifyStocked(
-      { get: (key) => Promise.resolve(w.release.latest(key)?.body ?? null) },
-      hash,
-      FIXTURE_ROOT_1,
-      true,
-    );
+    const confirmed = await verifyStocked(stockedObjects, hash, FIXTURE_ROOT_1, true);
     return confirmed.ok ? confirmed.release : null;
   };
   const runtime = w.stacks.get(runtimeName);
   if (!runtime) throw new Error("missing runtime stack");
   runtime.template = Buffer.from(w.rel.contents.get("wardensec-ecs.yaml") ?? []).toString();
   let seed = 0;
-  const call = (event: unknown, at = w.L.t + MIN) =>
-    invokeGate(
+  const call = (event: unknown, at = w.L.t + MIN) => {
+    gateRender.v010 = fromV010 && w.live("gate").GateZipSha256 === zip(w.rel);
+    return invokeGate(
       event,
       CONTEXT,
       { ...ENV, HOSTING: hosting, ...(hosting === "ecs" ? { CLUSTER_ARN: "" } : {}) },
@@ -571,6 +621,7 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
         random: (n) => new Uint8Array(n).fill(++seed % 251),
       },
     ) as Promise<GateResponse>;
+  };
   const journal = () => {
     const key = w.release.objects
       .filter((o) => o.key.startsWith("gate/reconcile/"))
@@ -580,8 +631,15 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
     return held === undefined ? null : readJournal(new Uint8Array(held.body));
   };
   const release = w.addRelease({ ...candidate.opts, legacyGateArchive });
+  const stockedReleases = [release, w.rel];
   let signedReview: { approval: string; review: DeploymentReview } | undefined;
-  const sign = async (target = release, from = w.rel) => {
+  // The Console's form names no facts of the release besides its files' hashes, and two approvers wait an hour for it.
+  const sign = async (
+    target = release,
+    from = w.rel,
+    waitMs = 3 * DAY + 30 * MIN,
+    form: "distribution" | "console" = "distribution",
+  ) => {
     const verified = await verifiedRelease(target.sha);
     if (!verified) throw new Error("unverified upgrade fixture");
     const review = await reviewUpgradeDeployments({
@@ -634,35 +692,35 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
       w.putBytes(w.release, key, Buffer.from(bytes));
     }
     const file = (name: string) => target.m.files[name]?.sha256 ?? sha(name);
-    const signed = w.L.put(
-      "release.adopt",
-      w.k.keeper,
-      {
-        version: target.m.release.slice(1),
-        release_sha256: target.sha,
-        kernel_sha256: target.m.files["authority-kernel.js"]?.sha256 as string,
-        guards: target.m.guards as Json,
-        trust: trustHashes(ownTrust()) as Json,
-        seq: target.m.seq,
-        root_serial: 2,
-        counted_kids: [A.kid, B.kid].sort(),
-        capabilities_sha256: target.m.capabilities_sha256,
-        capabilities_defend_sha256: target.m.capabilities_defend_sha256,
-        detection_sha256: target.m.detection_sha256,
-        params_sha256: file("params.json"),
-        derived_sha256: w.putAdoptionDerivation(target),
-        deployment_intents_sha256: review.commitment,
-        trust_paths: Object.fromEntries(TRUST_PATH_FILES.map((name) => [name, file(name)])),
-        capability_delta: [],
-        detection_delta: [],
-        source_delta_sha256: sha("source"),
-        from: { version: from.m.release.slice(1), seq: from.m.seq, release_sha256: from.sha },
-        rollback: target.m.seq < from.m.seq,
-        below_floor: false,
-      },
-      { key: w.k },
-    );
-    w.L.wait(3 * DAY + 30 * MIN);
+    const named = {
+      version: target.m.release.slice(1),
+      release_sha256: target.sha,
+      kernel_sha256: target.m.files["authority-kernel.js"]?.sha256 as string,
+      guards: target.m.guards as Json,
+      trust: trustHashes(ownTrust()) as Json,
+      deployment_intents_sha256: review.commitment,
+    };
+    const facts = () => ({
+      seq: target.m.seq,
+      root_serial: 2,
+      counted_kids: [A.kid, B.kid].sort(),
+      capabilities_sha256: target.m.capabilities_sha256,
+      capabilities_defend_sha256: target.m.capabilities_defend_sha256,
+      detection_sha256: target.m.detection_sha256,
+      params_sha256: file("params.json"),
+      derived_sha256: w.putAdoptionDerivation(target),
+      trust_paths: Object.fromEntries(TRUST_PATH_FILES.map((name) => [name, file(name)])),
+      capability_delta: [],
+      detection_delta: [],
+      source_delta_sha256: sha("source"),
+      from: { version: from.m.release.slice(1), seq: from.m.seq, release_sha256: from.sha },
+      rollback: target.m.seq < from.m.seq,
+      below_floor: false,
+    });
+    const signed = w.L.put("release.adopt", w.k.keeper, form === "console" ? named : { ...named, ...facts() }, {
+      key: w.k,
+    });
+    w.L.wait(waitMs);
     w.syncLedger();
     signedReview = { approval: signed.body_sha256, review };
     return signed.body_sha256;
@@ -719,10 +777,26 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
     afterRuntimeTemplateRead: (fn: () => void) => {
       runtimeTemplateRead = fn;
     },
+    /** Called with every request before it is answered. */
+    onRequest: (fn: (req: HttpRequest) => void) => {
+      seen = fn;
+    },
+    /** The applier's own clock runs ahead of AWS time, which its early bound still holds. */
+    applierAhead: (seconds: number) => {
+      applierAheadS = seconds;
+    },
     sign,
     signedRequests,
     stage,
     bell,
+    /** Stocks the release after the candidate, and lets the runtime stack change once more. */
+    addThird: (image: ReturnType<typeof adoptionImage>) => {
+      images.push(image);
+      const third = w.addRelease({ ...image.opts, predecessor: release });
+      stockedReleases.push(third);
+      w.changesOf.set(runtimeName, runtimeChanges);
+      return third;
+    },
     serviceCount: (value: number | undefined) => {
       desiredCount = value;
     },
@@ -738,9 +812,16 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
     stalePrimary: () => {
       primaryRevision = 1;
     },
-    matchNewTasks: () => {
-      tasks = tasks.map(() => next.image.platforms["linux/amd64"].manifest);
+    /** The runtime stack has changes again: an update leaves none. */
+    changeRuntimeAgain: () => void w.changesOf.set(runtimeName, runtimeChanges),
+    matchNewTasks: (running = next) => {
+      tasks = tasks.map(() => running.image.platforms["linux/amd64"].manifest);
     },
+    returnTasks: () => {
+      tasks = tasks.map(() => previous.image.platforms["linux/amd64"].manifest);
+    },
+    /** The runtime change set a return makes: the upgrade's, the other way. */
+    returnChanges: () => w.changesOf.set(runtimeName, runtimeChanges),
     foreignTask: () => {
       tasks[0] = `sha256:${sha("foreign image")}`;
     },
@@ -776,14 +857,14 @@ function world(candidate = next, bootstrap = false, legacyGateArchive = false, h
   };
 }
 
-async function adopted() {
+async function adopted(form?: "console") {
   const a = world();
   expect(await a.bell()).toMatchObject({ adoption: { release_sha256: a.w.rel.sha, phase: "settled" } });
   const runtime = await a.call({ op: "runtime" });
   expect(runtime, JSON.stringify(a.calls)).toMatchObject({
     running: expect.arrayContaining([expect.objectContaining({ component: "console" })]),
   });
-  const signed = await a.sign();
+  const signed = await a.sign(undefined, undefined, undefined, form);
   expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.release.sha } });
   expect(await a.call({ op: "runtime" })).toMatchObject({
     running: expect.arrayContaining([
@@ -1212,6 +1293,67 @@ describe("ECS release adoption through the installed gate", () => {
     });
   });
 
+  describe("with adoption history the index no longer allows", () => {
+    const planOf = (a: ReturnType<typeof world>, release_sha256: string) =>
+      a.call({ op: "plan", stack: "wardensec-hub", keeper_params: {}, index_chain: [], release_sha256 });
+
+    async function settledCandidate() {
+      const a = await adopted();
+      await a.bell(2);
+      a.matchNewTasks();
+      expect(await a.bell(afterWatch)).toMatchObject({
+        adoption: { phase: "settled", release_sha256: a.release.sha },
+      });
+      const third = a.addThird(adoptionImage(17, "v1.4.4", true));
+      return { a, third, all: [a.w.rel, a.release, third] };
+    }
+
+    it.each([
+      ["revoked", { revokes: ["v1.4.3"] }, "GATE_RELEASE_REVOKED"],
+      ["withdrawn", { withdraws: [16] }, "GATE_RELEASE_REVOKED"],
+      ["below the minimum", { minimum: 17 }, "GATE_INDEX_ROLLBACK"],
+    ] as const)("plans and delivers the upgrade off an adopted release now %s", async (_, over, code) => {
+      const { a, third, all } = await settledCandidate();
+      a.w.offerIndex(all, over as never);
+      expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.release.sha } });
+      expect(await planOf(a, a.release.sha)).toMatchObject({ ok: false, refusals: [{ code }] });
+      await a.sign(third, a.release);
+      const plan = await planOf(a, third.sha);
+      expect(plan, JSON.stringify(plan)).toMatchObject({ ok: true, op: "plan" });
+      await a.stage(third);
+      const row = await a.bell(2);
+      expect(row, JSON.stringify([row?.adoption, row?.refusals])).toMatchObject({
+        adoption: { release_sha256: third.sha, previous_sha256: a.release.sha, phase: "watching" },
+      });
+    });
+
+    it.each([
+      ["revoked", { revokes: ["v1.4.3"] }],
+      ["withdrawn", { withdraws: [16] }],
+    ] as const)("plans and delivers the return from an adopted release now %s", async (_, over) => {
+      const { a, all } = await settledCandidate();
+      a.w.offerIndex(all, over as never);
+      await a.sign(a.w.rel, a.release);
+      const plan = await planOf(a, a.w.rel.sha);
+      expect(plan, JSON.stringify(plan)).toMatchObject({ ok: true, op: "plan" });
+      await a.stage(a.w.rel);
+      const row = await a.bell(2);
+      expect(row, JSON.stringify([row?.adoption, row?.refusals])).toMatchObject({
+        adoption: { release_sha256: a.w.rel.sha, previous_sha256: a.release.sha, phase: "watching" },
+      });
+    });
+
+    it("never plans or delivers a signed target that is revoked", async () => {
+      const { a, third, all } = await settledCandidate();
+      a.w.offerIndex(all, { revokes: ["v1.4.4"] });
+      await a.sign(third, a.release);
+      expect(await planOf(a, third.sha)).toMatchObject({ ok: false, refusals: [{ code: "GATE_RELEASE_REVOKED" }] });
+      await a.stage(third);
+      await a.bell(2);
+      expect(a.w.live("runtime").ReleaseSha256).toBe(a.release.sha);
+    });
+  });
+
   it.each(["missingDefinitions", "missingTask", "missingDigest", "missingStackRelease", "missingStackImage"] as const)(
     "names missing ECS sweep evidence for %s",
     async (missing) => {
@@ -1357,6 +1499,802 @@ describe("ECS release adoption through the installed gate", () => {
       "Signed rollback",
       "ecs",
       updates.find((form) => form.get("StackName")?.includes(gateName)),
+    );
+  });
+
+  /** A setting signed on the newer release, whose settings file the older one does not hold. */
+  function signSessionHours({ w, release }: Pick<Awaited<ReturnType<typeof adopted>>, "w" | "release">) {
+    const params = Buffer.from(w.rel.contents.get("params.json") as Uint8Array).toString();
+    const { effect } = JSON.parse(params).templates["wardensec-edge.yaml"].SessionHours;
+    const change = {
+      stack: "edge",
+      name: "SessionHours",
+      before_sha256: sha(w.live("edge").SessionHours ?? ""),
+      after_sha256: sha("6"),
+      shown: "6",
+      effect,
+    };
+    const fields = { release_sha256: release.sha, changes: [change], expires: null };
+    const record = w.L.put("install.params", w.k.keeper, fields, { key: w.k });
+    w.syncLedger();
+    return record;
+  }
+
+  /** The newer release runs and is confirmed, and an approver has signed the return to the one before it. */
+  async function returning(
+    before: (a: Awaited<ReturnType<typeof adopted>>) => void = () => undefined,
+    form?: "console",
+  ) {
+    const a = await adopted(form);
+    await a.bell(2);
+    a.matchNewTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { release_sha256: a.release.sha, phase: "settled" } });
+    before(a);
+    const back = await a.sign(a.w.rel, a.release, undefined, form);
+    const runtime = a.w.stacks.get(runtimeName);
+    if (!runtime) throw new Error("runtime missing");
+    const mark = a.signedRequests.length;
+    const sent = () =>
+      (a.signedRequests.slice(mark) as { approval_sha256: string }[]).filter((r) => r.approval_sha256 === back);
+    return { ...a, back, runtime, sent };
+  }
+
+  it.each([
+    ["UPDATE_IN_PROGRESS", "GATE_STACK_IN_PROGRESS"],
+    ["UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "GATE_STACK_IN_PROGRESS"],
+    ["UPDATE_ROLLBACK_COMPLETE", "GATE_STACK_STUCK"],
+    ["UPDATE_ROLLBACK_FAILED", "GATE_STACK_STUCK"],
+  ])(
+    "holds a signed return while the console stack is %s after its wait, and sends it once settled",
+    async (at, code) => {
+      const a = await returning();
+      const gate = { ...a.w.live("gate") };
+      a.runtime.status = at;
+      const held = await a.bell(2);
+      expect(a.sent()).toEqual([]);
+      expect(a.w.live("gate")).toEqual(gate);
+      expect(held?.refusals[0]).toMatchObject({ code, detail: expect.stringContaining(`wardensec-ecs is ${at}`) });
+      expect(held?.adoption).toMatchObject({ record_sha256: a.back, phase: "applying", code });
+      // Neither setup's own delivery nor `warden rollback` goes round it, and the approval stays open.
+      const review = a.w.release.objects.find(({ key }) => key.startsWith(`stock/deployment-review/${a.w.rel.sha}/`));
+      const intents = JSON.parse(Buffer.from(review?.body ?? []).toString()) as DeploymentIntent[];
+      for (const intent of intents) {
+        const request = {
+          op: "apply",
+          intent: canon(intent),
+          approval_sha256: a.back,
+          intent_hashes: intents.map(deploymentIntentSha256),
+        };
+        expect(await a.call({ op: "deploy", request })).toMatchObject({ ok: false, refusals: [{ code }] });
+      }
+      for (const phase of ["plan", "apply"])
+        expect(await a.call({ op: "rollback", release_sha256: a.w.rel.sha, phase })).toMatchObject({
+          ok: false,
+          refusals: [{ code }],
+        });
+      expect(a.sent()).toEqual([]);
+      expect(a.w.release.latest(`gate/refusals/${a.back}.json`)).toBeUndefined();
+
+      a.runtime.status = "UPDATE_COMPLETE";
+      const on = await a.bell(3);
+      expect(a.sent()).not.toEqual([]);
+      expect(on?.refusals.map((r) => r.detail).join()).not.toContain("is held");
+      expect(a.w.live("gate")).not.toEqual(gate);
+    },
+  );
+
+  /** A second approver, whom every release now needs. Returns their approval of a record, at a time when one is given. */
+  function secondApprover({ L, k }: HeadWorld) {
+    const id = keeperId(2);
+    const expires = new Date(L.t + 6 * DAY).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const person = { keeper_id: id, email_hmac: "b".repeat(64), display: "CD" };
+    const invited = L.put("keeper.invite", k.keeper, { person, expires }, { key: k });
+    L.wait(DAY + 10 * MIN);
+    const second = newKey(id);
+    const accepted = L.enrolling("keeper.accept", id, Ledger.ref(invited), [second]);
+    const spki_sha256 = [sha(Buffer.from(second.spki, "base64url"))];
+    L.put("keeper.confirm", k.keeper, { ...Ledger.ref(accepted), spki_sha256 }, { key: k });
+    L.wait(3 * DAY + 10 * MIN);
+    L.put("quorum.set", k.keeper, { quorum: { quiet: 1, access: 1, root: 2, defend: 2 } }, { key: k });
+    L.wait(3 * DAY + 10 * MIN);
+    const approve = (target: Placed, lm = L.t + MIN) => L.put("approve", id, Ledger.ref(target), { key: second, lm });
+    return Object.assign(approve, { key: second });
+  }
+
+  // The fold applies a locked decision five minutes after its lock ends, and one without a lock at once.
+  it.each([
+    [-1, "return"],
+    [0, "return"],
+    [1, "return"],
+    [4, "return"],
+    [5, "repair"],
+  ] as const)(
+    "reads one release in force when a repair is approved %i minutes after a return's lock ends",
+    async (offset, last) => {
+      const a = await adopted();
+      const { L, k } = a.w;
+      const approve = secondApprover(a.w);
+      const newest = (body_sha256: string) => {
+        if (L.head?.body_sha256 !== body_sha256) throw new Error("the adoption is not the newest record");
+        return L.head;
+      };
+      // The Console's form of the return waits an hour with two approvers. The repair names its own release's facts.
+      const back = L.put(
+        "release.adopt",
+        k.keeper,
+        {
+          version: a.w.rel.m.release.slice(1),
+          release_sha256: a.w.rel.sha,
+          kernel_sha256: a.w.rel.m.files["authority-kernel.js"]?.sha256 as string,
+          guards: a.w.rel.m.guards as Json,
+          trust: trustHashes(ownTrust()) as Json,
+        },
+        { key: k },
+      );
+      const repair = newest(await a.sign(a.release, a.release, MIN));
+      const lockEnds = approve(back).lm + 60 * MIN;
+      approve(repair, lockEnds + offset * MIN);
+      L.wait(DAY);
+      a.w.syncLedger();
+
+      // The derivations the install service stored: the repair is compared with the release it repairs.
+      const manifests = new Map(
+        a.w.release.objects
+          .filter(({ key }) => key.startsWith("gate/derived/"))
+          .map(({ body }) => [createHash("sha256").update(body).digest("hex"), body] as const),
+      );
+      const release = {
+        release_sha256: a.w.rel.sha,
+        kernel_sha256: "b".repeat(64),
+        params_sha256: a.w.rel.m.params_sha256,
+      };
+      const state = fold(L.input({ sts_account_id: ACCOUNT, trust: { models: [], release, manifests } }), L.now());
+      const decision = (placed: Placed) => state.decisions.find((d) => d.body_sha256 === placed.body_sha256);
+      expect(state.refused).toEqual([]);
+      expect(decision(back)).toMatchObject({ status: "applied", lock_s: 3600, effective_at: lockEnds });
+      expect(decision(repair)).toMatchObject({
+        status: "applied",
+        lock_s: 0,
+        effective_at: lockEnds + offset * MIN,
+      });
+      const [inForce, other] = last === "return" ? [a.w.rel, a.release] : [a.release, a.w.rel];
+      expect(state.trust.adopted?.release_sha256).toBe(inForce.sha);
+      expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: inForce.sha } });
+
+      const stocked = { get: (key: string) => Promise.resolve(a.w.release.latest(key)?.body ?? null) };
+      const loaded = new Map<string, ReturnType<typeof releaseFacts>>();
+      for (const { sha: hash } of [a.w.rel, a.release]) {
+        const checked = await verifyStocked(stocked, hash, FIXTURE_ROOT_1, true);
+        if (!checked.ok) throw new Error("unverified release");
+        loaded.set(hash, releaseFacts(checked.release));
+      }
+      const facts = (hash: string) => loaded.get(hash) ?? null;
+      const { adoptions } = state.install_records;
+      expect(bindingAdoption(adoptions, (hash) => loaded.has(hash), facts)).toMatchObject({
+        ok: true,
+        binding: { adoption: { release_sha256: inForce.sha } },
+        void: [],
+      });
+      const applier = (hash: string) => bindingDeploymentSequence(stocked, FIXTURE_ROOT_1, adoptions, hash, true);
+      expect(await applier(inForce.sha)).toBe(inForce.m.seq);
+      expect(await applier(other.sha)).toBeNull();
+
+      const consent = (hash: string) => {
+        const target = facts(hash);
+        if (target === null) throw new Error("unread release");
+        return decideConsent({
+          mode: "signed",
+          plan: { kind: "stack", stack: "hub" },
+          target,
+          adopted: target,
+          running: [],
+          facts,
+          adoptions,
+          vouched: (named) => loaded.has(named),
+          index_minimum: 1,
+          derived: null,
+          param_new: [],
+          defend_enabled: false,
+          defend_licensed: false,
+        });
+      };
+      expect(consent(inForce.sha)).toMatchObject({ ok: true, lane: "adopted", executable: true });
+      expect(consent(other.sha)).toMatchObject({ ok: false, refusals: [{ code: "GATE_FOLD_DEGRADED" }] });
+
+      // v0.1.0 lists the applied adoptions where they were signed, and the repair was signed after the return.
+      const signedLast = ({ decisions }: typeof state) =>
+        decisions.filter((d) => d.kind === "release.adopt" && d.status === "applied").at(-1)?.body_sha256;
+      expect(signedLast(state)).toBe(repair.body_sha256);
+      const plan = () => a.call({ op: "rollback", release_sha256: a.w.rel.sha, phase: "plan" });
+      expect(await plan()).toMatchObject({
+        ok: false,
+        refusals: [
+          {
+            code: "GATE_NEEDS_ADOPTION",
+            detail: expect.stringContaining(last === "return" ? "in the order they were signed" : "approve this exact"),
+          },
+        ],
+      });
+      if (last !== "return") return;
+      // As the refusal says: the newer release once more, and then the return.
+      let again = repair;
+      for (const [target, from] of [
+        [a.release, a.w.rel],
+        [a.w.rel, a.release],
+      ] as const) {
+        again = newest(await a.sign(target, from, MIN));
+        approve(again);
+        L.wait(DAY);
+        a.w.syncLedger();
+      }
+      const signed = fold(L.input({ sts_account_id: ACCOUNT, trust: { models: [], release, manifests } }), L.now());
+      expect(signed.trust.adopted?.release_sha256).toBe(a.w.rel.sha);
+      expect(signedLast(signed)).toBe(again.body_sha256);
+      expect(await plan()).toMatchObject({ ok: true, release: { release_sha256: a.w.rel.sha, seq: a.w.rel.m.seq } });
+    },
+  );
+
+  it("holds a return that a repair signed after it overtook, then delivers the one approved again", async () => {
+    const a = await adopted();
+    await a.bell(2);
+    a.matchNewTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled" } });
+    const { L } = a.w;
+    const approve = secondApprover(a.w);
+    const waiting = async (target: typeof a.release, from: typeof a.release) => {
+      const body_sha256 = await a.sign(target, from, MIN);
+      const placed = L.head;
+      if (placed?.body_sha256 !== body_sha256) throw new Error("the adoption is not the newest record");
+      return placed;
+    };
+    const overtaken = await waiting(a.w.rel, a.release);
+    const repair = await waiting(a.release, a.release);
+    const effect = (target: Placed) => {
+      approve(target);
+      L.wait(2 * DAY);
+      a.w.syncLedger();
+    };
+    effect(repair);
+    effect(overtaken);
+    expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.w.rel.sha } });
+    const gate = { ...a.w.live("gate") };
+    const mark = a.signedRequests.length;
+    // The older release would take the repair for the adoption in force, because it was signed last.
+    const early = await a.bell(2);
+    const code = "GATE_NEEDS_ADOPTION";
+    expect(early?.refusals[0]).toMatchObject({ code });
+    expect(early?.adoption).toMatchObject({ record_sha256: overtaken.body_sha256, phase: "applying", code });
+    const plan = { op: "rollback", release_sha256: a.w.rel.sha, phase: "plan" };
+    expect(await a.call(plan)).toMatchObject({ ok: false, refusals: [{ code }] });
+    expect(a.signedRequests.slice(mark)).toEqual([]);
+
+    // The return alone, approved again, is the last in both orders too.
+    const back = await waiting(a.w.rel, a.w.rel);
+    effect(back);
+    expect(await a.call(plan)).toMatchObject({ ok: true, release: { release_sha256: a.w.rel.sha, seq: 15 } });
+
+    const runtime = a.w.stacks.get(runtimeName);
+    if (!runtime) throw new Error("runtime missing");
+    runtime.status = "UPDATE_ROLLBACK_COMPLETE";
+    const held = await a.bell(2);
+    expect(held?.refusals[0]).toMatchObject({ code: "GATE_STACK_STUCK" });
+    expect(held?.adoption).toMatchObject({
+      record_sha256: back.body_sha256,
+      release_sha256: a.w.rel.sha,
+      phase: "applying",
+      code: "GATE_STACK_STUCK",
+    });
+    expect(a.signedRequests.slice(mark)).toEqual([]);
+    expect(a.w.live("gate")).toEqual(gate);
+
+    // The newer release is revoked meanwhile. It is history by now, so the return off it still goes on.
+    a.w.offerIndex([a.w.rel, a.release], { revokes: ["v1.4.3"] });
+    runtime.status = "UPDATE_COMPLETE";
+    a.changeRuntimeAgain();
+    await a.bell(3);
+    const on = await a.bell(4);
+    expect(on?.adoption, JSON.stringify(on?.refusals)).toMatchObject({
+      record_sha256: back.body_sha256,
+      release_sha256: a.w.rel.sha,
+      phase: "watching",
+    });
+    a.matchNewTasks(previous);
+    const done = await a.bell(4 + afterWatch);
+    expect(done?.adoption, JSON.stringify(done?.refusals)).toMatchObject({
+      record_sha256: back.body_sha256,
+      release_sha256: a.w.rel.sha,
+      phase: "settled",
+    });
+    // Nothing went out under the repair or the first return.
+    const sent = a.signedRequests.slice(mark) as { approval_sha256: string }[];
+    expect(new Set(sent.map((r) => r.approval_sha256))).toEqual(new Set([back.body_sha256]));
+  });
+
+  it.each([
+    ["console", "withdrawn"],
+    ["distribution", "lapsed"],
+    ["console", "applied"],
+    ["distribution", "applied"],
+  ] as const)(
+    "holds a return while a %s repair signed before it waits for its second approver, until it is %s",
+    async (form, end) => {
+      const a = await adopted();
+      await a.bell(2);
+      a.matchNewTasks();
+      expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled" } });
+      const { L, k } = a.w;
+      const approve = secondApprover(a.w);
+      const newest = () => {
+        if (L.head === null) throw new Error("no record");
+        return L.head;
+      };
+      if (form === "distribution") await a.sign(a.release, a.release, MIN);
+      else {
+        const named = {
+          version: a.release.m.release.slice(1),
+          release_sha256: a.release.sha,
+          kernel_sha256: a.release.m.files["authority-kernel.js"]?.sha256 as string,
+          guards: a.release.m.guards as Json,
+          trust: trustHashes(ownTrust()) as Json,
+        };
+        L.put("release.adopt", k.keeper, named, { key: k });
+      }
+      const repair = newest();
+      await a.sign(a.w.rel, a.release, MIN);
+      const back = newest();
+      approve(back);
+      L.wait(2 * DAY);
+      a.w.syncLedger();
+      expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.w.rel.sha } });
+
+      const gate = { ...a.w.live("gate") };
+      const mark = a.signedRequests.length;
+      const sent = () =>
+        (a.signedRequests.slice(mark) as { approval_sha256: string }[]).filter(
+          (r) => r.approval_sha256 === back.body_sha256,
+        );
+      const code = "GATE_NEEDS_ADOPTION";
+      const refusal = { code, detail: expect.stringContaining(WAIT_WORDS.pending) };
+      const held = await a.bell(2);
+      expect(held?.refusals[0]).toMatchObject(refusal);
+      expect(held?.adoption).toMatchObject({ record_sha256: back.body_sha256, phase: "applying", code });
+      const plan = { op: "rollback", release_sha256: a.w.rel.sha, phase: "plan" };
+      expect(await a.call(plan)).toMatchObject({ ok: false, refusals: [refusal] });
+      expect(sent()).toEqual([]);
+      expect(a.w.live("gate")).toEqual(gate);
+
+      if (end === "withdrawn") L.put("withdraw", k.keeper, Ledger.ref(repair), { key: k, link: "anchor" });
+      if (end === "applied") approve(repair);
+      L.wait(end === "lapsed" ? 6 * DAY : 2 * DAY);
+      a.w.syncLedger();
+      await a.bell(3);
+      if (end === "applied") {
+        // The newer release is in force again, and the older install service never took over.
+        expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.release.sha } });
+        expect(sent()).toEqual([]);
+        expect(a.w.live("gate")).toEqual(gate);
+        return;
+      }
+      expect(await a.call(plan)).toMatchObject({ ok: true, release: { release_sha256: a.w.rel.sha } });
+      expect(sent()).not.toEqual([]);
+      expect(a.w.live("gate")).not.toEqual(gate);
+    },
+  );
+
+  /** The newer release, or a third one, runs and is confirmed, and every release needs two approvers from here on. */
+  async function paired(image?: ReturnType<typeof adoptionImage>) {
+    const a = await adopted();
+    await a.bell(2);
+    a.matchNewTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled" } });
+    let running = a.release;
+    if (image !== undefined) {
+      running = a.addThird(image);
+      await a.sign(running, a.release);
+      await a.stage(running);
+      await a.bell(2);
+      a.matchNewTasks(image);
+      expect(await a.bell(afterWatch)).toMatchObject({ adoption: { release_sha256: running.sha, phase: "settled" } });
+    }
+    const approve = secondApprover(a.w);
+    const { L } = a.w;
+    const waiting = async (target: typeof a.release, from: typeof a.release, form?: "console") => {
+      await a.sign(target, from, MIN, form);
+      if (L.head === null) throw new Error("no record");
+      return L.head;
+    };
+    const wait = (ms: number) => {
+      L.wait(ms);
+      a.w.syncLedger();
+    };
+    const mark = a.signedRequests.length;
+    const sent = () => (a.signedRequests.slice(mark) as { approval_sha256: string }[]).map((r) => r.approval_sha256);
+    const gate = { ...a.w.live("gate") };
+    /** The return under `back` is held for another adoption, and the older install service was not sent. */
+    const expectHeld = async (back: Placed, words: string, minutes = 2) => {
+      const refusal = { code: "GATE_NEEDS_ADOPTION", detail: expect.stringContaining(words) };
+      const held = await a.bell(minutes);
+      expect(held?.refusals[0]).toMatchObject(refusal);
+      expect(held?.adoption).toMatchObject({ record_sha256: back.body_sha256, phase: "applying", code: refusal.code });
+      const plan = { op: "rollback", release_sha256: a.w.rel.sha, phase: "plan" };
+      expect(await a.call(plan, L.t + minutes * MIN)).toMatchObject({ ok: false, refusals: [refusal] });
+      expect(sent()).not.toContain(back.body_sha256);
+      expect(a.w.live("gate")).toEqual(gate);
+    };
+    const expectSent = async (back: Placed) => {
+      await a.bell(3);
+      expect(sent().at(-1)).toBe(back.body_sha256);
+      expect(a.w.live("gate").GateZipSha256).toBe(zip(a.w.rel));
+    };
+    return { ...a, running, approve, waiting, wait, sent, expectHeld, expectSent };
+  }
+
+  describe.each(["console", "distribution"] as const)("a %s return that an older one overtook", (form) => {
+    it.each([
+      ["16", undefined],
+      ["17", adoptionImage(17, "v1.4.4", true)],
+    ] as const)("is not delivered as an upgrade over sequence %s, which still runs", async (_, image) => {
+      const a = await paired(image);
+      const as = form === "console" ? form : undefined;
+      const oldest = a.w.addRelease({ ...adoptionImage(14, "v1.4.1", true).opts });
+      const back = await a.waiting(a.w.rel, a.running, as);
+      const further = await a.waiting(oldest, a.running, as);
+      a.approve(further);
+      a.wait(2 * HOUR);
+      await a.bell(1);
+      expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: oldest.sha } });
+      a.approve(back);
+      a.wait(2 * HOUR);
+      expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.w.rel.sha } });
+      await a.expectHeld(back, "in the order they were signed");
+
+      // As the refusal says: the newer release once more, and then the return.
+      let again = back;
+      for (const [target, from] of [
+        [a.running, a.w.rel],
+        [a.w.rel, a.running],
+      ] as const) {
+        again = await a.waiting(target, from, as);
+        a.approve(again);
+        a.wait(2 * HOUR);
+      }
+      await a.expectSent(again);
+    });
+
+    // The approver can still act until the true time reaches the end, and a clock half a minute ahead is within bounds.
+    it.each(["a pending repair", "a reversible veto"] as const)(
+      "waits for the end of %s by the earliest true time, not by a clock that runs ahead",
+      async (what) => {
+        const a = await paired();
+        const { key } = a.approve;
+        const repair = await a.waiting(a.release, a.release, form === "console" ? form : undefined);
+        const back = await a.waiting(a.w.rel, a.release);
+        a.approve(back);
+        a.wait(2 * DAY);
+        const fields = { ...Ledger.ref(repair), reason: "Not now." };
+        const pending = what === "a pending repair";
+        const ends = pending
+          ? repair.lm + 7 * DAY
+          : a.w.L.put("veto", key.keeper, fields, { key, link: "anchor" }).lm + DAY;
+        a.wait(ends - 15_000 - a.w.L.t);
+        a.applierAhead(30);
+        const words = pending ? WAIT_WORDS.pending : WAIT_WORDS.vetoed;
+        await a.expectHeld(back, words, 0.5);
+
+        // An install service with a clock that is wrong by more sends it. The applier reads the ledger and AWS time.
+        const updates = () => a.w.executed.filter(({ stack }) => stack === gateName).length;
+        const before = updates();
+        await a.bell(5);
+        expect(a.sent().length).toBeGreaterThan(0);
+        expect(updates()).toBe(before);
+        expect(a.w.live("gate").GateZipSha256).not.toBe(zip(a.w.rel));
+
+        a.wait(16_000);
+        a.applierAhead(0);
+        await a.expectSent(back);
+      },
+    );
+  });
+
+  it("holds a return while two later adoptions are in their wait, and sends it once they are resolved", async () => {
+    const a = await paired();
+    const { L, k } = a.w;
+    const back = await a.waiting(a.w.rel, a.release, "console");
+    const repair = await a.waiting(a.release, a.w.rel, "console");
+    const again = await a.waiting(a.w.rel, a.release, "console");
+    a.approve(back);
+    a.wait(2 * HOUR);
+    expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.w.rel.sha } });
+    const { lm } = a.approve(again);
+    a.approve(repair, lm + 15 * MIN);
+    a.wait(5 * MIN);
+    await a.expectHeld(back, WAIT_WORDS.locked);
+
+    L.put("withdraw", k.keeper, Ledger.ref(repair), { key: k, link: "anchor" });
+    a.wait(MIN);
+    await a.expectHeld(back, WAIT_WORDS.locked);
+    a.wait(2 * HOUR);
+    await a.expectSent(again);
+  });
+
+  it.each(["console", "distribution"] as const)(
+    "holds a return while the veto of a %s repair can still be reversed, and sends it after that",
+    async (form) => {
+      const a = await paired();
+      const repair = await a.waiting(a.release, a.release, form === "console" ? form : undefined);
+      const back = await a.waiting(a.w.rel, a.release);
+      a.approve(back);
+      a.wait(2 * DAY);
+      const { key } = a.approve;
+      const veto = a.w.L.put(
+        "veto",
+        key.keeper,
+        { ...Ledger.ref(repair), reason: "Not now." },
+        { key, link: "anchor" },
+      );
+      a.wait(HOUR);
+      await a.expectHeld(back, WAIT_WORDS.vetoed);
+      a.wait(veto.lm + DAY - 10 * MIN - a.w.L.t);
+      await a.expectHeld(back, WAIT_WORDS.vetoed);
+      a.wait(20 * MIN);
+      await a.expectSent(back);
+    },
+  );
+
+  it.each(["without", "with"] as const)(
+    "judges a return approved a second time %s a deployment plan by the approval the older release reads",
+    async (plan) => {
+      const a = await returning();
+      const { L, k } = a.w;
+      const gate = { ...a.w.live("gate") };
+      if (plan === "with") {
+        const again = await a.sign(a.w.rel, a.w.rel, undefined, "console");
+        const on = await a.bell(2);
+        expect(on?.refusals.map((r) => r.detail).join()).not.toContain("is held");
+        expect(a.sent()).toEqual([]);
+        expect(a.signedRequests.at(-1)).toMatchObject({ approval_sha256: again });
+        expect(a.w.live("gate").GateZipSha256).toBe(zip(a.w.rel));
+        a.changeRuntimeAgain();
+        await a.bell(3);
+        a.matchNewTasks(previous);
+        expect(await a.bell(4 + afterWatch)).toMatchObject({ adoption: { record_sha256: again, phase: "settled" } });
+        return;
+      }
+      L.put(
+        "release.adopt",
+        k.keeper,
+        {
+          version: a.w.rel.m.release.slice(1),
+          release_sha256: a.w.rel.sha,
+          kernel_sha256: a.w.rel.m.files["authority-kernel.js"]?.sha256 as string,
+          guards: a.w.rel.m.guards as Json,
+          trust: trustHashes(ownTrust()) as Json,
+        },
+        { key: k },
+      );
+      L.wait(4 * DAY);
+      a.w.syncLedger();
+      const held = await a.bell(2);
+      expect(a.sent()).toEqual([]);
+      expect(a.w.live("gate")).toEqual(gate);
+      expect(held?.refusals[0]).toMatchObject({
+        code: "GATE_NEEDS_ADOPTION",
+        detail: expect.stringContaining("this plan was approved in another one"),
+      });
+    },
+  );
+
+  const isAction = (req: HttpRequest, action: string, stack: string) => {
+    if (!req.host.startsWith("cloudformation.")) return false;
+    const form = new URLSearchParams(req.body.toString());
+    return form.get("Action") === action && (form.get("StackName") ?? "").includes(stack);
+  };
+
+  /** Signs a setting on the newer release when `when` first holds of a request, before that request is answered. */
+  function signSettingWhen(a: Awaited<ReturnType<typeof returning>>, when: (req: HttpRequest) => boolean) {
+    let signed = false;
+    a.onRequest((req) => {
+      if (signed || !when(req)) return;
+      signed = true;
+      signSessionHours(a);
+    });
+    return () => signed;
+  }
+
+  it.each([
+    ["reconcile", 1],
+    ["reconcile", 2],
+    ["reconcile", 3],
+    ["deploy", 1],
+  ] as const)(
+    "holds a return when a setting is signed during a %s, at read %i of the console stack",
+    async (op, nth) => {
+      const a = await returning(undefined, "console");
+      const gate = { ...a.w.live("gate") };
+      let reads = 0;
+      const signed = signSettingWhen(a, (req) => isAction(req, "DescribeStacks", runtimeName) && ++reads === nth);
+      if (op === "deploy") {
+        const review = a.w.release.objects.find(({ key }) => key.startsWith(`stock/deployment-review/${a.w.rel.sha}/`));
+        const intents = JSON.parse(Buffer.from(review?.body ?? []).toString()) as DeploymentIntent[];
+        const intent = intents.find(({ target }) => target.name === gateName);
+        if (intent === undefined) throw new Error("no Gate update");
+        const intent_hashes = intents.map(deploymentIntentSha256);
+        const request = { op: "apply", intent: canon(intent), approval_sha256: a.back, intent_hashes };
+        expect(await a.call({ op: "deploy", request })).toMatchObject({
+          ok: false,
+          refusals: [{ code: "ROLLBACK_SCHEMA" }],
+        });
+      } else {
+        const held = await a.bell(2);
+        expect(held?.adoption).toMatchObject({ record_sha256: a.back, phase: "applying", code: "ROLLBACK_SCHEMA" });
+      }
+      expect(signed()).toBe(true);
+      expect(a.sent()).toEqual([]);
+      expect(a.w.live("gate")).toEqual(gate);
+      expect(a.w.release.latest(`gate/refusals/${a.back}.json`)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["when it is asked", (req: HttpRequest) => req.path.endsWith("/wardensec-applier/invocations")],
+    ["before it executes the change set", (req: HttpRequest) => isAction(req, "CreateChangeSet", gateName)],
+  ] as const)("the applier refuses a return whose setting was signed after the last check, %s", async (_, when) => {
+    const a = await returning(undefined, "console");
+    const gate = { ...a.w.live("gate") };
+    const updates = () => a.w.executed.filter(({ stack }) => stack === gateName).length;
+    const before = updates();
+    const signed = signSettingWhen(a, when);
+    await a.bell(2);
+    expect(signed()).toBe(true);
+    // Gate had already sent it, and the applier read the ledger again.
+    expect(a.sent().length).toBeGreaterThan(0);
+    expect(updates()).toBe(before);
+    expect(a.w.live("gate")).toEqual(gate);
+    // The approval stays open, and the newer install service says from now on why it is held.
+    expect(a.w.release.latest(`gate/refusals/${a.back}.json`)).toBeUndefined();
+    const held = await a.bell(3);
+    expect(held?.adoption).toMatchObject({ record_sha256: a.back, phase: "applying", code: "ROLLBACK_SCHEMA" });
+    expect(updates()).toBe(before);
+  });
+
+  it("holds an older release never adopted before while the newer one's files are unread", async () => {
+    const a = await adopted();
+    await a.bell(2);
+    a.matchNewTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled" } });
+    const older = a.w.addRelease({ ...next.opts, seq: 14, release: "v1.4.1", salt: "older" });
+    const back = await a.sign(older, a.release);
+    const mark = a.signedRequests.length;
+    const { objects } = a.w.release;
+    const kept = objects.filter(({ key }) => !key.startsWith("stock/") || !key.includes(a.release.sha));
+    expect(kept.length).toBeLessThan(objects.length);
+    objects.splice(0, objects.length, ...kept);
+    const held = await a.bell(2);
+    expect(held?.refusals[0]).toMatchObject({
+      code: "GATE_ADOPT_HEALTH_UNPROVEN",
+      detail: expect.stringContaining("Could not confirm the release history"),
+    });
+    expect(held?.adoption).toMatchObject({ record_sha256: back, phase: "applying" });
+    expect(a.signedRequests.slice(mark)).toEqual([]);
+  });
+
+  it("judges the console stack again before the install service's own update, after the other requests", async () => {
+    const a = await returning();
+    const gateUpdates = () => a.w.executed.filter(({ stack }) => stack === gateName).length;
+    const before = gateUpdates();
+    let reads = 0;
+    const { status } = a.runtime;
+    Object.defineProperty(a.runtime, "status", {
+      configurable: true,
+      get: () => (++reads === 1 ? status : "UPDATE_ROLLBACK_COMPLETE"),
+      set: () => undefined,
+    });
+    const held = await a.bell(2);
+    expect(reads).toBeGreaterThan(1);
+    expect(gateUpdates()).toBe(before);
+    expect(held?.adoption).toMatchObject({ record_sha256: a.back, code: "GATE_STACK_STUCK" });
+  });
+
+  it("holds a return signed outside the console after a setting the older release cannot read", async () => {
+    const a = await returning(signSessionHours);
+    const held = await a.bell(2);
+    expect(a.sent()).toEqual([]);
+    expect(held?.refusals[0]).toMatchObject({ code: "ROLLBACK_SCHEMA" });
+    expect(held?.adoption).toMatchObject({ record_sha256: a.back, code: "ROLLBACK_SCHEMA" });
+  });
+
+  it("holds a return that away mode kept waiting, after a setting signed meanwhile on the newer release", async () => {
+    let until = "";
+    const a = await returning(({ w }) => {
+      until = iso(w.L.t + 20 * DAY);
+      setAway(w.L, w.k, until, null);
+    });
+    const { L } = a.w;
+    // The return's own wait is over, and the newer release is still in force.
+    expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.release.sha } });
+    signSessionHours(a);
+    setAway(L, a.w.k, null, until);
+    L.wait(13 * HOUR);
+    a.w.syncLedger();
+    expect(await a.call({ op: "status" })).toMatchObject({ adopted: { release_sha256: a.w.rel.sha } });
+    const held = await a.bell(2);
+    expect(a.sent()).toEqual([]);
+    expect(held?.refusals[0]).toMatchObject({ code: "ROLLBACK_SCHEMA" });
+    expect(held?.adoption).toMatchObject({ record_sha256: a.back, code: "ROLLBACK_SCHEMA" });
+  });
+
+  it("still delivers a newer release while the console stack is rolled back", async () => {
+    const a = await adopted();
+    const live = a.w.stacks.get(runtimeName);
+    if (!live) throw new Error("runtime missing");
+    live.status = "UPDATE_ROLLBACK_COMPLETE";
+    const j = await a.bell(2);
+    expect(j?.adoption, JSON.stringify(j?.refusals)).toMatchObject({
+      phase: "watching",
+      release_sha256: a.release.sha,
+    });
+    expect(a.w.live("runtime").ReleaseSha256).toBe(a.release.sha);
+  });
+
+  it("settles the upgrade from v0.1.0's ECS template to this one, and the signed return, each held to its own gate's render", async () => {
+    const a = world(next, false, false, "ecs", true);
+    const v010 = a.w.rel;
+    const template = (release: typeof v010) => Buffer.from(release.contents.get("wardensec-ecs.yaml") ?? []).toString();
+    expect(template(v010)).toBe(Buffer.from(V010_ECS_TEMPLATE).toString());
+    expect(template(a.release)).not.toBe(template(v010));
+    const runtimeSubmissions = () =>
+      a.signedRequests
+        .map((r) => JSON.parse((r as { intent: string }).intent) as DeploymentIntent)
+        .filter((intent) => intent.target.name === runtimeName)
+        .map((intent) => intent.template_sha256);
+    // The hub and gate plans always say here that a person deploys them; the runtime's must say nothing.
+    const refused = (j: Awaited<ReturnType<typeof a.bell>>) => [
+      ...(j?.refusals ?? []).filter(({ detail }) => !/^(hub|gate) plan: /.test(detail)),
+      ...(j?.plans ?? []).filter(({ stack }) => stack !== "hub" && stack !== "gate").flatMap((plan) => plan.refusals),
+      ...(j?.records ?? []).flatMap((record) => record.refusal ?? []),
+    ];
+
+    expect(await a.bell()).toMatchObject({ adoption: { phase: "settled", release_sha256: v010.sha } });
+    await a.sign();
+    // The v0.1.0 gate is still the one installed. It waits for its successor and judges nothing it cannot render.
+    const waiting = await a.bell(2);
+    expect(waiting?.adoption?.phase).not.toBe("settled");
+    expect(JSON.stringify(waiting)).not.toContain("GATE_MANIFEST_DISAGREES");
+    expect(runtimeSubmissions()).toEqual([]);
+
+    await a.stage();
+    const upgraded = await a.bell(3);
+    expect(upgraded, JSON.stringify([a.calls.slice(-5), refused(upgraded)])).toMatchObject({
+      adoption: { phase: "watching", release_sha256: a.release.sha },
+    });
+    expect(refused(upgraded)).toEqual([]);
+    expect(a.w.live("runtime").ReleaseSha256).toBe(a.release.sha);
+    a.matchNewTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled", release_sha256: a.release.sha } });
+
+    a.returnChanges();
+    await a.sign(v010, a.release);
+    // The way back waits the same way: this gate is still the one installed, and v0.1.0's is not staged yet.
+    const leaving = await a.bell(2);
+    expect(leaving?.adoption).not.toMatchObject({ phase: "settled", release_sha256: v010.sha });
+    expect(JSON.stringify(leaving)).not.toContain("GATE_MANIFEST_DISAGREES");
+    expect(runtimeSubmissions()).toEqual([a.release.m.files["wardensec-ecs.yaml"]?.sha256]);
+
+    await a.stage(v010);
+    const returned = await a.bell(3);
+    expect(returned, JSON.stringify([a.calls.slice(-5), refused(returned)])).toMatchObject({
+      adoption: { phase: "watching", release_sha256: v010.sha },
+    });
+    expect(refused(returned)).toEqual([]);
+    expect(a.w.live("runtime")).toMatchObject({ ReleaseSha256: v010.sha, ImageDigest: previous.image.index });
+    a.returnTasks();
+    expect(await a.bell(afterWatch)).toMatchObject({ adoption: { phase: "settled", release_sha256: v010.sha } });
+    expect(await a.call({ op: "runtime" }, a.w.L.t + (afterWatch + 1) * MIN)).toMatchObject({
+      settled_sha256: v010.sha,
+      health: "ok",
+    });
+    expect(runtimeSubmissions()).toEqual(
+      [a.release, v010].map((release) => release.m.files["wardensec-ecs.yaml"]?.sha256),
     );
   });
 
@@ -1733,7 +2671,7 @@ it("shows the same interrupted signature on Install and Ledger, including after 
   w.liveGate = original;
   await a.bell(32);
 
-  const scope = `Runs on the setup machine with an AWS administrator session. · Install ${h.deps.config.config.instance_id} · Account ${ACCOUNT}`;
+  const scope = `Runs on the setup machine with an AWS administrator session. First set WARDEN_ROOT_SHA256 (the root SHA-256 that your CLI prints for version --trust) and WARDEN_RELEASE (the release tag to run, such as v0.1.0). · Install ${h.deps.config.config.instance_id} · Account ${ACCOUNT}`;
   const command = (text: string, identity: string) =>
     `<div class="command-snippet"><details open><summary><span class="terminal-command"><span class="muted">${identity}</span></span></summary>\n<pre class="panel-head"><code class="mono">${text}</code> <button type="button" data-copy>Copy</button></pre></details></div>`;
   const trust = command("warden version --trust", "Runs on your machine with local files. No AWS permissions needed.");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadRelease, loadStoredIndex, type ReleaseStore } from "../gate/release-load.js";
+import { checkStocked, loadRelease, type ReleaseStore } from "../gate/release-load.js";
 import { loadReleaseDir } from "../setup/release-dir.js";
 import { CHAIN_ROOT1, CHAIN_ROOT2 } from "./__fixtures__/chain.js";
 import { dualOne, dualTwo, signatures } from "./__fixtures__/dual.js";
@@ -115,7 +115,15 @@ describe("hybrid release directory and stocked gate", () => {
     const first = await load();
     expect(first).toMatchObject({ ok: true, stored: [1] });
     if (!first.ok) throw new Error(first.detail);
-    expect(await loadStoredIndex(store, first.roots)).toMatchObject({ serial: 1 });
+    expect(
+      await checkStocked(store, {
+        release_sha256: sha,
+        index_chain: [],
+        builtInRoot: dualOne,
+        now: aged,
+        storedIndexOnly: true,
+      }),
+    ).toMatchObject({ ok: true, index: { serial: 1 } });
   });
   for (const path of ["root/2.txt", "index.txt", "release.txt"]) {
     for (const family of ["wdr", "wdp"]) {

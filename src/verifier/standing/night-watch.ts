@@ -33,7 +33,6 @@
 // The time box of every act a firing names runs to 2 hours after the window's end, at most 12 hours.
 // No model output reaches any of this. The caller writes one ledger entry per target the decision names.
 
-import { claimSlot, type SlotStore } from "../../authority/kernel/caps.js";
 import type { AwsInstant } from "../../authority/kernel/clock.js";
 import {
   NIGHT_WATCH_BOUNDS,
@@ -58,9 +57,10 @@ import {
   USER_QUARANTINE,
 } from "./derive.js";
 import {
+  claimFiring,
   type Delivered,
-  eventSlotKey,
   type FiringBase,
+  type FiringSlots,
   type HoldReason,
   type JudgeFacts,
   type LedgerEvent,
@@ -374,7 +374,7 @@ export async function evaluateNightWatch(
   trigger: Delivered,
   offspring: readonly Delivered[],
   ctx: NightWatchContext,
-  store: SlotStore,
+  store: FiringSlots,
 ): Promise<NightDecision> {
   const { order } = ctx;
   const alarms: OrderAlarm[] = [...(ctx.witness_alarms ?? [])];
@@ -546,7 +546,7 @@ export async function evaluateNightWatch(
     return { outcome: "rehearse", trigger: rule, creator, fire, held, too_old: tooOld, slots: [], alarms };
   }
 
-  // 10. Once per event, then the night's budget and the backstop.
+  // 10. The night's budget and the backstop, then once per event.
   const held_ = (why: HoldReason, slots: readonly string[]): NightDecision => ({
     outcome: "hold",
     trigger: rule,
@@ -560,46 +560,20 @@ export async function evaluateNightWatch(
   // A firing that holds every target claims nothing, so it never stops another order acting on the same event (no
   // target is left to take the reason).
   if (fire.length === 0) return held_("store_failed", []);
-  const once = await claimSlot(store, [eventSlotKey(view.event_id.slice(2))]);
-  if (!once.ok) return once.reason === "cap_hit" ? ignore("already_claimed") : held_("store_failed", []);
-  const spent = [once.key];
-  // Each other offspring event once, too: one already claimed by another order or firing is not acted on again.
-  for (let i = fire.length - 1; i >= 0; i -= 1) {
-    const t = fire[i] as NightTarget;
-    if (t.event.event_id === view.event_id.slice(2)) continue;
-    const r = await claimSlot(store, [eventSlotKey(t.event.event_id)]);
-    if (r.ok) spent.push(r.key);
-    else if (r.reason === "cap_hit") fire.splice(i, 1);
-    else return held_("store_failed", spent);
-  }
-  if (fire.length === 0) {
-    return {
-      outcome: "hold",
-      trigger: rule,
-      creator,
-      fire,
-      held,
-      too_old: tooOld,
-      slots: spent,
-      alarms: [...alarms, "DEFEND_ORDER_HELD"],
-    };
-  }
-  for (const keys of [
+  const claim = await claimFiring(store, ctx.order_hash, view.event_id.slice(2), fire, [
     nightSlotKeys(ctx.order_hash, win.night, order.max_per_night),
     capSlotKeys("all_firings_per_hour", ctx.at, ctx.all_firings_per_hour),
-  ]) {
-    const r = await claimSlot(store, keys);
-    if (!r.ok) return held_(r.reason === "cap_hit" ? "budget" : "store_failed", spent);
-    spent.push(r.key);
-  }
+  ]);
+  if (claim.outcome === "taken") return ignore("already_claimed");
+  if (claim.outcome === "budget" || claim.outcome === "store_failed") return held_(claim.outcome, claim.slots);
   return {
-    outcome: "fire",
+    outcome: fire.length === 0 ? "hold" : "fire",
     trigger: rule,
     creator,
     fire,
     held,
     too_old: tooOld,
-    slots: spent,
-    alarms: held.length > 0 ? [...alarms, "DEFEND_ORDER_HELD"] : alarms,
+    slots: claim.slots,
+    alarms: held.length > 0 || fire.length === 0 ? [...alarms, "DEFEND_ORDER_HELD"] : alarms,
   };
 }

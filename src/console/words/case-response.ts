@@ -8,10 +8,10 @@ export const CASE_RESPONSE_WORDS = Object.freeze({
   preparing_seen: (at: string) => `Preparing as of ${at}.`,
   preparing_link: "Check for the plan",
 
-  tranche_held: "held: waits for a second approver or your mailed confirmation",
+  tranche_held: "waits for one more check",
   expired_unsigned: (when: string) =>
     `This version expired unsigned at ${when}; nothing in it runs. The next version is built from the case as it is now.`,
-  seal_lead: "One passkey signature over the whole plan. Your signer shows the same words and these six:",
+  seal_lead: "One passkey signature over the whole plan. Your passkey page shows the same words and these six:",
   follow_line: (armed: boolean, contained: number, max: number) =>
     `${armed ? "On" : "Off"}: anything new this case's lineage makes is contained as it appears. ${contained} so far, up to ${max}.`,
   created_resources: "Resources created in this case",
@@ -22,9 +22,9 @@ export const CASE_RESPONSE_WORDS = Object.freeze({
   creation_case_unread: failureCopy`The current case evidence is incomplete. Refresh the case to prepare a plan.`,
   linked_head: "Linked by behavior, not included in the response",
   linked_none_yet: "An approver can add one once the response is prepared.",
-  linked_always_held: "An approver can add one to the response; its steps are always held.",
+  linked_always_held: "An approver can add one to the response; its steps always wait for one more check.",
   linked_ask:
-    "Joined to this case only by how they behaved. Tick the ones to contain too: the plan is built again with their steps, which are always held until a second approver signs or you confirm by mail, and the words you sign name them.",
+    "Joined to this case only by how they behaved. Select the ones to contain too: the plan is built again with their steps, which always wait for one more check, and the words you sign name them.",
 });
 
 export const CASE_PLAN_REFUSED_WORDS: Readonly<Record<string, string>> = {
@@ -39,6 +39,18 @@ export const CASE_PLAN_REFUSED_WORDS: Readonly<Record<string, string>> = {
   over_caps: "the plan would pass the signed limits",
   unread: failureCopy`the verifier could not confirm the case record. Retry from the case page`,
 };
+
+/** Why no plan isolates a pod, and what is left to a person. The case's plan page and one action's say the same. */
+export const POD_REFUSED_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  host_network: "The pod uses the host network, so no network policy can isolate it. Isolate its node instead.",
+  policy_allows_pod:
+    "Another network policy allows the pod's traffic, so Warden's quarantine policy would not isolate it. Isolate the pod yourself: change that policy, or isolate its node.",
+  policies_unread: failureCopy`The list of the namespace's other network policies was refused, incomplete or in a form Warden does not know, so a quarantine may not hold. Check that Warden's Defend role can list network policies, and isolate the pod yourself.`,
+  policy_undecided:
+    "Another network policy selects pods by the value of Warden's quarantine label. That value does not exist until an isolation is signed, so the policy may still allow the pod's traffic. Isolate the pod yourself, or change that policy and ask again.",
+  isolate_pod_yourself:
+    "Warden could not confirm that a network policy would isolate the pod. If the pod is still running, isolate it yourself.",
+});
 
 export const DEFEND_ORDERS_WORDS = Object.freeze({
   backtest_note: (days: number) =>

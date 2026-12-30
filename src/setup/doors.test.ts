@@ -147,6 +147,17 @@ function door(lose: ReadonlySet<string>) {
 const sends = (aws: ReturnType<typeof door>["aws"]) => aws.calls.map((c) => c.action);
 
 describe("the administrator door's guarded sends", () => {
+  it("tells the caller as an execute leaves, and a throw there keeps it from leaving", async () => {
+    const { aws, ops } = door(new Set());
+    const execute = { changeSetId: CHANGE_SET_ID, stackId: STACK_ID, clientToken: "tok", region: REGION };
+    const onSend = vi.fn(() => {
+      throw new Error("stopped");
+    });
+    await expect(ops.executeChangeSet({ ...execute, onSend })).rejects.toThrow("stopped");
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(sends(aws)).toEqual([]);
+  });
+
   it("reads back an execute whose reply was lost, by its request token, sending it once", async () => {
     const { aws, ops } = door(new Set(["ExecuteChangeSet"]));
     await ops.executeChangeSet({ changeSetId: CHANGE_SET_ID, stackId: STACK_ID, clientToken: "tok", region: REGION });

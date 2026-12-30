@@ -15,6 +15,7 @@ import { stateSource } from "../preview/source.js";
 import { deployGenerationOf, hubStackIn } from "../run/agents/ports.js";
 import { resolveHomeRegion, ulid } from "../run/lifecycle.js";
 import { resolveAccounts, resolveOrg } from "../run/scope.js";
+import { startHealthBeat } from "../runtime/health-beat.js";
 import { awsErrorName } from "../state/errors.js";
 import { currentReadCalls } from "../state/read-calls.js";
 import { StateStore, ulidTimeMs } from "../state/s3.js";
@@ -36,6 +37,8 @@ export interface PreviewCommandDeps {
   ) => Promise<PreviewPoll>;
   /** Poll interval in watch mode (default 60_000 ms). */
   readonly pollIntervalMs?: number;
+  /** Starts the sign of life the container health check reads, and returns its stop. Default: health-beat.ts. */
+  readonly healthBeat?: () => () => void;
   /** Bounded interval for an already-started idempotent write to settle on shutdown. */
   readonly writeSettleMs?: number;
 }
@@ -132,6 +135,7 @@ async function productionDeps(
       hub.account,
       set.filter((a) => a.in_org).map((a) => a.id as string),
       deployRoleGeneration,
+      set.map((a) => a.id as string),
     );
     const clock = (): Date => new Date();
     return {
@@ -170,6 +174,7 @@ export function makePreviewCommand(deps: PreviewCommandDeps = {}): CommandHandle
     };
     process.on("SIGTERM", onStop);
     process.on("SIGINT", onStop);
+    const stopBeat = deps.healthBeat?.() ?? startHealthBeat({ log: ctx.log });
     const run = async () => {
       if (stop.signal.aborted) return { kind: "stopped" as const };
       let built: PreviewPoll;
@@ -224,6 +229,7 @@ export function makePreviewCommand(deps: PreviewCommandDeps = {}): CommandHandle
       }
       return { kind: "exit", code: ExitCode.OK };
     } finally {
+      stopBeat();
       process.removeListener("SIGTERM", onStop);
       process.removeListener("SIGINT", onStop);
     }

@@ -27,7 +27,7 @@ export const technique: Technique = {
           );
         }
       },
-      expect: [{ rule: "V-017a", title: "Denied calls from a principal outside the organization" }],
+      expect: [{ rule: "V-017a", title: "Denied calls from a principal outside the organization", min: "high" }],
     },
   ],
 };

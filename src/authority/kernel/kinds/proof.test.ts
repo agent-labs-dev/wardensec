@@ -369,7 +369,7 @@ describe("the Proof kinds in the kernel", () => {
           reads.push("ledger");
           return deps.store.read();
         },
-        put: (key, bytes) => deps.store.put(key, bytes),
+        put: (key, bytes, inTime) => deps.store.put(key, bytes, inTime),
       },
       releaseObjects: {
         get: (key) => {
@@ -534,7 +534,7 @@ describe("the Proof kinds in the kernel", () => {
     const changing = createNotary({
       ...deps,
       store: {
-        put: (key, bytes) => deps.store.put(key, bytes),
+        put: (key, bytes, inTime) => deps.store.put(key, bytes, inTime),
         read: async () => {
           const read = await deps.store.read();
           return ++reads === 1 ? read : { ...read, hub: read.hub?.slice(0, -1) ?? null };
@@ -549,7 +549,7 @@ describe("the Proof kinds in the kernel", () => {
     const incomplete = createNotary({
       ...deps,
       store: {
-        put: (key, bytes) => deps.store.put(key, bytes),
+        put: (key, bytes, inTime) => deps.store.put(key, bytes, inTime),
         read: async () => ({ ...(await deps.store.read()), mailbox: null }),
       },
     });

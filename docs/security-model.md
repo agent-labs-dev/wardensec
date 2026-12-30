@@ -23,17 +23,13 @@ Report vulnerabilities privately using [SECURITY.md](../SECURITY.md).
 - **Watch requires no licence file.** Warden verifies signed releases and advisory updates. Notifications go to the destinations you configure.
 - **Every stage is observable through closed, declared signals.** Attacker-controlled text is never a metric label, a
    log format or a query (`src/obs/`, `src/quarantine/`).
-- **EKS prerequisites.** For EKS hosting, use a supported Kubernetes version at or above 1.32, plus two free
-   controllers in the EKS cluster that the chart relies on and does not install: External Secrets Operator 0.17 or later
-   (it serves `external-secrets.io/v1`, and its reader needs the cluster's IAM OIDC provider) and the AWS Load Balancer
-   Controller (it serves `TargetGroupBinding`). Setup reads the cluster for both before any stack exists and refuses by
-   name without them (`src/install/kube/prerequisites.ts`), and after an apply that creates their objects or changes an
-   ExternalSecret's or the TargetGroupBinding's spec, the install service reads that both act on Warden's own objects,
-   refusing by cause when one does not (`src/install/kube/controllers.ts`); an apply that leaves them as they were
-   measures nothing and says so. The External Secrets controller stays a prerequisite rather than the install service
-   writing Warden's Secrets: through it, secret values move from Secrets Manager by a reader role that can read only
-   Warden's secrets, and the install service, the most privileged path in the install, never holds a secret value.
-   Stricter assurance is opt-in signed policy.
+- **EKS only: two controllers you install first.** ECS hosting needs neither. The cluster runs a supported Kubernetes
+   version, 1.32 or later, with External Secrets Operator 0.17 or later (it needs the cluster's IAM OIDC provider) and the
+   AWS Load Balancer Controller. Setup stops before it creates any stack if either is missing. Later, after an apply that
+   creates their objects or changes an ExternalSecret's or the TargetGroupBinding's spec, the install service reads that
+   both act on Warden's own objects, and stops if one does not; an apply that leaves them as they were measures nothing
+   and says so. The External Secrets controller stays a prerequisite rather than the install service writing Warden's
+   Secrets, so the install service never holds a secret value.
 
 ## Trust boundaries
 
@@ -44,7 +40,7 @@ Report vulnerabilities privately using [SECURITY.md](../SECURITY.md).
 | The model | Handles, ids, time buckets, enum-like tokens | Names, ARNs, free text, credentials | `src/redact/`, `src/quarantine/`, the allowlist; the output gate in `src/render/` |
 | The signing origin | A static page that renders the body from the body alone | Script from the console, the chart or the hub cluster | The signer function, its response headers, a role with no permission beyond its log group and one heartbeat object |
 | The apply path | The exact stack or member instances, release template, complete parameters and code digests in an approved plan | Changes to that plan supplied by the caller | The administrator-owned applier, protected release store, approver ledger and scoped Deploy role |
-| Defend's executor | Steps the verifier judges against a signed plan | Anything the plan does not name | `src/verifier/`, a separate role per step family, the session cutoff writer in each member account |
+| Defend's executor | Steps the verifier judges against a signed plan or a signed standing order | Anything the plan or standing order does not cover | `src/verifier/`, a separate role per step family, the session cutoff writer in each member account |
 
 One code approves the guided setup plan. Setup creates the install service and applier roles and the versioned release store before the hub. Your AWS session starts setup. CloudTrail records the caller, including the role used for delegated calls. The operator's session verifies the release and writes its artifacts by digest. The applier independently verifies the release, active approval and exact deployment plan before it opens a change set with the Deploy role.
 
@@ -131,12 +127,13 @@ lock instead (`locks.ts`). Locks, the kinds and their exact classes are code, no
 | Identity | May | May not |
 |---|---|---|
 | Scanner (`Wardensec-Hub-ReadOnly` and the cluster reader) | Read control-plane descriptions and logs; write run output under its state prefix | Write the ledger, change AWS or Kubernetes, read Secrets or data-plane content |
-| Console (`Wardensec-Console`) | Read, serve pages, submit signed records to the ledger writer | Write AWS, Cognito, CloudFormation or Kubernetes; read a secret; sign |
+| Console (`Wardensec-Console`) | Read, serve pages, submit signed records to the ledger writer, write its own files in the state bucket, read the install's people key (it hashes sign-in e-mails) | Change Cognito, CloudFormation or Kubernetes; read any other secret; sign |
 | Signer | Serve the signing pages; read one heartbeat object | Reach AWS otherwise; accept a hash or a body from anywhere but its own fragment |
 | Ledger writer (`Wardensec-Authority-Notary`) | Write one object per ledger position | Admit what the kernel would refuse; overwrite |
-| Install service (`Wardensec-Gate*`) | Read deployment evidence and submit requests to the applier | Mutate CloudFormation stacks or pass Deploy |
+| Install service (`Wardensec-Gate`) | Read deployment evidence and submit requests to the applier | Change CloudFormation stacks or pass Deploy |
+| Retirement role (`Wardensec-Gate-Retire`) | For a signed removal, delete Warden's own stacks, change their termination protection and pass Deploy | Create or update a stack |
 | Deployment applier (`Wardensec-Applier`) | Verify and apply the exact approver-approved deployment or one of the closed transitions | Change its own stack or execution authority, or write to the protected artifact store |
-| Defend verifier and hands (`Wardensec-Defend-*`) | Carry out steps a signed plan names, each boxed and undoable | Step without a signed plan or order; skip the recording |
+| Defend verifier and hands (`Wardensec-Defend-*`) | Carry out steps a signed plan names or a signed standing order allows, each boxed and undoable | Step without a signed plan or order; skip the recording |
 | An approver | Sign; approve; veto; revoke; withdraw their own waiting records | Approve their own record where two approvers are needed |
 
 ## Rules for a change
@@ -157,7 +154,7 @@ First-time Defend takes two passkey approvals. The first prepares its network an
 
 Resume preparation with `warden defend on`. To remove Warden and the prepared resources, run `warden uninstall`. An expired approval cannot activate the deployment.
 
-The local approval handoff keeps the plan hash, approved window and source credential expiry in that order. The pinned setup image consumes the one-time code and prepares a private request for the host AWS CLI. An interrupted IAM-user plan can reuse its temporary MFA source session until the original deadline. A network-isolated setup process holds the temporary source for the original window, bound to the plan, caller ARN and Region. Its private mailbox under `run/` holds metadata between requests and a short-lived reply during a resume. Control of the setup machine can expose those credentials for their remaining AWS lifetime. AWS enforces that lifetime independently of local cleanup.
+Whoever controls the setup machine can use your temporary AWS credentials until AWS expires them. Deleting local files does not end the session. During setup, a process without network access holds the credentials for the approved window, bound to the plan, your caller ARN and the Region. If an IAM user's setup is interrupted, it can reuse the same MFA session until the original deadline. Files under `run/` hold only request metadata, plus a short-lived reply while setup resumes.
 
 The setup terminal shows the terms and the passkey being enrolled before they take effect. A browser that substitutes a key at creation is visible only through the credential attribution shown in the terminal. A compromised setup machine is sufficient authority to found the install. Using the private setup words after closing the terminal provides no independent reading before founding.
 
@@ -173,7 +170,7 @@ The installer role can start a signed removal attempt and reports whether writer
 
 Root, release and index signatures require Ed25519 + ML-DSA (parameter 87) on the hybrid chain. WDL1 licences use Ed25519. The WDL2 envelope adds an ML-DSA (parameter 87) signature over the payload, classical signature and issuer key ID. Advisory feed heads and manifests require a separate quorum of feed keys (ECDSA P-256 in the shipped root). The verifier also supports Ed25519 and requires any ML-DSA (parameter 87) companions the root specifies. Webhook courier keys use ECDSA P-256 with SHA-256. The console load balancer supports hybrid post-quantum TLS.
 
-Installed v0.1.0 runtimes and consoles verify WDL1 (Ed25519) and WDL2 (Ed25519 + ML-DSA (parameter 87)) licences offline. The early-access portal currently issues WDL1.
+Installed v0.1.1 runtimes and consoles verify WDL1 (Ed25519) and WDL2 (Ed25519 + ML-DSA (parameter 87)) licences offline. The early-access portal currently issues WDL1.
 
 | Key class | Algorithm | Scope |
 | --- | --- | --- |
@@ -186,7 +183,7 @@ Installed v0.1.0 runtimes and consoles verify WDL1 (Ed25519) and WDL2 (Ed25519 +
 The console listener uses `ELBSecurityPolicy-TLS13-1-3-PQ-2025-09`. Transport security is separate from artifact verification.
 Earlier releases keep their original verification chain.
 
-Root 1 requires 2-of-2 Ed25519 and 2-of-2 ML-DSA (parameter 87) release signatures, and `threshold witness 0` means v0.1.0 requires zero external transparency-log witness cosignatures. Split-view protection against website compromise depends on comparing hashes against `ROOTS.txt` and `hybrid/WITHDRAWALS.txt` (published with v0.1.0) in the separate [agent-labs-dev/warden-trust repository](https://github.com/agent-labs-dev/warden-trust).
+Root 1 requires 2-of-2 Ed25519 and 2-of-2 ML-DSA (parameter 87) release signatures, and `threshold witness 0` means v0.1.1 requires zero external transparency-log witness cosignatures. Split-view protection against website compromise depends on comparing hashes against `hybrid/ROOTS.txt` and `hybrid/WITHDRAWALS.txt` (published with v0.1.0) in the separate [agent-labs-dev/warden-trust repository](https://github.com/agent-labs-dev/warden-trust).
 
 ## Outside review
 
@@ -196,5 +193,5 @@ No third-party penetration test, external security audit, or SOC 2 attestation h
 
 - **Self-reported custody labels:** Release roots declare per-key custody labels. The launcher checks that counted signatures meet the distinct-label requirement when the root requires it and describes each label as a self-reported custody label.
 - **Licence gate in self-built code:** `entitlementsOf` and `licenseAdmits` (`src/authority/kernel/licstate.ts`) enforce feature entitlements in an unmodified build. Commercial licensing is governed by commercial terms and rests on what sits outside the source tree: vendor-signed official releases under the vendor release root, signed advisory feed updates, issued offline licence files, and support. Watch never depends on a licence file.
-- **Release commit history:** The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release.
+- **Release commit history:** As of v0.1.0 the public repository is a signed snapshot per release (see "How this repo is published" in the README). The publication plan calls for a root-signed private-to-public commit mapping in the trust record for every previously published release. Until that mapping ships, check a snapshot by its signed commit and signed tag; the trust record covers the release root and the installer, not the source tree.
 - **Decoy naming:** decoy detection does not depend on keeping `src/install/embers.ts` or its forbidden-word filter secret; see [DECOYS.md](DECOYS.md#public-source-and-decoy-naming).

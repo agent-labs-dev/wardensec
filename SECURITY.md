@@ -1,10 +1,10 @@
-# Warden AI security policy
+# Warden security policy
 
 **Supported versions** — 0.1.x. See the [trust record](https://github.com/agent-labs-dev/warden-trust) and [installation verification guide](https://wardensec.ai/docs/verify-install).
 
 ## Reporting a vulnerability
 
-1. Report privately to **security@wardensec.ai**. Do not open a public issue for a vulnerability.
+1. Report privately through GitHub Private Vulnerability Reporting (**Security -> Report a vulnerability**) on the public repository. Email **security@wardensec.ai** is the fallback. Do not open a public issue for a vulnerability.
 2. Name the broken property, the smallest synthetic reproduction, and the attacker impact.
 3. Keep live environment data, credentials and account identifiers out of the report.
 
@@ -36,7 +36,7 @@ See [signature verification](docs/security-model.md#post-quantum-cryptography) f
 
 Root, release and index signatures require Ed25519 + ML-DSA (parameter 87) on the hybrid chain. WDL1 licences use Ed25519. The WDL2 envelope adds an ML-DSA (parameter 87) signature over the payload, classical signature and issuer key ID. Advisory feed heads and manifests require a separate quorum of feed keys (ECDSA P-256 in the shipped root). The verifier also supports Ed25519 and requires any ML-DSA (parameter 87) companions the root specifies. Webhook courier keys use ECDSA P-256 with SHA-256. The console load balancer supports hybrid post-quantum TLS.
 
-Installed v0.1.0 runtimes and consoles verify WDL1 (Ed25519) and WDL2 (Ed25519 + ML-DSA (parameter 87)) licences offline. The early-access portal currently issues WDL1.
+Installed v0.1.1 runtimes and consoles verify WDL1 (Ed25519) and WDL2 (Ed25519 + ML-DSA (parameter 87)) licences offline. The early-access portal currently issues WDL1.
 
 Treat account data as untrusted, limit each identity to its task, and verify the bytes leaving the installation.
 Out of scope: findings Warden reports about an environment (that is the product working); missing detection content (open
@@ -64,8 +64,7 @@ Each is enforced by code in this repository. A change that weakens one is a secu
 | 13 | What a cluster runs is the chart's render, held to the template subset and its content addresses | `charts/wardensec/`, `tools/check-manifests.ts` |
 | 14 | Suppressions are signed records in the ledger, expire, and are held to their ceilings; never applied by name pattern at runtime | `src/authority/kernel/fold.ts`, `src/policy/effective.ts` |
 
-If a change makes any of these merely conventional rather than enforced (a check moved out of CI, an assertion deleted
-with a snapshot, an install service that trims instead of refusing), that is the regression.
+If a change makes any of these merely conventional rather than enforced, that is the regression.
 
 ## Revocation
 

@@ -17,6 +17,7 @@ import {
   readRetirePreview,
   retirePreviewKey,
 } from "../../footprint/retire-preview.js";
+import { CloudFormationOutcomeUnknown } from "../../install/cfn-reconciliation.js";
 import { STACK_NAMES } from "../../install/contract.js";
 import {
   closeWindow,
@@ -73,7 +74,7 @@ import {
 } from "../../install/retirement-manifest.js";
 import { deployRoleArnOf, serialRunId } from "../../install/serial-window-authority.js";
 import { lambdaRemainingTime } from "../../install/window-close-authority.js";
-import { dispatchWindowQuery, withWindowDispatch } from "../../install/window-dispatch.js";
+import { windowStackOptions, withWindowDispatch } from "../../install/window-dispatch.js";
 import { windowJournal } from "../../install/window-journal.js";
 import { awsStore, type LedgerRead } from "../../notary/store.js";
 import { redactString } from "../../redact/log-text.js";
@@ -287,8 +288,16 @@ export function retireFromEnv(env: Env, context: () => unknown, hooks: RetireHoo
   const account = accountOf(context);
   const region = lambdaRegion(env);
   const credentials = lambdaCredentialSource(env);
-  const opts = { region, credentials, transport: hooks.transport, dispatch: dispatchWindowQuery };
-  const stackRead = { ...opts, transport: retireStackReadTransport(hooks.transport) };
+  const opts = { region, credentials, transport: hooks.transport };
+  // The window judges a signature by its date, so both come from one clock.
+  const { now } = hooks;
+  const stackOpts = windowStackOptions({ ...opts, now: now && (() => new Date(now())) });
+  // retryStackRead repeats these reads itself.
+  const stackRead = windowStackOptions({
+    ...opts,
+    transport: retireStackReadTransport(hooks.transport),
+    retryReads: false,
+  });
   const read = {
     [region]: cloudFormationClient(stackRead),
     [GLOBAL_REGION]: cloudFormationClient({ ...stackRead, region: GLOBAL_REGION }),
@@ -309,7 +318,7 @@ export function retireFromEnv(env: Env, context: () => unknown, hooks: RetireHoo
     policyScope: windowPolicyScope(installedHosting),
     iam,
     lambda: lambdaClient(opts),
-    cfnIn: (r) => cloudFormationClient({ ...opts, region: r }),
+    cfnIn: (r) => cloudFormationClient({ ...stackOpts, region: r }),
     partition: partitionOf(context),
     account,
     now: hooks.now ?? (() => Date.now()),
@@ -576,7 +585,7 @@ export function retireFromEnv(env: Env, context: () => unknown, hooks: RetireHoo
     await close?.settle();
     const del = retireCfnIn(
       {
-        ...opts,
+        ...stackOpts,
         onDeleteAccepted(id) {
           if (close && id === snapshot[STACK_NAMES.hub]) {
             const anchored = stateReader(env, context, hooks, "passed");
@@ -686,7 +695,8 @@ export function retireFromEnv(env: Env, context: () => unknown, hooks: RetireHoo
      * A journal step refused because the invocation is ending is no failed delete: the lease stays for fenced recovery
      * and the wait is until it ends. Null for any other error, and for an uncertain write.
      */
-    const outOfTime = async (error: unknown, lease: WindowLease | null) => {
+    const outOfTime = async (failure: unknown, lease: WindowLease | null) => {
+      const error = failure instanceof CloudFormationOutcomeUnknown ? failure.cause : failure;
       if (
         !(error instanceof WindowJournalHold) ||
         error instanceof WindowSettling ||
@@ -1112,6 +1122,7 @@ export function retireUninstallFromEnv(env: Env, context: () => unknown, hooks: 
       ...opts,
       region,
       transport: retireStackReadTransport(hooks.transport),
+      retryReads: false,
     });
   return uninstallOperations({
     account,

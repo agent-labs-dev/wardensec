@@ -2,22 +2,24 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme-hero-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/readme-hero-light.png">
-    <img alt="Warden — In-account AWS security. Passkey-signed response." src="assets/readme-hero-light.png" width="100%">
+    <img alt="Warden. AWS security that runs in your account. A person signs before it acts. Watch is free; evidence and approvals stay in your AWS account." src="assets/readme-hero-light.png" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://wardensec.ai/docs/release-notes"><img src="https://img.shields.io/badge/release-v0.1.0-8cc8f5?style=flat-square&labelColor=0a0e14" alt="Release v0.1.0"></a>
+  <a href="https://wardensec.ai/docs/release-notes"><img src="https://img.shields.io/badge/release-v0.1.1-8cc8f5?style=flat-square&labelColor=0a0e14" alt="Release v0.1.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/core%20licence-FSL--1.1--ALv2-ece8df?style=flat-square&labelColor=0a0e14" alt="Core licence FSL-1.1-ALv2"></a>
   <a href="docs/development.md"><img src="https://img.shields.io/badge/node-22.21%2B-ece8df?style=flat-square&labelColor=0a0e14" alt="Node.js 22.21+"></a>
   <a href="docs/operations.md#defend-on-eks"><img src="https://img.shields.io/badge/hosting-AWS%20ECS%20%26%20EKS-8cc8f5?style=flat-square&labelColor=0a0e14" alt="AWS ECS and EKS"></a>
-  <a href="https://github.com/agent-labs-dev/warden-trust"><img src="https://img.shields.io/badge/signed-Ed25519%20%2B%20ML--DSA%20%2887%29-c9a45c?style=flat-square&labelColor=0a0e14" alt="Post-quantum hybrid signed Ed25519 + ML-DSA (parameter 87)"></a>
+  <a href="https://github.com/agent-labs-dev/warden-trust"><img src="https://img.shields.io/badge/signed-Ed25519%20%2B%20ML--DSA--87-c9a45c?style=flat-square&labelColor=0a0e14" alt="Post-quantum hybrid signed Ed25519 + ML-DSA-87"></a>
 </p>
 
-<p align="center">
-  <strong>Self-hosted AWS and Kubernetes security inside your own AWS account. No account telemetry to Warden. No per-seat or ingestion fees.</strong><br>
-  Free read-only <strong>Watch</strong> ranks fixes using evidence from your AWS Regions. Optional <strong>Defend</strong> locks out stolen identities with narrow, reversible containment under a verified WebAuthn passkey signature. Approvers can use a hardware security key, a platform passkey or a password manager.
-</p>
+Warden is self-hosted AWS and Kubernetes security that runs inside your own AWS account, on ECS/Fargate or EKS.
+Read-only Watch collects evidence in the regions you configure and ranks the fixes that matter; optional Defend
+contains stolen identities with small, reversible steps, and only under a plan or standing order a person signed
+with a passkey.
+Evidence and approvals stay in your account: Warden sends no account telemetry to a Warden service, and no model
+can approve or act.
 
 <p align="center">
   <a href="https://demo.wardensec.ai/defend/plans/01M2AGYYWRYNK4HB1551MR1JR4/?t=plan-ready"><strong>Recorded 8-step plan</strong></a> ·
@@ -29,11 +31,12 @@
 </p>
 
 <p align="center">
-  <a href="#verified-numbers-and-proof">Benchmarks</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#watch-vs-defend">Watch vs Defend</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="#proof-you-can-check">Proof</a> ·
   <a href="#security-and-verification">Security &amp; verification</a> ·
+  <a href="#how-this-repo-is-published">Publication</a> ·
   <a href="#repository-layout">Layout</a> ·
   <a href="#developing-and-operating">Developing</a> ·
   <a href="#reporting-a-vulnerability">Security contact</a> ·
@@ -42,34 +45,32 @@
 
 ---
 
-## Verified numbers and proof
-
-Every number below comes directly from shipped `v0.1.0` verification suites, recorded console replays, or completed AWS sandbox benchmarks.
-
-| Proof surface | Measured result | Inspect or verify |
-|---|---|---|
-| **Rule & check engine** | **59 code rules + 13 live-event rules** with live forwarding from the Regions included in setup | [Rule catalog](docs/reference/CATALOG.md) · [Coverage map](docs/reference/COVERAGE.md) |
-| **Offline detection self-play** | **95 / 95 attacks detected** across 55 techniques (**12 / 13** benign scenarios quiet) | Run `warden selfplay --verify` with an eligible stored release, or `npm test -- src/cli/selfplay-verify.test.ts` from source |
-| **Vulnerability & threat intel** | **29 / 29 (100% precision & recall)** across 21 cases (KEV, malicious hashes, distro backports, lying tags) via **25 signed advisory shards** + **18,873 threat indicators** | Build-time results in `selfplay-score.json`. Run `npm test -- src/replay/vulns.bench.test.ts` to reproduce the [vulnerability benchmark](src/replay/vulns.bench.ts) |
-| **Live AWS sandbox vs native AWS tools** | **9 / 10** attacks caught by Warden (both forward & reverse runs) vs **4 / 10** for the comparable native AWS services in the one-hour observation window | CloudTrail `StopLogging` **3x–5.6x faster** than GuardDuty (**239 s** vs 729–1,345 s); public S3 bucket **up to 2x faster** (**160 s** vs 321 s); backdoor IAM role in **46 s** (plan ready **58 s**) |
-| **Standing-order swarm simulation** | **200 / 200 expected attacker targets contained** (210 total including race-condition keys), **0 missed**, **0 false-positive actions across 144 harmless operations** (72 matched and held for human review) | Release-gated `swarm-bench.json` shipped in every signed bundle |
-| **Containment pipeline latency** | **31 s median (37 s p95)** detect-to-plan; **72 s p95 (excluding throttle wait)** sign-to-containment (up to 10 steps); **100%** containment on unrestricted runs | 168-run release benchmark `contain-bench.json` |
-| **Local zero-deploy trial** | **Under a minute, zero AWS deployment** to local browser viewer; **0** AWS resources created; **0** leftover containers | Run `warden try` on Linux ([15 allowlisted ops](src/trial/operations.ts)) |
-| **Recorded EKS console replay** | **96 findings → 7 ranked fixes** (closing **all 9 criticals**); **19 s** event to case, **80 s** to 8-step plan, **34 s** signed containment | Interactive zero-signup demo at [demo.wardensec.ai](https://demo.wardensec.ai) (sample accounts, human review excluded) |
-| **AWS hosting cost (reference sizing in us-east-1)** | **$0** Watch licence (`~$213/mo` ECS or `~$201/mo` EKS reusing VPC endpoints; **~$7/day** sandbox pilot); shared EKS hub costs with additional usage billed by AWS | One EKS hub can watch multiple AWS accounts ([pricing](https://wardensec.ai/pricing#aws)) |
-
----
-
 ## Quick start
+
+Each release waits 72 hours from the later of release signing and publication.
+**Install now:** after verifying the hashes below, add `--now` after `--to=v0.1.1` to install sooner (you skip the safety wait).
+**Wait:** run the commands as printed once the wait has passed. Every command below shows both forms where the choice applies.
+
+| Path | Runs on | Deploys |
+|---|---|---|
+| Recorded demo (step 1) | Any browser | Nothing |
+| `warden try` (step 2) | Linux with Docker | Nothing |
+| Launcher and `warden setup` (steps 2-4) | macOS, Linux, or WSL | Watch, when you approve it in step 4 |
 
 ### 1. Explore a recorded intrusion right now (zero signup)
 
-- **[Inspect the recorded 8-step Defend plan](https://demo.wardensec.ai/defend/plans/01M2AGYYWRYNK4HB1551MR1JR4/?t=plan-ready)** — 1 leaked key, 6 footholds unified into 1 case in 19 s, 8-step plan ready in 80 s, contained in 34 s after simulated passkey signing (sample accounts, human review excluded).
-- **[Follow the recorded Watch case](https://demo.wardensec.ai/c/cbfca6f4bf85cf02fadcf1b312285c6c4549db5df38ec857f24243e2f1dfee5a/)** — 96 findings collapsed into 7 ranked fixes (closing all 9 criticals), cited AWS records, and explicit coverage receipts.
+- **[Inspect the recorded 8-step Defend plan](https://demo.wardensec.ai/defend/plans/01M2AGYYWRYNK4HB1551MR1JR4/?t=plan-ready)**: 1 leaked key, 6 footholds unified into 1 case, 8-step plan ready in 80 s, contained in 34 s after passkey signing (recorded replay on a fixed clock with a simulated passkey schedule, human review excluded; not a live measurement of an install).
+- **[Follow the recorded Watch case](https://demo.wardensec.ai/c/cbfca6f4bf85cf02fadcf1b312285c6c4549db5df38ec857f24243e2f1dfee5a/)**: 96 findings, ranked into 7 fixes that close 28 of them, including all 9 criticals, with cited AWS records and explicit coverage receipts.
 
-### 2. Inspect your endpoints locally in under a minute (`warden try`)
+### 2. Check your load balancers and CloudFront locally (`warden try`)
 
-`warden try` checks load balancers, CloudFront, TLS, and post-quantum readiness locally and **deploys nothing into your AWS account**. It runs on Linux with standard Docker on PATH with a local Unix socket (select it with `DOCKER_HOST`), Node.js 22.21+ with OpenSSL 3.5+ (ML-DSA (parameter 87) support), and an AWS CLI v2 session. It uses [15 allowlisted AWS API operations](src/trial/operations.ts) (13 read-only load balancer and CloudFront reads, `sts:GetCallerIdentity`, and optional `sts:GetSessionToken` only if an IAM user needs MFA).
+`warden try` runs on your Linux machine and reads the TLS and post-quantum settings of load balancers in the Region you select. Where AWS offers CloudFront, it also reads the distributions of the whole AWS account. It does not scan the Linux machine, and it deploys nothing into your AWS account.
+
+Requirements (Linux only for this step):
+
+- Linux with standard Docker on PATH with a local Unix socket (select it with `DOCKER_HOST`).
+- Node.js 22.21+ with OpenSSL 3.5+ (ML-DSA-87 support), and an AWS CLI v2 session.
+- It runs on Linux with standard Docker and uses [15 allowlisted AWS API operations](src/trial/operations.ts): 13 read-only load balancer and CloudFront reads, `sts:GetCallerIdentity`, and optional `sts:GetSessionToken` only if an IAM user needs MFA.
 
 See the [local trial guide](https://wardensec.ai/docs/install#try-warden-locally) for AWS session and Docker setup.
 
@@ -90,25 +91,27 @@ Install the verified launcher pinned to Hybrid Root 1:
 
 ```sh
 # 2. Install the verified launcher
-sh install.sh --root-sha256=05219e5db699baea4fbd907704cb46b6ac218eedf256a5af44e622d4acf3cd83 --to=v0.1.0
+sh install.sh --root-sha256=05219e5db699baea4fbd907704cb46b6ac218eedf256a5af44e622d4acf3cd83 --to=v0.1.1
 ```
-
-The default wait is 72 hours from the later of release signing and publication. After verifying the hashes, add `--now` after `--to=v0.1.0` to install sooner.
 
 If the installer prints `Add to PATH`, run that line in the same shell. Check the pinned root with `warden version --trust`.
 
 ```sh
 # 3. Run the local trial on Linux. Choose one command.
-warden try --to v0.1.0 --now   # during the 72-hour wait
-warden try --to v0.1.0         # after the wait
+warden try --to v0.1.1 --now   # during the 72-hour wait
+warden try --to v0.1.1         # after the wait
 ```
 
-**4. Replay the detection cases offline.** On a new machine, the launcher needs a stored stable release past the 72-hour wait. Installing the launcher alone leaves the release store empty. After the wait, fetch the bundle online in a new directory, then run the replay there without AWS credentials. Keep the working directory separate from your home directory and Warden's data directory, with no `.aws` inside it.
+On macOS or WSL the launcher also installs from the `wardensec` npm package; `warden try` itself needs Linux, so use the recorded demo (step 1) or a Linux machine for the local trial.
+
+### 3. Replay the detection cases offline
+
+On a new machine, the launcher needs a stored stable release past the 72-hour wait; installing the launcher alone leaves the release store empty. After the wait, fetch the bundle online in a new directory, then run the replay there without AWS credentials. Keep the working directory separate from your home directory and Warden's data directory, with no `.aws` inside it.
 
 ```sh
 (
   work=$(mktemp -d) && cd "$work" &&
-  warden bundle fetch --to v0.1.0 &&
+  warden --root-sha256=05219e5db699baea4fbd907704cb46b6ac218eedf256a5af44e622d4acf3cd83 bundle fetch --to v0.1.1 &&
   warden selfplay --verify
 )
 ```
@@ -116,19 +119,19 @@ warden try --to v0.1.0         # after the wait
 `warden selfplay --verify` accepts no `--now`. During the wait, use a [source checkout with dependencies installed](docs/development.md) to check both suites offline. The first tests 95 attacks and 13 benign scenarios. The second checks the 29 vulnerability results scored at build time.
 
 ```sh
-npm test -- src/cli/selfplay-verify.test.ts src/replay/vulns.bench.test.ts
+npx vitest run src/cli/selfplay-verify.test.ts src/replay/vulns.bench.test.ts
 ```
 
-### 3. Deploy continuous Watch inside your AWS account (ECS/Fargate or EKS)
+### 4. Deploy continuous Watch inside your AWS account (ECS/Fargate or EKS)
 
-Deploy in a dedicated VPC on **ECS/Fargate** (default, single account, `~$213/mo` AWS direct) or inside an existing **EKS cluster** (Kubernetes 1.32–1.37, `~$201/mo` reusing VPC endpoints, supports AWS Organizations scope from a member account):
+Deploy in a dedicated VPC on **ECS/Fargate** (default, single account, ~$216/mo AWS direct) or inside an existing **EKS cluster** (Kubernetes 1.32–1.37, ~$201/mo reusing VPC endpoints, supports AWS Organizations scope from a member account):
 
 ```sh
-warden setup --hosting ecs --to v0.1.0   # default hosting (add --now during the first 72h wait)
-warden setup --hosting eks --to v0.1.0   # existing EKS 1.32–1.37 cluster
+warden setup --hosting ecs --to v0.1.1   # default hosting (add --now during the first 72h wait)
+warden setup --hosting eks --to v0.1.1   # existing EKS 1.32–1.37 cluster
 ```
 
-Preview every stack and itemized AWS cost with `warden setup plan --hosting ecs --to v0.1.0` before approving deployment. Use `--hosting eks` for EKS and add `--now` during the 72-hour wait. See the [install guide](https://wardensec.ai/install) for EKS prerequisites (External Secrets Operator 0.17+ and AWS Load Balancer Controller).
+Preview every stack and itemized AWS cost with `warden setup plan --hosting ecs --to v0.1.1` before approving deployment. Use `--hosting eks` for EKS and add `--now` during the 72-hour wait. See the [install guide](https://wardensec.ai/install) for EKS prerequisites (External Secrets Operator 0.17+ and AWS Load Balancer Controller).
 
 ### Clean, auditable uninstall
 
@@ -146,71 +149,74 @@ The final readback records the retained state and authority buckets, console acc
 
 ## Watch vs Defend
 
-Watch and Defend both run on **ECS/Fargate** and **EKS (Kubernetes 1.32–1.37)** in `v0.1.0`, with support on both platforms for alerts, Embers decoys (`warden embers create`), custom rule preview, approver-gated exports, BYO Bedrock investigation lanes, and rollback to an eligible release with `warden rollback --to <release>`. Watch starts with **no Warden account or licence file** (AWS hosting charges apply).
+Watch and Defend both run on **ECS/Fargate** and **EKS (Kubernetes 1.32–1.37)** in `v0.1.1`. Watch starts with no Warden account or licence file (AWS hosting charges apply). The local `warden try` in step 2 is a one-off, zero-deploy subset of Watch.
 
-| Capability | `warden try` (Local CLI) | Watch Core (Continuous) | Defend (Signed Containment) |
-|---|---|---|---|
-| **Licence & cost** | **Free** (FSL-1.1-ALv2); $0 AWS deploy | **Free** — [FSL-1.1-ALv2](LICENSE) (permitted uses include internal use, competing uses are excluded, and each version gains an Apache-2.0 grant after two years); ~$201–$213/mo AWS direct, **$0 per seat / GB** | Commercial ([LICENSE-EE](LICENSE-EE)), **free during early access** (+$47.50/mo AWS) |
-| **Account footprint** | Deploys nothing; wipes local snapshot on exit | Dedicated VPC on ECS/Fargate (1 account, opt-in same-account K8s reads) or `wardensec` namespace on EKS (supports AWS Organizations scope) | Adds isolated verifier enclave, confirmation key, and narrow-scope executor per account |
-| **Scope & cadence** | 15 allowlisted ELB/CloudFront/STS ops; TLS & PQ readiness (under a minute, zero deploy) | Regional forwarding, 5-minute change ticks, daily full scan, live-event reader; **59 code + 13 live rules**; gap receipts | Passkey-signed reversible containment plans (31 s median detect-to-plan) + optional signed standing orders |
-| **Permissions** | Caller's AWS CLI v2 session (read-only + optional MFA STS) | Strictly read-only (`Deny-Secrets`, `Deny-DataPlane`; K8s [`get`/`list` only](charts/wardensec/templates/rbac.yaml), zero Secrets/exec) | [`Wardensec-Defend-Act`](infra/cloudformation/wardensec-member-defend.yaml) **76-action boundary**; explicit Deny on EC2 terminate/stop, S3 delete, IAM create, EKS delete |
-| **Signals, decoys & exports** | Local browser viewer | GuardDuty, CloudTrail, IAM, Config, EKS/ECS, **25 advisory shards**, **Embers decoys** (`warden embers create`), approver-gated OCSF (200401–200403), ASFF, CSV, JSONL, Security Hub, EventBridge, email, pager, staged Slack, signed webhooks | Dry-run before every write, time-boxed steps, independent verifier, 4-word confirmation on critical steps, undo records retained under `StateRetentionDays` |
-| **Custody & AI boundary** | Local execution only | Fixed deterministic rules by default ($0 Bedrock spend); optional BYO Bedrock lanes (tested with Amazon Ergo 1.0 & open-weight models) behind $15/day cap are **advisory only** | **WebAuthn passkey** bound to the plan hash on an isolated origin (hardware attestation is optional); `min(2, K)` quorum; 24h veto window on widening solo root changes (1h standard); **no AI model can approve or act** |
+|  | Watch (continuous) | Defend (optional) |
+|---|---|---|
+| **Licence & cost** | Free under [FSL-1.1-ALv2](LICENSE); ~$201–$216/mo AWS direct, $0 per seat or per GB | Commercial ([LICENSE-EE](LICENSE-EE)); production use needs a Defend licence (+$48.50/mo AWS) |
+| **Permissions** | Strictly read-only (`Deny-Secrets`, `Deny-DataPlane`; Kubernetes [`get`/`list` only](charts/wardensec/templates/rbac.yaml), zero Secrets/exec) | 76-action IAM boundary on the Defend role; explicit Deny on EC2 terminate/stop, S3 delete, IAM create, EKS delete |
+| **Cadence & actions** | Checks every 5 minutes plus a daily full scan and a live-event reader; 59 code rules + 13 live-event rules; unread scope is reported as a gap, never as clean | Passkey-signed, reversible containment plans (16 actions on EKS, 12 on ECS/Fargate), re-checks each target live before acting, with undo records; optional pre-signed narrow standing orders |
+| **Custody & AI** | Fixed deterministic rules by default ($0 Bedrock spend); optional Bedrock investigation routes are advisory only, with a default limit of $15 a day, or $45 a day during an active attack; a model with no known price is held by your signed token limits instead | A WebAuthn passkey signature bound to the exact hash of the plan or standing order on an isolated signing page (any passkey; two approvers when two exist); no AI model can approve or act |
 
-<details>
-<summary><strong>Inspect all offered Defend containment actions (16 on EKS, 12 on ECS/Fargate)</strong></summary>
-
-Defend offers **16 containment actions** on EKS and **12** on ECS/Fargate.
-
-- **Both ECS/Fargate and EKS (12 actions):** contain IAM role, contain IAM user, turn off access key, cut off role sessions, cut off user sessions, isolate EC2 instance, isolate ECS task, block public S3 bucket access, block address in WAF, unshare EBS snapshot, unshare AMI image, change load balancer listener TLS policy.
-- **EKS hosting only (4 in-cluster actions):** isolate pod (UID-pinned quarantine label + deny-all NetworkPolicy), cordon node, suspend CronJob, suspend cluster access entry.
-
-Inspect the exact 76-action IAM boundary in [`infra/cloudformation/wardensec-member-defend.yaml`](infra/cloudformation/wardensec-member-defend.yaml) and network/approval prerequisites in [`docs/operations.md#defend-on-eks`](docs/operations.md#defend-on-eks).
-
-*Standing orders note:* All five managed templates act in the release-gated simulation with verified evidence (**200/200 expected attacker targets contained**, 210 total including race-condition keys, and **0 false-positive actions across 144 harmless operations** with 72 matched and held for human review). Live matches require verified creator history and coverage. Escalation, console-door and EventBridge-rule tampering, and matches in an account whose latest full scan missed a Region, go to human review.
-
-</details>
+Both hosting modes support alerts, decoys (Embers, `warden embers create`), approver-gated OCSF/ASFF/CSV/JSONL exports, and rollback with `warden rollback --to` followed by the release name. Inspect the exact 76-action boundary in [`infra/cloudformation/wardensec-member-defend.yaml`](infra/cloudformation/wardensec-member-defend.yaml) and Defend prerequisites in [`docs/operations.md#defend-on-eks`](docs/operations.md#defend-on-eks). A standing order a person signed in advance can let Defend act on matched, verified evidence; anything wider goes to human review.
 
 ---
 
 ## Architecture
 
 <p align="center">
-  <img src="assets/architecture-boundary.png" alt="Warden v0.1.0 zero-trust AWS architecture: regional Watch sensors, append-only Object-Locked authority ledger, two-approver WebAuthn passkey signer, narrow-scope Defend containment, and post-quantum hybrid supply-chain verification." width="100%">
+  <img src="assets/architecture-boundary.png" alt="Four parts inside your AWS account, in order: read-only Watch collects evidence and proposes a plan; a person signs each plan or standing order with a passkey; the approval ledger records the signed record; Defend then runs only what was signed, as small reversible steps. Evidence stays in your account." width="100%">
 </p>
 
-1. **Watch collects evidence with a read-only identity.** Fixed rules evaluate changes every 5 minutes alongside a daily full scan and continuous live-event reader across the configured Regions. Every finding cites its evidence, Embers decoys catch credential theft on first touch, and anything Warden could not read is reported as a coverage gap — never clean.
-2. **The sealed authority ledger records every signed decision.** Only `wardensec-authority-notary` can append records admitted by the pure, zero-I/O kernel (`src/authority/kernel/`). The ledger sits inside your account under a **10-year S3 Object Lock (COMPLIANCE mode)** with two-approver quorum, a 24-hour veto window on widening solo root changes (standard solo root changes wait 1 hour), and a 7-day solo lockout if approvers drop from two to one; every reader folds the ledger independently.
-3. **Passkey-gated Defend executes narrow, reversible steps.** An isolated static signer renders each record in plain words for WebAuthn signing. The independent verifier validates the signed plan hash before executing dry-run, time-boxed steps within a 76-action IAM boundary (explicitly denying destruction) and writes the outcomes and undo records to the Object-Locked state bucket. Its `StateRetentionDays` setting governs that evidence independently of the authority ledger’s ten-year lock.
+1. **Watch collects evidence with a read-only identity and proposes a plan.** Fixed rules evaluate changes every 5 minutes alongside a daily full scan and a continuous live-event reader across the configured regions. Every finding cites its evidence, and anything Warden could not read is reported as a coverage gap, never as clean.
+2. **A person signs each plan or standing order with a passkey.** An isolated signer renders each one in plain words for WebAuthn signing, bound to its exact hash.
+3. **The sealed approval ledger records the signed record, and Defend runs only what was signed.** Only `wardensec-authority-notary` can append to the ledger, under a 10-year S3 Object Lock (COMPLIANCE mode) inside your account; every reader checks the hash chain independently. The independent verifier checks each step against the signed plan or standing order, re-checks each target live before acting, then runs time-boxed, reversible steps within the 76-action boundary and records outcomes and undo records.
 
-Read [`docs/architecture.md`](docs/architecture.md) for the complete data flow, local read contract, and component map.
+Read [`docs/architecture.md`](docs/architecture.md) for the complete data flow and component map. The images on this page are rendered from HTML sources in [`assets/src/`](assets/src/) (`node assets/src/render.mjs`).
+
+---
+
+## Proof you can check
+
+Headline numbers only; the full table with method notes is in [docs/benchmarks.md](docs/benchmarks.md).
+
+**Reproduce from this repo:**
+
+- 95 / 95 attacks detected in offline self-play (scores pinned in `tools/selfplay-score.json`): `npx vitest run src/cli/selfplay-verify.test.ts`.
+- 29 / 29 vulnerability checks across 21 cases at 100% precision and recall: `npx vitest run src/replay/vulns.bench.test.ts`.
+
+**Inspect in the signed bundle or the recording (shipped-artifact numbers):**
+
+- Standing-order simulation: 200 / 200 expected attacker targets contained, 0 false-positive actions (`swarm-bench.json` at the bundle root; fetch with `warden --root-sha256=05219e5db699baea4fbd907704cb46b6ac218eedf256a5af44e622d4acf3cd83 bundle fetch --to v0.1.1`, adding `--now` during the 72-hour wait).
+- Containment pipeline simulation: 31 s median from the event reaching Warden to a plan, on a virtual clock (`contain-bench.json`, same bundle). AWS delivery comes first, at a simulated 111 s median.
+- Recorded demo case: 96 findings, ranked into 7 fixes that close 28 of them, including all 9 criticals.
 
 ---
 
 ## Security and verification
 
-Scan evidence and the signed approval ledger stay inside your AWS account. Warden sends zero account telemetry or CloudTrail logs to a Warden service; alerts and approver-gated OCSF/ASFF/CSV/JSONL exports go only to destinations your approvers sign.
+Scan evidence and the signed approval ledger stay inside your AWS account. Warden sends zero account telemetry or CloudTrail logs to a Warden service; alerts and approver-gated exports go only to destinations your approvers sign.
 
-| Trust layer | Mechanism in `v0.1.0` | Where to inspect |
+| Trust layer | Mechanism in `v0.1.1` | Where to inspect |
 |---|---|---|
-| **Release & root signatures** | **2-of-2 Ed25519 + 2-of-2 ML-DSA (parameter 87) (FIPS 204 Level 5)** from AWS KMS keys (separate AWS account co-signs the advisory feed); 72-hour default cool-down wait | [`agent-labs-dev/warden-trust`](https://github.com/agent-labs-dev/warden-trust) |
-| **Build provenance & SBOM** | Reproducible two-builder `provenance.intoto.json` and SPDX 2.3 `sbom.spdx.json` named by digest in `release.txt` | [`wardensec.ai/docs/verify-install`](https://wardensec.ai/docs/verify-install) |
-| **Offline verification** | Verify bundles (`warden verify <bundle>`), check roots (`warden version --trust`), and replay 95 attacks and 13 benign scenarios offline (`warden selfplay --verify` with an eligible stored release). The separate build benchmark checks 29 vulnerability results | [`docs/security-model.md`](docs/security-model.md#post-quantum-cryptography) |
-| **Offline licence verification** | Zero-network kernel verifier supports WDL1 (Ed25519) and WDL2 (hybrid Ed25519 + ML-DSA (parameter 87)); early-access portal issues WDL1 | [`docs/security-model.md`](docs/security-model.md) |
-| **Console transport TLS** | Hybrid post-quantum ALB listener policy (`ELBSecurityPolicy-TLS13-1-3-PQ-2025-09`) | [`docs/security-model.md`](docs/security-model.md#post-quantum-cryptography) |
-| **Kubernetes RBAC boundary** | Scanner verbs limited to `get`/`list`; zero `secrets`, `exec`, `attach`, `portforward`, or `pods/log` | [`charts/wardensec/templates/rbac.yaml`](charts/wardensec/templates/rbac.yaml) |
+| Release & root signatures | 2-of-2 Ed25519 + ML-DSA-87 (FIPS 204 Level 5) from AWS KMS keys; 72-hour default wait | [`agent-labs-dev/warden-trust`](https://github.com/agent-labs-dev/warden-trust) |
+| Build provenance & SBOM | Reproducible two-builder `provenance.intoto.json` and SPDX 2.3 `sbom.spdx.json`, named by digest in `release.txt` | [`wardensec.ai/docs/verify-install`](https://wardensec.ai/docs/verify-install) |
+| Offline verification | `warden verify` for bundles, `warden version --trust` for roots, `warden selfplay --verify` with an eligible stored release | [`docs/security-model.md`](docs/security-model.md#post-quantum-cryptography) |
+| Offline licence verification | Zero-network verifier for licence file formats WDL1 (Ed25519) and WDL2 (hybrid Ed25519 + ML-DSA-87) | [`docs/security-model.md`](docs/security-model.md) |
+| Kubernetes RBAC boundary | Scanner verbs limited to `get`/`list`; zero `secrets`, `exec`, `attach`, `portforward`, or `pods/log` | [`charts/wardensec/templates/rbac.yaml`](charts/wardensec/templates/rbac.yaml) |
 
-Pinned `v0.1.0` verification hashes (cross-check against [`hybrid/ROOTS.txt`](https://github.com/agent-labs-dev/warden-trust/blob/main/hybrid/ROOTS.txt) in `agent-labs-dev/warden-trust`):
+Pinned `v0.1.1` verification hashes (cross-check against [`hybrid/ROOTS.txt`](https://github.com/agent-labs-dev/warden-trust/blob/main/hybrid/ROOTS.txt) in `agent-labs-dev/warden-trust`):
 
 - **Hybrid Root 1 SHA-256:** `05219e5db699baea4fbd907704cb46b6ac218eedf256a5af44e622d4acf3cd83`
 - **Installer (`install.sh`) SHA-256:** `87a305bb68cba6e2ff984e4a2e9722df8b399f49294a0451223986cc671e60ac`
 
-### Deployment and monitoring scope
+Live installs are tested in `us-east-1`. ECS/Fargate watches one account. EKS adds optional audit logs, admission control and the 4 EKS and Kubernetes Defend actions. AWS Organizations scope also needs EKS, installed in a member account. Warden monitors AWS APIs, delivered logs and events, and Kubernetes API objects, not host OS processes or files inside containers. See [`docs/security-model.md`](docs/security-model.md) and [`wardensec.ai/docs/supported-scope`](https://wardensec.ai/docs/supported-scope).
 
-- **Regions & hosting:** Live installs are tested in `us-east-1`. ECS/Fargate watches one account in a single AZ (with opt-in read-only same-account K8s checks on full scans). AWS Organizations scope, optional EKS audit logs, admission control, and the 4 in-cluster Defend actions run on EKS in a member account ([`infra/cloudformation/wardensec-org.yaml`](infra/cloudformation/wardensec-org.yaml)).
-- **Control-plane focus:** Warden monitors AWS APIs, delivered logs/events, and Kubernetes API objects — not host OS processes or files inside containers.
+---
 
-See [`docs/security-model.md`](docs/security-model.md) and [`wardensec.ai/docs/supported-scope`](https://wardensec.ai/docs/supported-scope) for the full trust model and scope matrix.
+## How this repo is published
+
+Development happens in a private repository. This public repo receives one signed source snapshot per release. History is one commit per release by design, not a mirrored development history. Each snapshot is one signed commit under a signed tag; check them with `git verify-tag` or GitHub's Verified badge. The [trust record](https://github.com/agent-labs-dev/warden-trust) and the pinned `v0.1.1` hashes above cover the release root and the installer, not this source tree. Released images are built from the private commit named in the signed provenance. Because the public repo is a signed export, outside pull requests are not accepted; [CONTRIBUTING.md](CONTRIBUTING.md) gives the one clear path for bugs and detection gaps.
 
 ---
 
@@ -234,17 +240,21 @@ Reference catalogs: [Rule catalog](docs/reference/CATALOG.md) · [Coverage map](
 
 ## Developing and operating
 
-See [development](docs/development.md) for local builds, fixtures, and replay, and [operations](docs/operations.md) with the [runbooks](runbooks/README.md) to look up a check or alarm. Outside contributions are closed; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a problem.
+See [development](docs/development.md) for local builds, fixtures, and replay, [operations](docs/operations.md) with the [runbooks](runbooks/README.md) to look up a check or alarm, and [benchmarks](docs/benchmarks.md) for the proof artifacts. Two operator references: [publishing a signed test result](docs/PUBLICATION.md) and [setup change-row fixture provenance](docs/SETUPROWS.md) (only needed when changing setup captures). Outside contributions are closed; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a problem.
 
 ## Reporting a vulnerability
 
-Report privately to [security@wardensec.ai](mailto:security@wardensec.ai). Follow [SECURITY.md](SECURITY.md) and leave live account data, credentials, and account identifiers out of the report.
+Report privately through GitHub Private Vulnerability Reporting (**Security -> Report a vulnerability**) on the public repository, or by email to [security@wardensec.ai](mailto:security@wardensec.ai) as a fallback. Follow [SECURITY.md](SECURITY.md) and leave live account data, credentials, and account identifiers out of the report.
 
 For product, licensing, or installation help, email [support@wardensec.ai](mailto:support@wardensec.ai).
 
 ## Licence
 
 The [Warden source repository](https://github.com/agent-labs-dev/wardensec) is source-available.
-The core is under FSL-1.1-ALv2 in [LICENSE](LICENSE), with an additional Apache-2.0 grant for each core version two years after it is first made available (Defend excluded).
-Defend is commercial under LicenseRef-Warden-Commercial in [LICENSE-EE](LICENSE-EE); start at [ee/README.md](ee/README.md) and the list of commercial paths and core exceptions in [ee/PATHS.txt](ee/PATHS.txt). Production use of Defend requires a valid Defend licence.
-Third-party material keeps its own notices; see [NOTICE](NOTICE).
+
+| Part | Licence | Production use |
+|---|---|---|
+| Watch core | FSL-1.1-ALv2 in [LICENSE](LICENSE) | Internal production use permitted; each core version gains an Apache-2.0 grant two years after it is first made available |
+| Defend | LicenseRef-Warden-Commercial in [LICENSE-EE](LICENSE-EE) | Production use requires a valid Defend licence; evaluation is allowed under the commercial terms |
+
+The source of truth for which paths are Defend is [ee/PATHS.txt](ee/PATHS.txt); start at [ee/README.md](ee/README.md). GitHub shows the licence as "Other" because FSL-1.1-ALv2 is not in GitHub's licence list and Defend carries a second licence. Third-party material keeps its own notices; see [NOTICE](NOTICE).

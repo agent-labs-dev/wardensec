@@ -3,6 +3,7 @@ import { FLOOR_ROWS } from "../../authority/kernel/assurance.js";
 import { K1, K2, Ledger, MIN, newKey, run, twoKeepers } from "../pages/__fixtures__/authority.js";
 import { attackViolations, claimViolations, plainViolations, remnantViolations } from "../words/plain.js";
 import {
+  activeFreezes,
   afterChangeLine,
   type FloorPolicyKey,
   floorPrecheckSummary,
@@ -88,6 +89,13 @@ describe("precheckPeopleChange", () => {
     expect(res.remainingApprovers).toEqual([]);
     expect(res.warning).toContain("72 hours");
     expect(res.warning).toContain("ends by itself");
+  });
+
+  it("reads a freeze in force at part of a second as at the second it falls in", () => {
+    const { state, a, b, L } = twoKeepersWithBFrozen();
+    expect([...activeFreezes(state, L.t + 437)]).toEqual([b.credential_id]);
+    const freeze = { kind: "credential.freeze", credential_id: a.credential_id } as const;
+    expect(precheckPeopleChange(state, freeze, L.t + 437)).toEqual(precheckPeopleChange(state, freeze, L.t));
   });
 
   it("refuses revoking approver A's only key when approver B's only key is already frozen, and warns on its freeze", () => {

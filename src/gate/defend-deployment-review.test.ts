@@ -5,6 +5,7 @@ import { buildCatalogue } from "../../tools/acts/index.js";
 import { pinMemberDefendTemplate } from "../../tools/release/tree.js";
 import { deploymentApproval } from "../applier/approval.js";
 import { permitsDefendStackTransition, predictedDefendArns } from "../applier/defend-stage.js";
+import { outcomeBytes, outcomeKey } from "../applier/outcome.js";
 import { canon } from "../authority/kernel/canon.js";
 import { describeWarrant } from "../authority/kernel/describe.js";
 import { fold } from "../authority/kernel/fold.js";
@@ -16,15 +17,18 @@ import { ALICE, consoleHarness } from "../console/__fixtures__/signing.js";
 import { SignOutcomes } from "../console/authority/decide.js";
 import { reviewDefendStandDown } from "../console/authority/deployment-setting.js";
 import { draftAuthority } from "../console/authority/draft.js";
-import { retainedPlanAnchor, retainedPlanKey } from "../install/defend-plan-request.js";
+import { prepareMemberScopeReview } from "../console/authority/member-deployment.js";
+import { omittedProtectionWords, retainedPlanAnchor, retainedPlanKey } from "../install/defend-plan-request.js";
 import { type DeploymentIntent, deploymentIntentSha256, readDeploymentIntent } from "../install/deployment-intent.js";
 import { buildDeploymentReview, memberReviewKey, readDeploymentReview } from "../install/deployment-review.js";
 import { memberStartingState } from "../install/member-deployment-state.js";
 import { validDeploymentParameters } from "../install/template-parameters.js";
+import { WINDOW_CLOSE_GAP_MS } from "../install/window-close-wire.js";
 import { doorKey } from "../notary/door-address.js";
 import { openingBytes } from "../notary/opening.js";
 import { FIXTURE_ROOT_1 } from "../release/__fixtures__/root-1.js";
 import { parseTemplateStrict } from "../release/canon.js";
+import { escHtml } from "../render/html-escape.js";
 import { retainedCli } from "../setup/__fixtures__/retained-cli.js";
 import {
   checkOfflineWarrant,
@@ -62,9 +66,39 @@ vi.mock("../authority/kernel/trust.js", async (importOriginal) => {
   return { ...real, ownTrust: () => ({ ...real.ownTrust(), license_keys: TEST_LICENSE_KEY_FILE }) };
 });
 
+// The serial window's own files prove its signed journal. Here only what the bell asks of it is set.
+const serial = vi.hoisted(() => ({ sealed: (): string | null => null }));
+vi.mock("./window-maintenance.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./window-maintenance.js")>();
+  return {
+    ...real,
+    gateWindowMaintenance: (...args: Parameters<typeof real.gateWindowMaintenance>) =>
+      args[0].roleGeneration === "2"
+        ? {
+            ring: () => Promise.resolve(),
+            sweepRing: () => Promise.resolve(),
+            frozenWindow: () => Promise.resolve(null),
+            sealedPlan: () => Promise.resolve(serial.sealed()),
+          }
+        : real.gateWindowMaintenance(...args),
+  };
+});
+vi.mock("./window-close-authority.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./window-close-authority.js")>()),
+  lambdaCloseWindow: () => Promise.resolve({ maintain: () => Promise.resolve() }),
+}));
+vi.mock("../install/window-close-writer.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../install/window-close-writer.js")>()),
+  closeActiveJournal: () => undefined,
+}));
+
 const MINUTE = 60_000;
 const BREAK_GLASS = `arn:aws:iam::${ACCOUNT}:role/BreakGlass`;
 const BREAK_GLASS_ID = "AROAEXAMPLEEXAMPLE01";
+const KEPT_SAFE_ID = "AROAEXAMPLEKEPTSAFE1";
+/** Signed as protected, and held by no role or user of the hub account. */
+const ELSEWHERE_ID = "AROAEXAMPLEELSEWHER1";
+const LEFT_OUT = omittedProtectionWords([ELSEWHERE_ID]);
 const MEMBER = "222233334444";
 const MEMBER_STACKSET = "wardensec-member-defend:01234567-0000-0000-0000-000000000001";
 const CONFIRM_ADDRESS = "keeper@example.com";
@@ -82,7 +116,11 @@ const SHIPPED_MEMBER = pinMemberDefendTemplate(MEMBER_SOURCE);
 const MEMBER_DECLARATION = parseTemplateStrict(MEMBER_SOURCE);
 const REVIEW_RELEASE = headRelease({ files: { [MEMBER_TEMPLATE]: SHIPPED_MEMBER } });
 
-function estate(hosting: "ecs" | "eks") {
+function estate(
+  hosting: "ecs" | "eks",
+  signedSettings: Readonly<Record<string, Json>> = {},
+  policy: readonly Json[] = [],
+) {
   const w = new HeadWorld(REVIEW_RELEASE);
   w.roles.push({ name: "BreakGlass", id: BREAK_GLASS_ID });
   const confirmationKey = w.stageDefendFoundation();
@@ -136,6 +174,7 @@ function estate(hosting: "ecs" | "eks") {
   ];
   w.genesis({
     defend: true,
+    ...(policy.length === 0 ? {} : { policy }),
     over: {
       channels,
       defend: {
@@ -146,7 +185,7 @@ function estate(hosting: "ecs" | "eks") {
           { account_id: MEMBER, mode: "account" },
         ],
         release_keyset_sha256: "b".repeat(64),
-        settings: { breakglass: [{ arn: BREAK_GLASS, unique_id: BREAK_GLASS_ID }] },
+        settings: { breakglass: [{ arn: BREAK_GLASS, unique_id: BREAK_GLASS_ID }], ...signedSettings },
       },
     },
   });
@@ -186,16 +225,25 @@ function estate(hosting: "ecs" | "eks") {
   const invoked: string[] = [];
   const fulfilled = new Set<string>();
   let memberReadFails = false;
+  let identityReadFails = false;
+  let memberHolds: Readonly<Record<string, string>> = {};
+  let memberHeldIn: readonly string[] = [REGION, "us-east-1"];
   let privateEndpoint = true;
   let hubReply: "busy" | "throttle" | "lost" | "applied" = "busy";
   const setHubReply = (mode: typeof hubReply) => {
     hubReply = mode;
   };
+  let serialSleep: ((ms: number) => void) | null = null;
   const call = (event: unknown) =>
     invokeGate(
       event,
       CONTEXT,
-      { ...ENV, HOSTING: hosting, ...(hosting === "ecs" ? { CLUSTER_ARN: "" } : {}) },
+      {
+        ...ENV,
+        HOSTING: hosting,
+        ...(hosting === "ecs" ? { CLUSTER_ARN: "" } : {}),
+        ...(serialSleep ? { DEPLOY_ROLE_SUFFIX: "V2" } : {}),
+      },
       {
         async transport(request) {
           if (
@@ -217,6 +265,24 @@ function estate(hosting: "ecs" | "eks") {
             return encode(value);
           }
           const form = new URLSearchParams(request.body.toString());
+          if (identityReadFails && form.get("Action") === "ListRoles")
+            return {
+              status: 403,
+              headers: {},
+              body: Buffer.from("<ErrorResponse><Error><Code>AccessDenied</Code></Error></ErrorResponse>"),
+            };
+          if (form.get("Action") === "ListStackInstances" && Object.keys(memberHolds).length > 0)
+            return {
+              status: 200,
+              headers: {},
+              body: Buffer.from(
+                `<ListStackInstancesResponse><ListStackInstancesResult><Summaries>${memberHeldIn
+                  .map(
+                    (r) => `<member><Account>${MEMBER}</Account><Region>${r}</Region><Status>CURRENT</Status></member>`,
+                  )
+                  .join("")}</Summaries></ListStackInstancesResult></ListStackInstancesResponse>`,
+              ),
+            };
           if (form.get("Action") === "DescribeStackInstance") {
             if (memberReadFails)
               return {
@@ -225,12 +291,17 @@ function estate(hosting: "ecs" | "eks") {
                 body: Buffer.from("<ErrorResponse><Error><Code>ServiceUnavailable</Code></Error></ErrorResponse>"),
               };
             const instance = form.get("StackInstanceRegion");
+            const held = Object.entries(memberHolds)
+              .map(
+                ([k, v]) => `<member><ParameterKey>${k}</ParameterKey><ParameterValue>${v}</ParameterValue></member>`,
+              )
+              .join("");
             return {
               status: 200,
               headers: {},
               body: Buffer.from(`<DescribeStackInstanceResponse><DescribeStackInstanceResult><StackInstance>
                 <Account>${MEMBER}</Account><Region>${instance}</Region><Status>CURRENT</Status>
-                </StackInstance></DescribeStackInstanceResult></DescribeStackInstanceResponse>`),
+                <ParameterOverrides>${held}</ParameterOverrides></StackInstance></DescribeStackInstanceResult></DescribeStackInstanceResponse>`),
             };
           }
           if (request.host.startsWith("lambda.") && request.path.endsWith("/configuration")) {
@@ -307,7 +378,8 @@ function estate(hosting: "ecs" | "eks") {
               if (!live) throw new Error("missing submitted Defend stack");
               live.role = `arn:aws:iam::${ACCOUNT}:role/Wardensec-Deploy`;
               live.template = Buffer.from(w.rel.contents.get("wardensec-defend.yaml") ?? []).toString();
-              if (allowed.defendDeployment.stage === "activate") return encode({ ok: false, code: "APPLIER_BUSY" });
+              if (serialSleep || allowed.defendDeployment.stage === "activate")
+                return encode({ ok: false, code: "APPLIER_BUSY" });
             } else if (target === "wardensec-hub") {
               Object.assign(w.live("hub"), intent.parameters);
             } else if (target === "wardensec-cluster") {
@@ -329,7 +401,10 @@ function estate(hosting: "ecs" | "eks") {
         allowTestRoots: true,
         builtInRoot: FIXTURE_ROOT_1,
         now: () => w.L.t,
-        sleep: () => Promise.resolve(),
+        sleep: (ms) => {
+          serialSleep?.(ms);
+          return Promise.resolve();
+        },
       },
     ) as Promise<GateResponse>;
   return {
@@ -344,10 +419,58 @@ function estate(hosting: "ecs" | "eks") {
     setPrivateEndpoint: (enabled: boolean) => {
       privateEndpoint = enabled;
     },
+    /** The serial deploy role: every Defend stack leaves its window sealed for a second read. */
+    serialWindow: (onSleep: (ms: number) => void) => {
+      serialSleep = onSleep;
+    },
     failMemberRead: (fails: boolean) => {
       memberReadFails = fails;
     },
+    failIdentityRead: (fails: boolean) => {
+      identityReadFails = fails;
+    },
+    /** The parameters each member instance holds as its own, in both Regions unless named. */
+    memberHolds: (parameters: Readonly<Record<string, string>>, regions = [REGION, "us-east-1"]) => {
+      memberHolds = parameters;
+      memberHeldIn = regions;
+    },
   };
+}
+
+/** The member accounts' StackSet as the console reads it after Turn off: both Regions settled, with Defend off. */
+function memberStackSet(release: HeadWorld["rel"], live: Readonly<Record<string, string>>) {
+  const values = {
+    ...startingValues("memberDefend"),
+    DefendEnabled: "no",
+    BlockSets: "no",
+    InstallId: INSTALL,
+    HubAccountId: ACCOUNT,
+    HubRegion: REGION,
+    MemberExecutionRoleName: "Wardensec-MemberExec",
+    FencePolicyArn: `arn:aws:iam::${MEMBER}:policy/wardensec/Wardensec-Defend-Fence-${INSTALL}`,
+    FenceWriterSignedKey: `member-code/${"c".repeat(64)}`,
+    FenceWriterSignedVersion: "writer-version",
+  };
+  const parameters = Object.entries(values).map(([key, value]) => ({ key, value: live[key] ?? value }));
+  return {
+    describeStackSet: async () => ({
+      id: MEMBER_STACKSET,
+      arn: `arn:aws:cloudformation:${REGION}:${ACCOUNT}:stackset/${MEMBER_STACKSET}`,
+      name: "wardensec-member-defend",
+      status: "ACTIVE",
+      template: Buffer.from(release.contents.get(MEMBER_TEMPLATE) ?? []).toString(),
+      permissionModel: "SELF_MANAGED",
+      administrationRole: `arn:aws:iam::${ACCOUNT}:role/Wardensec-MemberAdmin`,
+      executionRole: "Wardensec-MemberExec",
+      tags: [{ key: "wardensec:member-executor", value: INSTALL }],
+      parameters,
+    }),
+    listStackInstances: async () => ({
+      next: null,
+      items: [REGION, "us-east-1"].map((region) => ({ account: MEMBER, region, status: "CURRENT" })),
+    }),
+    describeStackInstance: async () => ({ status: "CURRENT", overrides: {} }),
+  } as unknown as Parameters<typeof prepareMemberScopeReview>[0];
 }
 
 async function activationCli(
@@ -355,6 +478,7 @@ async function activationCli(
   hosting: "ecs" | "eks",
   release: HeadWorld["rel"],
   writer = { digest: "c".repeat(64), version: "writer-version" },
+  heard: string[] = [],
 ) {
   const verified = await verifyStocked(
     { get: (key) => Promise.resolve(e.w.release.latest(key)?.body ?? null) },
@@ -384,6 +508,7 @@ async function activationCli(
       read: (name) => release.contents.get(name) ?? null,
       gate: e.call,
       onOutput: (text) => {
+        heard.push(text);
         if (expired) expect(text).toContain("The activation expired before anything was sent. Nothing changed.");
         if (fresh) {
           expect(text).toContain("Signing wardensec-verifier.zip");
@@ -452,7 +577,123 @@ it.each(["capacity", "unread"] as const)(
   },
 );
 
+describe("Defend turned off and on again from the terminal", () => {
+  const ids = Array.from({ length: 50 }, (_, n) => `AROAEXAMPLEMANY${String(n).padStart(5, "0")}`);
+  const plan = (e: ReturnType<typeof estate>, archives = {}) => e.call({ op: "defend.plan", archives });
+  const turnedOff = (settings: Readonly<Record<string, Json>> = {}, policy: readonly Json[] = []) => {
+    const e = estate("ecs", settings, policy);
+    const off = e.w.L.put("defend.disable", e.w.k.keeper, {}, { key: e.w.k });
+    e.w.syncLedger();
+    e.w.L.wait(4 * DAY);
+    expect(fold(e.input(), e.w.L.now()).defend.off_by).toBe(off.body_sha256);
+    return e;
+  };
+
+  it("says why the protected list cannot be deployed before anyone signs a preparation", async () => {
+    const refusedWith = async (e: ReturnType<typeof estate>, detail: string) =>
+      expect(await plan(e)).toMatchObject({
+        ok: false,
+        refusals: [{ code: "GATE_PARAM_NOT_READ", detail: expect.stringContaining(detail) }],
+      });
+    const [first, second] = ids as [string, string];
+    const e = turnedOff({ protected_add: [first, second] });
+    // Nobody holds these two, and the preparation says so.
+    await expect(plan(e)).resolves.toMatchObject({
+      plan: { state: "draft", omitted_protections: [first, second] },
+    });
+    e.failIdentityRead(true);
+    await refusedWith(e, `not read: the ARN of protected identity ${first}, ${second}`);
+    e.failIdentityRead(false);
+    e.w.roles.push({ name: "Odd", path: "/not~plain/", id: first });
+    await refusedWith(e, `protected identity ${first} is in this account`);
+    e.w.roles.splice(0);
+    await refusedWith(e, `not read: the ARN of protected identity ${first}, ${second}`);
+
+    const bare = turnedOff();
+    bare.failIdentityRead(true);
+    await refusedWith(bare, "IAM roles and users could not be read");
+
+    const many = turnedOff({ protected_add: ids });
+    for (const [n, id] of ids.entries()) many.w.roles.push({ name: `${"p".repeat(58)}${n}`, id });
+    await refusedWith(many, "(limit 4,096). Shorten the list before enabling Defend. Take identities off the list");
+  });
+
+  it("activates when Watch leaves out every enrolled member, whose review turns none of them on", async () => {
+    const e = turnedOff({}, [{ key: "scope.accounts", op: "set", value: { mode: "only", accounts: [ACCOUNT] } }]);
+    const live = { ...startingValues("defend"), DeploymentStage: "prepare", InstallId: INSTALL };
+    e.w.stack("defend", live, e.allocated);
+    const stack = e.w.stacks.get("wardensec-defend");
+    if (!stack) throw new Error("missing Defend stack");
+    stack.role = `arn:aws:iam::${ACCOUNT}:role/Wardensec-Deploy`;
+    stack.template = Buffer.from(e.w.rel.contents.get("wardensec-defend.yaml") ?? []).toString();
+    const drafted = await plan(e);
+    if (!drafted.ok || drafted.op !== "defend.plan" || drafted.plan.state !== "draft")
+      throw new Error(JSON.stringify(drafted));
+    const fields = JSON.parse(drafted.plan.fields);
+    const published = await verifyStocked(
+      { get: (key) => Promise.resolve(e.w.release.latest(key)?.body ?? null) },
+      e.w.rel.sha,
+      FIXTURE_ROOT_1,
+      true,
+    );
+    if (!published.ok) throw new Error("unread installed release");
+    let enabling: unknown[] | null = null;
+    const ref = await prepareMemberScopeReview(
+      memberStackSet(e.w.rel, { ...e.allocated, ProtectedPrincipals: BREAK_GLASS }),
+      { account: ACCOUNT, region: REGION, installId: INSTALL },
+      published.release,
+      fold(e.input(), e.w.L.now()),
+      { kind: "defend.enable", fields, retainedDraft: { ...fields, principals: { [BREAK_GLASS_ID]: BREAK_GLASS } } },
+      (review) => {
+        enabling = review.intents.filter((i) => i.parameters.DefendEnabled === "yes");
+        e.w.putBytes(e.w.authority, memberReviewKey(INSTALL, review.commitment), Buffer.from(canon(review.intents)));
+        return Promise.resolve();
+      },
+    );
+    expect(enabling).toEqual([]);
+    if (!ref?.apply) throw new Error("missing member review");
+    const deployment = { ...fields.defend_deployment, retained_member_review: ref.apply };
+    e.w.L.put("defend.enable", e.w.k.keeper, { ...fields, defend_deployment: deployment }, { key: e.w.k });
+    e.w.syncLedger();
+    e.w.L.wait(3 * DAY + 10 * MINUTE);
+    await e.call({ op: "reconcile" });
+    const pins = {
+      verifier: { digest: "b".repeat(64), version: "verifier-version" },
+      writer: { digest: "c".repeat(64), version: "writer-version" },
+    };
+    const next = await plan(e, pins);
+    if (!next.ok || next.op !== "defend.plan" || next.plan.state !== "draft") throw new Error(JSON.stringify(next));
+    expect(JSON.parse(next.plan.fields).defend_deployment).toMatchObject({ stage: "activate" });
+    const kinds = readDeploymentReview(Buffer.from(next.plan.review), e.w.rel.sha)?.intents.map((i) => i.target.kind);
+    expect(kinds).toEqual(["stack", "stack", "stack"]);
+  });
+});
+
 describe("first-time Defend on the deployed planning route", () => {
+  it.each([
+    { left: "sealed by this approval", closes: true, sleeps: 1 },
+    { left: "sealed by another approval", closes: false, sleeps: 0 },
+  ])("finishes a deploy window $left without waiting for the schedule: $closes", async ({ closes, sleeps }) => {
+    const e = estate("ecs");
+    const slept: number[] = [];
+    e.serialWindow((ms) => slept.push(ms));
+    const answer = await e.call({ op: "defend.plan", archives: {} });
+    if (!answer.ok || answer.op !== "defend.plan" || answer.plan.state !== "draft")
+      throw new Error(JSON.stringify(answer));
+    const signed = e.w.L.put("defend.enable", e.w.k.keeper, JSON.parse(answer.plan.fields), { key: e.w.k });
+    e.w.syncLedger();
+    e.w.L.wait(3 * DAY + 10 * MINUTE);
+    // Sealed by the first applier invocation, released by the one that takes the second read.
+    serial.sealed = () => (e.invoked.length === 1 ? (closes ? signed.body_sha256 : "f".repeat(64)) : null);
+    const result = await e.call({ op: "reconcile" });
+    expect(slept).toEqual(Array(sleeps).fill(WINDOW_CLOSE_GAP_MS + 5_000));
+    expect(e.invoked).toEqual(Array(sleeps + 1).fill(signed.body_sha256));
+    expect(e.sent).toHaveLength(1);
+    // The busy answer of the run that sealed the window is not the answer of the run that finished it.
+    if (closes) expect(result).toMatchObject({ ok: true, op: "reconcile" });
+    else expect(result).toMatchObject({ ok: false, refusals: [{ code: "GATE_EXECUTE_PENDING" }] });
+  });
+
   it.each(["ecs", "eks"] as const)("floors the draft expiry on a millisecond clock on %s", async (hosting) => {
     const e = estate(hosting);
     const second = e.w.L.now().early;
@@ -464,9 +705,14 @@ describe("first-time Defend on the deployed planning route", () => {
     expect(deployment?.expires_ms).toBe(second + 7 * DAY - MINUTE);
   });
 
-  it.each(["ecs", "eks"] as const)(
-    "requires a fresh, release-bound preparation after upgrading a prepared %s installation",
-    async (hosting) => {
+  it.each([
+    ["ecs", "with a change set"],
+    ["eks", "with a change set"],
+    // The newer template changes only functions that the network does not have yet.
+    ["ecs", "with nothing to change"],
+  ] as const)(
+    "requires a fresh, release-bound preparation after upgrading a prepared %s installation, %s",
+    async (hosting, kept) => {
       const e = estate(hosting);
       const { w, call } = e;
       const plan = () => call({ op: "defend.plan", archives: {} });
@@ -526,6 +772,13 @@ describe("first-time Defend on the deployed planning route", () => {
       const renewedIntent = e.sent.at(-1);
       const stage = readDefendDeployment(renewedApproval.body.defend_deployment);
       if (!renewedIntent || !stage) throw Error("missing renewed deployment");
+      if (kept === "with nothing to change") {
+        const key = outcomeKey(renewedApproval.body_sha256, deploymentIntentSha256(renewedIntent));
+        const unchanged = [1, network.id, null, before.template_sha256] as const;
+        expect(w.evidence.objects.has(key)).toBe(true);
+        w.evidence.objects.set(key, outcomeBytes(renewedApproval.body_sha256, renewedIntent, ...unchanged));
+        await expect(plan()).resolves.toMatchObject({ plan: { state: "archives" } });
+      }
       expect(permitsDefendStackTransition(before, renewedIntent, stage)).toBe(true);
       expect(network.params).toEqual(before.parameters);
       for (const file of ["wardensec-verifier.zip", "wardensec-fence-writer.zip"])
@@ -553,7 +806,8 @@ describe("first-time Defend on the deployed planning route", () => {
       );
       const approved = readDefendDeployment(activation.body.defend_deployment);
       if (!active || !approved) throw Error("missing activation");
-      expect(permitsDefendStackTransition(before, active, approved)).toBe(true);
+      expect(permitsDefendStackTransition(before, active, approved, next.m.release)).toBe(true);
+      expect(active.parameters.Release).toBe(next.m.release);
       expect(active.release_sha256).toBe(next.sha);
       expect(active.code.VerifierFunction).toBe(next.m.guards.verifier);
       expect(network.params).toMatchObject({
@@ -700,7 +954,6 @@ describe("first-time Defend on the deployed planning route", () => {
         ),
       );
       if (!member) throw new Error("could not prepare the enrolled member test review");
-      const membership = member;
       if (hosting === "eks" && route === "cli" && phase === "activation") {
         const refuse = async () => {
           await expect(
@@ -782,7 +1035,8 @@ describe("first-time Defend on the deployed planning route", () => {
         "wardensec-hub",
         "wardensec-member-defend",
       ]);
-      const cli = await activationCli(e, hosting, e.w.rel, pins.writer);
+      const heard: string[] = [];
+      const cli = await activationCli(e, hosting, e.w.rel, pins.writer, heard);
       if (phase === "activation" && route === "cli") {
         const signedDraft = await checkOfflineWarrant(
           "defend.enable",
@@ -800,6 +1054,7 @@ describe("first-time Defend on the deployed planning route", () => {
       e.w.syncLedger();
       e.w.L.wait(3 * DAY + 10 * MINUTE);
       async function finishRenewal(initial: Record<string, Json>) {
+        const published = await installedRelease();
         const held = e.w.stacks.get("wardensec-defend")?.id;
         const posted = async () => {
           const state = fold(e.input(), e.w.L.now());
@@ -823,21 +1078,31 @@ describe("first-time Defend on the deployed planning route", () => {
             keeperOf: () => e.w.k.keeper,
             outcomes: new SignOutcomes(),
             retainedDefendDraft: async () => fields,
-            reviewMemberDeployment: () => {
-              e.w.putBytes(
-                e.w.authority,
-                memberReviewKey(INSTALL, membership.commitment),
-                Buffer.from(canon(membership.intents)),
-              );
-              return Promise.resolve({ release_sha256: e.w.rel.sha, apply: membership.commitment, expiry: null });
-            },
+            reviewMemberDeployment: (state, change) =>
+              prepareMemberScopeReview(
+                memberStackSet(e.w.rel, { ...e.allocated, ProtectedPrincipals: BREAK_GLASS }),
+                { account: ACCOUNT, region: REGION, installId: INSTALL },
+                published,
+                state,
+                change,
+                (review) => {
+                  e.w.putBytes(
+                    e.w.authority,
+                    memberReviewKey(INSTALL, review.commitment),
+                    Buffer.from(canon(review.intents)),
+                  );
+                  return Promise.resolve();
+                },
+              ),
           };
-          const page = await h.get(ALICE, "/settings");
+          const page = await h.get(ALICE, "/settings?tab=defend");
+          expect(page.body).toContain(escHtml(LEFT_OUT));
           const values = fillDraftForm(page.body, "defend.enable", {
             defend_class: "identity",
             note: "Restore Defend.",
           });
           const res = await h.post(ALICE, "/authority/defend.enable/draft", values);
+          expect(res.body).toContain(escHtml(LEFT_OUT));
           const signed = await checkWarrant("defend.enable", res, at, e.w.k, "console.wd.example.test");
           const placed = placeDraftSubmission(e.w.L, signed);
           e.w.syncLedger();
@@ -881,20 +1146,34 @@ describe("first-time Defend on the deployed planning route", () => {
         e.setHubReply("applied");
         for (let i = 0; i < 4; i++) await e.call({ op: "reconcile" });
         expect(fold(e.input(), e.w.L.now()).defend.on?.by).toBe(signedActivation.body_sha256);
+        if (phase !== "activation") {
+          expect(fold(e.input(), e.w.L.now()).defend.on?.protected).toEqual([KEPT_SAFE_ID, ELSEWHERE_ID]);
+          if (route !== "settings") expect(heard.filter((text) => text.includes(LEFT_OUT))).toHaveLength(2);
+          const members = e.sent.filter(
+            ({ target, release_sha256 }) => target.kind === "member-instances" && release_sha256 === e.w.rel.sha,
+          );
+          // The member accounts spare the same identities the carried list does.
+          expect(members.slice(-2).map(({ parameters }) => parameters.ProtectedPrincipals)).toEqual(
+            Array(2).fill(`${BREAK_GLASS},arn:aws:iam::${ACCOUNT}:role/KeptSafe`),
+          );
+        }
         await expect(e.call({ op: "defend.plan", archives: {} })).resolves.toMatchObject({
           plan: { state: "complete" },
         });
         expect(e.w.stacks.get("wardensec-defend")?.id).toBe(held);
         expect(e.w.deletedStacks).toEqual([]);
       }
-      async function standDownAndRenew(presses: number) {
-        const installedRelease = await verifyStocked(
+      async function installedRelease() {
+        const read = await verifyStocked(
           { get: (key) => Promise.resolve(e.w.release.latest(key)?.body ?? null) },
           e.w.rel.sha,
           FIXTURE_ROOT_1,
           true,
         );
-        if (!installedRelease.ok) throw Error("unread installed release");
+        if (!read.ok) throw Error("unread installed release");
+        return read.release;
+      }
+      async function standDownAndRenew(presses: number) {
         const local = await reviewDefendStandDown(
           cloudFormationClient({
             region: REGION,
@@ -902,10 +1181,54 @@ describe("first-time Defend on the deployed planning route", () => {
             transport: e.w.transport,
           }),
           { account: ACCOUNT, region: REGION, installId: INSTALL },
-          installedRelease.release,
+          await installedRelease(),
           e.w.rel.contents,
         );
         if (!local?.length) throw Error("missing signed stand-down tuples");
+        // Signed after the first signature, then Defend is turned off: turning it on again keeps it protected.
+        e.w.roles.push({ name: "KeptSafe", id: KEPT_SAFE_ID });
+        e.w.L.put("defend.settings", e.w.k.keeper, { protected_add: [KEPT_SAFE_ID, ELSEWHERE_ID] }, { key: e.w.k });
+        e.w.syncLedger();
+        e.w.L.wait(4 * DAY);
+        const writer = { ...e.w.live("memberDefend") };
+        const told = e.w.release.objects.length;
+        const saidSince = (from: number) =>
+          e.w.release.objects.slice(from).map((o) => Buffer.from(o.body ?? []).toString());
+        const members = e.sent.filter(({ target }) => target.kind === "member-instances").at(-1)?.parameters;
+        e.memberHolds(members ?? {});
+        await e.call({ op: "reconcile" });
+        // The member account took the values it was activated with, and nothing signed since.
+        if (members !== undefined && route !== "sns")
+          expect(saidSince(told)).toContainEqual(
+            expect.stringContaining(`are not confirmed in member account ${MEMBER}, so`),
+          );
+        if (members !== undefined && route !== "sns") {
+          // One Region that took the signed values does not answer for the Region that was not there to read.
+          const spared = `${BREAK_GLASS},arn:aws:iam::${ACCOUNT}:role/KeptSafe`;
+          for (const regions of [["us-east-1"], [REGION], [REGION, "us-east-1"]]) {
+            e.memberHolds({ ...members, ProtectedPrincipals: spared }, regions);
+            const from = e.w.release.objects.length;
+            await e.call({ op: "reconcile" });
+            const said = saidSince(from).filter((text) => text.includes(`not confirmed in member account ${MEMBER}`));
+            expect(said.length > 0, regions.join()).toBe(regions.length === 1);
+          }
+        }
+        e.memberHolds({});
+        // The gate holds no write to CloudFormation: the stack keeps its values and the run says so. An activation AWS
+        // declined stays refused, and nothing is driven under it.
+        expect(e.w.live("memberDefend")).toEqual(writer);
+        expect(saidSince(told)).toContainEqual(
+          expect.stringMatching(
+            route === "sns"
+              ? /GATE_SNS_SUBSCRIPTION_DECLINED/
+              : /block sets are not on the wardensec-member-defend stack yet \(GATE_[A-Z_]+\)/,
+          ),
+        );
+        expect(fold(e.input(), e.w.L.now()).defend.on?.protected).toEqual([KEPT_SAFE_ID, ELSEWHERE_ID]);
+        if (route !== "sns")
+          await expect(e.call({ op: "defend.plan", archives: {} })).resolves.toMatchObject({
+            plan: { state: "complete" },
+          });
         const disabled = e.w.L.put(
           "defend.disable",
           e.w.k.keeper,
@@ -915,12 +1238,27 @@ describe("first-time Defend on the deployed planning route", () => {
         e.w.syncLedger();
         e.w.L.wait(4 * DAY);
         expect(fold(e.input(), e.w.L.now()).defend.off_by).toBe(disabled.body_sha256);
+        e.failIdentityRead(true);
+        const before = e.w.release.objects.length;
+        await e.call({ op: "reconcile" });
+        expect(saidSince(before)).toContainEqual(expect.stringContaining("no new review for turning Defend on"));
+        expect(e.w.release.objects.slice(before).map((o) => o.key)).not.toContainEqual(
+          expect.stringMatching(/^gate\/derived\/defend-review\//),
+        );
+        e.failIdentityRead(false);
         await e.call({ op: "reconcile" });
         expect(e.w.live("memberDefend").DefendEnabled).toBe("no");
         if (hosting === "eks") expect(e.w.live("cluster").DefendEnabled).toBe("no");
         const kept = e.w.stacks.get("wardensec-defend")?.id;
         const next = await draft();
+        await expect(e.call({ op: "defend.plan", archives: {} })).resolves.toMatchObject({
+          plan: { state: "draft", omitted_protections: [ELSEWHERE_ID] },
+        });
         expect(next.fields.defend_deployment).toMatchObject({ stage: "prepare", retained_stack_id: kept });
+        expect(next.fields.settings).toEqual({
+          breakglass: [{ arn: BREAK_GLASS, unique_id: BREAK_GLASS_ID }],
+          protected_add: [KEPT_SAFE_ID, ELSEWHERE_ID],
+        });
         expect(next.review.intents[0]?.parameters.DeploymentStage).toBe("active");
         expect(e.sent).toHaveLength(presses);
         await finishRenewal(next.fields);
@@ -1067,7 +1405,17 @@ describe("first-time Defend on the deployed planning route", () => {
       await waitForHub("in-progress");
       hub.status = "UPDATE_COMPLETE";
       e.setHubReply("lost");
-      await e.call({ op: "reconcile" });
+      // Live: this answered ok, so a pass that rolled nothing out read as done.
+      await expect(e.call({ op: "reconcile" })).resolves.toMatchObject({
+        ok: false,
+        refusals: [
+          {
+            code: "GATE_EXECUTE_PENDING",
+            detail:
+              "The signed Defend change is not in place yet. The next scheduled check continues it under the same approval.",
+          },
+        ],
+      });
       await expect(e.call({ op: "defend.plan", archives: {} })).resolves.toMatchObject({
         plan: { state: "inconclusive" },
       });

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { laneEventContext } from "../cli/lane.js";
+import { laneEstateOf, laneEventContext } from "../cli/lane.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
-import type { EventRecord } from "../model/index.js";
-import { baseInput } from "../rules/__fixtures__/estate.js";
+import { event, context as laneContext } from "../lane/rules/__fixtures__/lane.js";
+import { evaluate } from "../lane/rules/index.js";
+import { LaneWindow } from "../lane/window.js";
+import type { AccountId, EventRecord } from "../model/index.js";
+import { baseInput, regionalInput } from "../rules/__fixtures__/estate.js";
 import { T_MINUS, warmAggregates } from "../rules/__fixtures__/V-017a.js";
 import { V017A } from "../rules/core/V-017a.js";
 import { buildRuleCtx, RuleCtxInput } from "../rules/ctx.js";
@@ -11,7 +14,7 @@ import { ESTATE_CONFIG_YAML } from "../run/__fixtures__/estate.js";
 import { keyedHasher, seededRng } from "./__fixtures__/ctx.js";
 import { type EventContext, normaliseCloudTrailRecord } from "./events.js";
 import { HandleTable } from "./handles.js";
-import { IpClassifier } from "./ipclass.js";
+import { IpClassifier, networkBehind } from "./ipclass.js";
 
 // Warden's own read role reads through the estate's own VPC endpoint, one session per scan pod, from a private address.
 // An endpoint replaced since the inventory was read is still the estate's when CloudTrail names a watched account as
@@ -162,6 +165,111 @@ describe("calls through a VPC endpoint a watched account owns", () => {
   });
 });
 
+describe("the network of a call through a VPC endpoint", () => {
+  const ENDPOINT = "vpce-0123456789abcdef0";
+  const COPIED = "203.0.113.7";
+  const network = (over: Parameters<typeof call>[2]) => records(1, { source: COPIED, ...over })[0]?.src.net_h;
+
+  it("is the endpoint's own unless a watched account owns it", () => {
+    const behind = keyed(networkBehind(ENDPOINT, "203.0.113.0/24"));
+    expect(network({ endpoint: ENDPOINT, owner: OUTSIDE })).toBe(behind);
+    expect(network({ endpoint: ENDPOINT, owner: null })).toBe(behind);
+    expect(network({ endpoint: ENDPOINT, owner: MEMBER })).toBe(keyed("203.0.113.0/24"));
+    expect(network({ endpoint: "", owner: null })).toBe(keyed("203.0.113.0/24"));
+    expect(network({ endpoint: ENDPOINT, owner: OUTSIDE, source: "cloudformation.amazonaws.com" })).toBeUndefined();
+  });
+
+  it("keeps the subnets behind one endpoint apart, so a busy shared endpoint is no fleet", () => {
+    const events = [0, 1, 2].flatMap((s) =>
+      records(s + 1, { endpoint: ENDPOINT, owner: OUTSIDE, source: `10.0.${s}.5` }).slice(-3),
+    );
+    expect(new Set(events.map((e) => e.principal.arn_h)).size).toBe(3);
+    expect(fleets(events)).toEqual([]);
+  });
+
+  it("is read alike by the lane and the scan for every watched account, in the organisation or not", () => {
+    const config = loadConfig({
+      paths: makeEstate({ modelsLock: null, config: ESTATE_CONFIG_YAML }),
+      env: {},
+      needs: NEEDS_RUN,
+    });
+    const id = (a: string) => a as AccountId;
+    const listed = { ...config, config: { ...config.config, accounts: [{ id: id(HUB) }, { id: id(MEMBER) }] } };
+    const org = {
+      configured: "none" as const,
+      mode: "none" as const,
+      org_id: null,
+      management_account: null,
+      accounts: null,
+      api_calls: 0,
+      errors: [],
+      issues: [],
+    };
+    const { ectx } = laneEstateOf(listed, org, id(HUB), "1");
+    const over = { endpoint: ENDPOINT, owner: MEMBER, source: COPIED };
+    expect(records(1, over, { ...ectx, keyed })[0]?.src.net_h).toBe(network(over));
+  });
+
+  it("is the one the live first-network rule asks its history for", () => {
+    for (const owner of [OUTSIDE, MEMBER, null]) {
+      const asked: string[] = [];
+      const ctx = laneContext({
+        networkBaseline: (_p, net) => {
+          asked.push(net);
+          return "seen";
+        },
+      });
+      const extra = {
+        sourceIPAddress: COPIED,
+        vpcEndpointId: ENDPOINT,
+        ...(owner === null ? {} : { vpcEndpointAccountId: owner }),
+      };
+      evaluate(event({ name: "CreateTags", source: "ec2.amazonaws.com", extra }), new LaneWindow(), {
+        ...ctx,
+        estateAccounts: new Set([HUB, MEMBER]),
+      });
+      expect(
+        asked.map((net) => keyed(net)),
+        String(owner),
+      ).toEqual([network({ endpoint: ENDPOINT, owner })]);
+    }
+  });
+
+  it("is new for a known user when the office range is copied behind an outside account's endpoint", () => {
+    const user = `arn:aws:iam::${HUB}:user/ana`;
+    const aggregates = warmAggregates(10);
+    for (const day of Object.values(aggregates.daily)) {
+      day.principal_event[`${keyed(user)}|ListRoles`] = 4;
+      day.principal_net[`${keyed(user)}|${keyed("203.0.113.0/24")}`] = 3;
+    }
+    const found = (over: Parameters<typeof call>[2]) => {
+      const r = normaliseCloudTrailRecord(
+        {
+          ...call(0, 0, { source: COPIED, ...over }),
+          userIdentity: {
+            type: "IAMUser",
+            principalId: "AIDAEXAMPLEUSER000001",
+            arn: user,
+            accountId: HUB,
+            accessKeyId: "AKIAEXAMPLEUSER00001",
+          },
+        },
+        context(),
+      );
+      if (!r.ok) throw new Error(r.detail);
+      const input = regionalInput({
+        aggregates,
+        events: [r.record],
+        run: { ...baseInput().run, self_principals_h: [] },
+      });
+      return V017A.evaluate(buildRuleCtx(RuleCtxInput.parse(input))).map((f) => f.facts.code);
+    };
+    expect(found({ endpoint: ENDPOINT, owner: OUTSIDE })).toEqual(["PRINCIPAL_NEW_NETWORK"]);
+    expect(found({ endpoint: ENDPOINT, owner: MEMBER })).toEqual([]);
+    expect(found({ endpoint: "", owner: null })).toEqual([]);
+  });
+});
+
 describe("IpClassifier on an endpoint's owner", () => {
   const c = IpClassifier.from([], [], [], ["vpce-0listed"], [], [], [], [HUB]);
 
@@ -175,10 +283,16 @@ describe("IpClassifier on an endpoint's owner", () => {
     expect(c.classify("10.0.0.5", undefined, "vpce-0listed")).toBe("org_egress");
   });
 
-  it("an owner in scope never makes a public or listed address the estate's", () => {
+  it("a public address through a watched account's endpoint is the estate's, unless a threat list names it", () => {
     const fed = IpClassifier.from([], [], [], [], [], ["198.51.100.66/32"], [], [HUB]);
     expect(fed.classify("198.51.100.66", undefined, "vpce-0other", HUB)).toBe("tor_exit");
-    expect(fed.classify("192.0.2.77", undefined, "vpce-0other", HUB)).toBe("unknown");
+    // A dual-stack VPC gives its hosts public IPv6 addresses.
+    for (const address of ["2600:1f18:1234:5600::10", "192.0.2.77"]) {
+      expect(fed.classify(address, undefined, "vpce-0other", HUB), address).toBe("org_egress");
+      expect(fed.classify(address, undefined, "vpce-0other", OUTSIDE), address).toBe("unknown");
+      expect(fed.classify(address, undefined, "vpce-0other"), address).toBe("unknown");
+      expect(fed.classify(address, undefined, undefined, HUB), address).toBe("unknown");
+    }
   });
 
   it("an endpoint outside the inventory is the estate's only when a watched account owns it", () => {

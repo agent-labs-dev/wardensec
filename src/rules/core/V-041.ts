@@ -23,17 +23,23 @@ import {
   ruleMajor,
   SEV_ORDER,
 } from "../../model/index.js";
+import { documentStated } from "../../normalise/iam-posture-fields.js";
 import type { UseAlertView } from "../../policy/delta.js";
 import { cite, makeFinding, resourceOf } from "../build.js";
 import { restrictingCondition } from "../conditions.js";
 import { clampSev, type DormantByDesign, type OrgRole, type OrgSet, verifiedValue } from "../facts/index.js";
 import {
   type IamIndex,
+  listOf,
   PRIVILEGE_TIERS,
+  type Principal,
   type Privilege,
   type PrivilegeTier,
+  policiesUnread,
   policyVersionPrivilege,
   principalOf,
+  profileOf,
+  roleGrantsReadWhole,
   STALE_DAYS,
   tierOf,
 } from "../iam/privilege.js";
@@ -76,6 +82,8 @@ export const CHECKS = {
   // Only AWS services can assume the role, so its unread consumer is the service's own use, which RoleLastUsed records.
   role_service_trust_idle: { family: "role_use", floor: "low", ceiling: "high", sources: NONUSE_SOURCES },
   role_idle_consumer_attached: { family: "role_use", floor: "medium", ceiling: "high", sources: ROLE_SOURCES },
+  // AWS makes one in every account created through Organizations, so it is a board row, never a post per account.
+  role_management_access_idle: { family: "role_use", floor: "medium", ceiling: "medium", sources: ROLE_SOURCES },
   role_external_trust_idle: { family: "role_use", floor: "high", ceiling: "critical", sources: ROLE_SOURCES },
   role_trusts_missing_provider: {
     family: "missing_provider",
@@ -144,6 +152,7 @@ export const TITLES = {
   role_service_trust_idle:
     "IAM role only an AWS service can assume, with no recorded use in 90 days; consumer status unknown",
   role_idle_consumer_attached: "IAM role with no recorded use in 90 days is still attached to a consumer",
+  role_management_access_idle: "IAM role only the management account can assume, with no recorded use in 90 days",
   role_external_trust_idle: "IAM role an outside account can assume, with no recorded use in 90 days",
   role_trusts_missing_provider: "IAM role trusts an identity provider that does not exist in its account",
   role_trust_provider_unobserved: "IAM role trusts an identity provider; provider inventory unobserved",
@@ -299,7 +308,8 @@ const TrustStatement = z.looseObject({
       Federated: z.array(Federated.nullable()).default([]),
     })
     .optional(),
-  Condition: z.array(ConditionEntry.nullable()).default([]),
+  // A condition that cannot be read narrows nothing: the statement stays, as open as it is without it.
+  Condition: z.array(ConditionEntry.nullable().catch(null)).default([]),
 });
 const TrustDocument = z.looseObject({ Statement: z.array(TrustStatement.nullable()).default([]) });
 const DenyStatement = z.looseObject({
@@ -308,19 +318,20 @@ const DenyStatement = z.looseObject({
   Resource: z.array(z.string()).optional(),
   Condition: z.unknown().optional(),
 });
-// An inline policy on a role (RolePolicyList) or a user (UserPolicyList).
-const InlinePolicy = z.looseObject({
-  PolicyDocument: z.looseObject({ Statement: z.array(z.unknown()).default([]) }).optional(),
-});
+// An inline policy on a role (RolePolicyList) or a user (UserPolicyList). One that was not read is stored as null, and
+// must not take the rest of the record with it.
+const InlinePolicy = z
+  .looseObject({ PolicyDocument: z.looseObject({ Statement: z.array(z.unknown()).default([]) }).optional() })
+  .catch({});
 const RoleMaterial = z.looseObject({
   Arn_h: KeyedHashSchema.optional(),
   CreateDate: z.string().optional(),
   AssumeRolePolicyDocument: z.unknown().optional(),
-  RolePolicyList: z.array(InlinePolicy).default([]),
-  InstanceProfileList: z.array(z.looseObject({ Arn_h: KeyedHashSchema.optional() })).default([]),
+  RolePolicyList: listOf(InlinePolicy),
+  InstanceProfileList: listOf(z.looseObject({ Arn_h: KeyedHashSchema.optional() }).catch({})),
   RoleLastUsedRead: z.boolean().optional(),
   RoleClass: z.enum(["service_linked", "sso_reserved", "customer"]).optional(),
-  QuarantineDeleteAfter: z.string().optional(),
+  QuarantineDeleteAfter: z.string().optional().catch(undefined),
 });
 const RoleVolatile = z.looseObject({
   RoleLastUsed: z.looseObject({ LastUsedDate: z.string().optional() }).optional(),
@@ -349,11 +360,11 @@ const RoleRefMaterial = z.looseObject({
 const UserMaterial = z.looseObject({
   Arn_h: KeyedHashSchema.optional(),
   CreateDate: z.string().optional(),
-  LoginProfile: z.looseObject({ CreateDate: z.string().optional() }).optional(),
-  GroupList_h: z.array(KeyedHashSchema).default([]),
-  MFADevices: z.array(z.unknown()).default([]),
-  UserPolicyList: z.array(InlinePolicy).default([]),
-  QuarantineDeleteAfter: z.string().optional(),
+  // One that cannot be read is still a password: nothing here may say the user has none.
+  LoginProfile: z.looseObject({ CreateDate: z.string().optional() }).optional().catch({}),
+  GroupList_h: listOf(z.unknown()),
+  UserPolicyList: listOf(InlinePolicy),
+  QuarantineDeleteAfter: z.string().optional().catch(undefined),
 });
 const UserVolatile = z.looseObject({ PasswordLastUsed: z.string().optional(), NonProduction: z.boolean().optional() });
 const KeyMaterial = z.looseObject({
@@ -430,11 +441,15 @@ function timeOf(iso: string | undefined): number | undefined {
   return Number.isNaN(t) ? undefined : t;
 }
 
-// Only a normalised timestamp's day part.
-const ISO_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-function isoDay(iso: string | undefined): string | undefined {
-  const day = iso?.slice(0, 10);
-  return day !== undefined && ISO_DAY.test(day) ? day : undefined;
+// A saved removal date, and the day it names. It holds an identity's severity and its removal, so only a real day in
+// the normaliser's own form counts: text after it, or a day the calendar does not have, is no date.
+const SAVED_DATE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,3})?Z)?$/;
+function removalDate(saved: string | undefined): Pick<Quarantine, "deleteAfter" | "deleteAfterDay"> {
+  const day = SAVED_DATE.exec(saved ?? "")?.[1];
+  const at = timeOf(saved);
+  return day === undefined || at === undefined || new Date(at).toISOString().slice(0, 10) !== day
+    ? { deleteAfter: undefined, deleteAfterDay: undefined }
+    : { deleteAfter: at, deleteAfterDay: day };
 }
 
 function daysSince(now: number, then: number): number {
@@ -494,10 +509,35 @@ function allowStatements(raw: unknown): Allow[] | null {
     });
 }
 
+const treeOf = (v: unknown): Record<string, unknown> | undefined =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+
+// The trust without the lists and principals that were saved as something else, so the statements beside them can still
+// be read. What it leaves out may name anybody: it shows that an outsider is let in, never that one is not.
+function readableTrust(raw: unknown): unknown {
+  const doc = treeOf(raw);
+  if (doc === undefined || !Array.isArray(doc.Statement)) return raw;
+  const keepLists = (tree: Record<string, unknown>, names: readonly string[]) =>
+    Object.fromEntries(Object.entries(tree).filter(([k, v]) => !names.includes(k) || Array.isArray(v)));
+  return {
+    ...doc,
+    Statement: doc.Statement.map((statement) => {
+      const st = treeOf(statement);
+      if (st === undefined) return null;
+      const { Principal, ...rest } = keepLists(st, ["Condition"]);
+      const principal = treeOf(Principal);
+      return principal === undefined
+        ? rest
+        : { ...rest, Principal: keepLists(principal, ["AWS", "Service", "Federated"]) };
+    }),
+  };
+}
+
 // R-16's quarantine shape, exactly: an inline Deny on every action and resource with no condition.
-function quarantined(inline: readonly z.infer<typeof InlinePolicy>[]): boolean {
-  return inline.some((entry) =>
-    (entry.PolicyDocument?.Statement ?? []).some((raw) => {
+type InlineList = z.infer<typeof RoleMaterial>["RolePolicyList"];
+function denyAlls(inline: InlineList): unknown[] {
+  return (inline ?? []).flatMap((entry) =>
+    (entry.PolicyDocument?.Statement ?? []).filter((raw) => {
       const st = DenyStatement.safeParse(raw);
       return (
         st.success &&
@@ -509,6 +549,19 @@ function quarantined(inline: readonly z.infer<typeof InlinePolicy>[]): boolean {
         st.data.Resource[0] === "*"
       );
     }),
+  );
+}
+
+// In force only where the statement was kept whole: one that lost a piece proves nothing about what it denies.
+function quarantined(inline: InlineList): boolean {
+  return denyAlls(inline).some((statement) => documentStated({ Statement: [statement] }, "identity"));
+}
+
+// An inline policy nobody read, or a deny-all that lost a piece, may be that very deny.
+function denyUnread(inline: InlineList): boolean {
+  return (
+    !quarantined(inline) &&
+    (inline === null || inline.some((entry) => entry.PolicyDocument === undefined) || denyAlls(inline).length > 0)
   );
 }
 
@@ -585,7 +638,7 @@ function consumerIndex(ctx: RuleCtx): ConsumerIndex {
   for (const r of ctx.snapshot.byKind("iam.role")) {
     const m = RoleMaterial.safeParse(r.material);
     if (!m.success || m.data.Arn_h === undefined) continue;
-    for (const p of m.data.InstanceProfileList) if (p.Arn_h !== undefined) holds(m.data.Arn_h, p.Arn_h);
+    for (const p of m.data.InstanceProfileList ?? []) if (p.Arn_h !== undefined) holds(m.data.Arn_h, p.Arn_h);
   }
   const joins: readonly [EvidenceKind, keyof z.infer<typeof RoleRefMaterial>, Map<KeyedHash, EvidenceRecord[]>][] = [
     ["eks.nodegroup", "nodeRole_h", out.nodegroups],
@@ -684,32 +737,50 @@ function recordUseAlert(v: Views, eid: string, used: number | undefined, byDesig
 
 // Removal priority reflects what would remain if the inline quarantine were lifted. The dated hold is
 // applied separately, so an overdue quarantine cannot permanently lower the priority of an idle administrator.
-function privilege(ctx: RuleCtx, v: Views, record: EvidenceRecord, inQuarantine: boolean): Privilege {
-  let p = v.privileges.get(record.eid);
+function grantedPrincipal(ctx: RuleCtx, v: Views, record: EvidenceRecord, inQuarantine: boolean): Principal | null {
+  const principal = principalOf(ctx, v.index, record);
+  if (principal === null || !inQuarantine) return principal;
+  const docs = principal.docs.map((doc) => {
+    if (doc.origin !== "inline" || doc.record !== record) return doc;
+    return {
+      ...doc,
+      statements: doc.statements.filter(
+        (s) =>
+          s.allow ||
+          s.conditioned ||
+          s.actions.length !== 1 ||
+          s.actions[0] !== "*" ||
+          s.resources.length !== 1 ||
+          s.resources[0] !== "*",
+      ),
+    };
+  });
+  return { ...principal, docs };
+}
+
+function privilege(v: Views, principal: Principal | null): Privilege {
+  if (principal === null) return { tier: "unresolved", docs: [], unresolved: 0 };
+  let p = v.privileges.get(principal.record.eid);
   if (p === undefined) {
-    const principal = principalOf(ctx, v.index, record);
-    if (principal === null) return { tier: "unresolved", docs: [], unresolved: 0 };
-    const docs = inQuarantine
-      ? principal.docs.map((doc) => {
-          if (doc.origin !== "inline" || doc.record !== record) return doc;
-          return {
-            ...doc,
-            statements: doc.statements.filter(
-              (s) =>
-                s.allow ||
-                s.conditioned ||
-                s.actions.length !== 1 ||
-                s.actions[0] !== "*" ||
-                s.resources.length !== 1 ||
-                s.resources[0] !== "*",
-            ),
-          };
-        })
-      : principal.docs;
-    p = tierOf({ ...principal, docs }, v.index);
-    v.privileges.set(record.eid, p);
+    p = tierOf(principal, v.index);
+    v.privileges.set(principal.record.eid, p);
   }
   return p;
+}
+
+// Reading a bucket and its objects, or listing and describing anything else. Another service's Get can return a secret or
+// a session, so it does not count.
+const READ_ACTION = /^(?:s3:(?:get|list)|[a-z0-9-]+:(?:list|describe))/i;
+
+// Reading objects is the most the role can do. Every Allow in every document, scoped or conditioned, must name reads
+// alone: one write is enough to say nothing.
+function objectReadsOnly(principal: Principal): boolean {
+  return (
+    profileOf(principal, "all").s3_get.length > 0 &&
+    principal.docs.every((d) =>
+      d.statements.every((s) => !s.allow || (s.notActions === null && s.actions.every((a) => READ_ACTION.test(a)))),
+    )
+  );
 }
 
 const iamScope = (account: AccountId): ScopeRef => ({ account, region: "global" });
@@ -809,10 +880,6 @@ function keysOf(code: CheckCode, ref: string, facts: Facts, account: string): st
     default:
       return [`ref:${ref}`, `family:${family}`, ...unobserved, ...phase];
   }
-}
-
-function roleUseFingerprint(eid: string): string {
-  return fingerprintFor(RULE_ID, ruleMajor(VERSION), [`ref:${eid}`, "family:role_use"]);
 }
 
 function keyIdleFingerprint(eid: string): string {
@@ -992,21 +1059,29 @@ function aggregateFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
   return out;
 }
 
-// The board's word this role was reported idle: its own use finding or the account aggregate.
-function reportedIdle(ctx: RuleCtx, r: RoleView): Finding | undefined {
-  const own = roleUseFingerprint(r.record.eid);
-  return ctx.history.baseline.find((b) => {
-    if (b.fingerprint === own) return true;
+// The board's word this role was reported idle: its own use finding, whatever quarantine phase its fingerprint carries,
+// or the account aggregate.
+function reportedIdle(ctx: RuleCtx, r: RoleView): Finding[] {
+  return ctx.history.baseline.filter((b) => {
     const check = String(b.facts.check);
+    if (b.rule_id !== RULE_ID || !Object.hasOwn(CHECKS, check)) return false;
+    if (CHECKS[check as CheckCode].family !== "role_use" || b.facts.decidable === false) return false;
+    if (typeof b.facts.identities !== "number") return b.evidence[0]?.ref === r.record.eid;
     return (
-      b.rule_id === RULE_ID &&
-      b.account === r.account &&
-      typeof b.facts.identities === "number" &&
-      Object.hasOwn(CHECKS, check) &&
-      CHECKS[check as CheckCode].family === "role_use" &&
-      (b.facts.evidence_truncated === true || b.evidence.some((c) => c.ref === r.record.eid))
+      b.account === r.account && (b.facts.evidence_truncated === true || b.evidence.some((c) => c.ref === r.record.eid))
     );
   });
+}
+
+// The alert on this role is open: it stands for the watch, not until the next run.
+function quarantineAlertOpen(ctx: RuleCtx, r: RoleView): boolean {
+  return ctx.history.baseline.some(
+    (b) =>
+      b.rule_id === RULE_ID &&
+      b.state !== "RESOLVED" &&
+      b.facts.check === "quarantined_role_assumed" &&
+      b.evidence.some((c) => c.ref === r.record.eid),
+  );
 }
 
 interface Graded {
@@ -1027,6 +1102,10 @@ function grade(
     byDesign?: DormantByDesign;
     floor?: Sev;
     ceiling?: Sev;
+    // What the identity can do was not read whole, so nothing shows it can do less than the worst.
+    unproven?: boolean;
+    // A policy of its own was not read, so no word about it lowers anything.
+    unread?: boolean;
   },
 ): Graded {
   const spec = CHECKS[code];
@@ -1037,16 +1116,22 @@ function grade(
   if (o.tier !== undefined && MANAGEMENT_RAISE.has(code) && o.orgRole === "management" && o.tier !== "scoped")
     rank += 1;
   if (code === "user_password_idle" && o.noMfa === true) rank += 1;
+  if (o.unproven === true && rank < SEV_ORDER.critical) rank = SEV_ORDER.critical;
   const without = clampSev(rank, rule.band[0], ceiling);
   const d = o.byDesign;
   if (d === undefined || NEVER_LOWERED.has(code)) return { floor: without, ceiling, facts: {} };
   const facts = byDesignFacts(d);
   if (!d.listed) return { floor: without, ceiling, facts };
-  Object.assign(facts, { floor_without_allowlist: without, lowered_by: "dormant_by_design" });
-  return { floor: clampSev(rank - 1, rule.band[0], ceiling), ceiling, facts };
+  // The owner's word says why it sits idle, never what an unread policy lets an outsider do.
+  if (o.unproven === true || o.unread === true)
+    return { floor: without, ceiling, facts: { ...facts, lowering_withheld: true } };
+  const floor = clampSev(rank - 1, rule.band[0], ceiling);
+  // The entry lowered something only where the clamped floor moved.
+  if (floor !== without) Object.assign(facts, { floor_without_allowlist: without, lowered_by: "dormant_by_design" });
+  return { floor, ceiling, facts };
 }
 
-// The entry naming the identity: live (it lowered the floor), lapsed, or dated after the run.
+// The entry naming the identity: live, lapsed, or dated after the run.
 function byDesignFacts(d: DormantByDesign): Facts {
   const facts: Facts = { dormant_by_design: d.listed };
   if (d.kind !== undefined) facts.dormant_by_design_kind = d.kind;
@@ -1104,6 +1189,8 @@ interface RoleView {
   arnH: KeyedHash | undefined;
   roleClass: "service_linked" | "sso_reserved" | "customer" | undefined;
   allow: Allow[] | null;
+  // False when `allow` leaves out part of the trust, or all of it.
+  trustRead: boolean;
   created: number | undefined;
   lastUsed: number | undefined;
   // GAAD answered for this record: a LastUsedDate on it is a recorded use, whatever the receipt.
@@ -1114,11 +1201,15 @@ interface RoleView {
   recentUse: boolean;
   idle: boolean;
   quarantined: boolean;
+  denyUnread: boolean;
+  // The deny-all is there, whole or not: a use after it is news either way.
+  denied: boolean;
   // R-16's removal date from the `delete-after` tag, epoch ms; absent on an unscheduled quarantine, which holds
   // nothing.
   deleteAfter: number | undefined;
   deleteAfterDay: string | undefined;
   profiles: KeyedHash[];
+  profilesUnread: boolean;
 }
 
 function roleView(ctx: RuleCtx, v: Views, record: EvidenceRecord): RoleView {
@@ -1128,7 +1219,11 @@ function roleView(ctx: RuleCtx, v: Views, record: EvidenceRecord): RoleView {
   const account = record.source.account;
   const created = timeOf(material?.CreateDate);
   const lastUsed = timeOf(vol.success ? vol.data.RoleLastUsed?.LastUsedDate : undefined);
-  const allow = material === undefined ? null : allowStatements(material.AssumeRolePolicyDocument);
+  const trust = material?.AssumeRolePolicyDocument;
+  const whole = material === undefined ? null : allowStatements(trust);
+  const part = material === undefined || whole !== null ? null : allowStatements(readableTrust(trust));
+  // Part of a trust is enough to show an outsider, and for nothing else.
+  const allow = whole ?? (part !== null && externalOf(v.org, account, part).external ? part : null);
   const recentUse = lastUsed !== undefined && daysSince(v.now, lastUsed) < ROLE_IDLE_DAYS;
   const young = created !== undefined && daysSince(v.now, created) < ROLE_IDLE_DAYS;
   const decided = useDecidable(ctx, account, "iam.role");
@@ -1145,6 +1240,7 @@ function roleView(ctx: RuleCtx, v: Views, record: EvidenceRecord): RoleView {
     arnH,
     roleClass: material?.RoleClass,
     allow,
+    trustRead: whole !== null,
     created,
     lastUsed,
     lastUseRead: material?.RoleLastUsedRead === true,
@@ -1157,13 +1253,21 @@ function roleView(ctx: RuleCtx, v: Views, record: EvidenceRecord): RoleView {
     recentUse,
     idle: read && !young && !recentUse,
     quarantined: material !== undefined && quarantined(material.RolePolicyList),
-    deleteAfter: timeOf(material?.QuarantineDeleteAfter),
-    deleteAfterDay: isoDay(material?.QuarantineDeleteAfter),
+    denyUnread: material !== undefined && denyUnread(material.RolePolicyList),
+    denied: material !== undefined && denyAlls(material.RolePolicyList).length > 0,
+    ...removalDate(material?.QuarantineDeleteAfter),
     profiles: arnH === undefined ? [] : [...(v.consumers.profilesOfRole.get(arnH) ?? [])].sort(),
+    profilesUnread: material?.InstanceProfileList?.every((p) => p.Arn_h !== undefined) !== true,
   };
 }
 
-type ConsumerGap = "none" | "ec2_unread" | "eks_unread" | "k8s_not_resident" | "service_consumers_unread";
+type ConsumerGap =
+  | "none"
+  | "ec2_unread"
+  | "eks_unread"
+  | "k8s_not_resident"
+  | "service_consumers_unread"
+  | "account_consumers_unread";
 
 // A consumer class counts against a role only where its trust admits it.
 function consumerScope(ctx: RuleCtx, v: Views, r: RoleView): ConsumerGap {
@@ -1174,12 +1278,32 @@ function consumerScope(ctx: RuleCtx, v: Views, r: RoleView): ConsumerGap {
   );
   const ec2Class = services.has(EC2_SERVICE) || r.profiles.length > 0;
   const eksClass = ec2Class || services.has(EKS_SERVICE) || services.has(POD_IDENTITY_SERVICE) || issuers.length > 0;
-  if (ec2Class && !readEverywhere(ctx, r.account, EC2_KINDS)) return "ec2_unread";
+  if (r.profilesUnread || (ec2Class && !readEverywhere(ctx, r.account, EC2_KINDS))) return "ec2_unread";
   if (eksClass && !readEverywhere(ctx, r.account, EKS_KINDS)) return "eks_unread";
   if (issuers.some((f) => !issuerResident(ctx, v, f.host_h as KeyedHash))) return "k8s_not_resident";
   const webIdentity = allow.some((st) => st.federated.some((f) => f.kind === "web_identity"));
   if (webIdentity || [...services].some((s) => !READ_SERVICES.has(s))) return "service_consumers_unread";
+  // Who in a trusted account would assume the role, or whether it is that account's way in, is read by nothing.
+  if (allow.some((st) => st.any || st.aws.some((p) => p.kind !== "id"))) return "account_consumers_unread";
   return "none";
+}
+
+// Judged by trust, never by name: whether the organization's own management account is a way in to this member account,
+// and whether it is the only one.
+function managementAccess(org: OrgSet, account: AccountId, allow: readonly Allow[]): "none" | "shared" | "only" {
+  const management = org.managementOf(account);
+  if (management === undefined || management === account) return "none";
+  const fromManagement = (p: Allow["aws"][number]): boolean => p.kind !== "id" && p.account === management;
+  if (!allow.some((st) => st.aws.some(fromManagement))) return "none";
+  const only = allow.every(
+    (st) =>
+      !st.any &&
+      st.services.length === 0 &&
+      st.federated.length === 0 &&
+      st.aws.length > 0 &&
+      st.aws.every(fromManagement),
+  );
+  return only ? "only" : "shared";
 }
 
 interface External {
@@ -1247,12 +1371,26 @@ const minSev = (a: Sev, b: Sev): Sev => (SEV_ORDER[a] <= SEV_ORDER[b] ? a : b);
 
 interface Quarantine {
   quarantined: boolean;
+  denyUnread: boolean;
   deleteAfter: number | undefined;
   deleteAfterDay: string | undefined;
 }
 
-function quarantineHold(r: Quarantine, now: number, g: Graded): Graded {
-  if (!r.quarantined) return g;
+// Quarantined, with a removal date still ahead and near enough to be one: nothing removes the identity before it,
+// whatever its severity. A date beside an inline policy nobody read counts too, and lowers nothing.
+function inQuarantineWatch(r: Quarantine, now: number): boolean {
+  const left = (r.quarantined || r.denyUnread) && r.deleteAfterDay !== undefined ? (r.deleteAfter ?? now) - now : 0;
+  return left > 0 && left <= QUARANTINE_HOLD_MAX_MS;
+}
+
+// Whatever grant was read, one that was not may do more, so the tier never answers this. A deny-all in force settles it
+// whatever the rest says.
+const loweringBarred = (r: Quarantine, principal: Principal | null): boolean =>
+  r.denyUnread || (!r.quarantined && (principal === null || policiesUnread(principal)));
+
+function quarantineHold(r: Quarantine, now: number, g: Graded, policiesUnread = false): Graded {
+  if (!r.quarantined && !inQuarantineWatch(r, now)) return g;
+  const unproven = policiesUnread || !r.quarantined;
   const day = r.deleteAfterDay;
   if (r.deleteAfter === undefined || day === undefined) {
     return { ...g, facts: { ...g.facts, quarantine_hold: false, quarantine_scheduled: false } };
@@ -1269,7 +1407,7 @@ function quarantineHold(r: Quarantine, now: number, g: Graded): Graded {
       },
     };
   }
-  if (r.deleteAfter - now > QUARANTINE_HOLD_MAX_MS) {
+  if (!inQuarantineWatch(r, now)) {
     return {
       ...g,
       facts: {
@@ -1282,14 +1420,15 @@ function quarantineHold(r: Quarantine, now: number, g: Graded): Graded {
       },
     };
   }
-  const floor = minSev(g.floor, QUARANTINE_CEILING);
   const facts: Facts = {
     ...g.facts,
-    quarantine_hold: true,
+    quarantine_hold: !unproven,
     quarantine_scheduled: true,
     quarantine_overdue: false,
     quarantine_delete_after: day,
   };
+  if (unproven) return { ...g, facts: { ...facts, lowering_withheld: true } };
+  const floor = minSev(g.floor, QUARANTINE_CEILING);
   // Stated on the finding, so the demotion is visible rather than a MEDIUM with no history.
   if (SEV_ORDER[g.floor] > SEV_ORDER[floor]) facts.severity_without_quarantine = g.floor;
   return { floor, ceiling: minSev(g.ceiling, QUARANTINE_CEILING), facts };
@@ -1316,9 +1455,13 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
     );
   }
 
-  const p = privilege(ctx, v, r.record, r.quarantined);
+  const principal = grantedPrincipal(ctx, v, r.record, r.quarantined);
+  const p = privilege(v, principal);
+  const barred = loweringBarred(r, principal);
   const byDesign = byDesignOf(ctx, r.arnH);
+  const management = managementAccess(v.org, r.account, allow);
   const trustCounts: Facts = {
+    ...(management === "none" ? {} : { trust_management: true }),
     trust_services: new Set(allow.flatMap((st) => st.services)).size,
     trust_federated: new Set(allow.flatMap((st) => st.federated.map((f) => f.h))).size,
     trust_account_roots: allow.flatMap((st) => st.aws.filter((a) => a.kind === "root" || a.kind === "account")).length,
@@ -1328,6 +1471,7 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
     privilege: p.tier,
     org_role: orgRole,
     quarantined: r.quarantined,
+    ...(inQuarantineWatch(r, v.now) ? { quarantine_watch: true } : {}),
   };
   const note = groupsNote(p);
 
@@ -1363,6 +1507,7 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
     const g = grade(rule, "role_trusts_missing_provider", {
       tier: p.tier,
       orgRole,
+      unread: barred,
       ...(byDesign !== undefined ? { byDesign } : {}),
       floor: x.providerKind === "oidc_eks" ? "medium" : "high",
     });
@@ -1413,9 +1558,12 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
 
   // 5. A recorded use: a quarantine that did not hold, or a declared identity used.
   const used = r.lastUseRead && !allDangling && (r.young || r.recentUse) ? r.lastUsed : undefined;
-  if (used !== undefined && r.quarantined) {
-    const prior = reportedIdle(ctx, r);
-    if (prior !== undefined && used > Date.parse(prior.last_seen)) {
+  if (used !== undefined && r.denied) {
+    // IAM's tracker lags, so a use can be dated before the scan that last called the role idle. A row that already
+    // carried the quarantine said "no use in 90 days", so any use in the window is news.
+    const since = reportedIdle(ctx, r).some((b) => b.facts.quarantined === true || used > Date.parse(b.last_seen));
+    const standing = v.now - used <= QUARANTINE_WATCH_DAYS * DAY_MS && quarantineAlertOpen(ctx, r);
+    if (since || standing) {
       const g = grade(rule, "quarantined_role_assumed", {});
       out.push(
         emit(rule, ctx, {
@@ -1507,6 +1655,9 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
   } else if (r.roleClass === "sso_reserved") {
     code = "sso_role_idle";
     removal = "remove_assignment";
+  } else if (management === "only") {
+    code = "role_management_access_idle";
+    removal = "restrict_trust";
   } else if (ext.external) {
     code = "role_external_trust_idle";
     removal = "remove_statement";
@@ -1521,9 +1672,14 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
     removal = "quarantine_then_delete";
   } else {
     code = "role_idle_consumer_unknown";
-    removal = "quarantine_then_delete";
+    // Something else can assume it too, but it may still be the management account's only way back in.
+    removal = management === "shared" ? "restrict_trust" : "quarantine_then_delete";
   }
   const nonuse = code === "role_idle" || code === "role_idle_consumer_unknown" || code === "role_service_trust_idle";
+  const outsider = code === "role_external_trust_idle" ? principal : null;
+  const proven = outsider !== null && roleGrantsReadWhole(outsider);
+  // A tier below admin rests on every document having been read: a lost grant leaves a role that looks scoped.
+  const unproven = code === "role_external_trust_idle" && !proven;
   const g = quarantineHold(
     r,
     v.now,
@@ -1533,7 +1689,14 @@ function roleFindings(rule: Rule, ctx: RuleCtx, v: Views, r: RoleView): Finding[
       ...(nonuse && ext.memberTrust && p.tier === "scoped" ? { floor: "low" as const, ceiling: "low" as const } : {}),
       ...(byDesign !== undefined ? { byDesign } : {}),
       ...(nonuse && reach ? { ceiling: "critical" as Sev } : {}),
+      unproven,
+      unread: barred,
+      // A vendor that must present its external id and can only read objects is not an open door.
+      ...(proven && ext.externalId && p.tier === "data" && objectReadsOnly(outsider)
+        ? { ceiling: "high" as const }
+        : {}),
     }),
+    unproven,
   );
   const consumerJoins: Join[] =
     code === "role_idle_consumer_attached"
@@ -1582,7 +1745,7 @@ function providerFindings(rule: Rule, ctx: RuleCtx, v: Views, roles: readonly Ro
   const trusted = new Map<AccountId, Set<KeyedHash>>();
   const trustUnread = new Set<AccountId>();
   for (const r of roles) {
-    if (r.allow === null) trustUnread.add(r.account);
+    if (!r.trustRead) trustUnread.add(r.account);
     const set = trusted.get(r.account) ?? new Set<KeyedHash>();
     for (const st of r.allow ?? []) for (const f of st.federated) set.add(f.h);
     trusted.set(r.account, set);
@@ -1782,19 +1945,21 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
     // R-16 quarantines a user like a role: a deny-all inline policy and a delete-after tag.
     const quarantine: Quarantine = {
       quarantined: um?.success === true && quarantined(um.data.UserPolicyList),
-      deleteAfter: timeOf(um?.success ? um.data.QuarantineDeleteAfter : undefined),
-      deleteAfterDay: isoDay(um?.success ? um.data.QuarantineDeleteAfter : undefined),
+      denyUnread: um?.success === true && denyUnread(um.data.UserPolicyList),
+      ...removalDate(um?.success ? um.data.QuarantineDeleteAfter : undefined),
     };
-    const p: Privilege =
-      u.record !== undefined
-        ? privilege(ctx, v, u.record, quarantine.quarantined)
-        : { tier: "unresolved", docs: [], unresolved: 0 };
+    const principal = u.record === undefined ? null : grantedPrincipal(ctx, v, u.record, quarantine.quarantined);
+    const p = privilege(v, principal);
+    const unread = loweringBarred(quarantine, principal);
     const orgRole = v.org.roleOf(u.account);
     const byDesign = byDesignOf(ctx, u.arnH);
     const note = groupsNote(p);
-    const groups = um?.success ? um.data.GroupList_h.length : 0;
+    const groups = um?.success
+      ? (um.data.GroupList_h?.filter((name) => KeyedHashSchema.safeParse(name).success).length ?? 0)
+      : 0;
+    const dated = quarantine.quarantined || inQuarantineWatch(quarantine, v.now);
     const quarantineJoin: Join[] =
-      quarantine.quarantined && u.record !== undefined
+      dated && u.record !== undefined
         ? [{ record: u.record, fields: ["material.UserPolicyList", "material.QuarantineDeleteAfter"] }]
         : [];
     const keyViews = u.keys.map((key) => {
@@ -1812,6 +1977,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
     let inWatch = false;
     const common: Facts = { privilege: p.tier, groups, org_role: orgRole, keys_active: activeKeys.length };
     if (quarantine.quarantined) common.quarantined = true;
+    if (inQuarantineWatch(quarantine, v.now)) common.quarantine_watch = true;
     const created = timeOf(report?.user_creation_time) ?? timeOf(um?.success ? um.data.CreateDate : undefined);
     put(common, "age_band", created === undefined ? undefined : bandOf(daysSince(v.now, created)));
 
@@ -1916,6 +2082,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
         p.tier === "scoped" &&
         orgRole === "member" &&
         !quarantine.quarantined &&
+        !quarantine.denyUnread &&
         !byDesign?.listed &&
         decidable;
       const g = quarantineHold(
@@ -1926,6 +2093,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
           tier: p.tier,
           orgRole,
           ...(byDesign !== undefined ? { byDesign } : {}),
+          unread,
         }),
       );
       out.push(
@@ -1986,6 +2154,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
             orgRole,
             noMfa,
             ...(byDesign !== undefined ? { byDesign } : {}),
+            unread,
           }),
         );
         out.push(
@@ -2042,6 +2211,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
         tier: p.tier,
         orgRole,
         ...(byDesign !== undefined ? { byDesign } : {}),
+        unread,
       }),
     );
     fileFinding(
@@ -2057,7 +2227,7 @@ function userFindings(rule: Rule, ctx: RuleCtx, v: Views): Finding[] {
           "material.LoginProfile",
           "material.AttachedManagedPolicies",
           "material.UserPolicyList",
-          ...(quarantine.quarantined ? (["material.QuarantineDeleteAfter"] as const) : []),
+          ...(dated ? (["material.QuarantineDeleteAfter"] as const) : []),
           // What the user still holds includes what its groups hold.
           ...(groups > 0 ? (["material.GroupList_h"] as const) : []),
         ],
@@ -2220,6 +2390,7 @@ export const V041: Rule = {
       "fixtures/rules/V-041/pos/estate-worst-rows.json",
       "fixtures/rules/V-041/pos/policy-versions-and-inactive-keys.json",
       "fixtures/rules/V-041/pos/per-account-aggregates.json",
+      "fixtures/rules/V-041/pos/management-access-role.json",
     ],
     negative: [
       "fixtures/rules/V-041/neg/used-new-and-wired.json",

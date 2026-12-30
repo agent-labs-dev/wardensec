@@ -6,13 +6,14 @@ import { ACT12_MARK } from "../judge/plan.js";
 import { executeAccepted } from "../reconcile.js";
 import { revertNow } from "../revert.js";
 import { ACT_START, actLedger } from "../testing/__fixtures__/act-ledger.js";
-import { confirm, DELIVERY_MS, type TrailEvent } from "../trail-confirm.js";
+import { confirm, type TrailEvent, UNCONFIRMED_AFTER_MS } from "../trail-confirm.js";
 import { type Hand, routeHands } from "./common.js";
 import { IAM_OPS, type IamApi, iamHand } from "./iam.js";
 import {
   FENCE_OPS,
   fenceHand,
   fenceMismatch,
+  fenceOutsideWrites,
   fenceTrailVerdict,
   type WriterAnswer,
   type WriterRequest,
@@ -285,20 +286,38 @@ describe("fenceTrailVerdict", () => {
     );
     expect(fenceTrailVerdict(act_hash, call, [attach(POLICY)], Date.parse(AT) + 1000)).toBe("missing");
     expect(fenceTrailVerdict(act_hash, call, [attach(POLICY, WRITER_ISSUER.replace(ACCOUNT, "111122223333"))])).toBe(
-      "mismatch",
+      "missing",
     );
   });
 
-  it("drives the sweep: a fence call is confirmed by the writer's write, and a mismatch reverts and pauses", async () => {
+  it("ignores another principal's attachment of the same policy, before or after the writer's own", () => {
+    const own = attach(POLICY);
+    const other = attach(POLICY, WRITER_ISSUER.replace("Wardensec-Defend-FenceWriter", "ops-admin"));
+    expect(fenceTrailVerdict(act_hash, call, [other, own])).toBe("confirmed");
+    expect(fenceTrailVerdict(act_hash, call, [own, other])).toBe("confirmed");
+    expect(fenceTrailVerdict(act_hash, call, [other])).toBe("missing");
+  });
+
+  it("counts another principal's successful attach or detach of the same policy, and none of the writer's", () => {
+    const other = WRITER_ISSUER.replace("FenceWriter", "Act");
+    const detach = { ...attach(POLICY, other), eventName: "DetachRolePolicy" };
+    const refused = attach(POLICY, other, { errorCode: "AccessDenied" });
+    expect(fenceOutsideWrites(call, [attach(POLICY), attach(POLICY, other), detach, refused])).toBe(2);
+    expect(fenceOutsideWrites(call, [attach(POLICY), attach("OtherPolicy", other)])).toBe(0);
+    expect(fenceOutsideWrites(call, [attach(POLICY, other)], Date.parse(AT) + 1000)).toBe(0);
+  });
+
+  it("drives the sweep: the writer's write confirms a fence call, and another's attachment never undoes or pauses", async () => {
+    const other = attach(POLICY, WRITER_ISSUER.replace("FenceWriter", "Act"));
     for (const [events, want] of [
-      [[attach(POLICY)], "confirmed"],
-      [[attach(POLICY, WRITER_ISSUER.replace("FenceWriter", "Act"))], "mismatch"],
+      [[other, attach(POLICY)], "confirmed"],
+      [[other], "unconfirmed"],
     ] as const) {
       const a = account();
       const L = await actLedger(FORWARD, a.make, { inverse_rule: "remove_fence", session: SESSION });
       await executeAccepted(await ctxOf(L), L.accepted);
       const evs = events;
-      L.clock.set(Date.parse("2026-10-19T12:15:00Z") + DELIVERY_MS);
+      L.clock.set(Date.parse("2026-10-19T12:15:00Z") + UNCONFIRMED_AFTER_MS);
       const reverts: string[] = [];
       const fenceLookups: string[] = [];
       const r = await confirm(
@@ -319,13 +338,17 @@ describe("fenceTrailVerdict", () => {
         L.entries() as never,
       );
       expect(fenceLookups).toEqual([ROLE_ARN]);
-      if (want === "confirmed") {
-        expect(r).toMatchObject({ confirmed: 1, deviation: 0 });
-      } else {
-        expect(r.findings).toEqual([{ code: "DEFEND_FENCE_MISMATCH", act_hash: L.act_hash }]);
-        expect(reverts).toEqual([L.act_hash]);
-        expect(L.kinds()).toContain("paused");
-      }
+      expect(r.fence_outside).toBe(1);
+      expect(r).toMatchObject({ confirmed: want === "confirmed" ? 1 : 0, deviation: 0 });
+      // The hold tag's own write is nowhere in this trail, so the fence call is told apart by its operation.
+      const missing = L.entries().filter(
+        (e) => e.kind === "unconfirmed" && (e.call as { op?: unknown } | undefined)?.op === "write_role_fence",
+      );
+      expect(missing).toHaveLength(want === "unconfirmed" ? 1 : 0);
+      expect(new Set(r.findings.map((f) => f.code))).toEqual(new Set(["DEFEND_UNCONFIRMED"]));
+      expect(reverts).toEqual([]);
+      expect(L.kinds()).not.toContain("deviation");
+      expect(L.kinds()).not.toContain("paused");
     }
     expect(ACT_START).toBe(Date.parse(AT));
   });

@@ -68,7 +68,8 @@ export interface PageSpec<O extends object> {
   request: RequestParams;
   send(token: string | undefined): Promise<O>;
   nextToken(out: O): string | undefined | null;
-  // Opt in when a repeated token makes the policy inventory unsuitable for a completeness claim.
+  // A next token equal to the one just sent ends every read. Opt in to refuse any token seen before in the read, when
+  // a repeated token makes the policy inventory unsuitable for a completeness claim.
   rejectRepeatedTokens?: boolean;
   items(out: O): number;
   // Scrub hook applied before hashing and emission; default strips $metadata only.
@@ -125,14 +126,64 @@ function effectiveDeadline<O extends object>(ctx: ScopeContext, spec: PageSpec<O
   return candidates.length === 0 ? undefined : Math.min(...candidates);
 }
 
+// How long a call that ends billed work may take, its waits and retries included.
+export const ENDING_CALL_WALL_MS = 10_000;
+
 interface SendSpec<O> {
   callCapReached?(): boolean;
   api: ApiName;
-  send(): Promise<O>;
+  // Handed the signal that ends the call, for the client to drop its request with.
+  send(signal?: AbortSignal): Promise<O>;
+  // A poll: an abort or its deadline ends the wait for its answer at once. Never set on a call whose answer names work
+  // to be ended.
+  interruptible?: boolean;
   expectNotFound?: PageSpec<object>["expectNotFound"];
   listedResource?: string;
-  // A call that must go out after the deadline: the StopQuery that ends a query the deadline abandoned.
+  // A call that must go out whatever ran out, time, calls or the run itself: the StopQuery that ends a billed query. It
+  // runs under its own wall, ENDING_CALL_WALL_MS.
   exemptFromDeadline?: boolean;
+}
+
+const INTERRUPTED = Symbol("interrupted");
+
+/** The call's answer, or INTERRUPTED as soon as the signal aborts. What the call answers after that is dropped. */
+function answerOrAbort<T>(call: Promise<T>, signal: AbortSignal): Promise<T | typeof INTERRUPTED> {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => resolve(INTERRUPTED);
+    const settled = (): void => signal.removeEventListener("abort", stop);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    call.then(resolve, reject).finally(settled);
+  });
+}
+
+// The longest delay a timer takes; a larger one would fire at once.
+const TIMER_MAX_MS = 2 ** 31 - 1;
+
+/** Runs `work` under a signal that aborts with `parent`, or once `ms` have passed. */
+export async function bounded<T>(
+  parent: AbortSignal | undefined,
+  ms: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const end = new AbortController();
+  const stop = (): void => end.abort(parent?.reason);
+  const timer = setTimeout(() => end.abort(), Math.min(Math.max(0, ms), TIMER_MAX_MS));
+  parent?.addEventListener("abort", stop, { once: true });
+  if (parent?.aborted) stop();
+  try {
+    return await work(end.signal);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", stop);
+  }
+}
+
+/** The wait between two polls. An abort ends it early, without an error: the caller reads the signal next. */
+async function pollWait(ctx: Pick<ScopeContext, "clock" | "signal">, ms: number): Promise<void> {
+  await ctx.clock.sleep(ms, ctx.signal).catch((error: unknown) => {
+    if (!ctx.signal?.aborted) throw error;
+  });
 }
 
 async function sendWithRetry<O>(
@@ -141,25 +192,37 @@ async function sendWithRetry<O>(
   bucket: TokenBucket,
   spec: SendSpec<O>,
   deadline: number | undefined,
+  signal: AbortSignal | undefined = ctx.signal,
 ): Promise<SendResult<O>> {
-  let lastCode: Token = "UnknownError";
-  const signal = ctx.signal;
+  let lastCode: Token | undefined;
   const pastDeadline = (): boolean =>
     signal?.aborted === true || (deadline !== undefined && ctx.clock.now() >= deadline);
   // An interrupted wait has the same result as reaching the time budget between attempts.
   const onInterrupted = (error: unknown) => {
     if (!signal?.aborted) throw error;
   };
+  // The service's last error, or what ended the read when the service gave none.
+  const outOfTime = (): SendResult<O> => {
+    const ended = deadline === undefined || ctx.signal?.aborted === true ? "Interrupted" : "StepDeadline";
+    return { ok: false, stop: "SecondsBudget", code: lastCode ?? ended };
+  };
   for (let attempt = 0; ; attempt += 1) {
     // The limiter's wait is time too: a call that would leave after the deadline is not made, before or after it.
-    if (pastDeadline()) return { ok: false, stop: "SecondsBudget", code: lastCode };
-    if (spec.callCapReached?.() || !ctx.budget.api_calls.take())
-      return { ok: false, stop: "ApiBudget", code: lastCode };
+    if (pastDeadline()) return outOfTime();
+    const affordable = spec.callCapReached?.() !== true && ctx.budget.api_calls.take();
+    if (!affordable && !spec.exemptFromDeadline) return { ok: false, stop: "ApiBudget", code: lastCode ?? "ApiBudget" };
     await bucket.take(signal).catch(onInterrupted);
-    if (pastDeadline()) return { ok: false, stop: "SecondsBudget", code: lastCode };
+    if (pastDeadline()) return outOfTime();
     receipt.call();
     try {
-      const out = await spec.send();
+      const call = spec.send(signal);
+      const races = signal !== undefined && (spec.interruptible === true || spec.exemptFromDeadline === true);
+      const out = races ? await answerOrAbort(call, signal) : await call;
+      if (out === INTERRUPTED) {
+        if (!spec.exemptFromDeadline) return outOfTime();
+        receipt.error(spec.api, "TimeoutError");
+        return { ok: false, stop: "Timeout", code: "TimeoutError" };
+      }
       bucket.reward();
       return { ok: true, out };
     } catch (err) {
@@ -264,7 +327,7 @@ export async function paginate<O extends object>(
     }
     token = next;
     if (token === undefined || token === "") return done(true);
-    if (seenTokens?.has(token)) {
+    if (token === current || seenTokens?.has(token)) {
       receipt.error(spec.api, "RepeatedPageToken");
       return done(false, "Error");
     }
@@ -275,16 +338,85 @@ export async function paginate<O extends object>(
 
 // One call that is not a page: a query poll, a stop, a read whose answer is not evidence. Counted on the receipt as a
 // call (and as an error when it fails) and retried like a page, but never measured or hashed as one.
-export function sendOnce<O>(
+export async function sendOnce<O>(
   ctx: ScopeContext,
   receipt: ReceiptBuilder,
   bucket: string,
   spec: SendSpec<O>,
   deadline_ms?: number,
 ): Promise<SendResult<O>> {
+  const limiter = ctx.limiters.bucket(bucket);
+  if (spec.exemptFromDeadline) {
+    // The run's own signal may be what ended the work, so this call answers to another.
+    return await bounded(undefined, ENDING_CALL_WALL_MS, (signal) =>
+      sendWithRetry(ctx, receipt, limiter, spec, undefined, signal),
+    );
+  }
   const candidates = [ctx.budget.deadline_ms, deadline_ms].filter((d): d is number => d !== undefined);
-  const deadline = spec.exemptFromDeadline || candidates.length === 0 ? undefined : Math.min(...candidates);
-  return sendWithRetry(ctx, receipt, ctx.limiters.bucket(bucket), spec, deadline);
+  const deadline = candidates.length === 0 ? undefined : Math.min(...candidates);
+  if (deadline === undefined || !spec.interruptible) return sendWithRetry(ctx, receipt, limiter, spec, deadline);
+  return await bounded(ctx.signal, deadline - ctx.clock.now(), (signal) =>
+    sendWithRetry(ctx, receipt, limiter, spec, deadline, signal),
+  );
+}
+
+export interface QueryPoll<O> {
+  api: ApiName;
+  // The wait before this poll.
+  wait_ms: number;
+  // The clock time the query itself may run to.
+  wall_ms: number;
+  send(signal?: AbortSignal): Promise<O>;
+}
+
+/**
+ * The next poll of a billed query, its wait included. The query's wall, the step's deadline and the run each end it at
+ * once, whatever it was waiting for, so the caller stops the query on time. The receipt names which one did.
+ */
+export async function pollQuery<O>(
+  ctx: ScopeContext,
+  receipt: ReceiptBuilder,
+  bucket: string,
+  poll: QueryPoll<O>,
+): Promise<SendResult<O>> {
+  const { api, send, wait_ms, wall_ms } = poll;
+  const step = ctx.budget.deadline_ms;
+  const deadline = Math.min(wall_ms, step ?? wall_ms);
+  const outOfTime = (): SendResult<O> => {
+    const byRun = ctx.signal?.aborted === true || step === deadline;
+    const code = byRun ? "StepDeadline" : "QueryWall";
+    receipt.error(api, code);
+    return { ok: false, stop: byRun ? "SecondsBudget" : "Timeout", code };
+  };
+  await pollWait(ctx, Math.max(0, Math.min(wait_ms, deadline - ctx.clock.now())));
+  if (ctx.signal?.aborted === true || ctx.clock.now() >= deadline) return outOfTime();
+  const r = await sendOnce(ctx, receipt, bucket, { api, send, interruptible: true }, wall_ms);
+  if (r.ok) return r;
+  if (r.stop === "SecondsBudget") return outOfTime();
+  noteDenied(receipt, r, api);
+  return r;
+}
+
+/**
+ * Ends a query AWS bills until it ends. One that could not be ended may still be scanning, so the receipt says why and
+ * names the action when it was refused: the read is then not the clean end of a configured cap. `send` answers whether
+ * the service confirmed the stop.
+ */
+export async function stopQuery(
+  ctx: ScopeContext,
+  receipt: ReceiptBuilder,
+  bucket: string,
+  stop: { api: ApiName; send(signal?: AbortSignal): Promise<boolean> },
+): Promise<void> {
+  const r = await sendOnce(ctx, receipt, bucket, { ...stop, exemptFromDeadline: true });
+  if (r.ok && r.out) return;
+  if (r.ok) {
+    receipt.error(stop.api, "StopUnconfirmed");
+    receipt.partial(STOP_REASON.Error);
+    return;
+  }
+  noteDenied(receipt, r, stop.api);
+  receipt.partial(STOP_REASON[r.stop]);
 }
 
 export type SingleSpec<O extends object> = Omit<PageSpec<O>, "nextToken" | "items" | "maxPages"> & {
@@ -358,6 +490,15 @@ export function outsideAllowSet(outcome: { stop?: StopReason; cause?: DenialCaus
   return outcome.stop === "AccessDenied" && outcome.cause !== undefined && ESTATE_DENIAL_CAUSES.has(outcome.cause);
 }
 
+/** Names the refused action on the receipt, when Warden's own allow set could have granted it. */
+export function noteDenied(
+  receipt: ReceiptBuilder,
+  outcome: { stop?: StopReason; cause?: DenialCause },
+  action: IamAction,
+): void {
+  if (outcome.stop === "AccessDenied" && !outsideAllowSet(outcome)) receipt.deniedAction(action);
+}
+
 // A refusal that names no policy layer: AWS's answer when the caller's account is not one the API serves (a member
 // account asking for an organization-wide list), as opposed to a layer it named. Only such a refusal may be read as a
 // read that cannot apply here; a named layer is a policy someone wrote and stays a denial.
@@ -370,9 +511,7 @@ export function absorb(receipt: ReceiptBuilder, outcome: PaginateOutcome, opts: 
   if (outcome.stop === undefined) return;
   if (!outcome.exhausted) receipt.undrained();
   const reason = STOP_REASON[outcome.stop];
-  if (outcome.stop === "AccessDenied" && opts.action !== undefined && !outsideAllowSet(outcome)) {
-    receipt.deniedAction(opts.action);
-  }
+  if (opts.action !== undefined) noteDenied(receipt, outcome, opts.action);
   if (opts.primary && outcome.pages === 0) receipt.fail(reason);
   else receipt.partial(reason);
 }

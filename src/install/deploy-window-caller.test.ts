@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { WindowWorld } from "./__fixtures__/deploy-window.js";
 import { AWS_SDK_CLIENTS, type AwsActionPair, AwsCallError, runtimeAwsCaller } from "./aws-call.js";
@@ -30,6 +30,7 @@ import {
   WINDOW_CLOSE_BUDGET_MS,
   withSetupWindowSession,
 } from "./deploy-window-caller.js";
+import { stackSendSettled } from "./window-no-send.js";
 
 // The administrator's openers run the window through an SDK caller whose allow-list is WINDOW_ACTIONS: a change set's
 // creation in a lease of its own, an operation in a fresh lease with its stack's marker, held and renewed through the
@@ -597,6 +598,30 @@ describe("callerWindowPort", () => {
     });
     await expect(port.stackStatus(DEFEND)).rejects.toMatchObject({ code: "ValidationError" });
     await expect(port.stackOperation(DEFEND)).rejects.toMatchObject({ code: "ValidationError" });
+  });
+
+  it.each([
+    ["no list of stacks", {}],
+    ["an empty list", { Stacks: [] }],
+    ["a stack without a status", { Stacks: [{ StackId: "stack" }] }],
+    ["a status CloudFormation does not have", { Stacks: [{ StackId: "stack", StackStatus: "GONE" }] }],
+  ])("never takes %s as absence, or as proof that a proposal was not sent", async (_, answer) => {
+    const changeSet = vi.fn(() => {
+      throw Object.assign(new Error("unread"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } });
+    });
+    const { port } = setup({
+      routes: { "cloudformation:DescribeStacks": () => answer, "cloudformation:DescribeChangeSet": changeSet },
+    });
+    await expect(port.stackStatus(DEFEND)).rejects.toThrow("stack identity is unread");
+    const { stackSends } = port;
+    if (!stackSends) throw new Error("the port reads no stack sends");
+    const sent = {
+      ref: { ...DEFEND, token: "wd-proposal" },
+      action: "CreateChangeSet",
+      input: { StackName: DEFEND.stack, ChangeSetName: "wd-proposal", ClientToken: "wd-proposal" },
+    };
+    await expect(stackSendSettled(stackSends, (ref) => port.stackStatus(ref), sent)).rejects.toThrow("unread");
+    expect(changeSet).not.toHaveBeenCalled();
   });
 
   it("reads a marked stack by name in its marker's Region: absent when CloudFormation says it does not exist", async () => {

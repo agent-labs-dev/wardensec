@@ -4,6 +4,7 @@ import { canon, parseCanonical } from "./kernel/canon.js";
 import { isNow, type Now } from "./kernel/clock.js";
 import { type FoldInput, type FoldState, fold, previousGenesis, stateText } from "./kernel/fold.js";
 import { type GenerationCarry, truncateToHead } from "./kernel/generation.js";
+import { GENESIS_CLAIM_KEY } from "./kernel/genesis-claim.js";
 import { parseEnvelope, seqOfKey } from "./kernel/record.js";
 import type { Json } from "./kernel/strictjson.js";
 import { type HubVersion, listingStray, type MailboxObject } from "./kernel/walk.js";
@@ -191,6 +192,8 @@ export function lkgOf(input: FoldInput, state: FoldState, now: Now): Lkg | null 
   if (genesis === "unread" || recovery === "unread" || a17_readback === "unread") return null;
   const hub: LkgObject[] = [];
   for (const v of input.hub) {
+    // Readers list this key and never fetch it. A clean fold holds only a valid one, which adds nothing to the state.
+    if (v.key === GENESIS_CLAIM_KEY) continue;
     const k = keep(v);
     if (k === null || v.delete_marker) return null;
     hub.push(k);

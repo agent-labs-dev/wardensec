@@ -1022,8 +1022,10 @@ const strandings: readonly (readonly [string, "unknown" | "held", (s: Stale) => 
       ...s.raw,
       untagRole: async (keys: readonly string[]) => {
         await s.raw.untagRole(keys);
+        // The journal store sends one write four times before it gives up on S3.
+        let left = 4;
         s.journalOver.putObject = () => {
-          s.journalOver.putObject = undefined;
+          if (--left === 0) s.journalOver.putObject = undefined;
           throw new AwsCallError("s3", "PutObject", "InternalError", 500);
         };
       },

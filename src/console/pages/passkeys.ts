@@ -159,11 +159,11 @@ export async function renderPasskeys(ctx: RequestContext, options: PasskeysOptio
     id: k.credential.id,
     label: k.label,
     alg: k.credential.alg,
-    added: k.enrolled_seq === 0 ? "at the first signature" : "in the ledger",
+    added: k.enrolled_seq === 0 ? "at the first signature" : "in the signed record",
     fingerprint: spkiFingerprint(k.credential.public_key),
     lastUsed: lastUsedCell(k.credential.id),
     kind: kindCell({ key_class: k.key_class }, null),
-    source: k.enrolled_seq === 0 ? "the first signature, in the ledger" : "the ledger",
+    source: k.enrolled_seq === 0 ? "the first signed record" : "the signed record",
     removeHref: null,
   }));
   const listedRows: Row[] = credentials.map((credential) => {

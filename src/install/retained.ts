@@ -61,6 +61,11 @@ import { type BatchRecorder, deleteVersionBatch, Version, versionProof } from ".
 // steps (uninstall-ports.ts), the stopped one after each stack it deletes (remove-stack.ts): one body, so they agree.
 
 export const MAX_PAGES = 1000;
+/**
+ * The most pages read of a kept bucket, 1,000 versions to a page. 10,000 events discarded under a pause leave 40,000
+ * versions in the state bucket (index, record, place and slot each), and the rest of its history stands beside them.
+ */
+const KEPT_BUCKET_PAGES = 50;
 
 export const codeOf = (e: unknown): string => {
   const raw = e instanceof AwsCallError || e instanceof AwsError ? e.code : e instanceof Error ? e.name : "Unknown";
@@ -898,7 +903,10 @@ async function inspect(
   const owners = tags.TagSet.filter((tag) => tag.Key === "wardensec:install");
   if (owners.length !== 1 || owners[0]?.Value !== scope.install)
     throw new Error("The bucket's install tag could not be verified.");
-  const pages = await callAllPages(aws, "s3", "ListObjectVersions", input, Versions, { ...at, maxPages: 20 });
+  const pages = await callAllPages(aws, "s3", "ListObjectVersions", input, Versions, {
+    ...at,
+    maxPages: KEPT_BUCKET_PAGES,
+  });
   const objects = pages.flatMap((p) => p.Versions ?? []);
   const markers = pages.flatMap((p) => p.DeleteMarkers ?? []);
   const versions = [...objects, ...markers];
@@ -961,10 +969,19 @@ export async function reportStoppedStorage(
       ready: readonly { name: string; versions: readonly z.infer<typeof Version>[] }[],
     ) => Promise<boolean>;
   } = {},
-): Promise<{ lines: string[]; gone: string[]; removed: string[]; unread: boolean; said: LockedStorage["ledger"] }> {
+): Promise<{
+  lines: string[];
+  /** One line for each bucket that could not be verified, apart from the report so each has its own stream. */
+  failures: string[];
+  gone: string[];
+  removed: string[];
+  unread: boolean;
+  said: LockedStorage["ledger"];
+}> {
   const signed = options.signed === true;
   scoped(storage, scope);
   const lines: string[] = [];
+  const failures: string[] = [];
   const gone: string[] = [];
   const removed: string[] = [];
   let unread = false;
@@ -976,7 +993,7 @@ export async function reportStoppedStorage(
         : error instanceof Error
           ? error.message
           : "read failed";
-    lines.push(
+    failures.push(
       `${name}: removal or retention could not be verified (${detail}). Run warden uninstall after checking it.`,
     );
   };
@@ -1029,7 +1046,7 @@ export async function reportStoppedStorage(
       lines.push(
         `${name} is present and its locks have ended. Run warden uninstall to remove it once the retained storage is ready.`,
       );
-    return { lines, gone, removed, unread, said };
+    return { lines, failures, gone, removed, unread, said };
   }
   if (
     ready.length > 0 &&
@@ -1037,7 +1054,7 @@ export async function reportStoppedStorage(
     !(await options.confirm(ready.map(({ name, live }) => ({ name, versions: live.versions }))))
   ) {
     lines.push("Nothing was deleted.");
-    return { lines, gone, removed, unread, said };
+    return { lines, failures, gone, removed, unread, said };
   }
   for (const { name, authority, path, receipt, live } of ready) {
     try {
@@ -1065,5 +1082,5 @@ export async function reportStoppedStorage(
       break;
     }
   }
-  return { lines, gone, removed, unread, said };
+  return { lines, failures, gone, removed, unread, said };
 }

@@ -21,8 +21,9 @@ import {
   sevRank,
 } from "../../model/index.js";
 import { cite, citeEvent, lastCallOf, makeFinding, resourceOf } from "../build.js";
+import { isChangeRecord } from "../change-records.js";
 import { gateChecks } from "../checks.js";
-import { positiveOperator, restrictingCondition, wildcardValue } from "../conditions.js";
+import { restrictingCondition, wildcardValue } from "../conditions.js";
 import {
   type AnyVerifiedFact,
   citationProvenance,
@@ -34,6 +35,7 @@ import {
   verified,
   verifiedValue,
 } from "../facts/index.js";
+import { allows, buildIamIndex, type IamIndex, type PrivilegeTier, principalOf, tierOf } from "../iam/privilege.js";
 import type { CheckDecl, Rule, RuleCtx, RuleNeed } from "../types.js";
 import { trustChange } from "./V-009.trust-diff.js";
 
@@ -45,9 +47,39 @@ const ATTCK = ["T1098.003"] as const;
 const POD_IDENTITY_SERVICE = "pods.eks.amazonaws.com";
 const COGNITO_HOST = "cognito-identity.amazonaws.com";
 const EXTERNAL_ID_KEY = "sts:externalid";
+const ORG_ID_KEY = "aws:principalorgid";
 // The audience keys per federation: OIDC and Cognito `:aud`, Login with Amazon `:app_id`.
 const AUDIENCE_SUFFIXES = [":aud", ":app_id"] as const;
+// Where AWS documents another claim than the subject as what ties a provider's token to one tenant of it (IAM, "Identity
+// provider controls for shared OIDC providers" and the condition keys of each), keyed by the issuer a condition key
+// names. `tenant` claims each name one tenant: a repository, its owner or enterprise, or the audience of one team. The
+// `workflow` claim names the reusable workflow that ran and not the repository that called it, so it is no tenant by
+// itself. `audience`: the tenant claim is the audience itself, so the trust must name it, whatever its subject says and
+// however few client ids the provider registers.
+interface Tenancy {
+  readonly tenant: readonly string[];
+  readonly workflow?: string;
+  readonly audience?: true;
+}
+const TENANCY_CLAIMS: Readonly<Record<string, Tenancy>> = {
+  "token.actions.githubusercontent.com": {
+    tenant: [":repository_owner_id", ":repository_owner", ":repository_id", ":repository", ":enterprise_id"],
+    workflow: ":job_workflow_ref",
+  },
+  "oidc.vercel.com": { tenant: [":aud"], audience: true },
+  "api.pulumi.com/oidc": { tenant: [":aud"], audience: true },
+  "sandboxes.cloud": { tenant: [":aud"], audience: true },
+};
+// Actions that hand out no session: an outside principal allowed these alone cannot use the role.
+const SESSIONLESS_ACTIONS: ReadonlySet<string> = new Set([
+  "sts:tagsession",
+  "sts:setsourceidentity",
+  "sts:getcalleridentity",
+]);
 const SOURCE_KEYS: ReadonlySet<string> = new Set(["aws:sourceaccount", "aws:sourcearn"]);
+// The operators that hold a token's claim to the values written: a range, a date or an address names nobody, and
+// ForAllValues or IfExists also passes a token without the claim.
+const CLAIM_PIN_OP = /^(ForAnyValue:)?(String(Equals|EqualsIgnoreCase|Like)|NumericEquals)$/;
 const TAG_KEY_RE = /^aws:(requesttag|principaltag)\//;
 const TRUST_EVENTS: ReadonlySet<string> = new Set(EVENT_FAMILIES.trust);
 const TRUST_DOCUMENT: FieldPath = "material.AssumeRolePolicyDocument";
@@ -94,6 +126,8 @@ export const CHECKS = {
   web_identity_unbound: { family: "web_identity", floor: "critical", sources: ["aws ID-11", "aws K8-06"] },
   web_identity_unbound_unobserved: { family: "web_identity", floor: "high", sources: ["aws ID-11"] },
   web_identity_wildcard_sub: { family: "web_identity", floor: "critical", sources: ["aws ID-11", "aws K8-06"] },
+  // Whoever can push a branch to the repository can take the role, and nobody reads who that is here.
+  web_identity_repo_scoped_sub: { family: "web_identity", floor: "high", sources: SOURCES },
   oidc_provider_dangling: { family: "oidc_provider", floor: "high", sources: ["aws ID-11"] },
   pod_identity_default_sa: { family: "pod_identity_default_sa", floor: "high", sources: ["aws K8-07"] },
   pod_identity_assoc_diff: { family: "pod_identity_assoc_diff", floor: "high", sources: ["aws K8-07", "aws DR-01"] },
@@ -108,6 +142,8 @@ export type CheckCode = keyof typeof CHECKS;
 
 const MEMBERSHIP_UNREAD = "Role trust to an account with unread membership";
 const CROSS_ACCOUNT_TRUST = "Cross-account role trust without sts:ExternalId";
+const WORKFLOW_ONLY = "Web-identity trust bound to a workflow, not to the repository that calls it";
+const WORKFLOW_PATTERN = "Web-identity trust bound to a workflow, with a caller pattern that was not read";
 
 export const TITLES = {
   external_account_trust: "Role trust to an account outside the organization",
@@ -117,6 +153,7 @@ export const TITLES = {
   web_identity_unbound: "Web-identity trust without a subject or audience condition",
   web_identity_unbound_unobserved: "Web-identity trust provider host unobserved",
   web_identity_wildcard_sub: "Web-identity trust with a wildcard subject",
+  web_identity_repo_scoped_sub: "Web-identity trust with a wildcard limited to named repositories",
   oidc_provider_dangling: "OIDC provider with no matching EKS cluster issuer",
   pod_identity_default_sa: "Pod Identity association on the default service account",
   pod_identity_assoc_added: "Pod Identity association added",
@@ -169,6 +206,8 @@ const ConditionEntry = z.looseObject({
   key: z.string(),
   values: z.array(z.union([z.string(), z.number(), z.boolean()])).default([]),
   key_prefix_h: KeyedHashSchema.optional(),
+  // "repo" when every subject written spells out one GitHub repository (normalise/evidence.ts).
+  sub_scope: z.string().optional(),
 });
 type ConditionEntry = z.infer<typeof ConditionEntry>;
 const Statement = z.looseObject({
@@ -197,6 +236,7 @@ const AssociationMaterial = z.looseObject({
 });
 
 interface Allow {
+  actions: string[];
   aws: z.infer<typeof AwsPrincipal>[];
   service: string[];
   federated: z.infer<typeof Federated>[];
@@ -224,6 +264,7 @@ function allowStatements(doc: z.infer<typeof TrustDocument>): Allow[] {
   return doc.Statement.filter(present)
     .filter((st: Statement) => st.Effect === "Allow")
     .map((st) => ({
+      actions: st.Action,
       aws: (st.Principal?.AWS ?? []).filter(present),
       service: st.Principal?.Service ?? [],
       federated: (st.Principal?.Federated ?? []).filter(present),
@@ -241,8 +282,23 @@ function hasExternalId(st: Allow): boolean {
   return st.conditions.some((c) => keyOf(c) === EXTERNAL_ID_KEY && restrictingCondition(c));
 }
 
+// A statement whose every named action hands out no session. An empty list (a NotAction, or nothing read) and a wildcard
+// may still allow sts:AssumeRole.
+function sessionless(st: Allow): boolean {
+  return st.actions.length > 0 && st.actions.every((a) => SESSIONLESS_ACTIONS.has(a.toLowerCase()));
+}
+
 function hasSourceCondition(st: Allow): boolean {
   return st.conditions.some((c) => SOURCE_KEYS.has(keyOf(c)) && restrictingCondition(c));
+}
+
+// Any principal, but only of the organization this account was read to belong to: a restricting aws:PrincipalOrgID whose
+// every value is that organization's id. An organization that was not read pins nothing.
+function orgPinned(st: Allow, id: string | undefined): boolean {
+  return (
+    id !== undefined &&
+    st.conditions.some((c) => keyOf(c) === ORG_ID_KEY && restrictingCondition(c) && c.values.every((v) => v === id))
+  );
 }
 
 function hasTagCondition(st: Allow): boolean {
@@ -253,34 +309,66 @@ function isWebIdentity(f: Federated): boolean {
   return f.kind === "oidc" || f.kind === "web_identity";
 }
 
+// A claim held to written values, patterns included.
+function pinsClaim(c: ConditionEntry): boolean {
+  return CLAIM_PIN_OP.test(c.op) && c.values.length > 0;
+}
+
 interface WebBinding {
   sub: boolean;
   aud: boolean;
   sub_wildcard: boolean;
+  // A subject condition holds the caller to repositories spelled out in full, whatever wildcard follows.
+  repo_scoped: boolean;
+  // The only exact claim names a workflow, which any repository may call.
+  workflow_only: boolean;
+  // A pattern on the subject or a tenant claim stands beside it: only its hash is kept, so whom it admits is not known.
+  // A bare "*" is kept as written and admits everybody, so it is no such pattern.
+  caller_pattern: boolean;
   // The provider carries a host hash the conditions could be matched against.
   host_known: boolean;
   host_matched: boolean;
 }
 
 // How one federated provider is bound by a statement's conditions. Only a condition whose key host is this provider's
-// counts.
+// counts. The subject says whose token it is, unless the provider's documented tenancy claim does.
 function webBinding(st: Allow, f: Federated, providers: ProviderView, account: string): WebBinding {
   const own = f.host_h === undefined ? [] : st.conditions.filter((c) => c.key_prefix_h === f.host_h);
   const withSuffix = (suffix: string): ConditionEntry[] => own.filter((c) => keyOf(c).endsWith(suffix));
-  const restricting = (list: readonly ConditionEntry[]): boolean => list.some(restrictingCondition);
+  const wild = (list: readonly ConditionEntry[]): boolean => list.some((c) => c.values.some(wildcardValue));
+  // Conditions narrow each other, so one whose every value is exact holds the claim and a loose one beside it takes
+  // nothing away. The values of one condition widen it: a pattern among them leaves it loose.
+  const exact = (list: readonly ConditionEntry[]): boolean => list.some((c) => pinsClaim(c) && !wild([c]));
   const subs = withSuffix(":sub");
   const auds = AUDIENCE_SUFFIXES.flatMap((s) => withSuffix(s));
   const cognito = f.kind === "web_identity" && f.service === COGNITO_HOST;
-  // A subject condition is present under a positive operator; a wildcard value is its own defect (wildcard_sub), a
-  // negated or IfExists operator is no subject condition at all.
-  const positiveSubs = subs.filter((c) => positiveOperator(c.op) && c.values.length > 0);
+  // A subject condition is present under a pinning operator; a wildcard value is its own defect (wildcard_sub), any
+  // other operator is no subject condition at all.
+  const positiveSubs = subs.filter(pinsClaim);
+  const exactSub = exact(positiveSubs);
+  // The issuer in the key is literal and matched to this provider by its hash above.
+  const issuer = own.map((c) => keyOf(c).slice(0, keyOf(c).lastIndexOf(":")))[0] ?? "";
+  const tenancy = f.kind === "oidc" && Object.hasOwn(TENANCY_CLAIMS, issuer) ? TENANCY_CLAIMS[issuer] : undefined;
+  const byTenant = tenancy?.tenant.some((suffix) => exact(withSuffix(suffix))) === true;
+  // An exact subject or tenant needs no other claim. A workflow is asked about as soon as it is written.
+  const workflows = (tenancy?.workflow === undefined ? [] : withSuffix(tenancy.workflow)).filter(pinsClaim);
+  const byWorkflow = !exactSub && !byTenant && workflows.length > 0;
+  const named = byWorkflow ? workflows : positiveSubs;
   // One registered client id, and the provider read to know it: the audience is settled at the provider.
   const singleAudience =
     f.kind === "oidc" && f.host_h !== undefined && providers.audiences.get(providerKey(account, f.host_h)) === 1;
   return {
-    sub: f.kind === "oidc" ? positiveSubs.length > 0 : true,
-    aud: singleAudience || (restricting(auds) && (!cognito || restricting(withSuffix(":amr")))),
-    sub_wildcard: positiveSubs.some((c) => c.values.some(wildcardValue)),
+    sub: f.kind === "oidc" ? positiveSubs.length > 0 || byTenant || byWorkflow : true,
+    aud:
+      tenancy?.audience === true
+        ? byTenant
+        : singleAudience || (exact(auds) && (!cognito || exact(withSuffix(":amr")))),
+    sub_wildcard: !byTenant && wild(named) && !exact(named),
+    repo_scoped: positiveSubs.some((c) => c.sub_scope === "repo"),
+    workflow_only: byWorkflow && exact(workflows),
+    caller_pattern: [":sub", ...(tenancy?.tenant ?? [])].some((suffix) =>
+      withSuffix(suffix).some((c) => pinsClaim(c) && wild([c]) && !c.values.includes("*")),
+    ),
     host_known: f.host_h !== undefined,
     host_matched: own.length > 0,
   };
@@ -356,6 +444,8 @@ interface Emit {
   coverage_note?: string;
   known?: boolean;
   knownFact?: VerifiedFact<boolean>;
+  // A verified ground that the clause reaches less than its floor assumes, and the grade it earns.
+  lower?: { when: VerifiedFact<boolean>; to: Sev };
   basis?: readonly AnyVerifiedFact[];
   // The trusted role's name imitates a reserved or existing one: the floor rises one step.
   raised?: boolean;
@@ -412,7 +502,10 @@ function emit(rule: Rule, ctx: RuleCtx, e: Emit): Finding {
     ceiling: rule.band[1],
     band: rule.band,
     ...(e.raised === true ? { escalate: [{ when: verified("reach", "name_form_raised", true, prov), step: 1 }] } : {}),
-    ...(e.knownFact !== undefined ? { lower: [{ when: e.knownFact, to: "high" }] } : {}),
+    lower: [
+      ...(e.knownFact !== undefined ? [{ when: e.knownFact, to: "high" as const }] : []),
+      ...(e.lower !== undefined ? [e.lower] : []),
+    ],
     externalPrincipal: externalFact,
     basis: [verified("reach", `trust:${e.code}`, true, prov), ...(e.basis ?? [])],
   });
@@ -442,8 +535,53 @@ function scopeOf(record: EvidenceRecord): { account: string; region: string } {
   return { account: record.source.account, region: record.source.region };
 }
 
+function recordProvenance(record: EvidenceRecord) {
+  return {
+    source: record.kind,
+    kind: "evidence" as const,
+    observed_at: record.observed_at,
+    refs: [record.eid],
+  };
+}
+
+const POWERFUL_TIERS: ReadonlySet<PrivilegeTier> = new Set(["admin", "funds", "privesc"]);
+
+// Whether the role's policies, all of them read, are proven to reach no administration, escalation, funds, other role or
+// broad data. The tier counts only grants on every resource and without a condition, and a pattern or a condition is a
+// hash here that may still cover the whole account. So the role is judged a second time as if each grant had neither.
+function unprivileged(ctx: RuleCtx, index: IamIndex, role: EvidenceRecord): boolean {
+  // A record rebuilt from a change names its inline policies without their documents.
+  const inline = role.material.RolePolicyList;
+  if (isChangeRecord(role) || !Array.isArray(inline)) return false;
+  if (!inline.every((p) => typeof p === "object" && p !== null && "PolicyDocument" in p)) return false;
+  const p = principalOf(ctx, index, role);
+  if (p === null || tierOf(p, index).tier !== "scoped") return false;
+  const docs = p.docs.map((d) => ({
+    ...d,
+    statements: d.statements.map((s) =>
+      s.allow ? { ...s, targetsAll: true, conditioned: false, resources: ["*"] } : s,
+    ),
+  }));
+  if (POWERFUL_TIERS.has(tierOf({ ...p, docs }, index).tier)) return false;
+  return !docs.some((d) => d.statements.some((s) => s.allow && allows(s, "sts:AssumeRole")));
+}
+
+// The Pod Identity association that binds this role, in the role's own account.
+function associationOf(ctx: RuleCtx, role: EvidenceRecord): EvidenceRecord | undefined {
+  const arn = KeyedHashSchema.safeParse(role.material.Arn_h);
+  if (!arn.success) return undefined;
+  return byEid(ctx.snapshot.byKind("eks.pod_identity_assoc")).find(
+    (r) => r.source.account === role.source.account && r.material.roleArn_h === arn.data,
+  );
+}
+
 function roleFindings(rule: Rule, ctx: RuleCtx, org: OrgSet, providers: ProviderView): Finding[] {
   const out: Finding[] = [];
+  let index: IamIndex | undefined;
+  const iamIndex = (): IamIndex => {
+    index ??= buildIamIndex(ctx);
+    return index;
+  };
   for (const record of byEid(ctx.snapshot.byKind("iam.role"))) {
     const base = {
       ...scopeOf(record),
@@ -471,17 +609,23 @@ function roleFindings(rule: Rule, ctx: RuleCtx, org: OrgSet, providers: Provider
 
     const anyStatements = allow.filter((st) => st.any);
     if (anyStatements.length > 0) {
+      const orgId = org.idOf(record.source.account);
+      const orgOnly = anyStatements.every((st) => orgPinned(st, orgId));
       out.push(
         emit(rule, ctx, {
           ...base,
           code: "principal_any",
           title: TITLES.principal_any,
+          lower: {
+            when: verified("reach", "trust_pinned_to_organization", orgOnly, recordProvenance(record)),
+            to: "medium",
+          },
           mode: "state",
           facts: {
             statements: anyStatements.length,
             conditioned: anyStatements.every((st) => st.conditions.length > 0),
           },
-          external: true,
+          external: !orgOnly,
         }),
       );
     }
@@ -539,20 +683,77 @@ function roleFindings(rule: Rule, ctx: RuleCtx, org: OrgSet, providers: Provider
             coverage_note: "federated provider host unobserved (collector iam)",
           }),
         );
+      } else if (
+        sub &&
+        aud &&
+        wildcard &&
+        bindings.every((b) => b.repo_scoped || !(b.sub_wildcard || b.workflow_only))
+      ) {
+        out.push(
+          emit(rule, ctx, {
+            ...base,
+            code: "web_identity_repo_scoped_sub",
+            title: TITLES.web_identity_repo_scoped_sub,
+            lower: {
+              when: verified(
+                "reach",
+                "trust_pinned_to_repository_and_unprivileged",
+                unprivileged(ctx, iamIndex(), record),
+                recordProvenance(record),
+              ),
+              to: "medium",
+            },
+            mode: "state",
+            facts,
+            external: false,
+          }),
+        );
       } else if (!sub || !aud || wildcard) {
         const code = !sub || !aud ? "web_identity_unbound" : "web_identity_wildcard_sub";
         out.push(emit(rule, ctx, { ...base, code, title: TITLES[code], mode: "state", facts, external: true }));
+      } else if (bindings.some((b) => b.workflow_only)) {
+        // The workflow is exact, but a repository outside the organization may call a workflow it can read. A pattern
+        // beside it may name the organization already, so that finding asks for the check and claims no more.
+        const unnamed = bindings.some((b) => b.workflow_only && !b.caller_pattern);
+        out.push(
+          emit(rule, ctx, {
+            ...base,
+            code: "web_identity_unbound",
+            title: unnamed ? WORKFLOW_ONLY : WORKFLOW_PATTERN,
+            lower: {
+              when: verified("reach", "trust_pinned_to_workflow", true, recordProvenance(record)),
+              to: "medium",
+            },
+            mode: "state",
+            facts: { ...facts, workflow_condition: true },
+            external: false,
+          }),
+        );
       }
     }
 
     const podIdentity = allow.filter((st) => st.service.includes(POD_IDENTITY_SERVICE));
     const holes = podIdentity.filter((st) => !hasTagCondition(st) && !hasSourceCondition(st));
     if (holes.length > 0) {
+      // The trust AWS documents carries no condition. It is the ordinary shape where an association this run read binds
+      // the role in its own account and the role is proven unprivileged.
+      const association = associationOf(ctx, record);
+      const ordinary = association !== undefined && unprivileged(ctx, iamIndex(), record);
       out.push(
         emit(rule, ctx, {
           ...base,
+          ...(ordinary
+            ? {
+                evidence: [...base.evidence, cite(association, ["material.roleArn_h"])],
+                resources: [...base.resources, resourceOf(association)],
+              }
+            : {}),
           code: "pod_identity_trust_unconditioned",
           title: TITLES.pod_identity_trust_unconditioned,
+          lower: {
+            when: verified("reach", "pod_identity_bound_and_unprivileged", ordinary, recordProvenance(record)),
+            to: "medium",
+          },
           mode: "state",
           facts: {
             statements: podIdentity.length,
@@ -586,6 +787,7 @@ function externalAccountFindings(
 ): Finding[] {
   const candidates = new Map<KeyedHash, Candidate>();
   for (const st of allow) {
+    if (sessionless(st)) continue;
     const externalId = hasExternalId(st);
     for (const p of st.aws) {
       if (
@@ -847,6 +1049,7 @@ function needsOf(code: CheckCode): RuleNeed[] {
     case "web_identity_unbound":
     case "web_identity_unbound_unobserved":
     case "web_identity_wildcard_sub":
+    case "web_identity_repo_scoped_sub":
       return ["iam.role", "iam.oidc_provider"];
     case "oidc_provider_dangling":
       return ["iam.oidc_provider", "eks.cluster"];
@@ -871,7 +1074,7 @@ export const V009: Rule = {
   id: RULE_ID,
   version: VERSION,
   title: "Trust surface",
-  titles: [...Object.values(TITLES), CROSS_ACCOUNT_TRUST, MEMBERSHIP_UNREAD],
+  titles: [...Object.values(TITLES), CROSS_ACCOUNT_TRUST, MEMBERSHIP_UNREAD, WORKFLOW_ONLY, WORKFLOW_PATTERN],
   pack: "core",
   mode: ["state", "diff", "log"],
   // an external admin path is CRITICAL; a bare id is LOW residue (it admits nobody); a dangling provider, a default-SA
@@ -888,6 +1091,7 @@ export const V009: Rule = {
       "fixtures/rules/V-009/pos/trust-surface-estate.json",
       "fixtures/rules/V-009/pos/no-organization-run-accounts.json",
       "fixtures/rules/V-009/pos/web-identity-vacuous-and-cognito.json",
+      "fixtures/rules/V-009/pos/repository-scoped-subject.json",
       "fixtures/rules/V-009/pos/known-external-account.json",
       "fixtures/rules/V-009/pos/trust-events.json",
       "fixtures/rules/V-009/pos/oidc-provider-eks-partial.json",

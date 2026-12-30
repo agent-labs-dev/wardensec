@@ -27,6 +27,7 @@ import {
 } from "../../install/parameter-changes.js";
 import { formValue } from "../http.js";
 import type { JournalEntry } from "../pages/settings/state.js";
+import type { AuthorityConsoleDeps } from "../types.js";
 import { authorityDraftPath } from "./draft-form.js";
 
 // Install › Parameters: one `install.params` change for one keeper parameter of the adopted release's params.json.
@@ -219,6 +220,8 @@ export const PARAMS_FORM_REFUSALS = Object.freeze([
   "param_expires",
   "param_owner_required",
   "param_notice_is_owner",
+  "console_behind",
+  "console_unknown",
 ] as const);
 export type ParamsFormRefusal = (typeof PARAMS_FORM_REFUSALS)[number];
 
@@ -235,6 +238,22 @@ export type ParamsFormOutcome =
       readonly retryNonce?: string;
     }
   | { readonly ok: false; readonly refusal: ParamsFormRefusal };
+
+/**
+ * Why this console may sign no setting now, or null. A setting is written for the adopted release. A console of another
+ * release cannot read that record, and from then on it can sign nothing, not even the repair. A console that plans
+ * deployments must therefore know which release it runs. A difference in trust files alone does not matter here.
+ */
+export function settingsHold(
+  authority: Pick<AuthorityConsoleDeps, "release" | "reviewDeploymentSetting"> | undefined,
+  state: FoldState,
+): "console_behind" | "console_unknown" | null {
+  const adopted = state.trust.adopted?.release_sha256;
+  if (authority === undefined || adopted === undefined) return null;
+  const running = authority.release?.release_sha256;
+  if (running === undefined) return authority.reviewDeploymentSetting === undefined ? null : "console_unknown";
+  return running === adopted ? null : "console_behind";
+}
 
 const no = (refusal: ParamsFormRefusal): ParamsFormOutcome => ({ ok: false, refusal });
 

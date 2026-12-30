@@ -23,7 +23,7 @@ import { lazyCallerFuseLock } from "../../install/window-journal-caller.js";
 import { parseTemplateStrict } from "../../release/canon.js";
 import { CREDS, jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { makeTempDir } from "../../testing/__fixtures__/temp.js";
-import { bootstrapEstate, ESTATE_ACCOUNT, ESTATE_BUCKET } from "../__fixtures__/bootstrap-estate.js";
+import { bootstrapEstate, ESTATE_ACCOUNT, ESTATE_BUCKET, type FakeStack } from "../__fixtures__/bootstrap-estate.js";
 import { observeCreate } from "../__fixtures__/observe-update.js";
 import { sha256, verifiedWith } from "../__fixtures__/verified.js";
 import { a02Lines, a02Plan, ledgerAliasExists } from "../a02.js";
@@ -2662,6 +2662,74 @@ describe("act A02 when a step fails", () => {
     expect(writes(e.aws)).toEqual([]);
     // Nothing of another release's: no blocker.
     expect(await bootstrapBlocker(bootstrapEstate().aws, release, "us-east-1")).toBeNull();
+  });
+
+  /** An estate where the create of one stack ends in `status`, and the A02 run that met it. */
+  const failedCreate = async (stack: string, status: string) => {
+    const e = bootstrapEstate();
+    const inner = e.aws.call.bind(e.aws);
+    const failing = Object.assign(Object.create(e.aws) as typeof e.aws, {
+      call: (async (service, action, i, o, opts) => {
+        const cs = action === "ExecuteChangeSet" ? e.changeSets.get(String(i.ChangeSetName)) : undefined;
+        const out = await inner(service, action, i, o, opts);
+        const s = e.stacks.get(stack);
+        if (cs?.stack === stack && s !== undefined) s.status = status;
+        return out;
+      }) as typeof e.aws.call,
+    });
+    expect((await runA02(deps(failing), input())).state).toBe("refused");
+    return e;
+  };
+
+  it.each(["ROLLBACK_COMPLETE", "ROLLBACK_FAILED"])(
+    "names only the stack whose create ended %s, and continues once it is gone",
+    async (status) => {
+      const stack = "wardensec-base-deploy";
+      const e = await failedCreate(stack, status);
+      const deletes = (await bootstrapBlocker(e.aws, release, "us-east-1"))?.next.filter((l) => l.includes("delete-"));
+      expect(deletes).toEqual([`  aws cloudformation delete-stack --stack-name ${stack} --region us-east-1`]);
+      e.stacks.delete(stack);
+      expect((await runA02(deps(e.aws), input())).state).toBe("done");
+    },
+  );
+
+  it("a base whose own create failed: no delete while the foundation stands, and no command that would refuse", async () => {
+    const e = await failedCreate("wardensec-base", "ROLLBACK_COMPLETE");
+    const next = async () => (await bootstrapBlocker(e.aws, release, "us-east-1"))?.next.join("\n") ?? "";
+    expect(await next()).toContain("delete-stack --stack-name wardensec-base --region us-east-1");
+    const base = e.stacks.get("wardensec-base");
+    if (base === undefined) throw new Error("no base");
+    e.stacks.set("wardensec-release-foundation", { ...base, status: "UPDATE_COMPLETE" });
+    const said = await next();
+    expect(said).not.toContain("delete-stack");
+    expect(said).toContain("Do not delete it by hand");
+    expect(said).toContain("Neither setup nor `warden uninstall` can continue from this state.");
+  });
+
+  it("never prints a delete of the base while the release foundation stands", async () => {
+    const made = (hex: string) => `arn:aws:cloudformation:us-east-1:${ESTATE_ACCOUNT}:changeSet/${hex}/1`;
+    const foundation = { status: "UPDATE_COMPLETE", parameters: { InstallId: "abcd2345" }, outputs: {} };
+    const base = {
+      status: "CREATE_COMPLETE",
+      changeSetId: made("somebody-elses"),
+      parameters: { InstallId: "abcd2345" },
+      outputs: { ReleaseBucketName: ESTATE_BUCKET },
+    };
+    const estates: Record<string, FakeStack>[] = [
+      { "wardensec-base": base, "wardensec-release-foundation": foundation },
+      { "wardensec-base": { ...base, parameters: { ...base.parameters, DeployJournalVersion: "j000001EXAMPLE" } } },
+      { "wardensec-base": { ...base, status: "UPDATE_ROLLBACK_COMPLETE" } },
+      { "wardensec-base": { ...base, status: "UPDATE_ROLLBACK_FAILED" } },
+    ];
+    for (const stacks of estates) {
+      const next = (await bootstrapBlocker(bootstrapEstate({ stacks }).aws, release, "us-east-1"))?.next.join("\n");
+      expect(next).not.toContain("delete-stack");
+      expect(next).toMatch(
+        stacks["wardensec-base"]?.status === "UPDATE_ROLLBACK_FAILED"
+          ? /aws cloudformation continue-update-rollback --stack-name arn:\S+wardensec-base\S+ --region us-east-1/
+          : /`warden uninstall`/,
+      );
+    }
   });
 
   it("says a stack another release made that only Wardensec-Deploy can remove is beyond a delete by hand", async () => {

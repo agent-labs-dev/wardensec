@@ -260,7 +260,326 @@ it("reads only the overlap after a complete sample and backfills after an incomp
 
 const historyKey = `wardensec/${INSTANCE}/notify/alert-publishes.json`;
 const checkpoint = historyKey.replace(".json", "-checkpoint.json");
+const minute = 60_000;
 const hour = 3600000;
+const names = installAlarmPath({ state_bucket: BUCKET }).alarms;
+const historyReads = () => cm.commandCalls(DescribeAlarmHistoryCommand).map((c) => c.args[0].input.AlarmName);
+const metricReads = () => cm.commandCalls(GetMetricDataCommand).length;
+// What CloudWatch says of every installed alarm: OK for a day, except as `changed` says.
+const described = (changed: Record<string, object> = {}) =>
+  names.map((AlarmName) => ({
+    ...(alarms.find((a) => a.AlarmName === AlarmName) ?? { AlarmName }),
+    StateValue: "OK" as const,
+    StateUpdatedTimestamp: new Date(now - 24 * 60 * minute),
+    StateTransitionedTimestamp: new Date(now - 24 * 60 * minute),
+    ...changed[AlarmName],
+  }));
+
+const answerStates = (changed: Record<string, object> = {}) =>
+  cm.on(DescribeAlarmsCommand).callsFake(({ AlarmNames }) => ({
+    MetricAlarms: described(changed).filter((a) => AlarmNames.includes(a.AlarmName)),
+  }));
+
+it("reads history only for alarms that are active, changed lately, or have no update time", async () => {
+  const { sample } = fixture();
+  await sample(0);
+  cm.resetHistory();
+  // The window opens 15 minutes before the last sample; an action may be recorded a little after its state change.
+  const start = now - 15 * minute;
+  const at = (ms: number) => ({ StateUpdatedTimestamp: new Date(ms), StateTransitionedTimestamp: new Date(ms) });
+  const [active, unknown, changed, lagging, updated, untimed, settled] = names;
+  cm.on(DescribeAlarmsCommand).resolves({
+    MetricAlarms: described({
+      [active as string]: { StateValue: "ALARM" },
+      [unknown as string]: { StateValue: "INSUFFICIENT_DATA" },
+      [changed as string]: at(now + 4 * minute),
+      [lagging as string]: at(start - 5 * minute),
+      [updated as string]: { StateUpdatedTimestamp: new Date(start) },
+      [untimed as string]: { StateUpdatedTimestamp: undefined },
+      [settled as string]: at(start - 5 * minute - 1),
+    }),
+  });
+  await sample(5 * minute);
+  expect(historyReads().sort()).toEqual([active, unknown, changed, lagging, updated, untimed].sort());
+  expect(cm.commandCalls(DescribeAlarmsCommand)).toHaveLength(1);
+  expect(cm.commandCalls(DescribeAlarmsCommand)[0]?.args[0].input).toMatchObject({
+    AlarmNames: names,
+    MaxRecords: 100,
+  });
+});
+
+it("follows every page of alarm states before leaving an alarm out", async () => {
+  const { sample } = fixture();
+  cm.on(DescribeAlarmsCommand)
+    .resolvesOnce({ MetricAlarms: described().slice(0, 30), NextToken: "more" })
+    .resolves({ MetricAlarms: described().slice(30) });
+  await sample(0);
+  expect(cm.commandCalls(DescribeAlarmsCommand).map((c) => c.args[0].input.NextToken)).toEqual([undefined, "more"]);
+  expect(historyReads()).toEqual([]);
+});
+
+it.each([
+  "denied",
+  "no list",
+  "one alarm missing",
+  "one alarm missing over two pages",
+  "active on a later page",
+  "active on an earlier page",
+  "another update time on a later page",
+  "second page fails",
+  "repeated cursor",
+  "no answer in time",
+])("reads every alarm's history when their states cannot be read: %s", async (failure) => {
+  const { sample, store } = fixture();
+  const states = cm.on(DescribeAlarmsCommand);
+  const page = { MetricAlarms: described(), NextToken: "more" };
+  if (failure === "denied") states.rejects(new Error("AccessDenied"));
+  if (failure === "no list") states.resolves({});
+  if (failure === "one alarm missing") states.resolves({ MetricAlarms: described().slice(1) });
+  if (failure === "one alarm missing over two pages")
+    states
+      .resolvesOnce({ MetricAlarms: described().slice(0, 30), NextToken: "more" })
+      .resolves({ MetricAlarms: described().slice(31) });
+  const quiet = described()[5];
+  const active = { ...quiet, StateValue: "ALARM" as const };
+  if (failure === "active on a later page") states.resolvesOnce(page).resolves({ MetricAlarms: [active] });
+  if (failure === "active on an earlier page")
+    states.resolvesOnce({ MetricAlarms: [active], NextToken: "more" }).resolves({ MetricAlarms: described() });
+  if (failure === "another update time on a later page")
+    states
+      .resolvesOnce(page)
+      .resolves({ MetricAlarms: [{ ...quiet, StateUpdatedTimestamp: new Date(now - 48 * hour) }] });
+  if (failure === "second page fails") states.resolvesOnce(page).rejects(new Error("Throttled"));
+  if (failure === "repeated cursor") states.resolves(page);
+  if (failure === "no answer in time") {
+    const bounded = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === 1500 ? bounded.signal : timeout(ms)));
+    states.callsFake(() => {
+      bounded.abort(new Error("TimeoutError"));
+      throw bounded.signal.reason;
+    });
+  }
+  await sample(0);
+  expect([...new Set(historyReads())].sort()).toEqual(names);
+  expect((await alertPublishes(store, now)).filter((r) => r.alarmState)).toHaveLength(1);
+});
+
+it("leaves an alarm out when two pages give it the same state", async () => {
+  const { sample } = fixture();
+  cm.on(DescribeAlarmsCommand)
+    .resolvesOnce({ MetricAlarms: described(), NextToken: "more" })
+    .resolves({ MetricAlarms: described().slice(0, 3) });
+  await sample(0);
+  expect(historyReads()).toEqual([]);
+});
+
+it("stores the same bytes with and without the alarm states over a day of ticks", async () => {
+  // Three alarms change state through the day; CloudWatch keeps one action for each change, moments later.
+  const changes = [
+    { name: watcher, at: now + 7 * minute, state: "ALARM" },
+    { name: watcher, at: now + 41 * minute, state: "OK" },
+    { name: names[0] as string, at: now + 41 * minute, state: "ALARM" },
+    { name: names[20] as string, at: now + 98 * minute, state: "ALARM" },
+    { name: names[20] as string, at: now + 101 * minute, state: "OK" },
+    { name: names[0] as string, at: now + 180 * minute, state: "OK" },
+  ];
+  const run = async (denied: boolean) => {
+    const { sample, bucket, subscribe } = fixture();
+    subscribe(true);
+    cm.resetHistory();
+    let clock = now;
+    cm.on(DescribeAlarmHistoryCommand).callsFake(({ AlarmName, StartDate, EndDate }) => ({
+      AlarmHistoryItems: changes
+        .filter((c) => c.name === AlarmName && c.at + 800 >= StartDate.getTime() && c.at + 800 <= EndDate.getTime())
+        .map((c) => ({
+          AlarmName,
+          Timestamp: new Date(c.at + 800),
+          HistoryData: JSON.stringify({
+            actionState: "Succeeded",
+            notificationResource: topic,
+            publishedMessage: JSON.stringify({ AlarmName, NewStateValue: c.state }),
+          }),
+        })),
+    }));
+    if (denied) cm.on(DescribeAlarmsCommand).rejects(new Error("AccessDenied"));
+    else
+      cm.on(DescribeAlarmsCommand).callsFake(() => ({
+        MetricAlarms: described(
+          Object.fromEntries(
+            changes
+              .filter((c) => c.at <= clock)
+              .map((c) => [
+                c.name,
+                {
+                  StateValue: c.state,
+                  StateUpdatedTimestamp: new Date(c.at),
+                  StateTransitionedTimestamp: new Date(c.at),
+                },
+              ]),
+          ),
+        ),
+      }));
+    for (let tick = 0; tick < 48; tick++) {
+      clock = now + tick * 5 * minute;
+      await sample(tick * 5 * minute);
+    }
+    const stored = [historyKey, checkpoint].map((k) =>
+      bucket.versions.get(k)?.map((v) => Buffer.from(v.bytes).toString()),
+    );
+    return { stored, reads: historyReads().length };
+  };
+  const all = await run(true);
+  cm.reset();
+  sm.reset();
+  const filtered = await run(false);
+  expect(filtered.stored).toEqual(all.stored);
+  expect(JSON.stringify(all.stored)).toContain(watcher);
+  expect(all.reads).toBe(48 * names.length);
+  expect(filtered.reads).toBeLessThan(all.reads / 10);
+});
+
+it.each(["ecs", "eks"] as const)("skips quiet histories and idle metrics with just the %s alarms", async (hosting) => {
+  const { sample, subscribe } = fixture();
+  subscribe(true);
+  const absent = hosting === "ecs" ? /^wardensec-(admission-|namespace-|audit-)/ : /^wardensec-dns-/;
+  const installed = described().filter((a) => !absent.test(a.AlarmName));
+  cm.on(DescribeAlarmsCommand).resolves({ MetricAlarms: installed });
+  await sample(0, { hosting });
+  await sample(5 * minute, { hosting });
+  expect(cm.commandCalls(DescribeAlarmsCommand).at(-1)?.args[0].input.AlarmNames).toEqual(
+    installed.map((a) => a.AlarmName),
+  );
+  expect(historyReads()).toEqual([]);
+  expect(metricReads()).toBe(1);
+
+  const missing = hosting === "ecs" ? "wardensec-dns-nxdomain" : "wardensec-admission-changed";
+  cm.on(DescribeAlarmsCommand).resolves({ MetricAlarms: installed.filter((a) => a.AlarmName !== missing) });
+  cm.on(DescribeAlarmHistoryCommand).resolves({ AlarmHistoryItems: [] });
+  await sample(6 * minute, { hosting });
+  expect(new Set(historyReads())).toEqual(new Set(installed.map((a) => a.AlarmName)));
+  expect(metricReads()).toBe(2);
+});
+
+it("reads the watcher metrics on every second idle tick, and the skipped time with the next", async () => {
+  const { sample, subscribe, series, store } = fixture();
+  subscribe(true);
+  cm.on(DescribeAlarmsCommand).resolves({ MetricAlarms: described() });
+  await sample(0);
+  expect(metricReads()).toBe(1);
+  // A watcher sent while the idle tick skipped the metrics.
+  const sent = now + 4 * minute;
+  cm.on(GetMetricDataCommand).resolves({
+    MetricDataResults: series.map((r, i) => ({ ...r, Timestamps: [new Date(sent)], Values: [i === 0 ? 1 : 0] })),
+  });
+  await sample(5 * minute);
+  expect(metricReads()).toBe(1);
+  // An idle tick leaves the last reading good.
+  expect((await alertPublishes(store, now + 5 * minute)).length).toBeGreaterThan(0);
+  // A tick a little early still reads.
+  await sample(10 * minute - 1000);
+  expect(metricReads()).toBe(2);
+  expect(cm.commandCalls(GetMetricDataCommand).at(-1)?.args[0].input.StartTime).toEqual(new Date(now - 15 * minute));
+  expect((await alertPublishes(store, now + 10 * minute)).some((r) => r.at === new Date(sent).toISOString())).toBe(
+    true,
+  );
+  for (let tick = 3; tick <= 12; tick++) await sample(tick * 5 * minute);
+  expect(metricReads()).toBe(7);
+});
+
+it.each(["in ALARM", "without data", "changed lately", "missing from the answer", "unreadable"])(
+  "reads the watcher metrics on every tick while an alarm with no action is %s",
+  async (state) => {
+    const { sample, subscribe } = fixture();
+    subscribe(true);
+    cm.on(DescribeAlarmHistoryCommand).resolves({ AlarmHistoryItems: [] });
+    cm.on(DescribeAlarmHistoryCommand, { AlarmName: watcher }).resolves({ AlarmHistoryItems: [] });
+    if (state === "in ALARM") answerStates({ [watcher]: { StateValue: "ALARM" } });
+    if (state === "without data") answerStates({ [watcher]: { StateValue: "INSUFFICIENT_DATA" } });
+    if (state === "changed lately") answerStates({ [watcher]: { StateUpdatedTimestamp: new Date(now) } });
+    if (state === "missing from the answer")
+      cm.on(DescribeAlarmsCommand).resolves({ MetricAlarms: described().filter((a) => a.AlarmName !== watcher) });
+    if (state === "unreadable") cm.on(DescribeAlarmsCommand).rejects(new Error("AccessDenied"));
+    for (let tick = 0; tick < 4; tick++) {
+      await sample(tick * 5 * minute);
+      expect(metricReads()).toBe(tick + 1);
+    }
+  },
+);
+
+it.each(["alarm action", "awaiting confirmation", "confirmation", "after a failed read", "lost acknowledgement"])(
+  "reads the watcher metrics at once on the next tick when it is not idle: %s",
+  async (active) => {
+    const { sample, subscribe, store, action, bucket } = fixture();
+    subscribe(!active.endsWith("confirmation"));
+    answerStates();
+    if (active === "after a failed read") {
+      cm.on(GetMetricDataCommand).rejectsOnce(new Error("Timeout"));
+      await expect(sample(0)).rejects.toThrow("INCOMPLETE");
+      const series = pagerWatchers(BUCKET, region).map((_, i) => ({
+        Id: `w${i}`,
+        StatusCode: "Complete" as const,
+        Timestamps: [],
+        Values: [],
+      }));
+      cm.on(GetMetricDataCommand).resolves({ MetricDataResults: series });
+    } else await sample(0);
+    if (active === "alarm action") {
+      const at = new Date(now + 4 * minute);
+      answerStates({ [watcher]: { StateUpdatedTimestamp: at } });
+      cm.on(DescribeAlarmHistoryCommand, { AlarmName: watcher }).resolves({
+        AlarmHistoryItems: [{ ...action("Succeeded"), Timestamp: at }],
+      });
+    }
+    if (active === "confirmation") subscribe(true);
+    if (active === "lost acknowledgement") {
+      bucket.failPut = () => new Error("unavailable");
+      await expect(recordNotice(store, now + 1, "case", "lost")).rejects.toThrow();
+      bucket.failPut = () => null;
+    }
+    const before = metricReads();
+    await sample(5 * minute);
+    expect(metricReads()).toBe(before + 1);
+    expect(bucket.getJson(checkpoint)).toMatchObject(
+      active === "lost acknowledgement" ? { noticeGapUntil: now + 1 + 48 * hour } : { sampled: now + 5 * minute },
+    );
+    if (active === "alarm action")
+      expect((await alertPublishes(store, now + 5 * minute)).some((r) => r.alarmState === "OK")).toBe(true);
+    if (active === "confirmation") expect(sm.commandCalls(PublishCommand)).toHaveLength(1);
+  },
+);
+
+it("reads again on the next tick after the global metrics failed, and idles where they are out of reach", async () => {
+  const home = "eu-west-1";
+  const { sample, subscribe } = fixture();
+  subscribe(true);
+  cm.on(DescribeAlarmsCommand).resolves({ MetricAlarms: described() });
+  cm.on(GetMetricDataCommand).callsFake(({ MetricDataQueries }) => ({
+    MetricDataResults: MetricDataQueries.map(({ Id }: { Id: string }) => ({
+      Id,
+      StatusCode: "Complete",
+      Timestamps: [],
+      Values: [],
+    })),
+  }));
+  const input = (egressRegions: string[], down = false) => ({
+    region: home,
+    egressRegions,
+    cloud: (r: string) => {
+      if (down && r !== home) throw new Error("unreachable");
+      return cloud;
+    },
+  });
+  await sample(0, input([home, "us-east-1"], true));
+  expect(metricReads()).toBe(1);
+  await sample(5 * minute, input([home, "us-east-1"]));
+  expect(metricReads()).toBe(3);
+  await sample(15 * minute, input([home]));
+  expect(metricReads()).toBe(4);
+  await sample(20 * minute, input([home]));
+  expect(metricReads()).toBe(4);
+});
+
 it("keeps home watcher and Notice rows readable when global metrics are outside egress", async () => {
   const { sample, store, series, bucket } = fixture();
   const home = "eu-west-1";

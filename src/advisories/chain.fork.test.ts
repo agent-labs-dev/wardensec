@@ -71,6 +71,20 @@ describe("the head chain", () => {
     expect(jump(121, 60)).toBe("seq_jump");
   });
 
+  it("counts the bound from a head's own issue time, so one accepted late does not refuse the heads after it", () => {
+    const late = signedHead({ seq: 100, prev_sha256: sha("baseline 99"), issued: iso(0) }, undefined, d1, 360);
+    const s = must(step(baseline, late, 360));
+    expect(s.last.at).toBe(at(0).getTime());
+    // Six hours of the feed's pace since that head: 100 + 375 / 15 + 16.
+    const next = (seq: number) => outcome(step(s, signedHead({ seq, prev_sha256: sha("x") }, undefined, d1, 375), 375));
+    expect(next(125)).toBe("accepted");
+    expect(next(141)).toBe("accepted");
+    expect(next(142)).toBe("seq_jump");
+    // A head dated a little ahead of the install's clock is anchored at now, never in the future.
+    const ahead = signedHead({ seq: 100, prev_sha256: sha("baseline 99"), issued: iso(3) }, undefined, d1, 3);
+    expect(must(step(baseline, ahead, 0)).last.at).toBe(at(0).getTime());
+  });
+
   it("refuses a snapshot serial that goes backwards", () => {
     const s = { ...baseline, snapshotSerial: 5 };
     expect(outcome(step(s, signedHead({ seq: 100, prev_sha256: sha("baseline 99") })))).toBe("snapshot_serial");

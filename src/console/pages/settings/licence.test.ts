@@ -9,6 +9,7 @@ import { checkDraft, fillDraftForm } from "../../../signer/__fixtures__/draft-ro
 import hybrid from "../../../testing/__fixtures__/hybrid-licence.json" with { type: "json" };
 import { DAY, MIN, RP_ID } from "../../../testing/authority-ledger.js";
 import { testLicense } from "../../../testing/license-keys.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { AUTHORITY_DRAFT_FORM } from "../../authority/draft.js";
@@ -88,7 +89,7 @@ describe("Settings › License", () => {
       outcomes: new SignOutcomes(),
     };
     const license = testLicense({ hub: L.account, issued: L.t - DAY, expires: L.t + 10 * DAY, features: ["watch"] });
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     const values = fillDraftForm(page.body, LICENCE_DRAFT_KIND, { license, note: "Install this license." });
     expect((await checkDraft({ L, a, h }, LICENCE_DRAFT_KIND, values)).license).toBe(license);
     expect(run(L).license.state).toMatch(/valid|expiring/);
@@ -114,7 +115,7 @@ describe("Settings › License", () => {
       keeperOf: (identity) => (identity.email === ALICE ? K1 : null),
       outcomes: new SignOutcomes(),
     };
-    const before = await h.get(ALICE, "/settings");
+    const before = await everySection(h, ALICE);
     expect(before.body).toContain("Licensed until 1 Jul 2027");
     expect(before.body).toContain('accept=".wdl,.wdl2,.txt,text/plain"');
     const values = fillDraftForm(before.body, LICENCE_DRAFT_KIND, {
@@ -128,7 +129,7 @@ describe("Settings › License", () => {
       features: ["watch", "defend"],
       license: { kid: hybrid.key.kid, expires_at: "2027-08-01T00:00:00Z" },
     });
-    const after = await h.get(ALICE, "/settings");
+    const after = await everySection(h, ALICE);
     expect(after.body).toContain("Licensed until 1 Aug 2027");
     expect(after.body).toContain("Ed25519 signature verifies and WDL2 also verifies ML-DSA: passed");
     expect(after.body).not.toContain(hybrid.renewal);

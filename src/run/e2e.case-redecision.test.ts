@@ -237,6 +237,56 @@ describe("a case is re-decided, never dropped", () => {
     TIMEOUT,
   );
 
+  it("holds a signed close while the same calls stay in the read window, and reopens on a new one", async () => {
+    const estate = makeOfflineEstate();
+    const ledger = new Ledger(HUB, LIVE_INSTANCE);
+    const keeper = newKey(keeperId(1));
+    ledger.t = estate.clock.now() - HOUR;
+    ledger.genesis([keeper]);
+    const deps = {
+      authority: () => ledgerSources(ledger),
+      authorityClock: () => new FoldClock({ wall: () => estate.clock.now(), mono: () => 0 }),
+    };
+    const id = await opened(estate, true, deps);
+    const key = stateKeys.casesCurrent({ instance_id: LIVE_INSTANCE, profile: "log" });
+    const pointer = estate.bucket.getJson(key) as { run_id: string };
+    const original = indexOf(estate, "log", pointer.run_id).find((c) => c.case_id === id);
+    if (original === undefined) throw new Error("no case index entry");
+    ledger.t = estate.clock.now();
+    ledger.put(
+      "case.close",
+      keeperId(1),
+      {
+        case_id: id,
+        case_sha256: original.case_sha256,
+        through: iso(Math.ceil(Date.parse(original.updated_at) / 1000) * 1000),
+        reason: "resolved",
+      },
+      { key: keeper },
+    );
+    const statusAfter = async (n: number) => {
+      const run = await liveRun(estate, n, { again: true, profile: "log", deps });
+      return indexOf(estate, "log", run.run_id).find((c) => c.case_id === id);
+    };
+    // Every hourly check through the wait reads the same calls again.
+    let row: CaseIndexEntry | undefined;
+    let n = 4;
+    for (let hour = 0; hour < 13; hour++) {
+      estate.clock.advance(HOUR);
+      row = await statusAfter(n++);
+    }
+    expect(row?.status).toBe("closed");
+    expect(row?.history?.changes.filter((c) => c.kind === "status").at(-1)).toMatchObject({
+      from: "active_attack",
+      to: "closed",
+      basis: "signed_close",
+    });
+    estate.clock.advance(HOUR);
+    const t = estate.clock.now() - 20 * MIN;
+    estate.scenario.history = [...(estate.scenario.history ?? []), role(t), stop(t), start(t)];
+    expect((await statusAfter(n))?.status).toBe("active_attack");
+  }, 600_000);
+
   it(
     "distinguishes routine activity from corroborated activity in the same MFA session",
     async () => {

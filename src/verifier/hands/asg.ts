@@ -6,7 +6,12 @@
 //   desired capacity; at the minimum it does not, and the group launches a replacement (`asg_replacement_launched`).
 //   Its prior is `{ AutoScalingGroupName, LifecycleState }` (both null outside a group).
 // - **Revert** (`exit_standby`) only for an instance Warden put in Standby: in a group when recorded, not already
-//   in Standby then, and still in Standby now. After it the group is one larger until its scaling policy settles it.
+//   in Standby then, and still in Standby now, and only when the host reads, right before the write, as running with its
+//   recorded network and metadata (`host`), since someone may have changed what an earlier sweep restored. After it the
+//   group is one larger until its scaling policy settles it, so a group already at its maximum size answers
+//   `AsgAtMaxSize` until a person raises it.
+// - **Draining.** An instance stays `EnteringStandby` while its load balancers drain. It has left service, so the
+//   forward step is in place; its undo answers `StandbyPending`, never `already`, or it would stay in standby.
 // - **Reclaim caveats** (`isolationCaveats`, pure). A managed node group with node auto repair on (its service-linked
 //   role is bound by no SCP), or a node provisioner's ownership tag, is `node_may_be_reclaimed`: the class is raised
 //   to critical and standing orders are refused. A cluster node goes NotReady and its pods are rescheduled.
@@ -15,8 +20,8 @@
 
 import type { Json } from "../../authority/kernel/strictjson.js";
 import type { Caveat } from "../actions/table.js";
-import type { CallAnswer, CallDraft } from "../reconcile.js";
-import { answerOf, type Clock, type Hand, type Obj, readBackLoop } from "./common.js";
+import type { CallAnswer, CallDraft, HostState } from "../reconcile.js";
+import { answerOf, type Clock, type Hand, type Obj, readBackLoop, retryRead } from "./common.js";
 import { instanceIdOf } from "./ec2.js";
 
 interface Page<T> {
@@ -38,6 +43,7 @@ export interface AsgApi {
       readonly groupName: string;
       readonly groupArn?: string | null;
       readonly minSize: number;
+      readonly maxSize: number;
       readonly desiredCapacity: number;
     }>
   >;
@@ -52,6 +58,8 @@ export interface AsgHandPorts extends Clock {
   readonly writer: (call: Obj) => AsgApi;
   /** The signed target instance id, used when a step's resource ARN names its Auto Scaling group. */
   readonly instanceId?: string;
+  /** The isolated host as its undo left it (reconcile.ts `Hands.host`), read now. */
+  readonly host: (act_hash: string, item: number) => Promise<HostState | null>;
 }
 
 export const ASG_OPS = Object.freeze(["enter_standby", "exit_standby"] as const);
@@ -62,6 +70,9 @@ interface Membership {
   readonly group: string;
   readonly state: string;
 }
+
+/** Out of service, or leaving it while its load balancers drain. */
+const inStandby = (state: Json | undefined): boolean => state === "Standby" || state === "EnteringStandby";
 
 const MAX_PAGES = 10;
 const ASG_ARN =
@@ -101,7 +112,7 @@ export function asgHand(ports: AsgHandPorts): AsgHand {
     return (await all((t) => api.describeAutoScalingGroups([name], t))).find((x) => x.groupName === name);
   }
 
-  async function run(call: Obj): Promise<CallAnswer> {
+  async function run(act_hash: string, call: Obj): Promise<CallAnswer> {
     const op = String(call.op);
     const { id, group, arn } = targetOf(call);
     // Reads go through the observe session; the step session holds only its one write.
@@ -116,11 +127,11 @@ export function asgHand(ports: AsgHandPorts): AsgHand {
         const g = await groupOf(r, m.group);
         if (g === undefined) return { outcome: "NoSuchGroup" };
         if (g.groupArn !== arn) return { outcome: "AsgMismatch" };
-        if (m.state === "Standby") return already;
+        if (inStandby(m.state)) return already;
         await w.enterStandby(m.group, id, g.desiredCapacity > g.minSize);
         return { outcome: "ok" };
       }
-      if (m === null || m.state === "Standby") return already;
+      if (m === null || inStandby(m.state)) return already;
       const g = await groupOf(r, m.group);
       if (g === undefined) return { outcome: "NoSuchGroup" };
       // At the minimum the group must launch a replacement: decrementing would be refused.
@@ -133,13 +144,21 @@ export function asgHand(ports: AsgHandPorts): AsgHand {
       return { outcome: "NoRecordedPrior" };
     }
     // Only an instance Warden put in Standby, in the group it was in, and only while it is still there.
-    if (prior.AutoScalingGroupName === null || prior.LifecycleState === "Standby") return already;
+    if (prior.AutoScalingGroupName === null || inStandby(prior.LifecycleState)) return already;
     if (group !== null && prior.AutoScalingGroupName !== group) return { outcome: "AsgMismatch" };
-    if (m === null || m.group !== prior.AutoScalingGroupName || m.state !== "Standby") return already;
-    if (arn !== null) {
-      const g = await groupOf(r, m.group);
-      if (g === undefined || g.groupArn !== arn) return { outcome: "AsgMismatch" };
-    }
+    if (m === null || m.group !== prior.AutoScalingGroupName || !inStandby(m.state)) return already;
+    const g = await groupOf(r, m.group);
+    if (arn !== null && g?.groupArn !== arn) return { outcome: "AsgMismatch" };
+    // It cannot return until its connections have drained, nor while the group is full: a later sweep tries again.
+    if (m.state !== "Standby") return { outcome: "StandbyPending" };
+    if (g !== undefined && g.desiredCapacity >= g.maxSize) return { outcome: "AsgAtMaxSize" };
+    // A stale EC2 read must settle under this intent before a changed restore stops the undo.
+    const host = await retryRead(
+      ports,
+      "RestoreUnverified",
+      async () => (await ports.host(act_hash, Number(call.item))) ?? "RestoreUnverified",
+    );
+    if (host !== "ready") return { outcome: host };
     await w.exitStandby(m.group, id);
     return { outcome: "ok" };
   }
@@ -150,11 +169,11 @@ export function asgHand(ports: AsgHandPorts): AsgHand {
     const m = await membership(api, id);
     if (arn !== null) {
       if (m === null) return true;
-      if (m.group !== group || m.state !== "Standby") return false;
+      if (m.group !== group || !inStandby(m.state)) return false;
       const g = await groupOf(api, m.group);
       return g !== undefined && g.groupArn === arn;
     }
-    return m === null || m.state === "Standby";
+    return m === null || inStandby(m.state);
   }
 
   return Object.freeze({
@@ -169,9 +188,9 @@ export function asgHand(ports: AsgHandPorts): AsgHand {
       };
     },
 
-    async call(_act_hash: string, call: Obj): Promise<CallAnswer> {
+    async call(act_hash: string, call: Obj): Promise<CallAnswer> {
       try {
-        return await run(call);
+        return await run(act_hash, call);
       } catch (e) {
         // A malformed instance ARN is the hand's own answer; nothing else is ever read as gone.
         return answerOf(e, String(call.op) === "exit_standby", () => false);

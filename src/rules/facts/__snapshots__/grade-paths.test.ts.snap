@@ -193,13 +193,13 @@ base critical..critical / grade critical..critical"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-004' 'an old unused key remains active beyo…' 1`] = `
-"base critical..critical / grade critical..critical
-multi_active critical..critical cites=[e/5dvEfiUbecc6,e/CM7EchvBiopU,e/AJzX3eS2fgTt]"
+"base high..critical / grade high..critical
+multi_active high..critical cites=[e/5dvEfiUbecc6,e/CM7EchvBiopU,e/AJzX3eS2fgTt]"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-004' 'an older key is used after a recent r…' 1`] = `
-"base critical..critical / grade critical..critical
-multi_active critical..critical cites=[e/5dvEfiUbecc6,e/CM7EchvBiopU,e/AJzX3eS2fgTt]"
+"base high..critical / grade high..critical
+multi_active high..critical cites=[e/5dvEfiUbecc6,e/CM7EchvBiopU,e/AJzX3eS2fgTt]"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-004' 'burst-across-users.json' 1`] = `
@@ -220,11 +220,17 @@ multi_active high..critical cites=[e/DppgCpAa8Dnq,e/B2poF6XxwjPd,e/7ShmQNvn85dZ,
 multi_active high..critical cites=[e/P44VmH659Z6R,e/FrzfT9LXWhCr,e/2qPScW6rnfHi,t/00000004-1234-4abc-8def-0123456789ab]"
 `;
 
+exports[`grade floors and the verified facts that select each branch > 'V-004' 'quarantined-by-aws.json' 1`] = `
+"base critical..critical / grade critical..critical
+quarantined critical..critical cites=[e/76P7V1CxgXUg,e/GDerr9eGoSzv]"
+`;
+
 exports[`grade floors and the verified facts that select each branch > 'V-004' 'rotation-shaped-and-overdue.json' 1`] = `
 "base critical..critical / grade critical..critical (×2)
-base high..critical / grade high..critical (×2)
+base high..critical / grade high..critical (×3)
 multi_active critical..critical cites=[e/BaKGaFgnW8xy,e/9g4rEX86NdyJ,e/4rGn4Rwh6Esr]
 multi_active critical..critical cites=[e/P44VmH659Z6R,e/FrzfT9LXWhCr,e/2qPScW6rnfHi]
+multi_active high..critical cites=[e/AJougW8JZyY2,e/6ZAZwcuQkjwq,e/A2kv4SBMs8cw]
 multi_active high..critical cites=[e/Cjdf6DMZCPws,e/NLkvwqqnZiXo,e/JByknL73gXhb,t/00000016-1234-4abc-8def-0123456789ab]
 multi_active high..critical cites=[e/DppgCpAa8Dnq,e/B2poF6XxwjPd,e/7ShmQNvn85dZ,t/00000015-1234-4abc-8def-0123456789ab]"
 `;
@@ -374,6 +380,16 @@ exports[`grade floors and the verified facts that select each branch > 'V-009' '
 trust_event critical..critical cites=[t/00000001-1234-4abc-8def-0123456789ab]"
 `;
 
+exports[`grade floors and the verified facts that select each branch > 'V-009' 'an unprivileged role an association b…' 1`] = `
+"base high..critical / lower pod_identity_bound_and_unprivileged / grade medium..critical
+pod_identity_trust_unconditioned medium..critical cites=[e/EStkPgE4QAF5,e/G27HwDdoivy6]"
+`;
+
+exports[`grade floors and the verified facts that select each branch > 'V-009' 'any principal of the organization tha…' 1`] = `
+"base critical..critical / lower trust_pinned_to_organization / grade medium..critical
+principal_any medium..critical cites=[e/5asr2kS3PyNf]"
+`;
+
 exports[`grade floors and the verified facts that select each branch > 'V-009' 'known-external-account.json' 1`] = `
 "base high..critical / grade high..critical
 base high..critical / lower known_external_trust / grade high..critical
@@ -389,6 +405,13 @@ third_party_no_external_id critical..critical cites=[e/8gaQ5t1qfatv]"
 exports[`grade floors and the verified facts that select each branch > 'V-009' 'oidc-provider-eks-partial.json' 1`] = `
 "base high..critical / grade high..critical
 oidc_provider_dangling high..critical cites=[e/GZhM8za2adKf]"
+`;
+
+exports[`grade floors and the verified facts that select each branch > 'V-009' 'repository-scoped-subject.json' 1`] = `
+"base critical..critical / grade critical..critical
+base high..critical / lower trust_pinned_to_repository_and_unprivileged / grade medium..critical
+web_identity_repo_scoped_sub medium..critical cites=[e/28gbDMaXtNKW]
+web_identity_wildcard_sub critical..critical cites=[e/AywXEUxJLafB]"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-009' 'trust-events.json' 1`] = `
@@ -836,9 +859,14 @@ exports[`grade floors and the verified facts that select each branch > 'V-017' '
 base high..critical / raise egress_listed_peer_heavy / grade critical..critical"
 `;
 
-exports[`grade floors and the verified facts that select each branch > 'V-017' 'reads in ten Regions during a minute' 1`] = `
+exports[`grade floors and the verified facts that select each branch > 'V-017' 'one write among calls in ten Regions …' 1`] = `
 "REGION_SWEEP critical..critical cites=[t/00000007-1234-4abc-8def-0123456789ab,t/00000008-1234-4abc-8def-0123456789ab,t/00000009-1234-4abc-8def-0123456789ab,t/00000010-1234-4abc-8def-0123456789ab,t/00000011-1234-4abc-8def-0123456789ab,t/00000012-1234-4abc-8def-0123456789ab,t/00000013-1234-4abc-8def-0123456789ab,t/00000014-1234-4abc-8def-0123456789ab,t/00000015-1234-4abc-8def-0123456789ab,t/00000016-1234-4abc-8def-0123456789ab]
 base high..critical / raise region_sweep_wide_or_write / grade critical..critical"
+`;
+
+exports[`grade floors and the verified facts that select each branch > 'V-017' 'reads in ten Regions during a minute' 1`] = `
+"REGION_SWEEP high..critical cites=[t/00000007-1234-4abc-8def-0123456789ab,t/00000008-1234-4abc-8def-0123456789ab,t/00000009-1234-4abc-8def-0123456789ab,t/00000010-1234-4abc-8def-0123456789ab,t/00000011-1234-4abc-8def-0123456789ab,t/00000012-1234-4abc-8def-0123456789ab,t/00000013-1234-4abc-8def-0123456789ab,t/00000014-1234-4abc-8def-0123456789ab,t/00000015-1234-4abc-8def-0123456789ab,t/00000016-1234-4abc-8def-0123456789ab]
+base high..critical / grade high..critical"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-017' 'region-sweep-from-outside.json' 1`] = `
@@ -1791,14 +1819,14 @@ role_trusts_missing_provider medium..critical cites=[e/62fRkYtkTf1E]"
 exports[`grade floors and the verified facts that select each branch > 'V-041' 'dormant-by-design.json' 1`] = `
 "base high..critical / grade high..critical
 base medium..critical / grade medium..critical
-dormant_by_design_used high..critical cites=[e/DVhPhsML3ozv]
-role_idle medium..critical floor_without_allowlist=high cites=[e/pyYTpyNWSY6L]"
+dormant_by_design_used high..critical cites=[e/DVhPhsML3ozv,e/BctkK1ybPdur]
+role_idle_consumer_unknown medium..critical floor_without_allowlist=high cites=[e/pyYTpyNWSY6L,e/BctkK1ybPdur]"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-041' 'estate-worst-rows.json' 1`] = `
 "base high..critical / grade high..critical (×2)
 base high..high / grade high..high
-role_idle high..critical cites=[e/8Ek3EbWqcd7d]
+role_idle_consumer_unknown high..critical cites=[e/8Ek3EbWqcd7d]
 role_service_trust_idle high..critical cites=[e/9HZmWS78kskB]
 user_no_credentials_idle high..high cites=[e/J6Q3z75dGF6A,e/3yhEhD2E8vP6,e/HoYrRQziuXm3]"
 `;
@@ -1813,7 +1841,7 @@ exports[`grade floors and the verified facts that select each branch > 'V-041' '
 "base high..critical / grade high..critical (×3)
 base high..high / grade high..high
 base low..low / grade low..low
-role_idle low..low cites=[e/key7MU3b1vb5]
+role_idle_consumer_unknown low..low cites=[e/key7MU3b1vb5]
 role_trusts_missing_provider high..critical cites=[e/75qrMg73NL3J]
 role_trusts_missing_provider high..critical cites=[e/HVo9FhgWm8t9]
 role_trusts_missing_provider high..critical cites=[e/HpuSUmp6Xo2w]
@@ -1826,8 +1854,8 @@ base low..high / grade low..high
 base low..medium / grade low..medium
 base medium..high / grade medium..high (×4)
 role_idle critical..critical cites=[e/89TMDfHD4YZv]
-role_idle medium..high cites=[e/2NtsQSRP4uYD]
 role_idle_consumer_attached medium..high cites=[e/AaKck8p4GczM,e/Bi6xKM2k9mGM,e/DFVxph2TKye9]
+role_idle_consumer_unknown medium..high cites=[e/2NtsQSRP4uYD]
 role_idle_consumer_unknown medium..high cites=[e/EhUi2XGfkZqa]
 role_service_trust_idle low..high cites=[e/GjkrztfhztRQ]
 service_linked_role_idle low..medium cites=[e/B7Lo2YE2h1Zw]
@@ -1840,6 +1868,11 @@ instance_profile_empty low..medium cites=[e/9gqHPMcdNV2u]
 instance_profile_unattached low..medium cites=[e/9VtTzi5Zx4tV]"
 `;
 
+exports[`grade floors and the verified facts that select each branch > 'V-041' 'management-access-role.json' 1`] = `
+"base medium..medium / grade medium..medium
+role_management_access_idle medium..medium cites=[e/4T8MFtcw14bW]"
+`;
+
 exports[`grade floors and the verified facts that select each branch > 'V-041' 'management-account-saml-leftovers.json' 1`] = `
 "base high..critical / grade high..critical (×3)
 role_trusts_missing_provider high..critical cites=[e/75qrMg73NL3J]
@@ -1850,8 +1883,8 @@ role_trusts_missing_provider high..critical cites=[e/HpuSUmp6Xo2w]"
 exports[`grade floors and the verified facts that select each branch > 'V-041' 'member-trusted roles with a confirmed…' 1`] = `
 "base critical..critical / grade critical..critical
 base medium..high / grade medium..high
-role_idle critical..critical cites=[e/FLdX9tPP47FN]
-role_idle_consumer_attached medium..high cites=[e/CBt5sCdccFPG,e/3VtyZdMEaRfS]"
+role_idle_consumer_attached medium..high cites=[e/CBt5sCdccFPG,e/3VtyZdMEaRfS]
+role_idle_consumer_unknown critical..critical cites=[e/FLdX9tPP47FN]"
 `;
 
 exports[`grade floors and the verified facts that select each branch > 'V-041' 'per-account-aggregates.json' 1`] = `

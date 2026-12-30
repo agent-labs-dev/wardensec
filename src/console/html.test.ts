@@ -37,8 +37,11 @@ import {
   RAIL_OWNER,
   type ShellInput,
   shell,
+  signInCardPage,
+  standaloneErrorPage,
   WORDMARK,
 } from "./html.js";
+import { THEME_GROUND, THEME_TOGGLE_HTML, themeHead } from "./theme.js";
 
 // The console shell layout: a 232px rail, a 44px page header, and neither the 46px stacked header nor
 // the 30px status band that together spent 76px of every screen saying the same three things. The measured start was
@@ -124,7 +127,7 @@ describe("the console shell", () => {
     );
     expect(page({ role: "viewer" })).toContain('<span class="who">Your role: viewer (reads only)</span></div>');
     const withStatus = page({ role: "keeper", status: { lastRun: "a", nextRun: "b", running: "c" } });
-    expect(withStatus).toContain('<div class="sidebar-foot" role="status">');
+    expect(withStatus).toContain('<div class="sidebar-foot"><span class="rail-badge" role="status">');
     expect(withStatus).toContain('<span class="who">Your role: approver</span></div>');
   });
 
@@ -146,31 +149,46 @@ describe("the console shell", () => {
     expect(page({ instance: "acme" })).toContain('<small title="Install acme">acme</small>');
   });
 
-  it("links the stylesheet rather than inlining it, and inlines exactly one script under the nonce", () => {
+  it("links the stylesheet rather than inlining it, and inlines the theme and the page script under the nonce", () => {
     const out = page();
     expect(out).toContain(`<link rel="stylesheet" href="${CONSOLE_CSS_PATH}">`);
     // the one inline style is the first-paint rule (the page's background before the stylesheet arrives); the
     // stylesheet itself is never inlined.
     expect(out.match(/<style/g)).toHaveLength(1);
     expect(out.replace(firstPaintHead("bm9uY2U="), "")).not.toContain("<style");
-    expect(out.match(/<script/g)).toHaveLength(1);
-    expect(out).toContain('<script nonce="bm9uY2U=">');
+    expect(out.match(/<script/g)).toHaveLength(2);
+    expect(out.match(/<script nonce="bm9uY2U=">/g)).toHaveLength(1);
+    // The theme is set before the stylesheet is asked for, or a slow stylesheet would show the other theme first.
+    expect(out).toContain(`${firstPaintHead("bm9uY2U=")}${themeHead("bm9uY2U=")}`);
+    expect(out.indexOf("data-wd-theme")).toBeLessThan(out.indexOf('<link rel="stylesheet"'));
     // 24,342 bytes of CSS were inlined into every response and could never be cached.
     expect(out.length).toBeLessThan(CONSOLE_CSS.length);
   });
 
-  it("offers no theme toggle, because there is one theme", () => {
-    // One dark theme, plus print. A toggle with nothing to switch to
-    // would be a control that does nothing.
-    const out = page();
-    expect(out).not.toContain("data-theme-toggle");
-    expect(out).not.toContain("theme-btn");
+  it("offers one theme button on every page, which only a script that ran can show", () => {
+    const signIn = signInCardPage("bm9uY2U=", "Sign in", ["x"], { label: "Continue", href: "/" });
+    const failed = standaloneErrorPage("bm9uY2U=", 500, "Error", "x");
+    const pages = [page(), noticePage("bm9uY2U=", 401, "Sign in", ["x"]).body, failed.body, signIn.body].map(String);
+    for (const out of pages) {
+      expect(out.split(THEME_TOGGLE_HTML)).toHaveLength(2);
+      expect(out.match(/data-theme-toggle>/g)).toHaveLength(1);
+      expect(out.match(/<script data-wd-theme /g)).toHaveLength(1);
+      expect(out).toContain("Switch to light theme");
+      expect(out).toContain("Switch to dark theme");
+    }
+    const shown = RULES.filter((r) => r.selectors.some((x) => x.endsWith(".theme-toggle")) && !inPrint(r))
+      .filter((r) => r.decls.some(([p]) => p === "display"))
+      .map((r) => [r.selectors.join(","), r.at.join(" "), r.decls.find(([p]) => p === "display")?.[1]]);
+    expect(shown).toEqual([
+      [".theme-toggle", "", "none"],
+      [":root[data-theme] .theme-toggle", "@media screen", "inline-flex"],
+    ]);
   });
 
   it("uses the breadcrumb the screen gives it, as markup, and the escaped title otherwise", () => {
     expect(page()).toContain('<span class="crumb crumb-tab">Findings</span>');
     expect(page({ crumb: '<a href="/findings">Findings</a><span class="sep">›</span>f/abc' })).toContain(
-      '<span class="crumb"><a href="/findings">Findings</a><span class="sep">›</span>f/abc</span>',
+      '<span class="crumb" title="Findings › f/abc"><a href="/findings">Findings</a><span class="sep">›</span>f/abc</span>',
     );
     expect(page({ title: "<script>alert(1)</script>" })).not.toContain("<script>alert(1)");
   });
@@ -216,8 +234,8 @@ describe("the console shell", () => {
     expect(filled).not.toContain("warden:chrome");
     expect(filled).not.toContain("warden:setup");
     // The status lines the poller writes moved to the foot of the rail, out of the reading column.
-    expect(filled).toContain('<div class="sidebar-foot" role="status">');
-    // One status block (W01): the health line says the last full scan; the rail adds only the next one and whether a
+    expect(filled).toContain('<div class="sidebar-foot"><span class="rail-badge" role="status">');
+    // One status block: the health line says the last full scan; the rail adds only the next one and whether a
     // run is in progress. No second "Last run" clock.
     expect(filled).toContain('Next full scan <b data-live="next_run">b</b>');
     expect(filled).toContain('data-live="running">c</span>');
@@ -233,13 +251,26 @@ describe("the console shell", () => {
     }
     expect(rail.match(/<details class="rail-state">/g)).toHaveLength(1);
     expect(rail).toContain('<summary class="rail-line" aria-label="Show account status">');
-    expect(CONSOLE_CSS).toContain(".sidebar-foot .rail-line{min-width:36px;min-height:36px");
-    expect(CONSOLE_CSS).toContain(
-      '.shell-verdict-strip[data-shell-verdict="working"]:not(:has(.verdict-strip-cause,.verdict-strip-next)){display:inline-flex;padding:0',
-    );
+    expect(CONSOLE_CSS).toContain(".sidebar-foot .rail-line{min-width:28px;min-height:36px");
     expect(CONSOLE_CSS).toContain(".livehead>.clock:not(.beat):not(.sep){display:none}");
     expect(CONSOLE_CSS).toContain(".sidebar:has(.nav-more) .nav a{grid-row:2");
     expect(CONSOLE_CSS).toContain(".sidebar-foot{grid-column:3/-1;grid-row:1");
+  });
+
+  it("names a failed read in the status fold, with the scan's age beside it", () => {
+    const filled = fillChrome(page(), {
+      now: new Date("2026-12-01T10:00:00Z"),
+      signOut: true,
+      setupOpenSince: null,
+      healthHeadlineHtml: "Full scan stopped. 3 unjudged.",
+      healthPill: '<a href="/install#check-steps.budget">Failing</a>',
+      healthScanHtml: "· full scan 4 hours ago",
+    });
+    const foot = filled.slice(filled.indexOf('class="sidebar-foot"'));
+    const fold = foot.slice(foot.indexOf('<div class="rail-more">'), foot.indexOf("</details>"));
+    expect(fold).toContain("Full scan stopped. 3 unjudged.");
+    expect(foot).not.toContain('href="/install#needs"');
+    expect(fold).toContain('<span class="rail-scan" data-rail-scan>Full scan 4 hours ago</span>');
   });
 
   it("omit inactive status text from the shell", () => {
@@ -368,6 +399,9 @@ function parseCss(css: string): Rule[] {
 
 const RULES = parseCss(CONSOLE_CSS);
 const isRoot = (r: Rule) => r.at.length === 0 && r.selectors.length === 1 && r.selectors[0] === ":root";
+// The light theme: the brand tokens again, only on screen and only when the reader picked it.
+const isLight = (r: Rule) =>
+  r.at.join() === "@media screen" && r.selectors.length === 1 && r.selectors[0] === ':root[data-theme="light"]';
 const inPrint = (r: Rule) => r.at.some((a) => a.startsWith("@media print"));
 const ROOT_DECLS = new Map(RULES.filter(isRoot).flatMap((r) => r.decls));
 
@@ -399,6 +433,10 @@ const BRAND: Readonly<Record<string, string>> = {
   "--wd-attack-fill": "#2A1417",
   "--wd-attack-line": "#B8383C",
   "--wd-caution": "#F0904A",
+  // The three signals: a critical problem, a medium one, and a thing that works.
+  "--wd-critical": "#FF6254",
+  "--wd-medium": "#EFD25C",
+  "--wd-good": "#46C08A",
 };
 
 // The kit's role names, each an alias of a brand token and never a new hex.
@@ -463,7 +501,7 @@ describe("the shell's brand, rail foot and watch strip", () => {
     const chrome = (pill: string) => ({ signOut: false, setupOpenSince: null, now: new Date(0), healthPill: pill });
     const drawn = brandOf(page());
     expect(drawn.startsWith(`<div class="sidebar-brand">${MARK}${WORDMARK}`)).toBe(true);
-    for (const state of ["OK", "Look", "Failing", "Cannot tell"] as const) {
+    for (const state of ["OK", "Look", "Failing", "Not checked"] as const) {
       expect(brandOf(fillChrome(page(), chrome(healthPill(state)))), state).toBe(drawn);
     }
     const onMark = RULES.filter((r) =>
@@ -476,14 +514,14 @@ describe("the shell's brand, rail foot and watch strip", () => {
     expect(RULES.some((r) => r.at.some((a) => a.includes("wd-breathe")))).toBe(false);
   });
 
-  it("keeps the rail foot to one line, badge and scan age, with the rest in its fold, with or without status", () => {
+  it("keeps the rail foot to Warden's one state, with the rest in its fold, with or without status", () => {
     for (const out of [page(), page({ status: { lastRun: "a", nextRun: "b", running: "c" } })]) {
       const foot = out.slice(out.indexOf('class="sidebar-foot"'), out.indexOf('<div class="content">'));
       expect(foot).toContain(
-        `<span class="rail-badge">${HEALTH_SLOT}</span><details class="rail-state"><summary class="rail-line" aria-label="Show account status">${HEALTH_SCAN_SLOT}</summary><div class="rail-more">`,
+        `>${HEALTH_SLOT}</span><details class="rail-state"><summary class="rail-line" aria-label="Show account status"></summary><div class="rail-more">${HEALTH_HEADLINE_SLOT}`,
       );
       const fold = foot.slice(foot.indexOf('<div class="rail-more">'));
-      expect(fold).toContain(`<div class="health-row">${HEALTH_HEADLINE_SLOT}`);
+      expect(fold).toContain(HEALTH_SCAN_SLOT);
       expect(fold).toContain("<!--warden:license-->");
       expect(fold).toContain('<span class="who">');
     }
@@ -497,42 +535,36 @@ describe("the shell's brand, rail foot and watch strip", () => {
     );
   });
 
-  it("names the state as Under attack, Needs attention or All quiet", () => {
+  it("says Warden's one state at the foot in the page's words, and an open attack on a line above it", () => {
     const id = "c".repeat(64);
-    const calm = healthPill("OK");
-    const base = { signOut: false, setupOpenSince: null, now: new Date(0), healthPill: calm };
-    const badge = (out: string) => out.slice(out.indexOf('<span class="rail-badge">'), out.indexOf("</summary>"));
-    const shown = (out: string) =>
-      [...badge(out).matchAll(/<(?:a|span) class="([^"]+)" data-rail-(?:attack|contained|calm)[^>]*>/g)]
-        .filter((m) => !/\shidden>$/.test(m[0]))
-        .map((m) => m[1]);
-    const attack = fillChrome(page(), {
-      ...base,
-      live: { kind: "ok", needsYou: 1, openCases: 1, attack: { caseId: id, headline: "A key is used.", count: 1 } },
-    });
-    expect(shown(attack)).toEqual(["pill health health-under-attack"]);
-    expect(badge(attack)).toContain(`href="/c/${id}">Under attack</a>`);
-    const two = fillChrome(page(), {
-      ...base,
-      live: { kind: "ok", needsYou: 1, openCases: 2, attack: { caseId: id, headline: "x", count: 2 } },
-    });
-    expect(badge(two)).toContain(">Under attack</a>");
-    const held = fillChrome(page(), {
-      ...base,
-      live: { kind: "ok", needsYou: 0, openCases: 0, attack: null, contained: 1 },
-    });
-    expect(shown(held)).toEqual(["rail-calm"]);
-    expect(badge(held)).toContain(">All quiet</a>");
-    const quiet = fillChrome(page(), { ...base, live: { kind: "ok", needsYou: 0, openCases: 0, attack: null } });
-    expect(shown(quiet)).toEqual(["rail-calm"]);
-    expect(badge(quiet)).toContain(">All quiet</a>");
-    // An unread source never says Watching on the case state's behalf, nor Under attack: the health pill speaks.
-    const unread = fillChrome(page(), { ...base, live: { kind: "unread", needsYou: 0, openCases: 0, attack: null } });
-    expect(shown(unread)).toEqual(["rail-calm"]);
-    expect(badge(unread)).toContain(">Needs attention</a>");
-    // The scan age sits on the same line.
-    const scan = fillChrome(page(), { ...base, healthScanHtml: "· scanned 4 hours ago" });
-    expect(scan).toContain('<span class="rail-scan" data-rail-scan>· scanned 4 hours ago</span></summary>');
+    const mark = (state: string, label: string) =>
+      `<span hidden data-shell-state="${state}" data-verdict-label="${label}" data-needs-you="7"></span>`;
+    const base = { signOut: false, setupOpenSince: null, now: new Date(0) };
+    const foot = (out: string) => {
+      const from = out.indexOf('<span class="rail-badge">');
+      return out.slice(from, out.indexOf("<details", from));
+    };
+    const live = { kind: "ok" as const, needsYou: 0, openCases: 0, attack: null };
+    const attacked = (count: number) => ({ ...live, attack: { caseId: id, headline: "A key is used.", count } });
+    const gaps = mark("gaps", "Warden: working, 3 gaps");
+    const one = foot(fillChrome(page(), { ...base, verdictHtml: gaps, live: attacked(1) }));
+    expect(one).toContain(`href="/c/${id}">Active attack: 1 case</a>`);
+    expect(one.indexOf("Active attack")).toBeLessThan(one.indexOf("Warden: working, 3 gaps"));
+    expect(one).toMatch(/class="pill health health-look" [^>]*data-rail-checks[^>]* href="\/install#health">Warden: /);
+    expect(foot(fillChrome(page(), { ...base, verdictHtml: gaps, live: attacked(2) }))).toContain(
+      "Active attack: 2 cases",
+    );
+    // A case record that is quiet, contained or not read never changes what the foot says of Warden.
+    const calm = [live, { ...live, contained: 1 }, { ...live, kind: "unread" as const }].map((read) =>
+      foot(fillChrome(page(), { ...base, verdictHtml: mark("working", "Warden: working"), live: read })),
+    );
+    expect(new Set(calm).size).toBe(1);
+    expect(calm[0]).toContain('class="pill health health-watching"');
+    expect(calm[0]).toMatch(/data-rail-attack[^>]* hidden><\/a>/);
+    // The page's own mark comes first, and its number stands in the menu.
+    const own = fillChrome(page().replace("</main>", `${mark("not-watching", "Warden: not watching")}</main>`), base);
+    expect(foot(own)).toMatch(/health-failing"[^>]*>Warden: not watching<\/a>/);
+    expect(own).toContain('Needs you<span class="count">7</span>');
   });
 
   it("draws the attack strip's names as chips, with their ‹› kept in the text", () => {
@@ -550,26 +582,26 @@ describe("the shell's brand, rail foot and watch strip", () => {
 
   it("fills the headline escaped and the pill from the closed list, and leaves nothing behind", () => {
     const chrome = { signOut: false, setupOpenSince: null, now: new Date(0) };
+    // Before the first signature the foot says how far setup is.
     const filled = fillChrome(page(), {
       ...chrome,
+      beforeSetup: true,
       healthHeadline: "2 <b>things</b> look off",
       healthPill: healthPill("Failing"),
     });
     expect(filled).toContain("2 &lt;b&gt;things&lt;/b&gt; look off");
-    // the pill links to /health.
-    // Health is a section of Install now.
-    expect(filled).toContain(">Needs attention</a>");
+    expect(filled).toContain(healthPill("Failing"));
     expect(filled).not.toContain("warden:health");
     const empty = fillChrome(page(), chrome);
     expect(empty).not.toContain("warden:health");
-    expect(empty).toContain('class="health-row"');
+    expect(empty).not.toContain('class="health-row"');
   });
 
   it("offers exactly four pill states and refuses any other word", () => {
     // the pill is a link to /health ("Every page").
     expect(healthPill("OK")).toBe('<a class="pill health health-watching" href="/install#health">OK</a>');
     expect(healthPill("Look")).toContain("health-look");
-    expect(healthPill("Cannot tell")).toContain("health-unknown");
+    expect(healthPill("Not checked")).toContain("health-unknown");
     expect(() => healthPill("Fine" as never)).toThrow();
     expect(() => healthPill('Look"><script>' as never)).toThrow();
   });
@@ -642,9 +674,9 @@ describe("the shell's brand, rail foot and watch strip", () => {
 });
 
 describe("the stylesheet", () => {
-  it("carries the sixteen brand tokens exactly, twice each, and no other color anywhere outside print", () => {
+  it("carries the sixteen brand tokens and the three signals exactly, once for each theme and once for paper, and no other color anywhere outside print", () => {
     for (const [name, value] of Object.entries(BRAND)) expect(ROOT_DECLS.get(name), name).toBe(value);
-    // :root holds exactly those sixteen hex declarations; the kit's role names are aliases and never a new hex.
+    // :root holds exactly those hex declarations; the kit's role names are aliases and never a new hex.
     expect(
       [...ROOT_DECLS]
         .filter(([, v]) => /#[0-9A-Fa-f]{3,8}\b/.test(v))
@@ -654,13 +686,13 @@ describe("the stylesheet", () => {
     for (const [name, value] of Object.entries(ALIASES)) expect(ROOT_DECLS.get(name), name).toBe(value);
     const body = CONSOLE_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
     for (const name of Object.keys(BRAND)) {
-      // Once in :root and once more in the print block, which redefines them for paper.
-      expect(body.match(new RegExp(`${name}:#`, "g")), name).toHaveLength(2);
+      // Once in :root, once in the light theme, and once more in the print block, which redefines them for paper.
+      expect(body.match(new RegExp(`${name}:#`, "g")), name).toHaveLength(3);
     }
     for (const rule of RULES) {
       if (inPrint(rule)) continue;
       for (const [prop, value] of rule.decls) {
-        if (isRoot(rule) && prop in BRAND) continue;
+        if ((isRoot(rule) || isLight(rule)) && prop in BRAND) continue;
         const where = `${rule.selectors.join(",")} { ${prop}:${value} }`;
         expect(value, where).not.toMatch(
           /#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(|\b(white|black|red|green|blue|gray|grey)\b/,
@@ -671,11 +703,25 @@ describe("the stylesheet", () => {
     expect(CONSOLE_CSS).not.toMatch(/--(char|soot|cinder|edge|ash|stone|bone|ember)\b|F26B1D|0E0C0A/i);
   });
 
-  it("is one complete dark theme plus print, with nothing to switch between", () => {
+  it("is dark until the reader picks light, never follows the system, and prints for paper", () => {
     const body = CONSOLE_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(ROOT_DECLS.get("color-scheme")).toBe("dark");
     expect(body).not.toContain("prefers-color-scheme");
-    expect(body).not.toContain("data-theme");
+    // The attribute stands on the root alone: a page uses data-theme on its list items for something else.
+    const themed = [...body.matchAll(/(\S{0,5})(\[data-theme[^\]]*\])/g)].map((m) =>
+      `${m[1]}${m[2]}`.replace(/^.*(?=:root)/, ""),
+    );
+    expect([...new Set(themed)].sort()).toEqual([
+      ":root[data-theme-switch]",
+      ':root[data-theme="light"]',
+      ":root[data-theme]",
+    ]);
+    const light = RULES.filter(isLight);
+    expect(light).toHaveLength(1);
+    expect(light[0]?.decls.map(([k]) => k).sort()).toEqual(["color-scheme", ...Object.keys(BRAND)].sort());
+    expect(new Map(light[0]?.decls).get("color-scheme")).toBe("light");
+    expect(new Map(light[0]?.decls).get("--wd-bg")).toBe(THEME_GROUND.light);
+    expect(BRAND["--wd-bg"]).toBe(THEME_GROUND.dark);
     // Print redefines every brand token for paper: black on white, the hairline in grey, and the roles (seal, attack,
     // caution, light) in black, so a primary action still prints as a block with its text turned white.
     const print = RULES.filter((r) => inPrint(r) && r.selectors.length === 1 && r.selectors[0] === ":root");
@@ -751,11 +797,12 @@ describe("the stylesheet", () => {
     for (const name of ["--wd-seal", "--wd-attack", "--wd-light", "--signed", "--attack", "--live", "--wd-gate"]) {
       expect(roleTokens.has(name), name).toBe(true);
     }
-    // Critical is a caution outline, not a fill.
-    expect(resolve("var(--sev-critical)")).toBe(BRAND["--wd-caution"]);
+    // Critical is a red bar and a red word, never a fill: a red ground is an attack in progress.
+    expect(resolve("var(--sev-critical)")).toBe(BRAND["--wd-critical"]);
     const crit = RULES.find((r) => !inPrint(r) && r.selectors.includes(".sev.sev-critical"));
     expect(new Map(crit?.decls ?? []).has("background")).toBe(false);
     expect(contrast(BRAND["--wd-caution"] as string, BRAND["--wd-attack-fill"] as string)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(BRAND["--wd-critical"] as string, BRAND["--wd-attack-fill"] as string)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("holds every text color to at least 4.5:1 on the ground it can sit on, and puts only Ink on a Paper block", () => {
@@ -970,7 +1017,7 @@ describe("grouped navigation", () => {
     expect(RAIL.map((row) => row.label)).toEqual(["Home", "Risks", "Cases", "Defend", "Runs", "Settings"]);
     const tabs = (active: ShellInput["active"]) =>
       page({ active }).match(/<nav class="section-tabs"[^>]*>(.*?)<\/nav>/)?.[1] ?? "";
-    expect(tabs("findings")).toContain('<a href="/findings" aria-current="page">Findings</a>');
+    expect(tabs("findings")).toContain('<a href="/findings" aria-current="page">Findings<');
     expect(tabs("findings")).toContain('href="/vulnerabilities"');
     expect(tabs("ledger")).toContain('<a href="/ledger" aria-current="page">Ledger</a>');
     expect(tabs("install")).toContain('<a href="/install" aria-current="page">Install</a>');
@@ -1011,16 +1058,16 @@ describe("the first paint", () => {
     expect(FAVICON_LINK).toBe(icon.exec(page())?.[0]);
   });
 
-  it("paints the ink token and crossfades between pages, and nothing else", () => {
+  it("paints the page colour of either theme and crossfades between pages, and nothing else", () => {
     const char = /--wd-bg:(#[0-9A-Fa-f]{6});/.exec(CONSOLE_CSS)?.[1];
     expect(char).toBe("#0A0E14");
     // The crossfade only on a wide screen for a reader who has not asked for less motion: a phone's viewport change
     // aborts a transition and throws.
     expect(FIRST_PAINT_CSS).toBe(
-      `html{background:${char};color-scheme:dark}@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}`,
+      `html{background:${char};color-scheme:dark}html:where([data-theme=light]){background:${THEME_GROUND.light};color-scheme:light}@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}`,
     );
     // Small enough that it is not the stylesheet coming back in under another name.
-    expect(FIRST_PAINT_CSS.length).toBeLessThan(160);
+    expect(FIRST_PAINT_CSS.length).toBeLessThan(240);
   });
 
   it("refuses a nonce that could break out of the attribute", () => {

@@ -34,7 +34,7 @@ import {
   receiptPlacesFor,
   resultIncomplete,
   ruleRunWhen,
-  severityWords,
+  severityRangeHtml,
   skippedOf,
   statusHtml,
   stripHtml,
@@ -460,7 +460,7 @@ export function renderRulePage(
     r.changelog.length === 0
       ? ""
       : section(BOOK_WORDS.changelog, `<ul>${r.changelog.map((l) => `<li>${escHtml(l)}</li>`).join("")}</ul>`);
-  const facts = `<p class="meta">${escHtml(SOURCE_WORDS[r.source])}. ${escHtml(severityWords(r))}. ${statusHtml(r)}.${r.unavailable === undefined ? ` ${escHtml(BOOK_WORDS.col_tested)}: ${escHtml(publicTestWords(r))}.` : ""}</p>`;
+  const facts = `<p class="meta">${escHtml(SOURCE_WORDS[r.source])}. ${severityRangeHtml(r)}. ${statusHtml(r)}.${r.unavailable === undefined ? ` ${escHtml(BOOK_WORDS.col_tested)}: ${escHtml(publicTestWords(r))}.` : ""}</p>`;
   const body = [
     `<p><a href="/rules">${escHtml(BOOK_WORDS.back)}</a></p>`,
     `<h1>${escHtml(r.title)} <code>${escHtml(r.id)}</code></h1>`,

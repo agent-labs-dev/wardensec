@@ -44,7 +44,13 @@ export interface UninstallEstate {
   readonly retiringChange: string;
   readonly recordGateSubmission: (name: string) => void;
   readonly completeDeletion: (name: string) => void;
-  readonly guard: { attached: boolean };
+  readonly guard: {
+    attached: boolean;
+    hub: boolean;
+    noData: boolean;
+    replaced: boolean;
+    unread: boolean | "resource" | "left";
+  };
   /** Role Wardensec-Deploy's deploy window: its tags and attached policies. */
   readonly windows: WindowWorld;
   readonly loader: (pkg: string) => Promise<unknown>;

@@ -3,13 +3,17 @@ import { emberPrincipalHash } from "../../embers/controls.js";
 import { buildMatchSet } from "../../embers/match.js";
 import { emberHash } from "../../embers/registry.js";
 import { RECON_SERVICES } from "../../model/lane-forward.js";
+import { networkBehind } from "../../normalise/ipclass.js";
+import { startCpuTimer } from "../../testing/__fixtures__/cpu-time.js";
 import { HIGH_SIGNAL_NAMES } from "../event.js";
 import { LaneWindow } from "../window.js";
 import { ACCT, context, type Ev, event, OTHER, OUTSIDE, ROLE, T0, USER } from "./__fixtures__/lane.js";
 import { evaluate, LANE_REASONS, LANE_RULE_IDS, type LaneHit, type LaneRuleContext, type LaneRuleId } from "./index.js";
-import { LR01_NAMES } from "./lr-01.js";
+import { LR01_CUT_KEYS, LR01_NAMES } from "./lr-01.js";
 import { LANE_HOLD_KEYS } from "./lr-11.js";
+import { knownUnnamed } from "./lr-12.js";
 import { adminVerdict, everyResource, globMatch, trustVerdict } from "./lr-policy.js";
+import { STORED_LANE_REASONS } from "./lr-shared.js";
 
 // the lane rules LR-01 to LR-13, each pure over the event, the carried window and the estate's context, each
 // answering with closed hits only.
@@ -108,6 +112,132 @@ describe("LR-01 tamper", () => {
         hit: source === GD ? "detector_tamper" : "trail_tamper",
       });
     }
+  });
+});
+
+describe("LR-01 the wider set, handed off only on a definite cut", () => {
+  const aws = (s: string) => `${s}.amazonaws.com`;
+  const gd = { detectorId: "12abc34d567e8fa901bc2d34e56789f0" };
+  const logging = (...entries: unknown[]) => ({ name: "main", logging: { clusterLogging: entries } });
+  const off = (types: unknown, enabled: unknown = false) => ({ types, enabled });
+  const feature = (status: string) => ({ ...gd, features: [{ name: "S3_DATA_EVENTS", status }] });
+  const cutCalls: [string, string, Record<string, unknown> | undefined, string][] = [
+    ["cloudtrail", "PutInsightSelectors", { trailName: "main", insightSelectors: [] }, "trail_tamper"],
+    ["eks", "UpdateClusterConfig", logging(off(["api", "audit"])), "trail_tamper"],
+    ["guardduty", "UpdateDetectorFeatures", feature("DISABLED"), "detector_tamper"],
+    ["guardduty", "UpdateMemberDetectors", { ...feature("DISABLED"), accountIds: [OTHER] }, "detector_tamper"],
+    ["guardduty", "CreateFilter", { ...gd, name: "f", action: "ARCHIVE" }, "detector_tamper"],
+    ["guardduty", "UpdateFilter", { ...gd, filterName: "f", action: "ARCHIVE" }, "detector_tamper"],
+    ["guardduty", "CreateIPSet", { ...gd, name: "trusted", activate: true }, "detector_tamper"],
+    ["guardduty", "UpdateIPSet", { ...gd, ipSetId: "i", activate: true }, "detector_tamper"],
+    ["guardduty", "DeleteThreatIntelSet", { ...gd, threatIntelSetId: "t" }, "detector_tamper"],
+    ["guardduty", "DeletePublishingDestination", { ...gd, destinationId: "d" }, "detector_tamper"],
+    ["guardduty", "DisassociateFromAdministratorAccount", gd, "detector_tamper"],
+    ["guardduty", "DisassociateMembers", { ...gd, accountIds: [OTHER] }, "detector_tamper"],
+    ["guardduty", "DeleteMembers", { ...gd, accountIds: [OTHER] }, "detector_tamper"],
+    ["guardduty", "StopMonitoringMembers", { ...gd, accountIds: [OTHER] }, "detector_tamper"],
+    [
+      "guardduty",
+      "UpdateOrganizationConfiguration",
+      { ...gd, autoEnableOrganizationMembers: "NONE" },
+      "detector_tamper",
+    ],
+    ["guardduty", "DisableOrganizationAdminAccount", { adminAccountId: ACCT }, "detector_tamper"],
+    ["inspector2", "Disable", { resourceTypes: ["EC2"] }, "detector_tamper"],
+    ["inspector2", "DisableDelegatedAdminAccount", { delegatedAdminAccountId: ACCT }, "detector_tamper"],
+    ["access-analyzer", "DeleteAnalyzer", { analyzerName: "org" }, "detector_tamper"],
+    ["config", "DeleteDeliveryChannel", { deliveryChannelName: "default" }, "recorder_tamper"],
+    ["securityhub", "BatchDisableStandards", { standardsSubscriptionArns: ["s"] }, "hub_tamper"],
+    ["securityhub", "DisableImportFindingsForProduct", { productSubscriptionArn: "p" }, "hub_tamper"],
+    ["securityhub", "DeleteFindingAggregator", { findingAggregatorArn: "a" }, "hub_tamper"],
+  ];
+
+  it("has a definite cut for every call it names, critical under a stored reason, and as refused when refused", () => {
+    expect(cutCalls.map(([s, n]) => `${aws(s)}|${n}`).sort()).toEqual([...LR01_CUT_KEYS].sort());
+    for (const [service, name, rp, reason] of cutCalls) {
+      const e: Ev = { name, source: aws(service), rp };
+      expect(rule(hitsOf(e), "LR-01"), name).toMatchObject({ severity: "critical", reason });
+      expect(STORED_LANE_REASONS["LR-01"] as readonly string[], name).toContain(reason);
+      expect(rule(hitsOf({ ...e, error: "AccessDenied" }), "LR-01"), name).toMatchObject({
+        severity: "critical",
+        reason: "logging_change_refused",
+      });
+    }
+  });
+
+  it("passes the install's own analyzer deleted by its deployment, and nothing near it", () => {
+    const installDeploy = {
+      partition: "aws",
+      account: ACCT,
+      role: new Set([`arn:aws:iam::${ACCT}:role/Wardensec-Deploy`]),
+      openers: new Set<string>(),
+    };
+    const stack = { ...ROLE("Wardensec-Deploy"), invokedBy: "cloudformation.amazonaws.com" };
+    const removal: Ev = {
+      name: "DeleteAnalyzer",
+      source: aws("access-analyzer"),
+      who: stack,
+      rp: { analyzerName: "wardensec-unused-access" },
+    };
+    const of = (e: Ev, ctx = context({ installDeploy })) => rule(hitsOf(e, ctx), "LR-01")?.reason;
+    expect(of(removal)).toBeUndefined();
+    expect(of({ ...removal, rp: { analyzerName: "org" } })).toBe("detector_tamper");
+    expect(of({ ...removal, who: ROLE("Wardensec-Deploy") })).toBe("detector_tamper");
+    expect(of({ ...removal, who: { ...ROLE("Admin"), invokedBy: stack.invokedBy } })).toBe("detector_tamper");
+    expect(of({ ...removal, account: OTHER })).toBe("detector_tamper");
+    // The install's deploy role was not read, so no caller is known to be it.
+    expect(of(removal, context())).toBe("detector_tamper");
+  });
+
+  it("stays off the priority queue, whose names a deployed template holds", () => {
+    for (const k of LR01_CUT_KEYS) expect(HIGH_SIGNAL_NAMES.has(k.slice(k.indexOf("|") + 1)), k).toBe(false);
+  });
+
+  it("says nothing of a call that switches on, only labels, or does not say which way it went", () => {
+    const quiet: [string, string, Record<string, unknown> | undefined][] = [
+      ["cloudtrail", "PutInsightSelectors", { insightSelectors: [{ insightType: "ApiCallRateInsight" }] }],
+      ["guardduty", "UpdateDetectorFeatures", feature("ENABLED")],
+      ["guardduty", "UpdateMemberDetectors", { ...feature("ENABLED"), accountIds: [OTHER] }],
+      ["guardduty", "CreateFilter", { ...gd, name: "f", action: "NOOP" }],
+      ["guardduty", "CreateFilter", undefined],
+      ["guardduty", "UpdateFilter", { ...gd, filterName: "f", description: "wording" }],
+      ["guardduty", "CreateIPSet", { ...gd, name: "trusted", activate: false }],
+      ["guardduty", "UpdateIPSet", { ...gd, ipSetId: "i", name: "renamed" }],
+      ["guardduty", "UpdateOrganizationConfiguration", { ...gd, autoEnableOrganizationMembers: "ALL" }],
+      ["guardduty", "ArchiveFindings", { ...gd, findingIds: ["f"] }],
+      ["securityhub", "BatchUpdateFindings", { workflow: { status: "SUPPRESSED" } }],
+      ["inspector2", "CreateFilter", { action: "SUPPRESS", name: "f" }],
+      ["access-analyzer", "CreateArchiveRule", { analyzerName: "org", ruleName: "r" }],
+      // The same names from services that mean something else by them.
+      ["ram", "DeleteMembers", { memberIds: ["m"] }],
+      ["macie2", "UpdateOrganizationConfiguration", { autoEnable: false }],
+    ];
+    for (const [service, name, rp] of quiet) {
+      const e: Ev = rp === undefined ? { name, source: aws(service) } : { name, source: aws(service), rp };
+      expect(rule(hitsOf(e), "LR-01"), `${service} ${name} ${JSON.stringify(rp)}`).toBeUndefined();
+    }
+  });
+
+  it("reads a cluster's audit log going off, not the types a tool lists as off beside it", () => {
+    const update = (rp?: Record<string, unknown>) =>
+      rule(hitsOf({ name: "UpdateClusterConfig", source: aws("eks"), ...(rp === undefined ? {} : { rp }) }), "LR-01");
+    for (const rp of [
+      logging(off(["audit"])),
+      logging(off(["api"], true), off(["scheduler", "audit"])),
+      logging(off(["audit"], "false")),
+    ])
+      expect(update(rp), JSON.stringify(rp)).toMatchObject({ severity: "critical" });
+    for (const rp of [
+      undefined,
+      logging(off(["api", "audit"], true)),
+      logging(off(["audit"], true), off(["scheduler", "controllerManager"])),
+      logging(off("audit")),
+      logging("audit"),
+      { name: "main", logging: "audit" },
+      { name: "main", resourcesVpcConfig: { endpointPublicAccess: false } },
+      { name: "main", accessConfig: { authenticationMode: "API" } },
+    ])
+      expect(update(rp), JSON.stringify(rp)).toBeUndefined();
   });
 });
 
@@ -382,6 +512,579 @@ describe("LR-05 privilege grant by the policy evaluator", () => {
     for (const s of scoped) expect(adminVerdict(doc([s]))).toBe("not_admin");
   });
 
+  it("finds the rights to rewrite policies, trust or group membership on every resource admin-equivalent", () => {
+    for (const [action, resource] of [
+      ["iam:CreatePolicyVersion", "*"],
+      ["iam:CreatePolicyVersion", `arn:aws:iam::${ACCT}:policy/*`],
+      ["iam:SetDefaultPolicyVersion", "*"],
+      ["iam:UpdateAssumeRolePolicy", `arn:aws:iam::${ACCT}:role/*`],
+      ["iam:AddUserToGroup", "*"],
+    ])
+      expect(adminVerdict(doc([{ Effect: "Allow", Action: action, Resource: resource }])), action).toBe("admin");
+  });
+
+  const inlineOn = (name: string, field: string, target: string, s: unknown): Ev => ({
+    name,
+    rp: { [field]: target, policyName: "p", policyDocument: doc([s]) },
+  });
+  const onRole = (s: unknown, target = "app") => inlineOn("PutRolePolicy", "roleName", target, s);
+  const allow = (Action: unknown, Resource: unknown, more: Record<string, unknown> = {}) => ({
+    Effect: "Allow",
+    Action,
+    Resource,
+    ...more,
+  });
+  const arn = (what: string, acct = ACCT) => `arn:aws:iam::${acct}:${what}`;
+
+  it("raises an inline policy that lets its own holder write its permissions", () => {
+    const grants: Ev[] = [
+      onRole(allow("iam:PutRolePolicy", arn("role/app"))),
+      onRole(allow(["s3:GetObject", "iam:AttachRolePolicy"], [arn("role/other"), arn("role/app")])),
+      onRole(allow("iam:*", arn("role/app"))),
+      onRole(allow("*", arn("role/app"))),
+      onRole(allow("IAM:put*policy", arn("role/a*"))),
+      onRole(allow("iam:PutRolePolicy", "arn:aws:iam::*:role/ap?")),
+      onRole(allow("iam:PutRolePolicy", arn("role/team/app"))),
+      onRole(allow("iam:PutRolePolicy", arn("role/*/ap*"))),
+      onRole(allow("iam:PutRolePolicy", `arn:aws-us-gov:iam::${ACCT}:role/app`)),
+      onRole(allow("iam:PutRolePolicy", arn("role/app"), { Condition: { Bool: { "aws:SecureTransport": "true" } } })),
+      onRole({ Effect: "Allow", NotAction: "s3:*", Resource: arn("role/app") }),
+      // A role session has no user name, so the default stands.
+      onRole(allow("iam:PutRolePolicy", arn(`role/\${aws:username, 'app'}`))),
+      // Any holder without the tag gets the default.
+      inlineOn(
+        "PutUserPolicy",
+        "userName",
+        "ana",
+        allow("iam:PutUserPolicy", arn(`user/\${aws:PrincipalTag/x, 'ana'}`)),
+      ),
+      inlineOn(
+        "PutGroupPolicy",
+        "groupName",
+        "dev",
+        allow("iam:PutGroupPolicy", arn(`group/\${aws:PrincipalTag/x, 'dev'}`)),
+      ),
+      // Wildcards that pad a path out still match a short one.
+      onRole(allow("iam:PutRolePolicy", arn(`role/${"*".repeat(600)}/app`))),
+      onRole(allow("iam:PutRolePolicy", arn(`role/${"?*".repeat(300)}/app`))),
+      inlineOn("PutUserPolicy", "userName", "ana", allow("iam:AttachUserPolicy", arn("user/ana"))),
+      inlineOn("PutUserPolicy", "userName", "ana", allow("iam:PutUserPolicy", `arn:aws:iam::*:user/\${aws:username}`)),
+      inlineOn("PutGroupPolicy", "groupName", "dev", allow("iam:PutGroupPolicy", arn("group/dev"))),
+      ...[
+        `user/\${aws:username}`,
+        `user/team/\${aws:username}`,
+        `user/\${aws:username}*`,
+        `user/\${aws:username, 'x'}`,
+      ].map((r) => inlineOn("PutGroupPolicy", "groupName", "dev", allow("iam:PutUserPolicy", arn(r)))),
+    ];
+    for (const e of grants) {
+      expect(rule(hitsOf(e), "LR-05"), JSON.stringify(e.rp)).toMatchObject({
+        severity: "high",
+        reason: "admin_inline",
+      });
+    }
+  });
+
+  // A default beside the caller's name spells the caller's own ARN for everyone who lacks the key.
+  const besideCaller = [
+    `\${aws:PrincipalTag/x, 'user/'}\${aws:username}`,
+    `user/\${aws:PrincipalTag/x, 'team/'}\${aws:username}`,
+    `user/\${aws:username}\${aws:PrincipalTag/x, ''}`,
+    `\${aws:PrincipalTag/x, 'us'}\${aws:PrincipalTag/y, 'er/'}\${aws:username, 'z'}`,
+  ];
+  const besideAnother = [
+    `user/\${aws:PrincipalTag/x, 'ci-'}\${aws:username}`,
+    `\${aws:PrincipalTag/x, 'role/'}\${aws:username}`,
+  ];
+  const VERSIONED = arn("policy/team/helper");
+  it.each([
+    [
+      "PutUserPolicy",
+      (r: string) => inlineOn("PutUserPolicy", "userName", "ana", allow("iam:PutUserPolicy", r)),
+      "admin_inline",
+    ],
+    [
+      "PutGroupPolicy",
+      (r: string) => inlineOn("PutGroupPolicy", "groupName", "dev", allow("iam:PutUserPolicy", r)),
+      "admin_inline",
+    ],
+    [
+      "CreatePolicyVersion",
+      (r: string): Ev => ({
+        name: "CreatePolicyVersion",
+        rp: { policyArn: VERSIONED, setAsDefault: true, policyDocument: doc([allow("iam:PutUserPolicy", r)]) },
+        re: { policyVersion: { versionId: "v2", isDefaultVersion: true } },
+      }),
+      "admin_version",
+    ],
+  ])("reads a default beside the caller's own name in %s", (_name, grant, reason) => {
+    for (const r of besideCaller)
+      expect(rule(hitsOf(grant(arn(r))), "LR-05"), r).toMatchObject({ severity: "high", reason });
+    for (const r of besideAnother) expect(rule(hitsOf(grant(arn(r))), "LR-05"), r).toBeUndefined();
+  });
+
+  it("leaves self-service credentials, rights over other identities and reads alone", () => {
+    const self = `arn:aws:iam::*:user/\${aws:username}`;
+    const ordinary: Ev[] = [
+      // What AWS's own examples give every user: their own keys, password and MFA.
+      inlineOn(
+        "PutUserPolicy",
+        "userName",
+        "ana",
+        allow(["iam:CreateAccessKey", "iam:UpdateLoginProfile", "iam:ChangePassword", "iam:EnableMFADevice"], self),
+      ),
+      inlineOn("PutGroupPolicy", "groupName", "dev", allow(["iam:CreateAccessKey", "iam:GetUser"], self)),
+      onRole(allow("iam:PassRole", arn("role/app"))),
+      onRole(allow("sts:AssumeRole", arn("role/app"))),
+      onRole(allow("iam:GetRolePolicy", arn("role/app"))),
+      onRole(allow("iam:PutRolePolicy", arn("role/worker-*")), "deployer"),
+      onRole(allow("iam:PutRolePolicy", arn("role/workers/*")), "deployer"),
+      onRole(allow("iam:PutRolePolicy", arn("role/app", OTHER))),
+      onRole(allow("iam:PutRolePolicy", arn("role/application"))),
+      onRole(allow("iam:PutRolePolicy", arn(`role/\${aws:username, 'other'}`))),
+      // A group's member always has a user name, so its default never stands.
+      inlineOn("PutGroupPolicy", "groupName", "dev", allow("iam:PutGroupPolicy", arn(`group/\${aws:username, 'dev'}`))),
+      // A companion user named after the caller is not the caller.
+      inlineOn("PutUserPolicy", "userName", "ana", allow("iam:PutUserPolicy", arn(`user/\${aws:username}-ci`))),
+      inlineOn("PutGroupPolicy", "groupName", "dev", allow("iam:PutUserPolicy", arn(`user/\${aws:username}-ci`))),
+      // Rights that do not reach this kind of holder.
+      onRole(allow("iam:PutUserPolicy", arn("user/app"))),
+      onRole(allow("iam:PutUserPolicy", arn("role/app"))),
+      onRole({ Effect: "Deny", Action: "iam:PutRolePolicy", Resource: arn("role/app") }),
+      onRole({ Effect: "Allow", NotAction: "iam:*", Resource: arn("role/app") }),
+    ];
+    for (const e of ordinary) expect(rule(hitsOf(e), "LR-05"), JSON.stringify(e.rp)).toBeUndefined();
+  });
+
+  it("raises a grant over every identity under any path, and not one held to a path", () => {
+    for (const [kind, action] of [
+      ["role", "iam:PutRolePolicy"],
+      ["user", "iam:PutUserPolicy"],
+      ["group", "iam:PutGroupPolicy"],
+    ] as const) {
+      const on = (r: string) => rule(hitsOf(onRole(allow(action, arn(r)), "deployer")), "LR-05")?.reason;
+      expect([on(`${kind}/*/*`), on(`${kind}/workers/*`), on(`${kind}/workers/*/*`)], kind).toEqual([
+        "admin_inline",
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  const LEAD = [
+    "*",
+    "iam:PutRolePolicy",
+    "iam:PutUserPolicy",
+    "iam:UpdateAssumeRolePolicy",
+    "iam:CreatePolicyVersion",
+    "iam:PassRole",
+    "sts:AssumeRole",
+  ];
+
+  it("reads a resource at its variables' defaults when it asks whether that is everything", () => {
+    const deployer = { kind: "role", account: ACCT, name: "deployer" } as const;
+    const verdicts = (r: string) =>
+      LEAD.flatMap((action) => [
+        adminVerdict(doc([allow(action, r)])),
+        adminVerdict(doc([allow(action, r)]), deployer),
+      ]);
+    for (const r of [
+      arn(`role/\${aws:PrincipalTag/x, ''}*`),
+      arn(`\${aws:PrincipalTag/x, 'role/'}*`),
+      arn(`\${aws:PrincipalTag/x, ''}*`),
+      arn(`\${aws:PrincipalTag/x, 'ro'}\${aws:PrincipalTag/y,'le'}/*`),
+      `\${aws:PrincipalTag/x, ''}*`,
+    ])
+      expect(new Set(verdicts(r)), r).toEqual(new Set(["admin"]));
+    for (const r of [
+      arn(`role/\${aws:PrincipalTag/team, 'workers'}/*`),
+      arn(`role/\${aws:PrincipalTag/team}/*`),
+      arn(`role/\${aws:PrincipalTag/x, '{'}*`),
+      arn(`role/\${aws:PrincipalTag/x, '}'}*`),
+      arn(`role/\${aws:PrincipalTag/x, '\${'}*`),
+      arn(`role/\${aws:PrincipalTag/x, '*`),
+    ])
+      expect(new Set(verdicts(r)), r).toEqual(new Set(["not_admin"]));
+    // A user always has a name, so its default never stands; a role session has none.
+    const named = doc([allow("iam:PassRole", arn(`role/\${aws:username, ''}*`))]);
+    expect(adminVerdict(named, { kind: "user", account: ACCT, name: "ana" })).toBe("not_admin");
+    expect(adminVerdict(named, { kind: "group", account: ACCT, name: "dev" })).toBe("not_admin");
+    expect(adminVerdict(named, deployer)).toBe("admin");
+  });
+
+  it("counts a wildcard over an IAM resource type as every resource of it", () => {
+    const kinds = ["role", "user", "group", "policy"];
+    const every = [
+      ...kinds.flatMap((k) => [`${k}*`, `${k}*/*`, `${k}*/*/*`, `*${k}/*`, `${k.slice(0, -1)}?/*`, `${k[0]}*/*`]),
+      "r*",
+      "rol?*",
+      "role/**",
+    ];
+    for (const r of every) expect(everyResource(arn(r)), r).toBe(true);
+    for (const r of [
+      ...kinds.flatMap((k) => [`${k}/workers/*`, `${k}/workers*`, `${k}*/workers/*`, `${k}/*/ci`, `${k}s*/*`]),
+      "*-ci*",
+      "*-ci/*",
+      "role",
+    ])
+      expect(everyResource(arn(r)), r).toBe(false);
+    for (const r of ["arn:aws:s3:::bucket*", "arn:aws:s3:::role*", "arn:aws:s3:::bucket*/*", "arn:aws:sqs:::jobs*"])
+      expect(everyResource(r), r).toBe(false);
+    expect(adminVerdict(doc([allow("iam:PassRole", arn("role*"))]))).toBe("admin");
+    expect(adminVerdict(doc([allow("iam:PutRolePolicy", arn("rol?/*"))]))).toBe("admin");
+  });
+
+  describe("a short ARN, which AWS completes with wildcards", () => {
+    const LR05: readonly (readonly [string, string, (document: string) => Ev])[] = [
+      [
+        "PutUserPolicy",
+        "admin_inline",
+        (policyDocument) => ({ name: "PutUserPolicy", rp: { userName: "ana", policyName: "p", policyDocument } }),
+      ],
+      [
+        "PutRolePolicy",
+        "admin_inline",
+        (policyDocument) => ({ name: "PutRolePolicy", rp: { roleName: "app", policyName: "p", policyDocument } }),
+      ],
+      [
+        "CreatePolicyVersion",
+        "admin_version",
+        (policyDocument) => ({
+          name: "CreatePolicyVersion",
+          rp: { policyArn: arn("policy/helper"), setAsDefault: true, policyDocument },
+          re: { policyVersion: { versionId: "v2", isDefaultVersion: true } },
+        }),
+      ],
+    ];
+    const short = [`arn:aws:iam::${ACCT}`, "arn:aws:iam::*", "arn:aws:iam:", "arn:aws:iam", "arn:aws:*", "arn:aws"];
+    const quiet = [
+      arn("role"),
+      arn("role/other"),
+      arn("user/alice"),
+      arn(""),
+      "arn",
+      "aws:iam",
+      `iam::${ACCT}`,
+      "not-an-arn",
+      "foo:bar:baz:qux:quux:*",
+      "not:an:arn:1:2:role/*",
+      "",
+    ];
+
+    it.each(LR05)("raises %s with administrator actions on one", (_name, reason, write) => {
+      for (const resource of short)
+        for (const action of ["iam:*", "*"])
+          expect(rule(hitsOf(write(doc([allow(action, resource)]))), "LR-05")?.reason, resource).toBe(reason);
+      expect(rule(hitsOf(write(doc([allow("iam:*", [arn("role/other"), short[0]])]))), "LR-05")?.reason).toBe(reason);
+    });
+
+    it.each(LR05)("stays quiet for %s on a full ARN of one resource, or on no ARN", (_name, _reason, write) => {
+      for (const resource of quiet)
+        for (const action of ["iam:*", "*"])
+          expect(rule(hitsOf(write(doc([allow(action, resource)]))), "LR-05"), resource).toBeUndefined();
+      expect(rule(hitsOf(write(doc([allow("s3:*", short[0])]))), "LR-05")).toBeUndefined();
+      expect(rule(hitsOf(write(doc([{ ...allow("iam:*", short[0]), Effect: "Deny" }]))), "LR-05")).toBeUndefined();
+    });
+
+    it("is read as the ARN it stands for", () => {
+      for (const r of short) expect(everyResource(r), r).toBe(true);
+      for (const r of quiet) expect(everyResource(r), r).toBe(false);
+    });
+  });
+
+  it("reads the account at its default when nothing else names the caller's", () => {
+    const own = (account: string) =>
+      adminVerdict(doc([allow("iam:PutUserPolicy", arn(`user/\${aws:username}`, account))]));
+    expect(own(ACCT)).toBe("admin");
+    expect(own(`\${aws:PrincipalTag/a, '${ACCT}'}`)).toBe("admin");
+  });
+
+  it("raises a managed policy version that may write its own versions, when set or attached", () => {
+    const own = arn("policy/team/helper");
+    const grant = doc([allow("iam:CreatePolicyVersion", own)]);
+    const version = (document: string): Ev => ({
+      name: "CreatePolicyVersion",
+      rp: { policyArn: own, setAsDefault: true, policyDocument: document },
+      re: { policyVersion: { versionId: "v2", isDefaultVersion: true } },
+    });
+    expect(rule(hitsOf(version(grant)), "LR-05")?.reason).toBe("admin_version");
+    expect(
+      rule(hitsOf(version(doc([allow("iam:CreatePolicyVersion", arn("policy/team/other"))]))), "LR-05"),
+    ).toBeUndefined();
+    const w = new LaneWindow();
+    hitsOf(
+      { name: "CreatePolicy", rp: { policyName: "helper", policyDocument: grant }, re: { policy: { arn: own } } },
+      context(),
+      w,
+    );
+    const attach = { name: "AttachRolePolicy", rp: { roleName: "r", policyArn: own } };
+    expect(rule(hitsOf(attach, context(), w), "LR-05")?.reason).toBe("admin_customer_attached");
+  });
+
+  it("matches a hostile resource list in bounded time", () => {
+    const cpu = startCpuTimer();
+    const paths = ["a*/".repeat(20_000), `${"*a".repeat(20_000)}/x`, ":user/".repeat(10_000)];
+    for (const p of paths) {
+      const s = allow("iam:PutRolePolicy", arn(`role/${p}app`));
+      expect(["admin", "not_admin"]).toContain(adminVerdict(doc([s]), { kind: "role", account: ACCT, name: "app" }));
+    }
+    const issuer = "token.actions.githubusercontent.com";
+    for (const value of [
+      "${".repeat(50_000),
+      "a:b:".repeat(30_000),
+      `${"repo:a".repeat(20_000)}*`,
+      "${,'".repeat(30_000),
+      `\${${"'{'".repeat(35_000)}`,
+      `\${a${",".repeat(100_000)}`,
+      `\${a,${" ".repeat(100_000)}`,
+      `\${a,'${"{".repeat(100_000)}`,
+      `\${a,''${" ".repeat(100_000)}`,
+      `\${a,'${"${".repeat(50_000)}'`,
+      "${a,'{'".repeat(15_000),
+      `\${a,'{'}`.repeat(15_000),
+      `${"/*".repeat(50_000)}/x`,
+      `${"*?".repeat(50_000)}x*`,
+    ]) {
+      const s = allow("iam:PutRolePolicy", arn(`role/${value}`));
+      expect(["admin", "not_admin"]).toContain(adminVerdict(doc([s]), { kind: "role", account: ACCT, name: "app" }));
+      const held = {
+        Effect: "Allow",
+        Principal: { Federated: arn(`oidc-provider/${issuer}`) },
+        Condition: { StringLike: { [`${issuer}:sub`]: value } },
+      };
+      expect(["inside", "outside"]).toContain(trustVerdict(doc([held]), new Set([ACCT])));
+      expect(typeof everyResource(arn(value))).toBe("boolean");
+    }
+    expect(cpu()).toBeLessThan(5_000);
+  });
+
+  describe("a role that trusts an identity provider", () => {
+    const EKS = "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE";
+    const GITHUB = "token.actions.githubusercontent.com";
+    const VERCEL = "oidc.vercel.com";
+    const PULUMI = "api.pulumi.com/oidc";
+    const SANDBOXES = "sandboxes.cloud";
+    const provider = (host: string, acct = ACCT) => arn(`oidc-provider/${host}`, acct);
+    const trust = (Federated: unknown, Condition?: unknown) =>
+      doc([
+        {
+          Effect: "Allow",
+          Principal: { Federated },
+          Action: "sts:AssumeRoleWithWebIdentity",
+          ...(Condition === undefined ? {} : { Condition }),
+        },
+      ]);
+    const both = (document: string): (LaneHit | undefined)[] => [
+      rule(hitsOf({ name: "CreateRole", rp: { roleName: "r", assumeRolePolicyDocument: document } }), "LR-05"),
+      rule(hitsOf({ name: "UpdateAssumeRolePolicy", rp: { roleName: "r", policyDocument: document } }), "LR-05"),
+    ];
+    const COGNITO = "cognito-identity.amazonaws.com";
+    const POOL = "us-east-1:12345678-abcd-4abc-8abc-1234567890ab";
+    const pool = (c: { aud?: unknown; amr?: unknown }) => ({
+      ...(c.aud === undefined ? {} : { StringLike: { [`${COGNITO}:aud`]: c.aud } }),
+      ...(c.amr === undefined ? {} : { "ForAnyValue:StringLike": { [`${COGNITO}:amr`]: c.amr } }),
+    });
+    const sub = (host: string, value: unknown, operator = "StringLike") => ({ [operator]: { [`${host}:sub`]: value } });
+
+    it("is raised for a public provider, another account's provider, or a subject left open", () => {
+      const open = [
+        trust(COGNITO),
+        // One of the two conditions, a value left open, an operator that binds nothing, or another provider's keys.
+        trust(COGNITO, pool({ aud: POOL })),
+        trust(COGNITO, pool({ amr: "authenticated" })),
+        trust(COGNITO, pool({ aud: "*", amr: "authenticated" })),
+        trust(COGNITO, pool({ aud: "us-east-1:*", amr: "authenticated" })),
+        trust(COGNITO, pool({ aud: [POOL, "us-east-1:????????-*"], amr: "authenticated" })),
+        trust(COGNITO, pool({ aud: POOL, amr: "*" })),
+        // A guest of the pool is anyone at all.
+        ...["unauthenticated", "Unauthenticated", ["authenticated", "unauthenticated"], ["unauthenticated"]].map(
+          (amr) => trust(COGNITO, pool({ aud: POOL, amr })),
+        ),
+        trust(COGNITO, { StringEquals: { [`${COGNITO}:aud`]: POOL, [`${COGNITO}:amr`]: "unauthenticated" } }),
+        trust(COGNITO, pool({ aud: [], amr: "authenticated" })),
+        trust(COGNITO, pool({ aud: `\${${COGNITO}:aud}`, amr: "authenticated" })),
+        trust(COGNITO, { ...pool({ amr: "authenticated" }), StringNotEquals: { [`${COGNITO}:aud`]: POOL } }),
+        trust(COGNITO, { ...pool({ amr: "authenticated" }), StringEqualsIfExists: { [`${COGNITO}:aud`]: POOL } }),
+        trust(COGNITO, { StringEquals: { "accounts.google.com:aud": POOL, "accounts.google.com:amr": "x" } }),
+        trust([COGNITO, "accounts.google.com"], pool({ aud: POOL, amr: "authenticated" })),
+        trust("accounts.google.com", { StringEquals: { "accounts.google.com:aud": "app" } }),
+        trust("graph.facebook.com"),
+        trust(["www.amazon.com"]),
+        trust("*"),
+        trust(provider(EKS, OUTSIDE), sub(EKS, "system:serviceaccount:ns:name")),
+        trust(arn("saml-provider/Corp", OUTSIDE)),
+        trust(provider(EKS)),
+        trust(provider(EKS), { StringEquals: { [`${EKS}:aud`]: "sts.amazonaws.com" } }),
+        trust(provider(EKS), sub(EKS, "*")),
+        trust(provider(EKS), sub(EKS, ["system:serviceaccount:ns:name", "*:*"])),
+        // A cluster signs for every pod in it: a pattern open at the namespace admits all of them.
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:*:*")),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:*")),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:*:name")),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:n*:name")),
+        trust(provider(EKS), sub(EKS, "system:*")),
+        trust(provider(EKS), sub(EKS, ["system:serviceaccount:ns:*", "system:serviceaccount:*:*"])),
+        trust(provider(EKS), sub(EKS, [])),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:ns:name", "StringNotEquals")),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:ns:name", "StringEqualsIfExists")),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:ns:name", "ForAllValues:StringEquals")),
+        // Another provider's subject binds nothing here.
+        trust(provider(EKS), sub(GITHUB, "repo:acme/app:*")),
+        // One host signs for every customer: a pattern open at the customer admits all of them.
+        trust(provider(GITHUB), sub(GITHUB, "repo:*")),
+        trust(provider(GITHUB), sub(GITHUB, "repo:acme*")),
+        trust(provider(GITHUB), sub(GITHUB, "repo:*/app:*")),
+        trust(provider("oidc.codefresh.io"), sub("oidc.codefresh.io", "account:*")),
+        trust(provider("scalr.io"), sub("scalr.io", "account:*")),
+        trust(provider("studio.datachain.ai/api"), sub("studio.datachain.ai/api", "credentials:*")),
+        // The claim that names the customer, left open; and an audience where the audience names none.
+        trust(provider(GITHUB), { StringLike: { [`${GITHUB}:job_workflow_ref`]: "*/shared/x@*" } }),
+        trust(provider(GITHUB), { StringLike: { [`${GITHUB}:job_workflow_ref`]: ["acme/shared/x@*", "*"] } }),
+        trust(provider(GITHUB), { StringEquals: { [`${GITHUB}:aud`]: "sts.amazonaws.com" } }),
+        trust(provider("oidc.vercel.com"), { StringLike: { "oidc.vercel.com:aud": "https://vercel.com/*" } }),
+        ...[
+          "owner:*",
+          "owner:acme*",
+          "owner:*:project:site:environment:production",
+          "*:project:site:*",
+          ["owner:acme:project:site:*", "owner:*"],
+        ].map((v) => trust(provider(VERCEL), sub(VERCEL, v))),
+        ...[
+          "pulumi:*",
+          "pulumi:deploy:*",
+          "pulumi:deploy:org:*",
+          "pulumi:environments:org:*",
+          "pulumi:environments:org:acme*",
+          "pulumi:environments:org:*:env:prod",
+          "pulumi:*:org:acme:env:prod",
+          "pulumi:environments:pulumi.organization.login:*",
+          "pulumi:environments:pulumi.organization.login:*:currentEnvironment.name:site/prod",
+        ].map((v) => trust(provider(PULUMI), sub(PULUMI, v))),
+        ...["pulumi:*", "pulumi:org:*", "pulumi:org:*:env:7c1e"].map((v) =>
+          trust(provider(`${PULUMI}/v2`), sub(`${PULUMI}/v2`, v)),
+        ),
+        // Which part of this issuer's subject names the customer is not known, so no pattern is held to one.
+        ...["owner:*", "owner:acme:*"].map((v) => trust(provider(SANDBOXES), sub(SANDBOXES, v))),
+        // The other shared issuers, open at the customer.
+        ...[
+          ["gitlab.com", "project_path:*"],
+          ["gitlab.com", "project_path:acme*:ref_type:branch:ref:main"],
+          ["app.terraform.io", "organization:*:project:site:*"],
+          ["agent.buildkite.com", "organization:*"],
+          ["proidc.upbound.io", "mcp:*/site:provider:provider-aws"],
+          ["tokens.cloud.shisho.dev", "job:*"],
+          ["vstoken.actions.githubusercontent.com", "repo:*"],
+          ["oidc-configuration.audit-log.githubusercontent.com", "https://github.com/*"],
+        ].map(([host = "", v]) => trust(provider(host), sub(host, v))),
+        // A repository picks which claims its subject is made of, and these name no owner.
+        trust(provider(GITHUB), sub(GITHUB, "ref:refs/heads/*")),
+        trust(provider(GITHUB), sub(GITHUB, "environment:production:*")),
+        trust(provider(GITHUB), sub(GITHUB, "environment:production", "StringEquals")),
+        // A subject held to itself.
+        trust(provider(GITHUB), sub(GITHUB, `\${${GITHUB}:sub}`)),
+        trust(provider(EKS), sub(EKS, `\${${EKS}:sub}`, "StringEquals")),
+        // One closed provider beside an open one.
+        trust([provider(EKS), "accounts.google.com"], sub(EKS, "system:serviceaccount:ns:name")),
+      ];
+      for (const document of open) {
+        for (const h of both(document))
+          expect(h, document).toMatchObject({ severity: "high", reason: "trust_outside" });
+      }
+    });
+
+    it("is raised for a claim held to itself, whatever its default holds", () => {
+      const itself = (key: string, d: string) => `\${${key}, ${d}}`;
+      const at = (host: string, claim: string, value: string) => ({ StringLike: { [`${host}:${claim}`]: value } });
+      for (const d of ["'{'", "'}'", "'{}'", "'${'", "'x'", "'{' ", "'{''}'", '"x"', "'"]) {
+        const open = [
+          trust(COGNITO, pool({ aud: itself(`${COGNITO}:aud`, d), amr: "authenticated" })),
+          trust(provider(EKS), sub(EKS, `system:serviceaccount:${itself(`${EKS}:sub`, d)}:*`)),
+          trust(provider(GITHUB), sub(GITHUB, `repository_owner:${itself(`${GITHUB}:repository_owner`, d)}`)),
+          trust(provider(GITHUB), at(GITHUB, "job_workflow_ref", itself(`${GITHUB}:job_workflow_ref`, d))),
+          ...[EKS, VERCEL, PULUMI, `${PULUMI}/v2`, SANDBOXES, GITHUB].map((host) =>
+            trust(provider(host), sub(host, itself(`${host}:sub`, d))),
+          ),
+          ...[VERCEL, PULUMI, SANDBOXES].map((host) =>
+            trust(provider(host), at(host, "aud", itself(`${host}:aud`, d))),
+          ),
+        ];
+        for (const document of open)
+          for (const h of both(document)) expect(h, document).toMatchObject({ reason: "trust_outside" });
+      }
+      // Past the customer, a variable is only as wide as a wildcard there.
+      for (const document of [
+        trust(provider(GITHUB), sub(GITHUB, `repo:acme/${itself("aws:PrincipalTag/app", "'{'")}:*`)),
+        trust(provider(EKS), sub(EKS, `system:serviceaccount:ns:${itself("aws:PrincipalTag/app", "'{'")}`)),
+        trust(provider(VERCEL), sub(VERCEL, `owner:acme:project:${itself("aws:PrincipalTag/app", "'{'")}`)),
+      ])
+        expect(both(document), document).toEqual([undefined, undefined]);
+    });
+
+    it("is quiet for the estate's own provider held to a subject, and for its single sign-on", () => {
+      const held = [
+        trust(provider(EKS), {
+          StringEquals: { [`${EKS}:sub`]: "system:serviceaccount:ns:name", [`${EKS}:aud`]: "sts.amazonaws.com" },
+        }),
+        trust(provider(EKS), sub(EKS, "system:serviceaccount:ns:*")),
+        trust(provider(EKS, OTHER), sub(EKS, ["system:serviceaccount:a:b", "system:serviceaccount:c:d"])),
+        trust(provider(GITHUB), sub(GITHUB, "repo:acme/app:ref:refs/heads/main", "StringEquals")),
+        trust(provider(GITHUB), sub(GITHUB, ["repo:acme/app:*", "repo:acme/*"])),
+        trust(provider(GITHUB), sub(GITHUB, "repo:acme/app:*", "ForAnyValue:StringLike")),
+        trust(provider(GITHUB), sub(GITHUB, "environment:production:repository_owner:acme:*")),
+        trust(provider(GITHUB), sub(GITHUB, "repository_owner:acme", "StringEquals")),
+        trust(provider(GITHUB), sub(GITHUB, `repo:acme/\${aws:PrincipalTag/app}:*`)),
+        trust(provider("app.terraform.io"), sub("app.terraform.io", "organization:acme:project:*")),
+        trust(provider("oidc.codefresh.io"), sub("oidc.codefresh.io", "account:5f30:pipeline:*")),
+        trust(provider("scalr.io"), sub("scalr.io", "account:acme:environment:*")),
+        trust(provider(GITHUB), {
+          StringLike: { [`${GITHUB}:job_workflow_ref`]: "acme/shared/.github/workflows/x@*" },
+        }),
+        trust(provider("oidc.vercel.com"), { StringEquals: { "oidc.vercel.com:aud": "https://vercel.com/acme" } }),
+        trust(provider("api.pulumi.com/oidc"), { StringEquals: { "api.pulumi.com/oidc:aud": "aws:acme" } }),
+        ...["owner:acme:*", "owner:acme:project:*:environment:production"].map((v) =>
+          trust(provider(VERCEL), sub(VERCEL, v)),
+        ),
+        trust(provider(VERCEL), sub(VERCEL, "owner:acme:project:site:environment:production", "StringEquals")),
+        ...[
+          "pulumi:deploy:org:acme:*",
+          "pulumi:environments:org:acme:env:*",
+          "pulumi:environments:pulumi.organization.login:acme:currentEnvironment.name:site/*",
+          "pulumi:environments:org:acme:env:site/prod",
+        ].map((v) => trust(provider(PULUMI), sub(PULUMI, v))),
+        trust(provider(`${PULUMI}/v2`), sub(`${PULUMI}/v2`, "pulumi:org:3f2a:env:*")),
+        trust(provider(SANDBOXES), sub(SANDBOXES, "owner:acme:sandbox:site", "StringEquals")),
+        // An open subject beside an audience that names the customer.
+        ...[
+          [VERCEL, "owner:*", "https://vercel.com/acme"],
+          [PULUMI, "pulumi:*", "acme"],
+          [SANDBOXES, "owner:*", "acme"],
+        ].map(([host = "", v, aud]) =>
+          trust(provider(host), { ...sub(host, v), StringEquals: { [`${host}:aud`]: aud } }),
+        ),
+        ...[
+          ["gitlab.com", "project_path:acme/*:ref_type:branch:ref:main"],
+          ["agent.buildkite.com", "organization:acme:pipeline:site:*"],
+          ["proidc.upbound.io", "mcp:acme/*:provider:provider-aws"],
+          ["tokens.cloud.shisho.dev", "job:acme:*"],
+          ["studio.datachain.ai/api", "credentials:acme/*"],
+          ["oidc-configuration.audit-log.githubusercontent.com", "https://github.com/acme"],
+        ].map(([host = "", v]) => trust(provider(host), sub(host, v))),
+        // The trust the Cognito console writes for an identity pool's role, and the same one for two pools.
+        trust(COGNITO, {
+          StringEquals: { [`${COGNITO}:aud`]: POOL },
+          "ForAnyValue:StringLike": { [`${COGNITO}:amr`]: "authenticated" },
+        }),
+        trust(COGNITO, pool({ aud: [POOL, POOL.replace("1234", "4321")], amr: ["authenticated"] })),
+        trust(arn("saml-provider/Corp"), { StringEquals: { "SAML:aud": "https://signin.aws.amazon.com/saml" } }),
+      ];
+      for (const document of held) expect(both(document), document).toEqual([undefined, undefined]);
+    });
+
+    it("is unread when the provider is not text", () => {
+      for (const h of both(trust([1]))) expect(h?.reason).toBe("unread_document");
+    });
+  });
+
   it("reads URL-encoded documents and refuses ambiguous ones", () => {
     expect(adminVerdict(encodeURIComponent(doc([{ Effect: "Allow", Action: "*", Resource: "*" }])))).toBe("admin");
     expect(adminVerdict('{"Statement":[{"Effect":"Deny","Effect":"Allow","Action":"*","Resource":"*"}]}')).toBe(
@@ -488,7 +1191,10 @@ describe("LR-05 privilege grant by the policy evaluator", () => {
     expect(globMatch("iam:Get*", "iam:PassRole")).toBe(false);
     expect(everyResource("*")).toBe(true);
     expect(everyResource("arn:aws:iam::*:role/*")).toBe(true);
-    expect(everyResource("arn:aws:iam::1:role/app")).toBe(false);
+    for (const what of ["role/*/*", "user/*/*", "group/*/*", "role/*/*/*", "role/?*/*", "*/*"])
+      expect(everyResource(`arn:aws:iam::1:${what}`), what).toBe(true);
+    for (const what of ["role/app", "role/workers/*", "role/*/workers/*", "role/*/app", "role/workers/*/*"])
+      expect(everyResource(`arn:aws:iam::1:${what}`), what).toBe(false);
     expect(trustVerdict("{", new Set())).toBe("unread");
   });
 });
@@ -900,6 +1606,77 @@ describe("LR-12 first network", () => {
       rule(hitsOf({ name: "CreateTags", source: "ec2.amazonaws.com", readOnly: true }, ctx), "LR-12"),
     ).toBeUndefined();
     expect(rule(hitsOf({ name: "CreateTags", source: "ec2.amazonaws.com" }), "LR-12")).toBeUndefined();
+  });
+});
+
+describe("LR-12 a network behind a VPC endpoint", () => {
+  const seenEverywhere = () => {
+    const asked: string[] = [];
+    // The baseline has seen the real network, and has never seen an endpoint.
+    const ctx = context({
+      networkBaseline: (_p, net) => {
+        asked.push(net);
+        return net === "198.51.100.0/24" ? "seen" : "new";
+      },
+    });
+    return { ctx, asked };
+  };
+  const through = (owner?: string, id = "vpce-0123456789abcdef0"): Ev => ({
+    name: "CreateTags",
+    source: "ec2.amazonaws.com",
+    extra: { vpcEndpointId: id, ...(owner === undefined ? {} : { vpcEndpointAccountId: owner }) },
+  });
+
+  it("is its own when the endpoint's owner is not a watched account, so a copied address is not already seen", () => {
+    const { ctx, asked } = seenEverywhere();
+    const w = new LaneWindow();
+    const out = run([through(OUTSIDE), through(OUTSIDE), through(OUTSIDE, "vpce-0fedcba9876543210")], ctx, w);
+    expect(out.map((h) => rule(h, "LR-12")?.reason ?? null)).toEqual([
+      "first_network_write",
+      null,
+      "first_network_write",
+    ]);
+    const behind = (id: string) => networkBehind(id, "198.51.100.0/24");
+    expect(asked).toEqual([
+      behind("vpce-0123456789abcdef0"),
+      behind("vpce-0123456789abcdef0"),
+      behind("vpce-0fedcba9876543210"),
+    ]);
+    expect(rule(hitsOf(through(), ctx), "LR-12")?.reason).toBe("first_network_write");
+  });
+
+  it("is old news when the last scan lists the endpoint and the history knows the address without it", () => {
+    const { ctx } = seenEverywhere();
+    const listed = { ...ctx, ownEndpoint: true };
+    expect(knownUnnamed(event(through()), ctx)).toBe(true);
+    expect(rule(hitsOf(through(), listed), "LR-12")).toBeUndefined();
+    // An address the history never saw is new behind any endpoint.
+    const elsewhere = { ...through(), extra: { ...through().extra, sourceIPAddress: "10.9.9.9" } };
+    expect(knownUnnamed(event(elsewhere), ctx)).toBe(false);
+    expect(rule(hitsOf(elsewhere, listed), "LR-12")?.reason).toBe("first_network_write");
+    // Nothing to look up for a named owner, a call with no endpoint, or a read.
+    for (const e of [
+      through(ACCT),
+      { name: "CreateTags", source: "ec2.amazonaws.com" },
+      { ...through(), readOnly: true },
+    ])
+      expect(knownUnnamed(event(e), ctx)).toBe(false);
+  });
+
+  it("is none when the call came from no address, as one a service forwards", () => {
+    const { ctx, asked } = seenEverywhere();
+    const e = through(OUTSIDE);
+    for (const sourceIPAddress of ["cloudformation.amazonaws.com", "AWS Internal"])
+      expect(rule(hitsOf({ ...e, extra: { ...e.extra, sourceIPAddress } }, ctx), "LR-12")).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  it("is the address through a watched account's endpoint, and with no endpoint at all", () => {
+    const { ctx, asked } = seenEverywhere();
+    for (const e of [through(ACCT), through(OTHER), { name: "CreateTags", source: "ec2.amazonaws.com" }]) {
+      expect(rule(hitsOf(e, ctx), "LR-12")).toBeUndefined();
+    }
+    expect(new Set(asked)).toEqual(new Set(["198.51.100.0/24"]));
   });
 });
 

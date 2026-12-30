@@ -25,7 +25,7 @@ export const technique: Technique = {
         });
         e.k8s["/api/v1/services"] = services;
       },
-      expect: [{ rule: "V-021", title: "Edge allowlist admits third-party addresses pinned one by one" }],
+      expect: [{ rule: "V-021", title: "Edge allowlist admits third-party addresses pinned one by one", min: "high" }],
     },
   ],
 };

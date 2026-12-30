@@ -255,9 +255,12 @@ it.each(["EXECUTE_COMPLETE", "AVAILABLE"] as const)(
     const ops = create();
     await ops.createChangeSet({ ...request, ClientToken: "approved" }, scope.region);
     const input = { changeSetId, stackId, clientToken: "approved", region: scope.region };
-    if (after === "EXECUTE_COMPLETE") await expect(ops.executeChangeSet(input)).resolves.toBeUndefined();
-    else await expect(ops.executeChangeSet(input)).rejects.toMatchObject({ code: "CFN_OUTCOME_UNKNOWN" });
+    const onSend = vi.fn();
+    const executed = ops.executeChangeSet({ ...input, onSend });
+    if (after === "EXECUTE_COMPLETE") await expect(executed).resolves.toBeUndefined();
+    else await expect(executed).rejects.toMatchObject({ code: "CFN_OUTCOME_UNKNOWN" });
     expect(sends).toBe(1);
+    expect(call.mock.lastCall?.[4]).toMatchObject({ onSend });
   },
 );
 

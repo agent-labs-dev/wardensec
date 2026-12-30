@@ -225,7 +225,8 @@ describe("a repeated sweep read first by either chain, through the production st
       }
       expect(told(h2.artifacts.findings)).toEqual({ new: 0, changed: 0 });
       const later = await findingPage(estate, repeat["V-018"].finding_id);
-      expect(title(later)).toContain("st-PERSISTING");
+      expect(title(later)).toContain('<span class="sev-high">High</span>');
+      expect(title(later)).not.toMatch(/st-(NEW|CHANGED)/);
       expect(cites(later, b2.events)).toBe(true);
       expect(cites(later, b1.events)).toBe(false);
 

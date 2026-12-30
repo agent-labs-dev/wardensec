@@ -94,6 +94,11 @@ export interface AuditScope {
   readonly status: RegionForwardingEntry;
 }
 
+/** Why the list of watched Regions is not confirmed. Only `unread` is a fault that a person can look for. */
+export type ScopeGap =
+  | { readonly why: "unread" | "unsigned" | "no_plan" | "other_scope" }
+  | { readonly why: "cut"; readonly shown: number; readonly total: number };
+
 export interface LiveAudit {
   /** The newest reader cycle, even when too old to count towards current forwarding. */
   readonly latestCycle?: string;
@@ -110,6 +115,7 @@ export interface LiveAudit {
   readonly oldestAgeS: number | null;
   readonly ready: boolean;
   readonly scopeRead: boolean;
+  readonly scopeGap?: ScopeGap;
   readonly receiptWarnings?: readonly string[];
   readonly scopes: readonly AuditScope[];
   readonly regionalSummary: RegionalCoverageSummary;
@@ -175,6 +181,44 @@ function regionalSummary(entries: RegionForwardingEntry[]): RegionalCoverageSumm
     covered: counted.covered,
     receiving: counted.receiving,
     summaryLine: counted.summaryLine,
+  };
+}
+
+/**
+ * No deployment receipt covers a member account, so only an event that arrived proves its forwarder. The organization's
+ * stack always reaches the global and hub Regions, so silence there is quiet and unproven. It reaches the others only
+ * where its administrator named them, and an account where it failed does not stop the rest, so silence there counts
+ * as not deployed. The label carries the instruction, because Install and Settings print it: `action` would call the
+ * whole Region blind, and would replace the hub account's repair command for the same Region.
+ */
+function memberForwarding(
+  entry: RegionForwardingEntry,
+  account: string,
+  home: string | undefined,
+  incomplete: boolean,
+): RegionForwardingEntry {
+  if (entry.state !== "deployed_quiet") return entry;
+  const always = entry.region === home || entry.region === GLOBAL_REGION;
+  if (incomplete)
+    return {
+      ...entry,
+      state: always ? entry.state : "unread",
+      label: "Input receipts could not all be read",
+      blindGap: `Some reader receipts could not be read because the scan input was incomplete, so live detection for account ${account} in ${entry.region} is unproven. Open Coverage to see which reads failed, then check that role's permissions.`,
+    };
+  if (always)
+    return {
+      ...entry,
+      label: "No events in the last hour, forwarder unproven",
+      blindGap: `No live event from account ${account} in ${entry.region} in the last hour, so live detection there is unproven.`,
+    };
+  return {
+    ...entry,
+    state: "not_deployed",
+    notDeployedKind: "unverified",
+    label:
+      "No forwarder proven. Have your organization's administrator check MemberRegions and FailedMemberStacks on the wardensec-org stack.",
+    blindGap: `No live event from account ${account} in ${entry.region} in the last hour, and no proof that a forwarder is deployed there.`,
   };
 }
 
@@ -371,7 +415,7 @@ export function liveAudit(
       const lastSourceAt = [...scope.sources.values()].sort().at(-1) ?? null;
       const lastReceiptAt =
         lastNewest !== null && (lastSourceAt === null || lastNewest > lastSourceAt) ? lastNewest : lastSourceAt;
-      const status = classifyRegionForwarding({
+      const classified = classifyRegionForwarding({
         region: scope.region,
         account: scope.account,
         isHome: scope.isHome,
@@ -380,8 +424,22 @@ export function liveAudit(
         ...(scope.deployment === undefined ? {} : { deployment: scope.deployment }),
         readFailed: scope.readFailed,
       });
+      const status =
+        scope.account === account
+          ? classified
+          : memberForwarding(classified, scope.account, home, read?.receiptsIncomplete === true || refused > 0);
       return { ...scope, lastReceiptAt, status };
     });
+  const confirmed =
+    scopeRead &&
+    (planRead || (regionOnly !== null && (accountOnly !== null || scopes.every((s) => s.account === account))));
+  const scopeGap = (): ScopeGap => {
+    if (fold?.status === "awaiting_genesis" && fold.degraded === null) return { why: "unsigned" };
+    if (!scopeRead) return { why: "unread" };
+    if (planned == null || planned.generation !== fold.install?.generation) return { why: "no_plan" };
+    const { rows, total_accounts: total } = planned;
+    return total === rows.length ? { why: "other_scope" } : { why: "cut", shown: rows.length, total };
+  };
   return {
     now,
     source,
@@ -401,9 +459,8 @@ export function liveAudit(
       ],
     }),
     ready,
-    scopeRead:
-      scopeRead &&
-      (planRead || (regionOnly !== null && (accountOnly !== null || scopes.every((s) => s.account === account)))),
+    scopeRead: confirmed,
+    ...(confirmed ? {} : { scopeGap: scopeGap() }),
     scopes,
     regionalSummary: regionalSummary(scopes.map((s) => s.status)),
     hitsByRule,

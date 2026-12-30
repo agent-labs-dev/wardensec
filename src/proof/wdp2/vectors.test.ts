@@ -2,11 +2,13 @@ import { createHash, createPrivateKey, createPublicKey, verify as cryptoVerify, 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseStrict } from "../../authority/kernel/strictjson.js";
+import { validAssertionData } from "../../authority/kernel/webauthn.js";
 import { SCRIPT, scriptCounts, scriptSha256 } from "../drill/script.js";
 import { type DrillStatement, SCRATCH_SCHEMA, STATEMENT_SCHEMA } from "../drill/statement.js";
 import {
   buildVectors,
   type Expect,
+  extensionsOfLength,
   FORGED,
   KEYS,
   type Vector,
@@ -189,6 +191,96 @@ describe("the two verifiers share one definition", () => {
     expect(known?.sessions).toBe(SCRIPT.sessions);
     const { read, user, key, role } = scriptCounts();
     expect([known?.reads, known?.users, known?.keys, known?.roles]).toEqual([read, user, key, role]);
+  });
+});
+
+describe("authenticator data", () => {
+  const [UP, UV, AT, ED] = [0x01, 0x04, 0x40, 0x80];
+  const auth = (extensions: Uint8Array, flags = UP | UV | ED): Uint8Array => {
+    const out = new Uint8Array(37 + extensions.length);
+    out[32] = flags;
+    out.set(extensions, 37);
+    return out;
+  };
+  const fromHex = (h: string): Uint8Array => new Uint8Array(Buffer.from(h, "hex"));
+  const both = (a: Uint8Array): [boolean, boolean] => [validAssertionData(a), standalone.validAssertionData(a)];
+
+  it("takes a well-formed extension map up to 1024 bytes in all, in both", () => {
+    const accepted = [
+      auth(new Uint8Array(0), UP | UV),
+      auth(fromHex("a0")),
+      auth(fromHex("a1656170706964f5")),
+      // Nested to the depth limit: a map, an array, an array, null.
+      auth(fromHex("a161618181f6")),
+      auth(fromHex("a1616120")),
+      auth(fromHex("a161611903e8")),
+      auth(new Uint8Array(extensionsOfLength(1024))),
+    ];
+    expect(accepted.map(both)).toEqual(accepted.map(() => [true, true]));
+  });
+
+  it("refuses any other extension bytes, in both", () => {
+    const refused: [string, Uint8Array][] = [
+      ["36 bytes", new Uint8Array(36)],
+      ["a flag and no bytes", auth(new Uint8Array(0))],
+      ["bytes and no flag", auth(fromHex("a0"), UP | UV)],
+      ["attested credential data", auth(fromHex("a0"), UP | UV | ED | AT)],
+      ["1025 bytes", auth(new Uint8Array(extensionsOfLength(1025)))],
+      ["a duplicate key", auth(fromHex("a26161f56161f5"))],
+      ["keys out of order", auth(fromHex("a26162f56161f5"))],
+      ["an integer key", auth(fromHex("a101f5"))],
+      ["an empty key", auth(fromHex("a160f5"))],
+      ["a byte string key", auth(fromHex("a14161f5"))],
+      ["a key that is not UTF-8", auth(fromHex("a161fff5"))],
+      ["a key of 65 bytes", auth(fromHex(`a17841${"61".repeat(65)}f5`))],
+      ["a missing value", auth(fromHex("a16161"))],
+      ["a trailing byte", auth(fromHex("a000"))],
+      ["an array", auth(fromHex("80"))],
+      ["an indefinite map", auth(fromHex("bf6161f5ff"))],
+      ["a long head for a short value", auth(fromHex("a161611817"))],
+      ["an eight-byte integer", auth(fromHex("a161611b0000000100000000"))],
+      ["a tag", auth(fromHex("a16161c000"))],
+      ["a float", auth(fromHex("a16161f93c00"))],
+      ["undefined", auth(fromHex("a16161f7"))],
+      ["nesting past the limit", auth(fromHex("a16161818181f6"))],
+      [
+        "17 entries",
+        auth(fromHex(`b1${Array.from({ length: 17 }, (_, i) => `61${(97 + i).toString(16)}f5`).join("")}`)),
+      ],
+    ];
+    for (const [what, a] of refused) expect([what, ...both(a)]).toEqual([what, false, false]);
+  });
+
+  it("agrees on generated and damaged maps", () => {
+    let seed = 11;
+    const rnd = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return Math.floor(seed / 65_536) % n;
+    };
+    const text = (n: number): number[] => [0x60 + n, ...Array.from({ length: n }, () => 97 + rnd(3))];
+    const item = (depth: number): number[] => {
+      const k = rnd(depth > 3 ? 5 : 7);
+      if (k === 0) return [rnd(24)];
+      if (k === 1) return [0x20 + rnd(24)];
+      if (k === 2) return [0x42, rnd(256), rnd(256)];
+      if (k === 3) return text(rnd(4));
+      if (k === 4) return [0xf4 + rnd(4)];
+      const n = rnd(3);
+      if (k === 5) return [0x80 + n, ...Array.from({ length: n }, () => item(depth + 1)).flat()];
+      return [0xa0 + n, ...Array.from({ length: n }, () => [...text(1 + rnd(2)), ...item(depth + 1)]).flat()];
+    };
+    const seen = { accepted: 0, refused: 0 };
+    for (let i = 0; i < 20_000; i += 1) {
+      const n = rnd(4);
+      const bytes = [0xa0 + n, ...Array.from({ length: n }, () => [...text(1 + rnd(2)), ...item(2)]).flat()];
+      if (rnd(3) === 0) bytes[rnd(bytes.length)] = rnd(256);
+      if (rnd(8) === 0) bytes.pop();
+      const [kernel, alone] = both(auth(Uint8Array.from(bytes)));
+      if (kernel !== alone) throw new Error(`${Buffer.from(bytes).toString("hex")}: ${kernel} and ${alone}`);
+      seen[kernel ? "accepted" : "refused"] += 1;
+    }
+    expect(seen.accepted).toBeGreaterThan(2000);
+    expect(seen.refused).toBeGreaterThan(2000);
   });
 });
 

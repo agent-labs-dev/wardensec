@@ -103,9 +103,8 @@ describe("shared console shell chrome and semantic components", () => {
     expect(findings.body).toContain("data-shell-header");
     expect(findings.body).toContain("data-view-tabs");
     expect(findings.body).toContain("data-findings-chips");
-    expect(findings.body).toContain("data-state-glossary");
-    expect(findings.body).toContain('data-glossary-term="finding-new"');
-    expect(findings.body).toContain('data-glossary-term="finding-baseline"');
+    // Its states are said in plain words on the rows, so the page needs no legend.
+    expect(findings.body).not.toContain("data-state-glossary");
     expect(CONSOLE_GLOSSARY.length).toBe(Object.keys(FINDING_STATE_GLOSSARY).length + RUN_STATE_GLOSSARY.length);
     const findingsHeader = findings.body.match(/<header class="pagehead">([\s\S]*?)<\/header>/)?.[1] ?? "";
     expect(findingsHeader).toContain("UTC");

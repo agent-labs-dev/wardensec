@@ -65,6 +65,9 @@ export const isFailedWrite = (reason: string): boolean =>
 // Keep a scan's writes separate from concurrent ticks, including writes through other store profiles.
 const activeWrites = new AsyncLocalStorage<Set<Promise<void>>>();
 
+/** The current scan's optional writes that have not settled, the records of their outcomes included. */
+export const pendingOptionalWrites = (): readonly Promise<void>[] => [...(activeWrites.getStore() ?? [])];
+
 export class OptionalWrites {
   private readonly pending = new Set<Promise<void>>();
 

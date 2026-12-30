@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Warden global watchers: IAM events are recorded in us-east-1 (the aws partition's global region), so the identity watchers for
-  the hub, spoke, notary and console roles and the four Warden policies live here, with their own pager topic.
+  Warden's roles, their permission boundaries and policies live here, with their own pager topic.
   Deploy in the global region of the hub account with the deploy role; every resource is gated on the region so a mis-region deploy creates
   nothing. With EdgeZoneIds, the console edge's DNS watchers (W6).
 
@@ -16,8 +16,8 @@ Metadata:
           the address the alerts go to. It does not page anybody until a human opens the mail and confirms it; an
           unconfirmed subscription is a pager that never rings.
         AWS::Events::Rule: >-
-          the watchers: on the hub, spoke, notary and console roles, the StackSets administration role, the four
-          Warden policies and this account's trail forwarders, and, once you give
+          the watchers: on every role Warden's stacks name, the StackSets administration role, their
+          permission boundaries and policies and this account's trail forwarders, and, once you give
           it zone ids, on changes to the console's DNS records, the zone's deletion and a transfer of the domain.
           IAM writes and console sign-ins go to the hub trail bus when it is in another Region.
           A same-account forwarding rule can also deliver the selected CloudTrail management reads to a hub in another Region
@@ -26,7 +26,7 @@ Metadata:
         - line: change alerts
           unit: EventBridge rule
           countOf: AWS::Events::Rule
-          count: 10
+          count: 12
           charge: usage
           note: >-
             The alerts fire on identity or DNS changes. The e-mail they send is free below 1,000 a month.
@@ -178,7 +178,7 @@ Resources:
       Description: Mutation of Wardensec-Hub-ReadOnly, the spoke role, the notary role, the console role, the installer role, the hub's StackSets administration role or the two embedded EKS pod roles by anyone but a Warden stack operation, and of the deploy role but the deploy-window attaches and window tags of the install service and the approved setup, wherever the principal came from
       State: ENABLED
       EventPattern:
-        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"$or":[
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"$or":[
           {"eventName":["AttachRolePolicy","DetachRolePolicy","PutRolePolicy","DeleteRolePolicy","UpdateAssumeRolePolicy","PutRolePermissionsBoundary","DeleteRolePermissionsBoundary","UpdateRole","DeleteRole","TagRole","UntagRole"],
            "requestParameters":{"roleName":["Wardensec-Hub-ReadOnly", !Ref SpokeRoleName,"Wardensec-Authority-Notary","Wardensec-Console","Wardensec-Installer","AWSCloudFormationStackSetAdministrationRole","wardensec-pod-scanner","wardensec-pod-console"]},
            "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}},
@@ -195,6 +195,37 @@ Resources:
           InputTransformer:
             InputTemplate: '"Warden: Review role changes (watch-iam-roles). Someone other than Warden''s install changed one of Warden''s IAM roles, or its deploy role outside a deploy window. Next: if you or Warden did not make this change, open runbook R-deploy-calls in your Warden console; warden status prints its address."'
 
+  # Every other role a Warden stack gives a name in the hub account, in its own rule because one pattern holds 2,048
+  # characters. The install service and the approved setup come first: whoever rewrites what the gate or the applier may
+  # do owns every deployment that follows. No Warden session writes to these roles by itself, so only CloudFormation
+  # acting as Wardensec-Deploy is silent, as above. An administrator's own update of the base stacks pages: a rule cannot
+  # tell it from somebody holding the administrator's access. A role an install does not have never matches. The four
+  # model roles carry a revision in their names, so they are a prefix. tools/iam-watchers.test.ts holds this list and
+  # the one above to every role the templates name.
+  IamServiceRoleWatcherRule:
+    Type: AWS::Events::Rule
+    DependsOn: GlobalPagerTopicPolicy
+    Condition: InGlobalRegion
+    Properties:
+      Name: "wardensec-watch-iam-service-roles"
+      Description: Mutation of the install service's, the approved setup's, Defend's, the ECS services' and Warden's other named roles by anyone but a Warden stack operation
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],
+          "eventName":["AttachRolePolicy","DetachRolePolicy","PutRolePolicy","DeleteRolePolicy","UpdateAssumeRolePolicy","PutRolePermissionsBoundary","DeleteRolePermissionsBoundary","UpdateRole","DeleteRole","TagRole","UntagRole"],
+          "requestParameters":{"roleName":["Wardensec-Gate","Wardensec-Gate-Kube","Wardensec-Gate-Retire","Wardensec-Gate-Retire-Kube","Wardensec-Gate-Scheduler","IAM",
+            "Wardensec-Applier","Wardensec-Applier-Read","Wardensec-Applier-Fuse","Wardensec-BootstrapDeployment",
+            "Wardensec-Defend-Verifier","Wardensec-Defend-Act","Wardensec-Defend-K8s","Wardensec-Defend-FenceWriter","Wardensec-MemberAdmin",
+            "Wardensec-Ecs-Exec","Wardensec-Ecs-Exec-Scanner","Wardensec-Ecs-Exec-Worker","Wardensec-Ecs-Preview","Wardensec-Ecs-Egress","Wardensec-Ecs-Schedule",
+            "Wardensec-Trail-Forward","Wardensec-Validate","Wardensec-Agent-Invoke",{"prefix":"Wardensec-Model-"},"Wardensec-Checks","Wardensec-Advisories-Fetch","Wardensec-Sbom-Export",
+            "wardensec-secrets-reader","wardensec-signer","wardensec-node","wardensec-auditor","wardensec-analyst","wardensec-operator","wardensec-iac-deploy","wardensec-policy-check"]},
+          "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
+      Targets:
+        - Arn: !Ref GlobalPagerTopic
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Review service role changes (watch-iam-service-roles). Someone other than Warden''s install changed what one of Warden''s service roles may do, such as its install service. Next: if you or Warden did not make this change, open runbook R-deploy-calls in your Warden console; warden status prints its address."'
+
   DeployAttachmentsWatcherRule:
     Type: AWS::Events::Rule
     DependsOn: GlobalPagerTopicPolicy
@@ -204,7 +235,7 @@ Resources:
       Description: The install service or the approved setup attaching or detaching a policy outside either deployment policy set
       State: ENABLED
       EventPattern:
-        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],
           "userIdentity":{"type":["AssumedRole"],"sessionContext":{"sessionIssuer":{"arn":[
             !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate",
             !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Gate-Retire", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-BootstrapDeployment", !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Applier"]}}},
@@ -228,7 +259,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.events"],"detail-type":["AWS API Call via CloudTrail"],
-         "$or":[{"detail":{"eventName":["PutRule","DeleteRule","DisableRule"],"requestParameters":{"name":[{"prefix":"wardensec-trail"}]}}},
+         "detail":{"errorCode":[{"exists":false}]},"$or":[{"detail":{"eventName":["PutRule","DeleteRule","DisableRule"],"requestParameters":{"name":[{"prefix":"wardensec-trail"}]}}},
                 {"detail":{"eventName":["PutTargets","RemoveTargets"],"requestParameters":{"rule":[{"prefix":"wardensec-trail"}]}}}]}
       Targets:
         - Arn: !Ref GlobalPagerTopic
@@ -248,7 +279,7 @@ Resources:
       Description: CreatePolicyVersion/SetDefaultPolicyVersion/DeletePolicyVersion/DeletePolicy on the scanner's seven Warden policies, the two pod role boundaries and the deploy window's generated Watch and Defend deploy policies (suffix matchers; EventBridge rejects multi-wildcard entries as too complex)
       State: ENABLED
       EventPattern:
-        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["CreatePolicyVersion","SetDefaultPolicyVersion","DeletePolicyVersion","DeletePolicy"],
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["CreatePolicyVersion","SetDefaultPolicyVersion","DeletePolicyVersion","DeletePolicy"],
           "requestParameters":{"policyArn":[{"suffix": ":policy/Wardensec-Boundary"},{"suffix": ":policy/Wardensec-Deny-Secrets"},{"suffix": ":policy/Wardensec-Deny-DataPlane"},{"suffix": ":policy/Wardensec-ReadExtras"},{"suffix": ":policy/Wardensec-ReadExtras-FlowLogs"},{"suffix": ":policy/Wardensec-ReadExtras-Ledger"},
             {"suffix": ":policy/Wardensec-ReadExtras-EcsBoot"},{"suffix": ":policy/wardensec-pod-boundary-scanner"},{"suffix": ":policy/wardensec-pod-boundary-console"},
             {"suffix": ":policy/Wardensec-Deploy-1"},{"suffix": ":policy/Wardensec-Deploy-2"},{"suffix": ":policy/Wardensec-Deploy-3"},{"suffix": ":policy/Wardensec-Deploy-4"},{"suffix": ":policy/Wardensec-Deploy-5"},{"suffix": ":policy/Wardensec-Deploy-6"},{"suffix": ":policy/Wardensec-Deploy-Defend-1"},{"suffix": ":policy/Wardensec-Deploy-Defend-2"},{"suffix": ":policy/Wardensec-Deploy-Ecs-1"},{"suffix": ":policy/Wardensec-Deploy-Ecs-2"},{"suffix": ":policy/Wardensec-Deploy-Ecs-3"},{"suffix": ":policy/Wardensec-Deploy-Ecs-4"},{"suffix": ":policy/Wardensec-Deploy-Ecs-5"},{"suffix": ":policy/Wardensec-Deploy-Ecs-6"},{"suffix": ":policy/Wardensec-Deploy-Ecs-Defend-1"}]},
@@ -258,6 +289,29 @@ Resources:
           Id: pager
           InputTransformer:
             InputTemplate: '"Warden: Review IAM policy changes (watch-iam-policies). Someone other than Warden''s install changed one of Warden''s IAM policies. Next: if you or Warden did not make this change, open runbook R-deploy-calls in your Warden console; warden status prints its address."'
+
+  # The boundary of every role above, and the policies the install service, the approved setup and Defend hold. A new
+  # default version of a boundary widens what its role may become without a write to the role. Each entry is a prefix in
+  # this account, so a boundary added later is watched from its first version. Wardensec-Boundary itself, with no dash
+  # after it, stays with the rule above. The fixed deny policies Defend attaches page through wardensec-defend-watch-spoke.
+  IamBoundaryWatcherRule:
+    Type: AWS::Events::Rule
+    DependsOn: GlobalPagerTopicPolicy
+    Condition: InGlobalRegion
+    Properties:
+      Name: "wardensec-watch-iam-boundaries"
+      Description: CreatePolicyVersion/SetDefaultPolicyVersion/DeletePolicyVersion/DeletePolicy on Warden's permission boundaries and on the policies its install service, approved setup and Defend roles hold
+      State: ENABLED
+      EventPattern:
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["CreatePolicyVersion","SetDefaultPolicyVersion","DeletePolicyVersion","DeletePolicy"],
+          "requestParameters":{"policyArn":[{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Boundary-"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Gate-"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Applier-"},
+            {"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Guard-"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Actions-"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/Wardensec-Sbom-"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Inventory"},{"prefix": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/wardensec/Wardensec-Defend-Fence-"}]},
+          "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
+      Targets:
+        - Arn: !Ref GlobalPagerTopic
+          Id: pager
+          InputTransformer:
+            InputTemplate: '"Warden: Review permission boundary changes (watch-iam-boundaries). Someone other than Warden''s install changed a permission boundary or policy that limits one of Warden''s roles. Next: if you or Warden did not make this change, open runbook R-deploy-calls in your Warden console; warden status prints its address."'
 
   # Timed Deny fuse policies for deploy windows: only the dedicated fuse clock (Wardensec-Applier-Fuse) creates
   # and prunes versions; SetDefaultPolicyVersion, DeletePolicy, or any version write by anyone else (openers included) pages.
@@ -270,7 +324,7 @@ Resources:
       Description: Version writes outside the fuse clock, default switches, or deletes of the deploy-window fuse policies
       State: ENABLED
       EventPattern:
-        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{
+        {"source":["aws.iam"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],
           "requestParameters":{"policyArn":[{"suffix": ":policy/Wardensec-Deploy-Fuse"},{"suffix": ":policy/Wardensec-Deploy-Ecs-Fuse"}]},
           "$or":[
             {"eventName":["SetDefaultPolicyVersion","DeletePolicy"]},
@@ -296,7 +350,7 @@ Resources:
       State: ENABLED
       EventPattern:
         {"source":["aws.sts"],"detail-type":["AWS API Call via CloudTrail"],
-         "detail":{"eventName":["AssumeRole","AssumeRoleWithSAML","AssumeRoleWithWebIdentity"],"requestParameters":{"roleArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]}}}
+         "detail":{"errorCode":[{"exists":false}],"eventName":["AssumeRole","AssumeRoleWithSAML","AssumeRoleWithWebIdentity"],"requestParameters":{"roleArn":[!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Installer"]}}}
       Targets:
         - Arn: !Ref GlobalPagerTopic
           Id: pager
@@ -314,7 +368,7 @@ Resources:
       Description: ChangeResourceRecordSets or DeleteHostedZone on the zones the console edge serves its addresses from
       State: ENABLED
       EventPattern:
-        {"source":["aws.route53"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["ChangeResourceRecordSets","DeleteHostedZone"],"requestParameters":{"hostedZoneId": !Ref EdgeZoneIds},
+        {"source":["aws.route53"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["ChangeResourceRecordSets","DeleteHostedZone"],"requestParameters":{"hostedZoneId": !Ref EdgeZoneIds},
           "userIdentity":{"$or":[{"type":[{"anything-but":"AssumedRole"},{"exists":false}]},{"sessionContext":{"sessionIssuer":{"arn":[{"anything-but": !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/Wardensec-Deploy${DeployRoleSuffix}"},{"exists":false}]}}},{"invokedBy":[{"anything-but":"cloudformation.amazonaws.com"},{"exists":false}]}]}}}
       Targets:
         - Arn: !Ref GlobalPagerTopic
@@ -332,7 +386,7 @@ Resources:
       Description: Route 53 Domains transfer, contact, lock and name server changes (the edge's registrable domain may be registered here)
       State: ENABLED
       EventPattern:
-        {"source":["aws.route53domains"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventName":["TransferDomain","TransferDomainToAnotherAwsAccount","RetrieveDomainAuthCode","UpdateDomainContact","UpdateDomainContactPrivacy","DisableDomainTransferLock","EnableDomainTransferLock","UpdateDomainNameservers"]}}
+        {"source":["aws.route53domains"],"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}],"eventName":["TransferDomain","TransferDomainToAnotherAwsAccount","RetrieveDomainAuthCode","UpdateDomainContact","UpdateDomainContactPrivacy","DisableDomainTransferLock","EnableDomainTransferLock","UpdateDomainNameservers"]}}
       Targets:
         - Arn: !Ref GlobalPagerTopic
           Id: pager
@@ -349,3 +403,9 @@ Outputs:
   IamPolicyWatcherRuleArn:
     Condition: InGlobalRegion
     Value: !GetAtt IamPolicyWatcherRule.Arn
+  IamServiceRoleWatcherRuleArn:
+    Condition: InGlobalRegion
+    Value: !GetAtt IamServiceRoleWatcherRule.Arn
+  IamBoundaryWatcherRuleArn:
+    Condition: InGlobalRegion
+    Value: !GetAtt IamBoundaryWatcherRule.Arn

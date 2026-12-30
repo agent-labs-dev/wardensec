@@ -13,38 +13,80 @@ export const ONBOARDING_SCREENS = Object.freeze([
 export type OnboardingScreen = (typeof ONBOARDING_SCREENS)[number]["id"];
 
 export const ONBOARDING_WORDS = Object.freeze({
-  gate_reader_unavailable: failureCopy`Defend needs verified facts from the install service reader. You can sign for Watch.`,
-  title: "Set up Warden",
+  gate_reader_unavailable: failureCopy`Warden could not read what Defend needs. The request failed. Try again, or finish setup with Watch now and turn on Defend later in Settings.`,
+  title: "Make yourself the approver",
+  step_one: "Step 1 of 2. Your passkey will approve every change to Warden.",
   setup_name: "Your name",
-  setup_watch: "Watch runs without a license. Add a Defend license later in Settings › License.",
+  setup_name_help: "Shown next to everything you approve.",
   setup_defend: "Turn on Defend",
   setup_defend_help: "Needs a Defend license and one check from your terminal.",
   defend_kinds: "What Defend may do",
   cluster_example: "One EKS cluster ARN per line, for example arn:aws:eks:us-east-1:123456789012:cluster/team",
-  setup_words: `Paste all 27 words from setup. Used an earlier version? Paste the 13 ${PLAIN.setup_words}.`,
-  optional_title: "Optional: a second approver and what to watch",
-  invite_name: "Second approver's name",
-  invite_email: "Their email address",
-  invite_line:
-    "An invitation starts enrollment. The second approver must be confirmed and have an eligible passkey before they can approve removal.",
-  items_hint: (what: string) => `${what}, one per line`,
-  scope_line: "Here you can limit watching by account and Region.",
-  scope_line_clusters:
-    "Here you can limit watching by account, Region and cluster. The clusters listed are the ones Warden has found; pick from them.",
-  setup_continue: "Continue to your first signature",
-  removal_title: "What this signature changes about removing Warden",
+  setup_words: "Setup words",
+  /** The file's own name goes between the two halves, in the shape a person looks for on the disk. */
+  setup_words_open: "Open the file",
+  setup_words_open_any: "Open the file whose name starts with",
+  setup_words_copy: "on the computer that ran setup. Copy line 2 and paste it here.",
+  setup_words_count: (n: number, of: number) => `${n} of ${of} words`,
+  setup_continue: "Next: create your passkey",
+  lost_title: "I cannot find the setup words",
+  lost_where: "Setup saves them in a hidden folder. This command shows the file.",
+  lost_session: "Runs on your machine, the one that ran setup.",
+  lost_else: "Not there? The last lines of setup show where the file is.",
+  lost_gone_before: "Is the file gone, or did somebody else see the words? Run",
+  lost_gone_after: "on that computer. Nothing is signed yet, so this works at once. Then install Warden once more.",
+  removal_title: "What changes after I sign?",
+  removal_line:
+    "After you sign, removing Warden needs a signature: a 1 hour wait with one approver, or at once with two.",
+  removal_judges: "Warden starts to judge what happens in your account. Every change to Warden needs your passkey.",
   removal_change:
-    "Until you sign, Warden can be removed at once from the setup machine, with no signature. After you sign, removal requires a signed decommission. It can proceed after 1 hour with one approver or at once with two signatures. The second approver must be confirmed and have an eligible passkey. An invitation alone does not shorten the wait.",
-  removal_window:
-    "After this signature the install service also closes its setup window, so setup steps that only run before the first signature can no longer run.",
-  removal_close_pending:
-    "That close is still pending: it runs after this signature, and Install shows it here if it is refused.",
-  removal_close_unread: failureCopy`Warden could not read that close's state on this page, so it does not guess. The setup status read failed. Check Parameters.`,
-  removal_fold: (close: string) =>
-    `Removing Warden changes at this signature: unsigned and at once before it, signed with a 1-hour lock after it. ${close}`,
-  removal_fold_pending: "The setup window's close is still pending.",
-  removal_fold_unread: readFailures.close("incomplete"),
-  removal_fold_refused: "Its close was refused; open this for what to do.",
+    "Until you sign, the computer that ran setup can remove Warden at once. After you sign, removing Warden needs your signature and a wait of 1 hour. If a second approver signs too, there is no wait. An invitation alone does not count.",
+  removal_close_unread: failureCopy`Setup access ends after you sign. The setup status read failed. Check Parameters on the Install page afterwards.`,
+  options_link: "Invite a second approver or limit what Warden watches",
+  options_back: "Leave this part out",
+  invite_title: "Invite a second approver",
+  invite_name: "Second approver's name",
+  invite_email: "Second approver's e-mail address",
+  invite_name_help: "Shown next to everything they approve.",
+  invite_email_help: "They sign in with this address.",
+  invite_line: "After you sign, this person can become an approver. They need their own passkey, and you confirm it.",
+  scope_title: "Limit what Warden watches",
+  items_hint: (what: string) => `${what}, one per line`,
+  scope_line: "Leave this as it is, and Warden watches everything setup gave it access to.",
+  // The form while setup's own terminal still waits for this step: no words to paste.
+  paired_terminal: "Keep the terminal that ran setup open. It asks you to confirm your passkey.",
+  paired_wait: "The setup terminal waits up to 15 minutes.",
+  paired_change: "Change these choices",
+  paired_words: "Use setup words",
+  row_approver: "Approver",
+  row_second: "Second approver",
+  row_watch: "Watch",
+  row_defend: "Defend",
+  second_none: "None yet. You can invite one later.",
+  watch_account: "This account",
+  watch_accounts_all: "All accounts",
+  watch_regions_all: "all Regions",
+  defend_off: "Off. You can turn it on later in Settings.",
+  defend_after: "Turn on Defend after you sign",
+  // The same step once that terminal is gone. The first line names a reason only when it is known.
+  offer_stopped: "The setup terminal stopped waiting.",
+  offer_unread: failureCopy`Warden could not reach the setup terminal.`,
+  choices_kept: "Your choices are kept.",
+  choices_kept_not_defend: "Your choices are kept, except Defend. You can turn it on after you sign.",
+  words_next: (of: number) => `Paste the ${of} setup words to continue.`,
+  // Step 2
+  passkey_title: "Create your passkey",
+  passkey_lede: (host: string) =>
+    `Step 2 of 2. The next page opens at ${host}. It must show these six words. If it shows others, close it.`,
+  passkey_invite: (name: string, email: string) =>
+    `You also invite ${name}, ${email}. After you sign, this person can become an approver.`,
+  passkey_open: "Open the passkey page",
+  passkey_back: "Back",
+  signs_title: "What you will sign",
+  // A second tab, or a second click
+  done_title: "This step is already done.",
+  done_text: "Nothing was signed twice.",
+  done_next: "See what Warden found",
   finish_setup: "Finish setup",
   // Labels also used by validation and the earlier review.
   change: "Change",
@@ -68,16 +110,15 @@ export const ONBOARDING_WORDS = Object.freeze({
   review_agents_on: "yes",
   review_rules_only: "no, rules only",
   line_name: (n: string) => `First approver: ${n}`,
-  line_passkey: "Create your first passkey when you sign. After setup, add a spare from Passkeys.",
-  line_invite: (n: string) => `Invite to enroll as an approver: ${n}`,
+  line_invite: (n: string) => `Invited as second approver: ${n}`,
   line_no_invite: "Invited: nobody",
-  line_owner: (a: string) => `Your address, fixed: ${a}`,
+  line_owner: (a: string) => `Always sent to ${a}`,
   line_defaults: "Everything else: the defaults",
-  line_watch_only: "Defend was not requested.",
+  line_watch_only: "Defend is off. Warden only watches.",
   line_defend_later: "Defend: turned on by one more passkey touch, then a 1-hour wait",
   line_defend_now: (classes: string, account: string) => `Defend requested for ${classes} in account ${account}`,
   line_license: "License: from setup",
-  line_free: "License: none yet (Warden watches; changes need one, added in Settings › License)",
+  line_free: "License: none yet. You can add one in Settings › License.",
   // After the signature
   defend_touch_title: "Turn on Defend: one more touch",
   defend_touch_lede: "Sign to turn on Defend after a 1-hour wait.",
@@ -91,18 +132,18 @@ export const ONBOARDING_WORDS = Object.freeze({
     "Turning on Defend needs a Defend license from setup. Clear Turn on Defend to start with Watch.",
   review_error_title: "Not signed yet",
   review_again: "Change a choice",
-  passkey_again_hint:
-    "If you change a choice, open the signer again. The earlier signer page still shows the original choices.",
   review_again_hint: "Your choices are kept. Enter the words again before signing.",
 } as const);
 
 export const REFUSAL_WORDS = Object.freeze({
-  display_empty: "Give your name. Initials are enough; it is what Warden shows beside your approvals.",
-  display_long: (max: number) => `Your name is too long. Use at most ${max} characters; initials are enough.`,
-  display_hidden: "Your name has a character that cannot be shown (for example a zero-width one). Type it again.",
-  invite_half: "A co-founder needs both a name and an email address. Fill in both, or clear both.",
-  invite_email: "That email address does not look right. Check it, or clear the co-founder's name and address.",
-  invite_long: "The co-founder's name or address is too long. Shorten it, or clear both.",
+  display_empty: "Type your name.",
+  display_long: (max: number) => `Your name is too long. Use at most ${max} characters. Initials are enough.`,
+  display_hidden: "Your name has a character that cannot be shown. Type it again.",
+  invite_no_name: "The second approver has an e-mail address but no name. Add the name, or empty the field.",
+  invite_no_email: "The second approver has a name but no e-mail address. Add the address, or empty the field.",
+  invite_unsealed: failureCopy`Warden could not protect the second approver's address, so the invitation was not added. Empty both fields to sign now, then invite them in Settings under People.`,
+  invite_email: "This e-mail address does not look right. Check it, or empty both fields.",
+  invite_long: "The second approver's name or address is too long. Shorten it, or empty both fields.",
   scope_empty: (what: string) =>
     `${what}: "Only these" needs at least one line. List them, one per line, or choose "All of them".`,
   cluster_scope_at_setup:
@@ -117,25 +158,26 @@ export const REFUSAL_WORDS = Object.freeze({
     "The license does not look like a Warden license: it is one long line of letters, digits, dots, dashes and underscores. Paste it again, or clear the box to start without a license: Warden watches, and changes need one (Settings › License).",
   licence_invalid: (why: string) => `The setup license was refused: ${why}.`,
   licence_account: "The setup license is for a different AWS account.",
-  defend_classes: "Defend needs at least one thing it may do. Tick one, or clear Turn on Defend.",
-  words_bad: (why: string) =>
-    `These are not your setup words (shown once at install). ${why} Type them as shown; capitals, extra spaces and commas between them do not matter.`,
-  name_bad: "Give a name of 1 to 64 visible characters; initials are enough.",
-  body_bad:
-    "The console could not build a first signature that the signer can show from this install's facts. Try again; if it repeats, use the terminal path below.",
-  words_install:
-    "The setup words (shown once at install) you typed, with the address this install was set up for, do not match what the install recorded. Check that they are the latest set you saved. Nothing was signed and no passkey was made.",
-  no_commitment:
-    "This install has not yet recorded the setup words (shown once at install), so a first signature could not be kept. Finish the install's steps, then come back. Nothing was signed and no passkey was made.",
-  owner_bad:
-    "The address this install was set up for cannot be bound into a first signature from this page. Use the terminal path below. Nothing was signed.",
+  defend_classes: "Defend needs at least one thing it may do. Select one, or clear Turn on Defend.",
+  words_none: "Paste the setup words.",
+  words_count: (n: number, of: number) =>
+    `You pasted ${n} ${n === 1 ? "word" : "words"}. The file has ${of}. Copy the whole of line 2.`,
+  words_order: "One of the words is wrong or out of order. Copy the whole of line 2 again.",
+  words_install: (file: string) => `These words belong to another install. Use the file ${file}. Nothing was signed.`,
+  setup_running: "Setup is still running. Come back when it says that it is finished. Nothing was signed.",
+  signed_out: "You were signed out. Sign in again and paste the words once more.",
+  name_bad: "Type a name of 1 to 64 characters. Initials are enough.",
+  body_bad: "Warden could not prepare this step. Try again. Nothing was signed.",
+  owner_bad: "Warden cannot use the e-mail address that setup was given. Nothing was signed.",
 });
 
-export function wordsWhy(why: string | undefined): string {
-  if (why === undefined) return "";
-  const nth = /^Word (\d+) is not one of the setup words\. Check its spelling\.$/.exec(why);
-  if (nth !== null) return `Word ${nth[1]} is not one of the setup words (shown once at install). Check its spelling.`;
-  return why;
+/** Why the pasted words were refused, said to the person who pasted them. `why` is the reader's own reason. */
+export function wordsWhy(why: string | undefined, pasted: number, of: number): string {
+  if (pasted === 0) return REFUSAL_WORDS.words_none;
+  if (pasted !== of) return REFUSAL_WORDS.words_count(pasted, of);
+  return (
+    /^Word \d+ is not one of the setup words\. Check its spelling\.$/.exec(why ?? "")?.[0] ?? REFUSAL_WORDS.words_order
+  );
 }
 
 export const LICENCE_WHY: Readonly<Record<string, string>> = Object.freeze({
@@ -164,52 +206,43 @@ export const WEEKDAY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   sun: "Sunday",
 });
 
-/** The separate signer's check words must match the console's. */
-export const BROWSER_POSTURE = "Compare these words with the signer before signing.";
 /** Where a console that cannot take the first signature sends the founder: a form the launcher accepts. */
 export const BENCH_LINE = "This console cannot take the first signature yet.";
 
-/** What a signed-in person who is not the founder reads instead of the form. */
-export const FOUNDER_ONLY = "Ask the person who installed Warden to make the first signature.";
-
-/** The closed sentences a genesis draft is refused with; `bad_words` adds the reader's own reason. */
-export const GENESIS_DRAFT_WORDS: Readonly<
-  Record<"bad_words" | "bad_display" | "bad_owner" | "bad_body" | "too_large", string>
-> = {
-  bad_words: "These are not your setup words (shown once at install).",
-  bad_display: "Give a name of 1 to 64 visible characters; initials are enough.",
-  bad_owner: "The address this install was set up for cannot be bound into a first signature here. Nothing was signed.",
-  bad_body:
-    "The console could not build a first signature the signer can show from this install's facts. Nothing was signed.",
-  too_large:
-    "This install's settings are longer than the signer can open on one page, or than the console can take back after you sign. Nothing was drafted or signed.",
-};
+/** What a drafted first signature is refused with when the install's own settings are the reason. */
+export const GENESIS_DRAFT_WORDS = Object.freeze({
+  too_large: "This install's settings are too long for the passkey page. Nothing was signed.",
+});
 
 export const GENESIS_WORDS = Object.freeze({
   first: "Your first signature",
+  done_title: "Warden is set up.",
+  signed_by: (name: string) => `Signed by ${name}.`,
+  scan_running: "The first scan is running.",
+  go_home: "Go to Home",
+  record: (lines: number) => `The full record, ${lines} lines`,
+  read_back: "Read back from the first signature",
   unverified: (why: string) =>
-    `The ledger did not verify (${why}), so nothing it says about your first signature can be read back.`,
-  nothing_back: "There is nothing to read back: the ledger has no first record yet.",
+    `The signed record did not verify (${why}), so nothing it says about your first signature can be read back.`,
+  nothing_back: "There is nothing to read back: nothing is signed yet.",
   holds: "What your first signature holds, line for line:",
   carried: "Previous settings at the restart of approvals, check words",
   differs: "Where the policy differs from the defaults",
   nowhere: "Nowhere: every policy value is its default.",
-  taken:
-    "This install already has its first signature, or its ledger could not be verified, so nothing was drafted. Read it back to see which.",
+  taken: "Warden could not verify its signed record, so this step is closed. Nothing was signed.",
   fingerprint_note:
-    "Check words: a fingerprint of this record, not a secret. Compare them with the words your terminal printed.",
+    "Compare them with the words your terminal printed. They are a fingerprint of this record, not a secret.",
   fingerprint_inline: "fingerprint, not a secret",
-  unfinished_title: "What your signature did not finish",
-  nothing_open: "Nothing left open.",
-  unfinished_defend:
-    "Defend is not deployed: Warden watches and alerts only, and will not take action until Defend is turned on.",
+  unfinished_title: "Still to do",
+  unfinished_defend: "Defend is not running yet. Until it is, Warden alerts but cannot act.",
+  defend_off: "Defend is off. Warden alerts but cannot act.",
+  defend_off_link: "Turn on Defend",
   unfinished_defend_unread: failureCopy`The deployment read failed. Check whether Defend is active before relying on it.`,
-  unfinished_defend_link: "Turn on Defend in Settings",
-  unfinished_defend_check_link: "Check Defend in Settings",
+  unfinished_defend_link: "Review Defend",
   unfinished_bootstrap:
-    "The first signature ended unsigned setup access. The install settings still show it as enabled. Check Parameters to apply the approved setting.",
+    "The first signature ended unsigned setup access. The install settings still show it as enabled.",
   unfinished_bootstrap_unread: failureCopy`The install stack did not confirm the setup access setting. Check the install window in Parameters.`,
-  unfinished_bootstrap_link: "Check install parameters",
+  unfinished_bootstrap_link: "Review setup access",
   unfinished_regions: (missing: number, total: number) =>
     `${missing} of ${total} Regions have no event forwarding, so live-event rules cannot see activity there.`,
   unfinished_regions_submitted: (submitted: number, total: number) =>
@@ -221,7 +254,7 @@ export const GENESIS_WORDS = Object.freeze({
     "No regional event-forwarding coverage records have been written yet: live-event coverage across watched Regions is unverified.",
   unfinished_regions_declared_unknown:
     "The declared list of watched Regions could not be verified: live-event coverage across all Regions is unverified.",
-  unfinished_regions_link: "Check regional forwarding on Install",
+  unfinished_regions_link: "Review Regions",
 } as const);
 
 /** The licence pill before the first signature (shown on every page). */

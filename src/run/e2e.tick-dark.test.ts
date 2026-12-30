@@ -707,14 +707,15 @@ describe("a trail stop first read by a tick: the tick that reads the same trail'
     expect(Date.parse(since)).toBeGreaterThanOrEqual(stopAt);
     expect(mails.some((m) => m.includes(`Under attack since ${dateTimeWords(Date.parse(since))}`))).toBe(true);
     expect(Date.parse(ops.opened_at)).toBeLessThan(Date.parse(since));
-    const age = `since ${hhmm(Date.parse(since))} UTC, for`;
+    // On Home the words begin a line, so they begin with a capital letter there.
+    const age = new RegExp(`since ${hhmm(Date.parse(since))} UTC, for`, "iu");
     const openedAs = `(the case was opened ${hhmm(Date.parse(ops.opened_at))} UTC as suspected)`;
     const at = Date.parse(after.live.at);
     const drawn = { ...pages(after.live, ops), needs: needsSection(after.live, at) };
     for (const [where, html] of Object.entries(drawn)) {
-      expect(html, where).toContain(age);
+      expect(html, where).toMatch(age);
       expect(html, where).toContain(openedAs);
-      expect(html, where).not.toContain("case open for");
+      expect(html, where).not.toMatch(/case open for/iu);
     }
     // The severity's reason names the case's most severe finding by its title, linked, its rule id in small print.
     const worst = ops.severity.finding;
@@ -736,9 +737,9 @@ describe("a trail stop first read by a tick: the tick that reads the same trail'
     };
     const was = old.cases.find((c) => c.case_id === ops.case_id) as Case;
     const plain = { ...pages(old, was), needs: needsSection(old, at) };
-    expect(plain.now).toContain("case open for");
+    expect(plain.now).toMatch(/case open for/iu);
     expect(plain.needs).toContain("Waiting");
-    for (const html of Object.values(plain)) expect(html).not.toContain(age);
+    for (const html of Object.values(plain)) expect(html).not.toMatch(age);
     // The stop and its start, read by one tick: the start is the case's step, and the finding says the trail is back.
     expect(backSteps(ops)).toHaveLength(1);
     const finding = { evidence: [`t/${stopCall.eventID}`] } as unknown as BoardFinding;
@@ -780,7 +781,7 @@ describe("a trail stop first read by a tick: the tick that reads the same trail'
     // No Under attack mail names another start for it.
     for (const m of NOTICE_PUBLISHED.map((n) => mailed(n.message)).filter((x) => x !== undefined)) expect(m).toBe(told);
     const now = liveSections({ page: "now", snapshot: live, board: null, boardNotice: "", now: new Date(live.at) });
-    expect(now.replace(/<[^>]*>/gu, "")).toContain(`since 8 Sep 2026, ${hhmm(Date.parse(since))} UTC, for 2 days`);
+    expect(now.replace(/<[^>]*>/gu, "")).toContain(`Since 8 Sep 2026, ${hhmm(Date.parse(since))} UTC, for 2 days`);
   }, 900_000);
 
   it("an hourly check that reads a stop and its start: its case holds the start as a step, and the finding says the trail is back", async () => {

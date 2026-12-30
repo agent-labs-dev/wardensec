@@ -135,6 +135,9 @@ const ORG_SETS: Readonly<Record<string, Values>> = {
     MemberAccountFilter: "NONE",
     MemberAccounts: [],
     FlowLogBucket: "",
+    MemberRegions: ["none"],
+    ExistingResourcePolicy: "no",
+    HubGuards: "attached",
   },
   listed: {
     InstallId: INSTALL,
@@ -145,6 +148,9 @@ const ORG_SETS: Readonly<Record<string, Values>> = {
     MemberAccountFilter: "INTERSECTION",
     MemberAccounts: [OTHER],
     FlowLogBucket: "flow-logs",
+    MemberRegions: ["eu-west-1"],
+    ExistingResourcePolicy: "yes",
+    HubGuards: "attached",
   },
 };
 
@@ -160,16 +166,25 @@ const ORG_SETS: Readonly<Record<string, Values>> = {
 // change the hub's state policies; the bucket policy's conditional-write denies are one statement with the same effect.
 // The fixed watcher headings and the alert-history lifecycle rule change the three hub renders.
 // Lane and inventory pages include selected event fields. Their IAM documents are unchanged.
+// The lease and lane window lifecycle rules and the failed-create words change the three hub renders. No grant moved.
 // Ledger protection retains on rollback. Only exporting hubs import the export key.
 // Scanner TLS inventory changes every read policy. Hub self-check and stack reads also change the hub and guard.
 // Decoy management events add a hub rule and its queue policy entry. The ECS-only registry deny does not render on EKS.
 // The member and spoke boundaries drop nine unused read patterns. Neither grants finding exports.
+// The admission alarm covers writes to every admission policy and binding, status updates left out, and the audit alarms
+// name the log group as the first read. The namespace alarms describe requests, refused ones included. These change the
+// two hub renders with a cluster audit log group.
+// The watchers that mail straight from the bus leave out refused calls, each notice subscription clears its filter
+// policy, and the shared trail bus is watched. The two trail metric filters change too. These move all three hub renders.
+// So do the ledger watcher, which pages only on the answers it names, and the endpoint watchers, which cover both
+// request shapes and a deletion. The hub digests are in base64: a run of twelve digits in a hex digest reads as an
+// account number.
 const BEFORE: Readonly<Record<string, string>> = {
   // Both readers can check the undo ledger before the hub finishes activation.
-  "hub.plain": "32941f886d69645f0003f75d29a36356ec28d82a9a2b5ca5c8359e16a34a3070",
+  "hub.plain": "LYHp4SMLVEvwGUK5/OsaOVr7OtOrqDrSOb/xaD5fYEQ=",
   // Only the Defend-enabled Console adds the install-scoped request prefix.
-  "hub.everything": "b6d1cb197889e70ede7c74cdf9a046eaa911af39efad392f2829819fd69177a2",
-  "hub.reuse": "72fdb2712c30db504e892e34713c74300ed9beab4433a420083ed5f6a3df11b9",
+  "hub.everything": "C9TsrgT36ikrLSiGUnFJUKwgbuEOT8hhgh4ZK53KudU=",
+  "hub.reuse": "Q/EgyGQ9UEfplYABK7goQtylmWY8tccXeg8in+0bngY=",
   "member.member": "62a992fe81b4e148458a3a26bb90bf6aff96ffc56fafd1486b1e4842936a815c",
   "member.hubAccount": "23e26119229a4dea7b80d275533ed3b3dba8bf99317a27d739988fd35922904f",
   "member.options": "95e025302694249571e3092289a853b9342199d644b70541b634ddca2321d0f3",
@@ -177,8 +192,8 @@ const BEFORE: Readonly<Record<string, string>> = {
   "spoke.hubAccount": "ffef3c39a16b56b608a2f46568c0caefa0da39496197b00e98a7e1530faec3f1",
   "spoke.options": "da33ee050604d099467bd27de7bf5c10918adee86f5103d87212226f9aaab828",
   // The install guard admits the Defend action role's EKS suspension username on updates.
-  "org.plain": "1990b900504d6440c051c3ac3e2de7693695d4565638a6e9630825e7310a2b52",
-  "org.listed": "3a515cf6aaa0a1b228d0f4f2ddd5bf203916d2ba02fe082c68f72ab813928c8e",
+  "org.plain": "3a6d1d0434f5f03f802db5269a53c84e5bd5287c64b9f1fa4903a5defe202980",
+  "org.listed": "81059a48bed6b1dcbd89e49b9c2845a64cc2532415a5094d2acf2347d376e53e",
 };
 
 describe("pinned EKS renders, including administrator-owned boundaries", () => {
@@ -188,7 +203,7 @@ describe("pinned EKS renders, including administrator-owned boundaries", () => {
       it(`hub, ${name}, Hosting ${hosting ?? "left at its default"}`, () => {
         const given = hosting === undefined ? values : { ...values, Hosting: hosting };
         const optedIn = renderStack(hub, { ...given, CreateUnusedAccessAnalyzer: "true" }, pseudo());
-        expect(renderDigest(optedIn)).toBe(BEFORE[`hub.${name}`]);
+        expect(Buffer.from(renderDigest(optedIn), "hex").toString("base64")).toBe(BEFORE[`hub.${name}`]);
         expect(
           Object.keys(optedIn.resources).filter((id) => id.startsWith("ModelLane") || id === "SignedModelEndpoint"),
         ).toEqual([]);

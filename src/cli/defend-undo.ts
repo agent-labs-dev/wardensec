@@ -1,5 +1,7 @@
 import type { LoadedConfig } from "../model/config.js";
 import { UsageError } from "../model/errors.js";
+import { ExitCode } from "../model/exit.js";
+import { ownStderr, ownStdout } from "../obs/stdio-guard.js";
 import type { DefendStore } from "../verifier/store.js";
 import type { AuthorityCliDeps } from "./authority.js";
 import { openDefendStore } from "./defend-store.js";
@@ -24,7 +26,6 @@ export async function defendUndoCommand(ctx: CommandContext, deps: DefendUndoDep
   if (command.name !== "defend") throw new UsageError("not a defend command");
   const config = ctx.config;
   if (config === undefined) throw new UsageError("defend undo --print needs this install's config");
-  const print = ctx.stdout ?? ((t: string) => void process.stdout.write(t));
   const handle =
     deps.store === undefined
       ? openDefendStore(config, ctx.env ?? process.env, ctx.log)
@@ -35,7 +36,8 @@ export async function defendUndoCommand(ctx: CommandContext, deps: DefendUndoDep
       () => (deps.anchors === undefined ? cliAnchorJudge(ctx, deps.authority) : deps.anchors(ctx)),
       command.act12,
     );
-    print(out.text);
+    // stdout is a script a person saves and runs: only an undo that was printed goes there.
+    (out.code === ExitCode.OK ? (ctx.stdout ?? ownStdout) : (ctx.stderr ?? ownStderr))(out.text);
     return { kind: "exit", code: out.code };
   } finally {
     handle.close();

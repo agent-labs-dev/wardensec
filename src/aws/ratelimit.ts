@@ -1,4 +1,7 @@
+import { AbortedError } from "../model/aborted.js";
 import type { AccountId, Region } from "../model/primitives.js";
+
+export { AbortedError };
 
 // Throughput limits: region concurrency <=4 per account for every collector but the events reads, <=25k API calls per
 // account, `cloudtrail-events` <=2 rps per (account, region).
@@ -10,13 +13,6 @@ export const EVENTS_POD_CONCURRENCY = 256;
 export interface Clock {
   now(): number;
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
-}
-
-export class AbortedError extends Error {
-  constructor(message = "aborted") {
-    super(message);
-    this.name = "AbortError";
-  }
 }
 
 export const systemClock: Clock = {
@@ -79,9 +75,18 @@ export class TokenBucket {
   }
 }
 
+interface Waiter {
+  signal: AbortSignal | undefined;
+  grant: () => void;
+  abort: () => void;
+}
+
+// First come, first served. However many waiters share a signal, the semaphore holds one listener on it, and only while
+// one of them waits: Node walks a signal's whole listener list on every add.
 export class Semaphore {
   private active = 0;
-  private readonly waiters: Array<{ grant: () => void; abort: () => void }> = [];
+  private waiters: Waiter[] = [];
+  private readonly listening = new Map<AbortSignal, { waiting: number; onAbort: () => void }>();
 
   constructor(readonly limit: number) {
     if (!Number.isInteger(limit) || limit < 1) throw new RangeError("limit must be a positive integer");
@@ -102,21 +107,41 @@ export class Semaphore {
       return Promise.resolve(this.releaser());
     }
     return new Promise<() => void>((resolve, reject) => {
-      const waiter = {
+      this.waiters.push({
+        signal,
         grant: () => {
-          signal?.removeEventListener("abort", waiter.abort);
           this.active += 1;
           resolve(this.releaser());
         },
-        abort: () => {
-          const i = this.waiters.indexOf(waiter);
-          if (i >= 0) this.waiters.splice(i, 1);
-          reject(new AbortedError());
-        },
-      };
-      this.waiters.push(waiter);
-      signal?.addEventListener("abort", waiter.abort, { once: true });
+        abort: () => reject(new AbortedError()),
+      });
+      if (signal !== undefined) this.listen(signal);
     });
+  }
+
+  private listen(signal: AbortSignal): void {
+    const held = this.listening.get(signal);
+    if (held !== undefined) {
+      held.waiting += 1;
+      return;
+    }
+    const onAbort = (): void => {
+      this.listening.delete(signal);
+      const aborted = this.waiters.filter((w) => w.signal === signal);
+      this.waiters = this.waiters.filter((w) => w.signal !== signal);
+      for (const w of aborted) w.abort();
+    };
+    this.listening.set(signal, { waiting: 1, onAbort });
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  private unlisten(signal: AbortSignal): void {
+    const held = this.listening.get(signal);
+    if (held === undefined) return;
+    held.waiting -= 1;
+    if (held.waiting > 0) return;
+    this.listening.delete(signal);
+    signal.removeEventListener("abort", held.onAbort);
   }
 
   async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -135,7 +160,9 @@ export class Semaphore {
       released = true;
       this.active -= 1;
       const next = this.waiters.shift();
-      if (next !== undefined) next.grant();
+      if (next === undefined) return;
+      if (next.signal !== undefined) this.unlisten(next.signal);
+      next.grant();
     };
   }
 }

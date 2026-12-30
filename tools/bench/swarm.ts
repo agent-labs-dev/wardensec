@@ -818,7 +818,7 @@ export async function runSwarm(
       },
     },
     act: () => Promise.resolve(null),
-    mail: { console_origin: "https://console.example.test" },
+    mail: {},
     log: obsLine({ component: "verifier", now: () => clock().t }),
     topic: {
       publish: () => {

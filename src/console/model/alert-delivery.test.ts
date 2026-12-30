@@ -13,13 +13,16 @@ import {
 import { alarmNameOf } from "../../obs/plane.js";
 import { dashFid } from "../../render/__fixtures__/dashboard.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
+import { escHtml } from "../../render/html-escape.js";
 import { selfCodeSpec } from "../../rules/selfcodes/index.js";
 import { keeperId, Ledger, newKey } from "../../testing/authority-ledger.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { doorSealer } from "../door-seal.js";
 import { alertsSection } from "../pages/settings/alerts.js";
 import { hubParameterReader } from "../routes/footprint.js";
+import { GAP_WORDS, STATE_LINES } from "../words/verdict.js";
 import {
   alarmRouteRead,
   alertDeliveryHtml,
@@ -163,10 +166,14 @@ describe("Cases and the evidence folds say the route once", () => {
 });
 
 // The rows of the customer's install: SNS says 1 confirmed and 0 pending on both topics, the alarm read is denied.
-async function world(pager: TopicRead["pager"], alarms: () => AlarmRead = () => ({ at: AT, alarms: null })) {
+async function world(
+  pager: TopicRead["pager"],
+  alarms: () => AlarmRead = () => ({ at: AT, alarms: null }),
+  genesis: Record<string, Json> = { channels: [] as unknown as Json },
+) {
   const L = new Ledger();
   const K1 = keeperId(1);
-  L.genesis([newKey(K1)], undefined, { channels: [] as unknown as Json });
+  L.genesis([newKey(K1)], undefined, genesis);
   const state: FoldState = fold(L.input(), L.now());
   const h = await consoleHarness();
   h.clock.now = new Date(Date.parse(AT) + 60_000);
@@ -184,7 +191,8 @@ async function world(pager: TopicRead["pager"], alarms: () => AlarmRead = () => 
   return h;
 }
 
-const PAGES = ["/", "/needs", "/cases", "/install", "/health", "/settings"];
+// Settings opens as an index now, so this is read on its section page.
+const PAGES = ["/", "/needs", "/cases", "/install", "/health", "/settings?tab=alerts"];
 
 it.each(["sub_authenticated", "sub_protection_unverified"] as const)(
   "keeps a confirmed Pager quiet during the automatic pre-scan email read (%s)",
@@ -219,7 +227,7 @@ describe("every page with SNS 1 confirmed and the alarm read denied", () => {
       expect(page.body.match(NOT_READ)?.[0] ?? null, path).toBeNull();
       if (path === "/" || path === "/needs") expect(page.body).not.toContain('data-key="pager"');
     }
-    const settings = (await h.get(ALICE, "/settings")).body;
+    const settings = (await everySection(h, ALICE)).body;
     const alerts = settings.slice(settings.indexOf('id="alerts"'), settings.indexOf('id="exceptions"'));
     expect(alerts).toContain("Confirmed (1 active)");
     expect(alerts.match(new RegExp(`datetime="${AT}"`, "g"))).toHaveLength(1);
@@ -257,21 +265,22 @@ describe("every page with SNS 1 confirmed and the alarm read denied", () => {
     expect(body).toMatch(/wardensec-hub<\/code> OK · <code>UPDATE_COMPLETE/);
     expect(body).not.toContain("CloudFormation read is unavailable");
   });
-  it("with SNS 0 confirmed, Home and Needs you list exactly one Pager item", async () => {
-    const h = await world({ confirmed: 0, pending: 0 });
+  it("with SNS 0 confirmed, Home and Needs you say once that the alerts reach nobody, with one way on", async () => {
+    const h = await world({ confirmed: 0, pending: 0 }, undefined, {});
     for (const path of ["/", "/needs"]) {
       const body = (await h.get(VIEWER, path)).body;
-      const items = body.match(/<li class="item need[^>]*data-key="pager"[\s\S]*?<\/li>/g) ?? [];
-      expect(items, path).toHaveLength(1);
-      expect(items[0]?.match(/<a /g), path).toHaveLength(1);
-      expect(items[0], path).toContain("No paging subscription");
+      expect(body.split(NOBODY), path).toHaveLength(2);
+      const said = /<(p|div)[^>]*data-warden-(?:state|alert)="alerts-reach-nobody"[\s\S]*?<\/\1>/.exec(body)?.[0] ?? "";
+      expect(said, path).toContain(NOBODY);
+      expect(said.match(/<a /g), path).toHaveLength(1);
+      expect(said, path).toContain('href="/settings#alerts"');
     }
   });
 });
 
 describe("Settings › Alerts never sends a person to itself", () => {
   const L = new Ledger();
-  L.genesis([newKey(keeperId(1))], undefined, { channels: [] as unknown as Json });
+  L.genesis([newKey(keeperId(1))]);
   const state = fold(L.input(), L.now());
   const W = ALERT_DELIVERY_WORDS;
   const kinds = Object.keys(W.status) as AlertDeliveryKind[];
@@ -325,7 +334,8 @@ async function scanFinished(h: Awaited<ReturnType<typeof world>>, finished: stri
   h.deps.store.dashboard = async () => held;
 }
 
-const ROUTE_PAGES = ["/", "/needs", "/cases", "/install", "/settings"];
+const ROUTE_PAGES = ["/cases", "/install", "/settings?tab=alerts"];
+const NOBODY = STATE_LINES.alerts().lead;
 const CANNOT = ALERT_DELIVERY_WORDS.status.cannot_page;
 const W = ALERT_DELIVERY_WORDS;
 const denied = (): AlarmRead => ({ at: NEWER, alarms: null });
@@ -341,6 +351,9 @@ interface RouteCase {
   readonly cleanScan?: string;
   readonly shows: readonly string[];
   readonly hides: readonly string[];
+  /** Home's one line about Warden, and so the menu foot of every page: a gap, a red state, or nothing. A list of alarms
+   * that never loaded may hold one that asks for a person, so the state is not known then. */
+  readonly home: "silence" | "nobody" | "neither" | "unknown";
 }
 
 describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown apart on every page", () => {
@@ -351,6 +364,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [() => ({ at: OLDER, alarms: [silent] }), denied],
       shows: [CANNOT, W.subscriptions_beside("Confirmed (1 active)")],
       hides: [],
+      home: "unknown",
     },
     {
       // The alarm names only the Notice topic, whose subscription is confirmed: the scan finds nothing, the Pager route
@@ -361,6 +375,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       cleanScan: NEWER,
       shows: [CANNOT, W.subscriptions_beside("Confirmed (1 active)")],
       hides: [],
+      home: "unknown",
     },
     {
       name: "the full scan could not page, SNS 1/0, the alarm read denied",
@@ -369,6 +384,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       scan: OLDER,
       shows: [CANNOT, W.subscriptions_beside("Confirmed (1 active)")],
       hides: [],
+      home: "unknown",
     },
     {
       name: "an earlier live read could not page, a newer alarm read pages, SNS 1/0",
@@ -376,6 +392,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [() => ({ at: OLDER, alarms: [silent] }), live([paging])],
       shows: ["Confirmed (1 active)"],
       hides: [CANNOT],
+      home: "neither",
     },
     {
       name: "the full scan could not page, a newer alarm read pages, SNS 1/0",
@@ -384,6 +401,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       scan: OLDER,
       shows: ["Confirmed (1 active)"],
       hides: [CANNOT],
+      home: "neither",
     },
     {
       name: "the alarms read do not page, SNS 0/1",
@@ -391,6 +409,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [live([silent])],
       shows: [CANNOT, W.subscriptions_beside(W.status.pending)],
       hides: [],
+      home: "nobody",
     },
     {
       name: "the alarms read do not page, SNS 0/0",
@@ -398,6 +417,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [live([])],
       shows: [CANNOT, W.subscriptions_beside(W.status.none)],
       hides: [],
+      home: "nobody",
     },
     {
       name: "the alarms read do not page, SNS 1/0",
@@ -405,6 +425,7 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [live([silent])],
       shows: [CANNOT, W.subscriptions_beside("Confirmed (1 active)")],
       hides: [],
+      home: "silence",
     },
     {
       name: "no route failure known, SNS 1/0, the alarm read denied",
@@ -412,12 +433,13 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       alarms: [denied],
       shows: ["Confirmed (1 active)"],
       hides: [CANNOT, "Pager subscriptions:"],
+      home: "unknown",
     },
   ];
 
   it.each(cases)("$name", async (c) => {
     let visit = 0;
-    const h = await world(c.pager, () => (c.alarms[Math.min(visit, c.alarms.length - 1)] as () => AlarmRead)());
+    const h = await world(c.pager, () => (c.alarms[Math.min(visit, c.alarms.length - 1)] as () => AlarmRead)(), {});
     if (c.scan !== undefined) await scanCannotPage(h, c.scan);
     if (c.cleanScan !== undefined) await scanFinished(h, c.cleanScan);
     for (; visit < c.alarms.length - 1; visit += 1) await h.get(ALICE, "/install");
@@ -429,6 +451,18 @@ describe("ALERTS-BUDGET MEDIUM 4 the alarm route and the subscriptions are shown
       for (const text of c.hides) expect(body, `${path} hides ${text}`).not.toContain(text);
       expect(body.match(NOT_READ)?.[0] ?? null, path).toBeNull();
     }
+    const home = (await h.get(ALICE, "/")).body;
+    expect(home.includes(NOBODY)).toBe(c.home === "nobody");
+    // The alarm that tells of Warden's own silence is a gap of its own, also beside alerts that reach nobody.
+    expect(home.includes(escHtml(GAP_WORDS.silence_alarm))).toBe(c.home === "silence" || c.home === "nobody");
+    const foot = {
+      silence: "Warden: working, 1 gap",
+      nobody: "Warden: alerts reach nobody",
+      neither: "Warden: working",
+      unknown: "Warden: state unknown",
+    };
+    for (const path of ["/", "/needs"])
+      expect(/data-rail-checks[^>]*>([^<]*)/.exec((await h.get(ALICE, path)).body)?.[1], path).toBe(foot[c.home]);
   });
 
   it("Cases says the route once, with the failure's own time", async () => {
@@ -484,7 +518,7 @@ it("preserves stack observations without granting changes to unsettled or mismat
     gate: "CREATE_COMPLETE",
     cluster: "mismatch",
   });
-  for (const path of ["/install", "/install/reference/health", "/"]) {
+  for (const path of ["/install", "/install/reference/health"]) {
     const html = (await h.get(VIEWER, path)).body;
     expect(html, path).toContain("UPDATE_ROLLBACK_FAILED");
     expect(html, path).toContain("UPDATE_IN_PROGRESS");
@@ -507,7 +541,7 @@ it("distinguishes a missing stack from a failed parameter read on both fallback 
     expect((await readInstallStacks(h.deps)).stacks?.states).toEqual({ hub: "absent", edge: "unread" });
     const html = (await h.get(VIEWER, "/install")).body;
     expect(html).toContain("wardensec-hub</code> Not deployed");
-    expect(html).toContain("wardensec-edge</code> Cannot tell");
+    expect(html).toContain("wardensec-edge</code> Not checked");
   }
   h.deps.installStackObservation = async () => null;
   for (const [name, failure] of [
@@ -527,7 +561,7 @@ it("pairs every failed live observation with a cause and a way forward", async (
   const h = await world(null);
   h.deps.installStackObservation = () => Promise.resolve(null);
   h.deps.installDaemonSets = () => Promise.resolve(null);
-  for (const path of ["/", "/install", "/install/reference/health"]) {
+  for (const path of ["/install", "/install/reference/health"]) {
     const html = (await h.get(VIEWER, path)).body;
     const main = html.split("<main")[1]?.split("</main>")[0] ?? "";
     const lines = main.match(/<(?:li|p)\b[^>]*>[\s\S]*?<\/(?:p|li)>/g) ?? [];
@@ -562,7 +596,7 @@ it("keeps thrown alarm and topic reads distinct and actionable", async () => {
 it("keeps the Pager explanation beside a short badge on a failed SNS read", async () => {
   const h = await world(null, () => alarmsAt([paging]));
   h.deps.installTopics = () => Promise.reject(new Error("denied"));
-  const { body } = await h.get(ALICE, "/settings");
+  const { body } = await everySection(h, ALICE);
   expect(body).toContain('<span class="pill warn">Pager check incomplete</span>');
   expect(body).toContain("Warden could not verify the Pager route.");
   expect(body).toContain("To read email subscriptions now, press Check");

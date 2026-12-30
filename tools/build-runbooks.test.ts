@@ -106,6 +106,13 @@ describe("this repository's runbooks", () => {
     }
   });
 
+  // A page can carry an internal step under an operator's title, so the text of every page is read too.
+  it("carries no internal proof step", () => {
+    const internalProof =
+      /Verify uninstall support|interrupt immediately|Repeat stopped removal|on a separate installation|authorized\s+inspection session/i;
+    for (const page of book.pages) expect(page.markdown, page.id).not.toMatch(internalProof);
+  });
+
   it("holds every runbook a self code names, so the link the console draws for a code opens a page", () => {
     for (const code of SELF_CODE_LIST) {
       const rb = selfCodeSpec(code).runbook;

@@ -1,11 +1,20 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { expectedRows, HUB, liveOf, templateBody } from "../../footprint/__fixtures__/uninstall.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  asInstances,
+  expectedRows,
+  HUB,
+  inventory,
+  liveOf,
+  MEMBER_A,
+  MEMBER_B,
+  templateBody,
+} from "../../footprint/__fixtures__/uninstall.js";
 import { expectedFromTemplate } from "../../footprint/expected.js";
 import { buildInventory } from "../../footprint/inventory.js";
-import { readProgress } from "../../footprint/uninstall-progress.js";
-import { uninstallEstate } from "../../install/__fixtures__/uninstall-estate.js";
+import { progressLines, readProgress } from "../../footprint/uninstall-progress.js";
+import { EDGE_LOG_BUCKET, uninstallEstate } from "../../install/__fixtures__/uninstall-estate.js";
 import { expectUninstallWrites, signedUninstallScope } from "../../install/__fixtures__/uninstall-writes.js";
 import { readOnlyAws } from "../../install/checks/types.js";
 import { KubeClient } from "../../install/kube/client.js";
@@ -142,11 +151,19 @@ async function footprint(
       writeFileSync(target, file.text, { mode: file.mode });
     }
     const output: string[] = [];
+    const out: string[] = [];
+    const err: string[] = [];
     const writes = [...e.otherWrites];
     const code = await setupDispatch(["setup", "footprint", "--after-uninstall"], {
       env: { AWS_REGION: REGION, WARDEN_JOURNAL_DIR: dir },
-      stdout: (s) => output.push(s),
-      stderr: (s) => output.push(s),
+      stdout: (s) => {
+        output.push(s);
+        out.push(s);
+      },
+      stderr: (s) => {
+        output.push(s);
+        err.push(s);
+      },
       isTTY: false,
       ...(columns === undefined ? {} : { stdoutIsTTY: true, stdoutColumns: () => columns }),
       exists: () => false,
@@ -155,7 +172,7 @@ async function footprint(
       now: e.clock,
     });
     expect(e.otherWrites).toEqual(writes);
-    return { code, lines: output.join("").split("\n") };
+    return { code, lines: output.join("").split("\n"), out: out.join(""), err: err.join("") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -212,7 +229,9 @@ it("keeps the stopped install's edge access logs in the footprint and prints the
     new Map(),
   );
   expect(result.code, result.lines.join("\n")).toBe(1);
-  expect(result.lines.join("\n")).toContain("AFTER_UNINSTALL_NO_JOURNAL");
+  expect(result.err).toMatch(/^warden footprint: stopped \(AFTER_UNINSTALL_NO_JOURNAL\): [^\n]+\n$/);
+  expect(result.out).not.toContain("stopped (");
+  expect(result.out).toContain("KEPT ");
   expect(result.lines).toContain(`${name}: Kept as the record of who reached the console.`);
   expect(result.lines.some((line) => line.includes(`aws s3 rb s3://${name} --force --region ${REGION}`))).toBe(true);
 });
@@ -271,7 +290,8 @@ it.each(["stopped", "beside signed"] as const)("reads completed V2 stopped recei
       else broken.set(path, { text, mode: 0o600 });
       const failed = await footprint(e, broken);
       expect(failed.code, suffix).toBe(1);
-      expect(failed.lines.join("\n")).toContain("AFTER_UNINSTALL_JOURNAL");
+      expect(failed.err).toContain("AFTER_UNINSTALL_JOURNAL");
+      expect(failed.out).toBe("");
     }
   }
   expect(result.lines).toContain(`${name}: Kept as the record of who reached the console.`);
@@ -348,6 +368,7 @@ async function stoppedFootprint(
   rowsForKey: (key: string) => TagRow[],
   reads: Record<string, SdkHandler> = {},
   rows: NameRow[] = [],
+  locked?: { authority: string; state: string },
 ) {
   const install = "abcd2345";
   const scope = { install, account: HUB_ACCOUNT, region: REGION, partition: "aws", deployRoleSuffix: "V2" as const };
@@ -359,9 +380,15 @@ async function stoppedFootprint(
   const journal = targetsJournal(io, "/journal", scope, "stopped");
   const targets = Object.fromEntries(UNINSTALL_STACKS.map((n) => [n, n === "wardensec-edge" ? stack : null]));
   journal.approve(targets);
-  stoppedApproval(io, "/journal", scope, targets).save(new Map(), [], [], rows.map(nameProof), {
-    "wardensec-edge": await stackEvidence(() => Promise.resolve({ items: [], next: null })),
-  });
+  stoppedApproval(io, "/journal", scope, targets).save(
+    new Map(),
+    [],
+    [],
+    rows.map(nameProof),
+    { "wardensec-edge": await stackEvidence(() => Promise.resolve({ items: [], next: null })) },
+    undefined,
+    locked,
+  );
   journal.record("wardensec-edge", stack);
   expect(writeNames(io, "/journal", { ...scope, read: "", rows }, e.clock(), { stopped: true })).toEqual({
     state: "written",
@@ -384,6 +411,32 @@ const natAvailable = {
     NatGateways: [{ NatGatewayId: (input.NatGatewayIds as string[])[0], State: "available" }],
   }),
 };
+
+it("writes a retained bucket it could not verify to stderr and keeps the report on stdout", async () => {
+  const authority = `wardensec-authority-${HUB_ACCOUNT}-abcd2345-g01`;
+  const state = `wardensec-state-${HUB_ACCOUNT}-abcd2345`;
+  const result = await stoppedFootprint(
+    () => [],
+    {
+      "s3:ListBuckets": () => ({
+        Buckets: [authority, state].map((Name) => ({ Name, CreationDate: new Date("2026-10-01T00:00:00Z") })),
+      }),
+      "s3:GetBucketTagging": (input) => {
+        if (input.Bucket === authority) throw new SdkError("AccessDenied", 403);
+        return { TagSet: [{ Key: "wardensec:install", Value: "abcd2345" }] };
+      },
+      "s3:ListObjectVersions": () => ({ IsTruncated: false }),
+    },
+    [],
+    { authority, state },
+  );
+  expect(result.code, result.text).toBe(1);
+  expect(result.err).toBe(
+    `${authority}: removal or retention could not be verified (s3:GetBucketTagging answered AccessDenied). Run warden uninstall after checking it.\n`,
+  );
+  expect(result.out).not.toContain("removal or retention could not be verified");
+  expect(result.out).toContain(`${state} is present and its locks have ended.`);
+});
 
 it("names the checked install in the scoped search and clean result, never the account-wide claim", async () => {
   const otherBucket = `arn:aws:s3:::wardensec-authority-${HUB_ACCOUNT}-efgh2345-g01`;
@@ -696,7 +749,8 @@ it("requires the signed removal completion receipts and the approved role genera
   ]) {
     const refused = await footprint(e, withReceipt(other));
     expect(refused.code, JSON.stringify(other)).toBe(1);
-    expect(refused.lines.join("\n")).toContain("AFTER_UNINSTALL_JOURNAL");
+    expect(refused.err).toContain("AFTER_UNINSTALL_JOURNAL");
+    expect(refused.out).toBe("");
   }
   const approval = JSON.parse(files.get(`${dir}/uninstall-approval`)?.text ?? "{}");
   for (const path of [hub, `${dir}/uninstall-${approval.run}-step-2`]) {
@@ -704,7 +758,8 @@ it("requires the signed removal completion receipts and the approved role genera
     expect(partial.delete(path), path).toBe(true);
     const incomplete = await footprint(e, partial);
     expect(incomplete.code).toBe(1);
-    expect(incomplete.lines.join("\n")).toContain("AFTER_UNINSTALL_JOURNAL");
+    expect(incomplete.err).toContain("AFTER_UNINSTALL_JOURNAL");
+    expect(incomplete.out).toBe("");
     expect(count(incomplete.lines)).toBeUndefined();
   }
 });
@@ -877,6 +932,17 @@ describe.each(["eks", "ecs"] as const)("the final search of a %s uninstall", (ho
     expect(narrow.lines.flatMap((line) => line.split(/\s+/))).toContain(`‹${NAT}›:`);
   });
 
+  it("says that this search cannot find decoys", async () => {
+    const e = estate(hosting);
+    const files = new Map<string, { text: string; mode: number }>();
+    expect((await run(e, files)).r.exit).toBe(0);
+    const checked = await footprint(e, files);
+    expect(checked.code, checked.lines.join("\n")).toBe(0);
+    expect(checked.lines.join(" ").replace(/\s+/g, " ")).toContain(
+      "Decoys carry no Warden tag, so this search cannot find them. If this install made any, remove them with the identifiers shown at creation.",
+    );
+  });
+
   it("names every further kind in its deleted state as AWS's record, and passes", async () => {
     const e = estate(hosting, { further: true });
     const { r, printed, progress } = await run(e);
@@ -923,11 +989,10 @@ describe.each(["eks", "ecs"] as const)("the final search of a %s uninstall", (ho
       const e = estate(hosting, refused);
       const files = new Map<string, { text: string; mode: number }>();
       const { r, printed, progress } = await run(e, files);
-      expect(r).toEqual({ exit: 1, code: "UNINSTALL_PROOF_FAILED" });
-      expect(progress?.state).toBe("proof_failed");
-      expect(progress?.proof?.stray).toBe(1);
-      expect(count(printed)).toMatch(
-        /^After uninstall: \d+ left; 0 of them should not be there; 1 could not be checked; \d+ are AWS's records/,
+      expect(r).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+      expect(progress).toMatchObject({ state: "proof_not_read", proof: null });
+      expect(printed.find((l) => l.startsWith("Tag search:"))).toMatch(
+        /^Tag search: \d+ left; 0 of them should not be there; 1 could not be checked; \d+ are AWS's records/,
       );
       const command =
         refused.nat === "denied"
@@ -1175,59 +1240,140 @@ it("gives the retained lock permission on footprint and permits explicit ordinar
 const addonArn = (cluster: string) =>
   `arn:aws:eks:${REGION}:${HUB_ACCOUNT}:addon/${cluster}/eks-pod-identity-agent/00000000-0000-4000-8000-00000000000b`;
 
+/** An install whose applier bucket policies refuse everyone but the custodian, or `answer` otherwise. */
+function protectedApplier(hosting: string, answer: () => SdkError = () => new SdkError("AccessDenied", 403)) {
+  const install = "q2r3s4t5";
+  const expected = [
+    ...expectedRows({ defend: false, members: false, chart: false, ecs: hosting === "ecs" }),
+    ...expectedFromTemplate({
+      template: "applier",
+      stack: "wardensec-applier",
+      place: HUB,
+      body: templateBody("applier"),
+    }),
+  ];
+  const inv = buildInventory({
+    install_id: install,
+    at: "2026-10-20T08:00:00.000Z",
+    release: "v1.4.0",
+    expected,
+    live: liveOf(expected),
+    model_ceiling_day_usd: 5,
+  }).inventory;
+  const artifacts = `wardensec-templates-${HUB_ACCOUNT}-${REGION}-${install}`;
+  const journal = `wardensec-apply-${HUB_ACCOUNT}-${REGION}-${install}`;
+  const provider = `arn:aws:iam::${HUB_ACCOUNT}:oidc-provider/oidc.eks.${REGION}.amazonaws.com/id/1234`;
+  const ids = new Map([
+    ["DeploymentArtifacts", artifacts],
+    ["DeploymentArtifactCustody", artifacts],
+    ["ApplierJournal", journal],
+    ["ApplierJournalCustody", journal],
+    ["PodIdentityAgent", "prod|eks-pod-identity-agent"],
+    ["OidcProvider", provider],
+  ]);
+  const tags = [
+    `arn:aws:s3:::${artifacts}`,
+    `arn:aws:s3:::${journal}`,
+    ...(hosting === "eks" ? [addonArn("prod"), provider] : []),
+  ];
+  for (const row of inv.rows.filter((r) => ids.has(r.name))) expect(row.uninstall, row.name).toBe("keeper_task");
+  const denied = new Set<string>();
+  const e = uninstallEstate({
+    ...(hosting === "ecs" ? { ecs: {} } : {}),
+    scannedEstate: { ...inv, rows: inv.rows.map((r) => ({ ...r, id: ids.get(r.name) ?? r.id })) },
+    historicalTags: tags,
+    historicalReads: {
+      "s3:GetBucketTagging": ({ Bucket }) => {
+        if (Bucket === artifacts || Bucket === journal || Bucket === "unknown-bucket") {
+          denied.add(Bucket);
+          throw answer();
+        }
+        return { TagSet: [{ Key: "wardensec:install", Value: install }] };
+      },
+    },
+  });
+  return { e, tags, denied, artifacts, journal };
+}
+
+it.each([
+  ["a server error", "InternalError", 500],
+  ["throttling", "SlowDown", 503],
+])("does not take %s on a custodian's bucket for its policy's refusal", async (_name, code, status) => {
+  // Every retry is still made, with no wait before it.
+  const dice = vi.spyOn(Math, "random").mockReturnValue(0);
+  onTestFinished(() => dice.mockRestore());
+  let answer = new SdkError(code, status);
+  const { e, journal, artifacts } = protectedApplier("ecs", () => answer);
+  const files = new Map<string, { text: string; mode: number }>();
+  const { r, printed, progress } = await run(e, files);
+  const text = printed.join("\n");
+  expect(r, text).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+  expect(progress).toMatchObject({ state: "proof_not_read", proof: null });
+  for (const bucket of [journal, artifacts]) expect(text).toMatch(new RegExp(`Could not be checked: .*${bucket}`));
+  expect(text).not.toContain("custodian could not be verified");
+  expect(text).not.toContain("Uninstall finished.");
+  expect(e.progress.some((p) => /"state":\s*"done"/.test(p))).toBe(false);
+  const checked = await footprint(e, files);
+  expect(checked.code, checked.lines.join("\n")).toBe(1);
+  expect(checked.lines.join(" ").replace(/\s+/g, " ")).toContain("2 could not be checked;");
+  expect(checked.lines.join(" ")).not.toContain("custodian");
+
+  // The same buckets, once AWS answers with the policy's own refusal.
+  answer = new SdkError("AccessDenied", 403);
+  const again = await run(e, files);
+  expect(again.r, again.printed.join("\n")).toEqual({ exit: 0, code: null });
+  expect(again.printed.join("\n")).toContain("2 kept for the deployment custodian could not be verified;");
+});
+
+it("records a kept bucket nobody could read as not read, never as one that should not be there", async () => {
+  let refused = true;
+  const e: ReturnType<typeof uninstallEstate> = uninstallEstate({
+    historicalReads: {
+      "s3:GetBucketTagging": ({ Bucket }) => {
+        if (refused && Bucket === EDGE_LOG_BUCKET && !e.stacks.has("wardensec-hub"))
+          throw new SdkError("AccessDenied", 403);
+        return { TagSet: [{ Key: "wardensec:install", Value: e.inventory.install_id }] };
+      },
+    },
+  });
+  const files = new Map<string, { text: string; mode: number }>();
+  const { r, printed, progress } = await run(e, files);
+  const text = printed.join("\n");
+  expect(r, text).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+  expect(text).toMatch(/^Tag search: \d+ left; 0 of them should not be there; 1 could not be checked;/m);
+  expect(progress).toMatchObject({ state: "proof_not_read", proof: null });
+  expect(progress?.steps.at(-1)).toMatchObject({ action: "after_uninstall_proof", status: "pending" });
+  // What the console draws from the same record.
+  const rendered = progress === null ? "" : progressLines(progress).join("\n");
+  expect(rendered).toContain("After uninstall: not read. The uninstall is not finished until it is.");
+  expect(rendered).not.toContain("should not be there");
+
+  refused = false;
+  const again = await run(e, files);
+  expect(again.r, again.printed.join("\n")).toEqual({ exit: 0, code: null });
+  expect(again.progress).toMatchObject({ state: "done", proof: { stray: 0 } });
+});
+
+it("records only what was read as standing when a leftover and an unread resource are found together", async () => {
+  const e = uninstallEstate({
+    historicalTags: [NAT, PCX],
+    historicalReads: {
+      "ec2:DescribeNatGateways": () => ({ NatGateways: [{ NatGatewayId: NAT.split("/")[1], State: "available" }] }),
+      "ec2:DescribeVpcPeeringConnections": () => {
+        throw new SdkError("InternalError", 500);
+      },
+    },
+  });
+  const { r, printed, progress } = await run(e);
+  expect(r).toEqual({ exit: 1, code: "UNINSTALL_PROOF_FAILED" });
+  expect(count(printed)).toMatch(/; 1 of them should not be there; 1 could not be checked;/);
+  expect(progress).toMatchObject({ state: "proof_failed", proof: { stray: 1 } });
+});
+
 it.each(["ecs", "eks"])(
   "proves signed %s removal with protected applier buckets and exact cluster keeps",
   async (hosting) => {
-    const install = "q2r3s4t5";
-    const expected = [
-      ...expectedRows({ defend: false, members: false, chart: false, ecs: hosting === "ecs" }),
-      ...expectedFromTemplate({
-        template: "applier",
-        stack: "wardensec-applier",
-        place: HUB,
-        body: templateBody("applier"),
-      }),
-    ];
-    const inv = buildInventory({
-      install_id: install,
-      at: "2026-10-20T08:00:00.000Z",
-      release: "v1.4.0",
-      expected,
-      live: liveOf(expected),
-      model_ceiling_day_usd: 5,
-    }).inventory;
-    const artifacts = `wardensec-templates-${HUB_ACCOUNT}-${REGION}-${install}`;
-    const journal = `wardensec-apply-${HUB_ACCOUNT}-${REGION}-${install}`;
-    const provider = `arn:aws:iam::${HUB_ACCOUNT}:oidc-provider/oidc.eks.${REGION}.amazonaws.com/id/1234`;
-    const ids = new Map([
-      ["DeploymentArtifacts", artifacts],
-      ["DeploymentArtifactCustody", artifacts],
-      ["ApplierJournal", journal],
-      ["ApplierJournalCustody", journal],
-      ["PodIdentityAgent", "prod|eks-pod-identity-agent"],
-      ["OidcProvider", provider],
-    ]);
-    const tags = [
-      `arn:aws:s3:::${artifacts}`,
-      `arn:aws:s3:::${journal}`,
-      ...(hosting === "eks" ? [addonArn("prod"), provider] : []),
-    ];
-    for (const row of inv.rows.filter((r) => ids.has(r.name))) expect(row.uninstall, row.name).toBe("keeper_task");
-    const denied = new Set<string>();
-    const e = uninstallEstate({
-      ...(hosting === "ecs" ? { ecs: {} } : {}),
-      scannedEstate: { ...inv, rows: inv.rows.map((r) => ({ ...r, id: ids.get(r.name) ?? r.id })) },
-      historicalTags: tags,
-      historicalReads: {
-        "s3:GetBucketTagging": ({ Bucket }) => {
-          if (Bucket === artifacts || Bucket === journal || Bucket === "unknown-bucket") {
-            denied.add(Bucket);
-            throw new SdkError("AccessDenied", 403);
-          }
-          return { TagSet: [{ Key: "wardensec:install", Value: install }] };
-        },
-      },
-    });
+    const { e, tags, denied, artifacts, journal } = protectedApplier(hosting);
     const files = new Map<string, { text: string; mode: number }>();
     const result = await run(e, files);
     expect(result.r.exit, result.printed.slice(-14).join("\n")).toBe(0);
@@ -1241,8 +1387,14 @@ it.each(["ecs", "eks"])(
     expect(denied).toEqual(new Set([artifacts, journal]));
     const checked = await footprint(e, files);
     expect(checked.code, checked.lines.join("\n")).toBe(0);
-    for (const arn of tags)
-      expect(unwrapped(checked.lines).some((l) => l.startsWith("KEPT ") && l.includes(arn))).toBe(true);
+    // The buckets' kept policies refuse this session, so they are said as the custodian's to verify, never as read.
+    for (const arn of tags) {
+      const row = unwrapped(checked.lines).find((l) => l.includes(`‹${arn}›`));
+      expect(row, arn).toMatch(arn.includes(":s3:::") ? /^UNCHECKED .*deployment custodian's own policy/ : /^KEPT /);
+    }
+    expect(checked.lines.join(" ").replace(/\s+/g, " ")).toContain(
+      "2 kept for the deployment custodian could not be verified;",
+    );
     expect(
       checked.lines
         .join(" ")
@@ -1257,6 +1409,173 @@ it.each(["ecs", "eks"])(
     expect((await run(e, files)).r.code).toBe("UNINSTALL_PROOF_FAILED");
   },
 );
+
+describe("member stacks under the names AWS gives a StackSet's instances", () => {
+  const estateWith = (part: "member" | "member-defend", answer?: string) => {
+    const instances = asInstances(inventory({ chart: false })).rows.filter((r) => r.part === part);
+    return uninstallEstate({
+      written: (inv) => ({ ...inv, rows: [...inv.rows, ...instances] }),
+      historicalReads: {
+        "cloudformation:DescribeStackSet": (input) => {
+          expect(input.StackSetName).toBe("wardensec-member-defend");
+          if (answer !== undefined) throw new SdkError(answer, 404);
+          return { StackSet: { StackSetName: "wardensec-member-defend", Status: "ACTIVE" } };
+        },
+      },
+    });
+  };
+
+  it("leaves Watch's member stacks to their administrator, and still searches this account", async () => {
+    const e = estateWith("member");
+    const files = new Map<string, { text: string; mode: number }>();
+    const result = await run(e, files);
+    expect(result.r, result.printed.slice(-14).join("\n")).toEqual({ exit: 0, code: null });
+    const checked = await footprint(e, files);
+    expect(checked.code, checked.lines.join("\n")).toBe(0);
+    const text = checked.lines.join(" ").replace(/\s+/g, " ");
+    expect(text).not.toContain("AFTER_UNINSTALL_UNREAD");
+    expect(text).toContain("Not searched: accounts where another administrator removes Warden's stacks.");
+    for (const place of [MEMBER_A, MEMBER_B]) expect(text).toContain(`${place.account}: aws resourcegroupstaggingapi`);
+  });
+
+  it("reads the organization's policies before it finishes, though the hub names no organization", async () => {
+    const e = estateWith("member");
+    e.guard.unread = true;
+    const files = new Map<string, { text: string; mode: number }>();
+    const asked = () => e.calls.filter((c) => c.action === "ListPoliciesForTarget").length;
+    // The first run and the retry from its journal ask the same thing, and stop on the same answer.
+    for (const attempt of ["first", "retry"]) {
+      const before = asked();
+      const held = await run(e, files);
+      const text = held.printed.join("\n");
+      expect(held.r, `${attempt}: ${text}`).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+      expect(asked(), attempt).toBeGreaterThan(before);
+      expect(held.progress).toMatchObject({ state: "proof_not_read", proof: null });
+      expect(text).not.toContain("Uninstall finished.");
+      expect(e.progress.some((p) => /"state":\s*"done"/.test(p))).toBe(false);
+    }
+    Object.assign(e.guard, { attached: false, hub: false, noData: false, unread: false });
+    const done = await run(e, files);
+    expect(done.r, done.printed.join("\n")).toEqual({ exit: 0, code: null });
+    expect(done.printed.join("\n")).toContain("No policy of wardensec-org is attached to this account any more.");
+  });
+
+  it.each([
+    ["Watch", ["member"]],
+    ["Watch and Defend", ["member", "member-defend"]],
+  ] as const)(
+    "never finishes %s unread once the file beside its approval is lost, before or after the approval ends",
+    async (_name, parts) => {
+      const rows = asInstances(inventory({ chart: false })).rows.filter((r) => parts.some((part) => part === r.part));
+      const e = uninstallEstate({
+        interruptReceiptDrain: { once: true },
+        boundStorage: true,
+        written: (inv) => ({ ...inv, rows: [...inv.rows, ...rows] }),
+        historicalReads: {
+          "cloudformation:DescribeStackSet": () => {
+            throw new SdkError("StackSetNotFoundException", 404);
+          },
+        },
+      });
+      const files = new Map<string, { text: string; mode: number }>();
+      const cut = await run(e, files);
+      expect(cut.r.exit, cut.printed.join("\n")).toBe(1);
+      expect(e.stacks.has("wardensec-hub")).toBe(true);
+      const beside = [...files.keys()].filter((path) => path.endsWith("-organization"));
+      expect(beside).toHaveLength(1);
+      for (const path of beside) files.delete(path);
+
+      e.guard.unread = true;
+      const asked = () => e.calls.filter((c) => c.action === "ListPoliciesForTarget").length;
+      for (const attempt of ["first", "second", "third", "ended", "ended again"]) {
+        if (attempt === "ended") {
+          const at = e.clock() + 3 * DAY;
+          e.clock = () => at;
+        }
+        const before = asked();
+        const held = await run(e, files);
+        const text = held.printed.join("\n");
+        expect(held.r, `${attempt}: ${text}`).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+        expect(asked(), attempt).toBeGreaterThan(before);
+        expect(text).toContain("could not read which organization policies are attached to this account");
+        expect(text).not.toContain("Uninstall finished.");
+        expect(e.progress.some((p) => /"state":\s*"done"/.test(p))).toBe(false);
+      }
+      expect(e.stacks.size).toBe(0);
+
+      e.guard.unread = false;
+      const done = await run(e, files);
+      expect(done.r, done.printed.join("\n")).toEqual({ exit: 0, code: null });
+      expect(done.printed.join("\n")).toContain("No policy of wardensec-org is attached to this account any more.");
+    },
+  );
+
+  it.each([
+    ["Watch", ["member"]],
+    ["Watch and Defend", ["member", "member-defend"]],
+  ] as const)(
+    "keeps asking for the organization's policies when a removal of %s that ended is signed afresh with its member stacks gone",
+    async (_name, parts) => {
+      const absent = {
+        "cloudformation:DescribeStackSet": () => {
+          throw new SdkError("StackSetNotFoundException", 404);
+        },
+      };
+      const rows = asInstances(inventory({ chart: false })).rows.filter((r) => parts.some((part) => part === r.part));
+      const earlier = uninstallEstate({
+        interruptReceiptDrain: { once: true },
+        boundStorage: true,
+        decommissionTiming: { nowMs: DAY / 4, expiresMs: DAY },
+        written: (inv) => ({ ...inv, rows: [...inv.rows, ...rows] }),
+        historicalReads: absent,
+      });
+      earlier.clock = () => Date.parse("2026-10-20T15:45:00Z");
+      const files = new Map<string, { text: string; mode: number }>();
+      const cut = await run(earlier, files);
+      expect(cut.r.exit, cut.printed.join("\n")).toBe(1);
+      expect(earlier.stacks.has("wardensec-hub")).toBe(true);
+      const beside = () => [...files.keys()].filter((path) => path.endsWith("-organization"));
+      const [lost] = beside();
+      expect(beside()).toHaveLength(1);
+      files.delete(lost ?? "");
+
+      const e = uninstallEstate({ boundStorage: true, historicalReads: absent });
+      expect(e.decommissionRef).not.toBe(earlier.decommissionRef);
+      e.guard.unread = true;
+      for (const attempt of ["first", "second"]) {
+        const held = await run(e, files);
+        const text = held.printed.join("\n");
+        expect(held.r, `${attempt}: ${text.slice(-3000)}`).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+        expect(text).not.toContain("Uninstall finished.");
+      }
+      expect(e.stacks.size).toBe(0);
+      expect(beside()).toHaveLength(1);
+      expect(beside()).not.toContain(lost);
+
+      e.guard.unread = false;
+      const done = await run(e, files);
+      expect(done.r, done.printed.join("\n")).toEqual({ exit: 0, code: null });
+    },
+  );
+
+  it.each([
+    ["is gone", "StackSetNotFoundException"],
+    ["still stands", undefined],
+  ] as const)("asks for Defend's StackSet by its own name when it %s", async (_name, answer) => {
+    const e = estateWith("member-defend", answer);
+    const result = await run(e);
+    const step = result.progress?.steps.find((s) => s.action === "delete_stackset_instances");
+    expect(step?.target).toBe("wardensec-member-defend");
+    const text = result.printed.join("\n");
+    expect(text).not.toContain("ManagementAccountAct");
+    if (answer === undefined) {
+      expect(result.r.code, text).toBe("UNINSTALL_STEP_FAILED");
+      expect(step).toMatchObject({ status: "failed", code: "MemberDefendStands" });
+      expect(text).toContain("The administrator of wardensec-member-defend deletes its instances");
+      expect(e.stacks.has("wardensec-hub")).toBe(true);
+    } else expect(result.r, result.printed.slice(-14).join("\n")).toEqual({ exit: 0, code: null });
+  });
+});
 
 it("keeps only the stopped journal's approved cluster add-on and gives optional removal", async () => {
   const install = "abcd2345";

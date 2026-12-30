@@ -76,8 +76,35 @@ export function selectedReadKey(
 }
 
 /**
- * Family names the forwarders never carry: read-only calls (CloudTrail `readOnly: true`) and S3 data events, which the
- * member rule's `readOnly: [false, absent]` pattern drops.
+ * CloudTrail categories the lane never keeps. A trail that records S3 data events puts every object write on the bus,
+ * the lane's own writes to the state bucket included: storing one would make the next.
+ */
+const UNCARRIED_CATEGORIES = ["Data", "NetworkActivity"] as const;
+
+/**
+ * The hub rules' `eventCategory` filter (LaneInRule, IntakeRule, OrderWideRule). A record that names no category is
+ * kept, so a sign-in never depends on the field.
+ */
+export const MANAGEMENT_ONLY = [{ "anything-but": UNCARRIED_CATEGORIES }, { exists: false }] as const;
+
+/**
+ * Whether MANAGEMENT_ONLY drops this category. The lane drain asks the same question of what reaches its queue, and
+ * the verifier's intake refuses the same categories (verifier/intake/authentic.ts): an event the intake indexed and the
+ * drain dropped would read as a suppressed lane.
+ */
+export function uncarriedCategory(category: unknown): boolean {
+  return (UNCARRIED_CATEGORIES as readonly unknown[]).includes(category);
+}
+
+/** A cheap first look: whether a message's text names an uncarried category anywhere. */
+export function mentionsUncarriedCategory(body: string): boolean {
+  return UNCARRIED_CATEGORIES.some((c) => body.includes(`"${c}"`));
+}
+
+/**
+ * Family names the lane never carries: read-only calls (CloudTrail `readOnly: true`), which the forwarders'
+ * `readOnly: [false, absent]` pattern drops, and S3 data events. An object write is no read, so the forwarders do pass
+ * it on, and the hub bus's rules and the lane drain drop it (MANAGEMENT_ONLY).
  */
 export const LANE_UNCARRIED_NAMES: readonly string[] = Object.freeze([
   // ember_probe: secret and parameter reads, and the role assumption a decoy key makes.
@@ -192,6 +219,7 @@ export const WRITE_NAMES: readonly string[] = Object.freeze([
   "CreateStack",
   "CreateStackSet",
   "CreateTrainingJob",
+  "CreateTrustedEntitySet",
   "CreateUser",
   "CreateUserPoolClient",
   "DeactivateMFADevice",
@@ -238,6 +266,7 @@ export const WRITE_NAMES: readonly string[] = Object.freeze([
   "DisableRule",
   "DisableSecurityHub",
   "DisassociateFromAdministratorAccount",
+  "DisassociateFromMasterAccount",
   "DisassociateMembers",
   "EnableSerialConsoleAccess",
   "ExecuteChangeSet",
@@ -319,6 +348,7 @@ export const WRITE_NAMES: readonly string[] = Object.freeze([
   "UpdateStackSet",
   "UpdateStandardsControl",
   "UpdateTrail",
+  "UpdateTrustedEntitySet",
   "UpdateUserPool",
   "UpdateUserPoolClient",
   "VerifyDomainIdentity",

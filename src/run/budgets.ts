@@ -98,6 +98,12 @@ export const OP_BUDGETS = {
   // detector's imports).
   nameform_ops: 2_000_000,
 } as const satisfies Record<string, number>;
+
+// How graph_ops is divided, so no phase of the graph step can spend another's. The Kubernetes edges are drawn first and
+// spend at most their share; the search's share is held back from the AWS edges, which may spend all the rest. What the
+// edges leave goes to the search.
+export const GRAPH_OP_SHARES = { k8s_edges: 0.1, search: 0.2 } as const;
+
 export const OP_BUDGET_IDS = [
   "graph_ops",
   "glob_ops",
@@ -105,6 +111,20 @@ export const OP_BUDGET_IDS = [
   "phase_b_rows",
   "nameform_ops",
 ] as const satisfies readonly (keyof typeof OP_BUDGETS)[];
+
+// Software and image read limits for the full scan (run/vuln-sources.ts); ECR calls scale with running images.
+export const SOFTWARE_READ = {
+  calls: 200,
+  calls_per_running_image: 4,
+  calls_max: 5_000,
+  regions_at_once: 32,
+  waiting_ms: 4_000,
+  inspector_window_pages: 10_000,
+} as const;
+
+export function imageReadCalls(running: number): number {
+  return Math.min(SOFTWARE_READ.calls_max, SOFTWARE_READ.calls + SOFTWARE_READ.calls_per_running_image * running);
+}
 
 // Each step's wall, once. The step budgets below and the steps registry (run/steps/registry.ts) both read it, so a wall
 // is never written twice.
@@ -146,10 +166,7 @@ export const STEP_WALL_MS = {
   exit: null,
 } as const satisfies Readonly<Record<StepName, number | null>>;
 
-// The full scan's collection wall: it runs once a day and reads every region's 25-hour event window, whose busiest
-// region's write sample alone takes 250 s for a thousand writes an hour after the first wave. The hourly check keeps
-// STEP_WALL_MS.collect_aws. Its start delay (run/start-delay.ts) is shortened by the same five minutes, so a scheduled
-// full scan's delay and walls still end inside the Job's deadline.
+// Daily full scan reads a 25-hour window per region; start-delay.ts trims five minutes to keep the same deadline.
 export const FULL_SCAN_COLLECT_WALL_MS = 15 * MINUTE;
 
 // The scan's limits are the run's, read from its fold (collectors/budget.ts scanLimits), never from config.yaml.

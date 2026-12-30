@@ -1,5 +1,8 @@
+import { timing } from "../../authority/kernel/classes.js";
 import type { FoldState } from "../../authority/kernel/fold.js";
+import type { GateCode } from "../../gate/codes.js";
 import type { AdoptionJournalView } from "../../gate/journal.js";
+import { type AdoptionWait, adoptionWait, signedLast, WAIT_WORDS } from "../../gate/release-return.js";
 import { hubWatchOrganization } from "../../install/hub-names.js";
 import type { ALARM_TOKENS } from "../../obs/labels.js";
 import { ROOT_TRUST_HINT, releaseCommand } from "../../release/command.js";
@@ -56,16 +59,47 @@ export const INSTALL_PAGE = Object.freeze({
     uninstall: "Signed removal plan and surviving resources.",
   }),
   health_evidence: "Health evidence",
-  version_unread: failureCopy`Could not read the ledger for the release comparison. The comparison is incomplete. Check the console log for the release read.`,
+  version_unread: failureCopy`Could not read the signed record for the release comparison. The comparison is incomplete. Check the console log for the release read.`,
   // the release's own software list matched against the advisories.
   self_vulns_title: "Known vulnerabilities in this Warden release",
   bad_window: "This page takes one query value, window, which is one of 24h, 7d, 30d, 90d or 365d.",
 } as const);
 
+type ReturnHeld =
+  | "updating"
+  | "stuck"
+  | "settings"
+  | "floor"
+  | "order"
+  | "plan"
+  | "superseded"
+  | "recheck"
+  | AdoptionWait;
+
 /** Install › Version: what the gate did with the newest adoption, from its journal. */
 export const ADOPTION_WORDS = Object.freeze({
   unread: failureCopy`Could not read a release delivery or running-workload check from the install service. The delivery check did not confirm the running release. Check the latest upgrade in the install service log.`,
   applying: (v: string) => `The install service has not confirmed delivery of ${v}.`,
+  return_held: (v: string, why: ReturnHeld) =>
+    `The return to ${v} is held, and nothing of it was sent. ${
+      why === "updating"
+        ? "The console stack, wardensec-ecs, is still being updated. The return goes on when that update completes."
+        : why === "stuck"
+          ? "The console stack, wardensec-ecs, rolled back or failed, and the older release stops there. Adopt the newer release again."
+          : why === "settings"
+            ? "The older release cannot read a setting or a record that the newer one wrote. Adopt the newer release again."
+            : why === "floor"
+              ? "The release that runs now does not allow a return this far back. Adopt the newer release again."
+              : why === "order"
+                ? "The older release reads adoptions in the order they were signed, and here that order ends at another one. Adopt the newer release again. Then approve the return again."
+                : why === "plan"
+                  ? "The older release takes its deployment plan from the approval that was signed last, and this plan was approved in another one. Adopt the newer release again. Then approve the return again."
+                  : why === "superseded"
+                    ? "Another adopted release is in force now, so this return does not go ahead."
+                    : why === "recheck"
+                      ? "What held it at the last check may be over. The install service judges the return again on its next run, and it runs every 15 minutes. Wait for that check before you sign another adoption."
+                      : WAIT_WORDS[why]
+    }`,
   delivered: (v: string, evidence: string) =>
     `${v} was delivered. The install service could not yet confirm it is running from ${evidence}.`,
   watching: (v: string, evidence: string) =>
@@ -94,7 +128,7 @@ export const ADOPTION_WORDS = Object.freeze({
 /** Install › AWS checks: the guided steps, each with a read-only Check. */
 export const CHECK_WORDS = Object.freeze({
   lane_access: "Bedrock access",
-  lane_probe: "The scanner checks each signed lane with one billed probe per revision.",
+  lane_probe: "The scanner checks each signed AI check with one billed probe per revision.",
   review_probes: "Review probes",
   lede: "Steps only your AWS administrator can take. Check asks Warden's read-only checks function; it changes nothing.",
   titles: {
@@ -149,6 +183,7 @@ export const CHECK_WORDS = Object.freeze({
 
 /** Install › Door: each person's sign-in at the door, as the install gate left it. */
 export const DOOR_WORDS = Object.freeze({
+  read_again: "Read the sign-ins again",
   other_unread: failureCopy`Other sign-ins could not be read. The sign-in status request failed. Check the user directory and reload Sign-ins.`,
   first_sign_in: "At first sign-in, set a new password and an authenticator app.",
   owner: "The setup sign-in (the owner address typed at setup)",
@@ -209,7 +244,7 @@ export const PLACEMENT_WORDS = Object.freeze({
   ] as const,
   signed: "Set by approvers",
   release_default: "The install's value; no approver has changed it.",
-  unread: failureCopy`The ledger could not be read. Sign-in details are incomplete. Check the console log for the roster read.`,
+  unread: failureCopy`The signed record could not be read. Sign-in details are incomplete. Check the console log for the roster read.`,
   unverified: "The install service has not verified this signed value in the stack.",
   delivery_setup: "The install service applies every release.",
   delivery_gitops: "Your pipeline applies the workloads; the install service applies the rest.",
@@ -230,7 +265,7 @@ export const SETUP_WORDS = Object.freeze({
   bucket_denied:
     "The console's AWS role cannot read the state bucket. That is part of the install, not a setting: the install's own recovery puts it back.",
   not_pushed: (answer: string) => `The last run did not push: its destination answered ${answer}.`,
-  no_signer: "Nobody can sign on the older decision ledger. Approvers sign changes on the Ledger page.",
+  no_signer: "Nobody can sign on the older record of decisions. Approvers sign changes on the Ledger page.",
   no_keeper: "No approver can sign: none holds a live passkey. An approver adds one under Settings, People.",
   suspended: (schedule: string) =>
     `The schedule ${schedule} is suspended, so no run will start. No signed setting paused it.`,
@@ -262,9 +297,9 @@ export const SELF_VULN_WORDS = Object.freeze({
 });
 
 export const VERDICT_WORDS = Object.freeze({
-  unread: failureCopy`Warden cannot tell whether it is watching. The scan supplied no usable telemetry for a health verdict. Check the latest run and reload Install.`,
+  unread: failureCopy`Warden does not know whether it is watching. The scan supplied no usable telemetry for a health result. Check the latest run and reload Install.`,
   failed: (at: number) =>
-    failureCopy`The health verdict read failed at ${dateTimeWords(at)}. Current health is unknown.`,
+    failureCopy`The read of the health result failed at ${dateTimeWords(at)}. Current health is unknown.`,
   read_failure: (
     run: string,
     finished: string,
@@ -273,22 +308,22 @@ export const VERDICT_WORDS = Object.freeze({
   ): string => {
     const source = `The scan telemetry for run ${run}, which finished ${finished},`;
     if (result === "unreadable")
-      return `Health verdict unavailable. ${source} could not be read because the storage request failed at ${checked}. Check access to the run record and retry.`;
+      return `Health result unavailable. ${source} could not be read because the storage request failed at ${checked}. Check access to the run record and retry.`;
     const reason = result === "missing" ? "is missing" : "could not be verified";
-    return `Health verdict unavailable. ${source} ${reason} when the console checked at ${checked}. The health result is unconfirmed. Check the run record in the state bucket.`;
+    return `Health result unavailable. ${source} ${reason} when the console checked at ${checked}. The health result is unconfirmed. Check the run record in the state bucket.`;
   },
   chains_measure: "Whether scan records and signed decisions verify.",
   tile_source: (source: string, age: string): string => `${source} · ${age}`,
-  read_alarm: "See wardensec-verdict-read-failed in CloudWatch for the scanner’s verdict read.",
+  read_alarm: "See wardensec-verdict-read-failed in CloudWatch for the scanner’s read of the result.",
   verdict_source: "Health evaluation",
   scan_source: "Full scan record",
   license_source: "License read",
   scan_finished: "Full scan finished",
   scan_finished_source: (age: string): string => `full scan that finished ${age}`,
-  none: "No health verdict has been recorded. Runs shows which scans have started or finished.",
+  none: "No health result has been recorded. Runs shows which scans have started or finished.",
   /** The first full scan running: Now's own headline, then when the first verdict comes. */
   starting: (since: string, span: string): string =>
-    `${START_WORDS.headline(since, span)} The first health verdict is written when it ends.`,
+    `${START_WORDS.headline(since, span)} The first health result is written when it ends.`,
   outside: (pill: string): string =>
     `Alerts and status checks outside the console carry only the word "${pill}", never what Warden found, so nothing about your accounts leaves the console.`,
   /** Said when the newest read names nothing it could not see. */
@@ -360,7 +395,7 @@ export const HEALTH_ROW_WORDS = Object.freeze({
   running_since: (since: string) => `since ${since}`,
   /** Needs a person while the first full scan runs: nothing has failed, and the first verdict judges the rest. */
   starting:
-    "Nothing has failed. What needs a person is judged by the first health verdict, written when the first full scan ends.",
+    "Nothing has failed. What needs a person is judged by the first health result, written when the first full scan ends.",
   // Warden's own informational notes below high, listed under the rows: each opens its own page.
   own_notes: (n: number, by: readonly string[] = [], above = 0) =>
     `Warden's checks on itself: ${n} ${n === 1 ? "row" : "rows"} open${by.length === 0 ? "" : ` (${by.join(", ")})`}. They are about Warden, not your accounts, and no count of your findings includes them.${above === 0 ? "" : ` ${above === n ? (n === 1 ? "It is" : "Each is") : `${above} ${above === 1 ? "is" : "are"}`} listed above${above === n ? "" : "; the rest are here"}.`}`,
@@ -375,14 +410,14 @@ export const HEALTH_ROW_WORDS = Object.freeze({
   unread_rows: (labels: readonly string[]) =>
     `The newest full scan could not read ${labels.length === 1 ? "this setting" : `these ${labels.length} settings`}, so it is not counted as held: ${labels.join(", ")}. The scan returned incomplete settings. Review the missing reads in Runs.`,
   defend_sweep_not_due: {
-    setup: "Defend is being set up: its verifier has not made its first healthy sweep yet.",
+    setup: "Defend is being set up: its verifier has not made its first healthy check yet.",
     reported: (by: string) =>
-      `Defend's verifier has reported; Warden's newest read found no healthy sweep yet. Each change check reads it again; one that starts after ${by} and still finds no healthy sweep makes this a Look.`,
+      `Defend's verifier has reported; Warden's newest read found no healthy check yet. Each change check reads it again; one that starts after ${by} and still finds no healthy check makes this a Look.`,
   },
   defend_sweep_look: {
     window:
-      "Defend's verifier had made no healthy sweep when Warden last read it, and Defend's two hours to finish deploying have passed.",
-    late: "Defend's verifier has reported, and a check that started more than 15 minutes later still found no healthy sweep.",
+      "Defend's verifier had made no healthy check when Warden last read it, and Defend's two hours to finish deploying have passed.",
+    late: "Defend's verifier has reported, and a check that started more than 15 minutes later still found no healthy check.",
   },
   // One partial full scan whose reads went missing, said once: its run state, its missed reads and a scope read in part.
   partial_reads: "The newest full run did not read everything: some of its reads did not complete.",
@@ -429,7 +464,7 @@ export const HEALTH_ROW_WORDS = Object.freeze({
 
 /** What each dead-man alarm counts, as a person says it: the runs whose stopping it pages on. */
 export const DEADMAN_COUNTS = Object.freeze({
-  deadman_anchor: "runs reaching the ledger",
+  deadman_anchor: "runs that wrote their run record",
   deadman_full: "full scans",
   deadman_log: "change checks",
   defend_deadman: "Defend's verifier checks",
@@ -448,7 +483,7 @@ export const ALARM_STARTING = (alarm: keyof typeof DEADMAN_COUNTS): string =>
  */
 export const ALARM_MEANING: Readonly<Record<(typeof ALARM_TOKENS)[number], string>> = Object.freeze({
   deadman_anchor:
-    "No run has reached the ledger in time, so nothing has looked at your accounts since. See Runs for the newest scan.",
+    "No run has written its run record in time, so nothing has looked at your accounts since. See Runs for the newest scan.",
   deadman_full:
     "No full scan has finished on time, so nothing has looked at your accounts since the last one. See Runs for the newest scan.",
   deadman_log:
@@ -478,7 +513,44 @@ export const ALARM_MEANING: Readonly<Record<(typeof ALARM_TOKENS)[number], strin
   export_off_pattern: "An export is sending in a way it was not set up to. Check the exports under Settings.",
 });
 
-export function adoptionWords(a: AdoptionJournalView | null, state: FoldState | null, hosting?: "ecs"): string {
+/** The codes the install service holds a return with (gate/release-return.ts); no other delivery carries them. */
+const RETURN_HELD: Partial<Record<GateCode, ReturnHeld>> = {
+  GATE_STACK_IN_PROGRESS: "updating",
+  GATE_STACK_STUCK: "stuck",
+  ROLLBACK_SCHEMA: "settings",
+  ROLLBACK_BELOW_FLOOR: "floor",
+  GATE_NEEDS_ADOPTION: "order",
+};
+
+/** Why the install service holds this delivery, when it is a return it holds. */
+export const returnHeldBy = ({ phase, code }: AdoptionJournalView["adoption"]) =>
+  phase === "applying" && code !== null ? RETURN_HELD[code] : undefined;
+
+/**
+ * Why a return is held for another adoption, told from the ledger at `now_ms`: the code alone does not say which. The
+ * install service judged an earlier ledger, so what it held for can be over. A new approval is asked for only when this
+ * ledger itself calls for one: the return is in force, no adoption can still take effect, and the older release would
+ * bind another release or take its plan from another approval than the one the install service carried out. An approval
+ * that took effect after that run may be the one it carries out next, so that run has to come first.
+ */
+function heldByAdoption({ at_ms, adoption }: AdoptionJournalView, state: FoldState | null, now_ms: number): ReturnHeld {
+  const adopted = state?.trust.adopted;
+  if (state === null || !adopted) return "recheck";
+  if (adopted.release_sha256 !== adoption.release_sha256) return "superseded";
+  const wait = adoptionWait(state, now_ms);
+  if (wait !== null) return wait;
+  if (signedLast(state)?.release_sha256 !== adoption.release_sha256) return "order";
+  const last = signedLast(state, adoption.release_sha256);
+  const judged = (last?.effective_at ?? 0) + timing("settle_s") * 1000 <= at_ms;
+  return last?.body_sha256 !== adoption.record_sha256 && judged ? "plan" : "recheck";
+}
+
+export function adoptionWords(
+  a: AdoptionJournalView | null,
+  state: FoldState | null,
+  now_ms: number,
+  hosting?: "ecs",
+): string {
   const versionOf = (sha: string): string =>
     state?.install_records.adoptions.find((x) => x.release_sha256 === sha)?.version ?? `release ${sha.slice(0, 12)}`;
   if (a === null) return ADOPTION_WORDS.unread;
@@ -491,8 +563,11 @@ export function adoptionWords(a: AdoptionJournalView | null, state: FoldState | 
       : `Could not verify delivery now. Run \`${releaseCommand("upgrade", undefined, [], "<release>")}\` again. ${ROOT_TRUST_HINT}`;
   if (a.proofDetail) return a.proofDetail;
   switch (j.phase) {
-    case "applying":
-      return ADOPTION_WORDS.applying(v);
+    case "applying": {
+      const held = returnHeldBy(j);
+      if (held === undefined) return ADOPTION_WORDS.applying(v);
+      return ADOPTION_WORDS.return_held(v, held === "order" ? heldByAdoption(a, state, now_ms) : held);
+    }
     case "delivered":
       return j.code === "GATE_ADOPT_DIGEST_EVIDENCE_MISSING"
         ? ADOPTION_WORDS.missing_release_evidence(v)
@@ -532,13 +607,14 @@ export const TILE_DEST = Object.freeze({
 
 /** Who answers a health read that failed, what corrects it, and when it is tried again. */
 export const HEALTH_UNREAD_WORDS = Object.freeze({
-  owner: "Health was not read, so the console cannot say what needs a person. The verdict request failed. Check Runs.",
-  short: "Health not read. No usable verdict returned. Reload Health.",
+  owner:
+    "Health was not read, so the console cannot say what needs a person. The request for the result failed. Check Runs.",
+  short: "Health not read. No usable result came back. Reload Health.",
   verdict:
-    "The scanner writes each full scan's telemetry record, and this console reads it again on reload. If the scanner's own verdict check fails or stops arriving, wardensec-verdict-read-failed pages Pager; the alarm does not name the cause.",
-  read: "The console's own read of the health record failed. Reload to read it again; if it keeps failing, check the console log and the health verdict runbook.",
+    "The scanner writes each full scan's telemetry record, and this console reads it again on reload. If the scanner's own check of the result fails or stops arriving, wardensec-verdict-read-failed pages Pager; the alarm does not name the cause.",
+  read: "The console's own read of the health record failed. Reload to read it again; if it keeps failing, check the console log and the health result runbook.",
   act: {
-    text: "Troubleshoot an unreadable health verdict",
+    text: "Troubleshoot an unreadable health result",
     href: "/runbooks/R-obs-run#the-health-verdict-could-not-be-read",
   },
 });

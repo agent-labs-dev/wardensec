@@ -61,6 +61,10 @@ export const TITLES = {
   INSPECTOR_OFF: "Amazon Inspector was turned off",
 } as const;
 
+// A topic's own policy or key decides who may publish to it: either one, replaced, mutes a pager that still exists.
+const TOPIC_WRITE = "SetTopicAttributes";
+const MUTING_ATTRIBUTES: ReadonlySet<string> = new Set(["Policy", "KmsMasterKeyId"]);
+
 const CHECKS: readonly CheckDecl[] = [
   {
     id: V024_CHECKS.alert_cut,
@@ -77,7 +81,14 @@ const CHECKS: readonly CheckDecl[] = [
   },
   { id: V024_CHECKS.flood, mode: "log", needs: ["ev:alert_cut"], titles: [TITLES.ALERT_CUT_FLOOD] },
   { id: V024_CHECKS.direct, mode: "log", needs: ["ev:deploy"], titles: [TITLES.DEPLOY_ROLE_DIRECT_USE] },
-  { id: V024_CHECKS.self, mode: "log", needs: ["ev:alarm_path"], titles: [TITLES.SELF_ALARM_PATH_CUT] },
+  {
+    id: V024_CHECKS.self,
+    mode: "log",
+    needs: ["ev:alarm_path"],
+    // Topic attributes are read under exposure: without them the rest of the alarm path is still judged.
+    optional: [`ev:exposure/${TOPIC_WRITE}`],
+    titles: [TITLES.SELF_ALARM_PATH_CUT],
+  },
   // The posture half: a state check on the full run's config.recorder records; the hourly run does not read it.
   { id: V024_CHECKS.recorder, mode: "state", needs: ["config.recorder"], titles: [TITLES.RECORDER_OFF] },
   // INSPECTOR_OFF: Inspector turned off where it was on, read across two runs from insp.status.
@@ -355,7 +366,10 @@ function ownTargets(e: EventRecord, own: NonNullable<RuleCtx["run"]["self_alarm_
   return targets === 0 ? null : { targets, alarms, topics, rules, log_groups: logGroups };
 }
 
-const ALARM_PATH: ReadonlySet<string> = new Set(EVENT_FAMILIES.alarm_path);
+function onAlarmPath(e: EventRecord): boolean {
+  if (key(e) === `sns.amazonaws.com|${TOPIC_WRITE}`) return MUTING_ATTRIBUTES.has(str(e, "attributeName") ?? "");
+  return familyOf(e.event_source, e.event_name) === "alarm_path";
+}
 
 function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Finding[] {
   const groups = new Map<string, Group>();
@@ -371,8 +385,8 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>): Fin
     }
     if (e.error_code !== undefined) continue;
     const ownWrite = e.principal.wd_own === true;
-    if (own !== undefined && live.has(V024_CHECKS.self) && ALARM_PATH.has(e.event_name) && !ownWrite) {
-      const targets = familyOf(e.event_source, e.event_name) === "alarm_path" ? ownTargets(e, own) : null;
+    if (own !== undefined && live.has(V024_CHECKS.self) && !ownWrite) {
+      const targets = onAlarmPath(e) ? ownTargets(e, own) : null;
       if (targets !== null)
         addTo(groups, calls, { check: V024_CHECKS.self, service: false, actor: e, ...scope }, e, targets);
     }
@@ -549,15 +563,29 @@ function inspectorFindings(rule: Rule, ctx: RuleCtx): Finding[] {
   const out: Finding[] = [];
   const records = [...ctx.snapshot.byKind("insp.status")].sort((a, b) => (a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0));
   for (const record of records) {
-    const change = ctx.diff.byEid(record.eid);
-    if (change === undefined || change.kind !== "CHANGED") continue;
+    const diff = ctx.diff.byEid(record.eid);
+    const change = diff?.kind === "CHANGED" ? diff : undefined;
+    // The change is seen on one run only: the open row stands until each service it named reads ENABLED. One on its way
+    // on or off, or whose state is not known, is not on.
+    const open = ctx.history.baseline.find(
+      (b) =>
+        b.rule_id === RULE_ID &&
+        b.facts.check === V024_CHECKS.inspector &&
+        b.state !== "RESOLVED" &&
+        b.account === record.source.account &&
+        b.region === record.source.region,
+    );
+    if (change === undefined && open === undefined) continue;
     const facts: Facts = { check: V024_CHECKS.inspector };
     let services = 0;
     const fields: FieldPath[] = [];
     for (const [service, fact] of INSPECTOR_SERVICES) {
       const path = `material.${service}`;
-      const wasOn = change.changed_paths.some((p) => p.path === path && p.from_hash === WAS_ENABLED);
-      const isOff = wasOn && INSPECTOR_OFF_STATES.has(record.material[service]);
+      const now = record.material[service];
+      const turnedOff =
+        change?.changed_paths.some((p) => p.path === path && p.from_hash === WAS_ENABLED) === true &&
+        INSPECTOR_OFF_STATES.has(now);
+      const isOff = turnedOff || (open?.facts[fact] === true && now !== "ENABLED");
       facts[fact] = isOff;
       if (isOff) {
         fields.push(path);
@@ -618,7 +646,7 @@ export const V024: Rule = {
     "config.recorder",
     "insp.status",
   ],
-  eventWatch: [...new Set([...EVENT_FAMILIES.alert_cut, ...EVENT_FAMILIES.alarm_path])],
+  eventWatch: [...new Set([...EVENT_FAMILIES.alert_cut, ...EVENT_FAMILIES.alarm_path, TOPIC_WRITE])],
   checkFact: "check",
   checks: CHECKS,
   // The recorder stopped and Inspector switched off: a detector cut, as the event checks' are.

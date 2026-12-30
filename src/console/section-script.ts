@@ -1,0 +1,3 @@
+/** Sends an old link to a place on the long Settings page to its section. `data` comes from pages/settings/lines.ts. */
+export const sendToSection = (data: string): string =>
+  `(function(){var id='';try{id=decodeURIComponent((location.hash||'').slice(1));}catch(e){}if(!id)return;var d=${data};var has=function(o,k){return Object.prototype.hasOwnProperty.call(o,k);};var row=id.replace(/-change$/,'');var s=has(d.pages,id)?id:has(d.rows,row)?d.rows[row]:'';for(var i=0;!s&&i<d.starts.length;i++)if(id.indexOf(d.starts[i][0])===0)s=d.starts[i][1];if(s&&has(d.pages,s))location.replace(d.pages[s]+'#'+encodeURIComponent(id));})();`;

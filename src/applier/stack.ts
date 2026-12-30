@@ -34,18 +34,41 @@ export interface StackArtifact {
   readonly version: string;
 }
 
+/** The one CREATE proposal of a vacant stack, once it is known that it will not run. */
+export interface FailedProposal {
+  readonly arn: string;
+  readonly changeSetName: string;
+  readonly stackId: string;
+  /** What closes the approval: CloudFormation could not make the proposal, or it holds an unapproved change. */
+  readonly code: "APPLIER_CHANGE_SET_FAILED" | "APPLIER_CHANGE_SET_REFUSED";
+}
+
 export interface StackWriter {
   readonly reviewedWebhookHosts?: string;
+  /** The approval is a signed release: its template may change only the outputs of this stack. */
+  readonly releaseDeployment?: boolean;
   readonly deployRoleArn?: string;
   readonly cfn: CfnPort;
   readonly clock: Clock;
   readonly artifactRegion: string;
   readonly proposalNonce?: Buffer;
   readonly newProposalNonce?: Random;
-  readonly reconcileVacantCreate?: (input: CreateChangeSetInput) => Promise<{ arn: string; stackId: string }>;
+  /** Present only for a vacant stack, whose CREATE is sent once. */
+  readonly vacantCreate?: {
+    readonly reconcile: (input: CreateChangeSetInput) => Promise<{ arn: string; stackId: string }>;
+    /** Records the proposal that cannot run. It returns only after the record reads back. */
+    readonly recordFailure: (proposal: FailedProposal) => Promise<void>;
+  };
   readonly stillApproved: () => Promise<boolean>;
   readonly execute: (changeSetArn: string, stackName: string) => Promise<void>;
 }
+
+/**
+ * `failed`: the one CREATE of a vacant stack could not run, and its proposal is deleted. Nothing can be sent again.
+ * `undeclared`: the change set held a change the approval does not cover, and it is deleted.
+ * Both end the approval. The caller closes it once the deploy window is sealed, because sealing needs the approval.
+ */
+export type StackResult = "applied" | "unchanged" | "refused" | "failed" | "undeclared";
 
 export class StackSendDeclined extends Error {
   constructor(readonly rejection: AwsError) {
@@ -63,6 +86,13 @@ export async function executeApprovedChangeSet(
   await request();
 }
 
+/** Deletes the recorded proposal of a vacant stack, or finds it deleted. */
+export async function discardFailedProposal(cfn: CfnPort, failed: FailedProposal): Promise<StackResult> {
+  const discarded = await discardChangeSet(cfn, failed.arn, failed.changeSetName, "applier", failed.stackId);
+  if (discarded !== "deleted" && discarded !== "gone") return "refused";
+  return failed.code === "APPLIER_CHANGE_SET_REFUSED" ? "undeclared" : "failed";
+}
+
 /** Only called after the signed path has claimed a verified intent for this stack. */
 export async function applyVerifiedStack(
   writer: StackWriter,
@@ -70,8 +100,7 @@ export async function applyVerifiedStack(
   artifact: StackArtifact,
   neverReplace: readonly string[],
   acceptChanges?: (rows: readonly ChangeLine[], evidence: CfnPlanResult) => boolean,
-  consumeRefusal?: () => Promise<void>,
-): Promise<"applied" | "unchanged" | "refused"> {
+): Promise<StackResult> {
   if (
     intent.target.kind !== "stack" ||
     !REGION.test(writer.artifactRegion) ||
@@ -112,11 +141,11 @@ export async function applyVerifiedStack(
     getStackTemplate: writer.cfn.getStackTemplate.bind(writer.cfn),
     getTemplate: writer.cfn.getTemplate.bind(writer.cfn),
     executionOf: writer.cfn.executionOf.bind(writer.cfn),
-    deleteChangeSet: (arn) =>
+    deleteChangeSet: (arn, stackId) =>
       guardedCloudFormationSend({
         operation: "DeleteChangeSet",
         target: arn,
-        send: () => writer.cfn.deleteChangeSet(arn),
+        send: () => writer.cfn.deleteChangeSet(arn, stackId),
         read: async () => ((await writer.cfn.executionOf(arn)) === "gone" ? { accepted: undefined } : null),
         sleep: (ms) => writer.clock.sleep(ms),
       }),
@@ -140,11 +169,11 @@ export async function applyVerifiedStack(
           throw error;
         if (cloudFormationPreEffectRefusal(error)) throw error;
         if (
-          writer.reconcileVacantCreate &&
+          writer.vacantCreate &&
           input.ChangeSetType === "CREATE" &&
           (ambiguousCloudFormationReply(error) || error instanceof CloudFormationOutcomeUnknown)
         )
-          return writer.reconcileVacantCreate(input);
+          return writer.vacantCreate.reconcile(input);
         // A lost reply can leave a proposal. Resolve the same unpredictable name on the exact stack with
         // bounded reads, and let planStack check the held template and every parameter before it can be used.
         // No proposal found by those reads: the send's own error stands, as before.
@@ -195,28 +224,43 @@ export async function applyVerifiedStack(
   if (arn === null || changeSetName === null || !arn.startsWith(arnPrefix) || !isApplierChangeSet(arn, changeSetName)) {
     return "refused";
   }
+  // The CREATE of a vacant stack is sent once. A later call continues its proposal, so only a final answer deletes it.
+  const sentOnce = writer.vacantCreate !== undefined;
+  if (sentOnce && planned.refusals.some((issue) => issue.code === "GATE_EXECUTE_PENDING")) return "refused";
   const matches = planned.refusals.length === 0 && (acceptChanges?.(planned.changes, planned) ?? true);
-  // WebhookHosts changes only a hub output. A verified, executable proposal can have zero resource rows.
+  // WebhookHosts changes only a hub output, and a release can change only the outputs of a stack. A verified,
+  // executable proposal can then have zero resource rows.
   // The failed "no changes" response has no verified template and must never reach execution.
   const outputOnly =
     matches &&
     planned.changes.length === 0 &&
-    name === STACK_NAMES.hub &&
-    writer.reviewedWebhookHosts !== undefined &&
-    writer.reviewedWebhookHosts === intent.parameters.WebhookHosts &&
+    (writer.releaseDeployment === true ||
+      (name === STACK_NAMES.hub &&
+        writer.reviewedWebhookHosts !== undefined &&
+        writer.reviewedWebhookHosts === intent.parameters.WebhookHosts)) &&
     planned.template.matched !== null &&
     (await writer.cfn.executionOf(arn)) === "AVAILABLE";
   if (!matches || (planned.changes.length === 0 && !outputOnly)) {
-    if (
+    const undeclared =
       !matches &&
-      (planned.refusals.length === 0 || planned.refusals.some((issue) => issue.code === "GATE_CHANGE_UNDECLARED"))
-    )
-      await consumeRefusal?.();
-    const discarded = await discardChangeSet(writer.cfn, arn, changeSetName, "applier");
-    return matches && (discarded === "deleted" || discarded === "gone") ? "unchanged" : "refused";
+      (planned.refusals.length === 0 || planned.refusals.some((issue) => issue.code === "GATE_CHANGE_UNDECLARED"));
+    if (writer.vacantCreate) {
+      if (planned.stack_id === undefined) return "refused";
+      const code = undeclared ? "APPLIER_CHANGE_SET_REFUSED" : "APPLIER_CHANGE_SET_FAILED";
+      const failed = { arn, changeSetName, stackId: planned.stack_id, code } as const;
+      // The record comes first. If the applier stops after the delete, only the record can explain the absence.
+      await writer.vacantCreate.recordFailure(failed);
+      return discardFailedProposal(writer.cfn, failed);
+    }
+    const discarded = await discardChangeSet(writer.cfn, arn, changeSetName, "applier", planned.stack_id);
+    const deleted = discarded === "deleted" || discarded === "gone";
+    if (undeclared) return deleted ? "undeclared" : "refused";
+    // For a release, only CloudFormation's own answer "no changes" counts as unchanged.
+    if (writer.releaseDeployment === true && planned.template.matched !== null) return "refused";
+    return matches && deleted ? "unchanged" : "refused";
   }
   if (!(await writer.stillApproved())) {
-    await discardChangeSet(writer.cfn, arn, changeSetName, "applier");
+    if (!sentOnce) await discardChangeSet(writer.cfn, arn, changeSetName, "applier", planned.stack_id);
     return "refused";
   }
   try {
@@ -224,7 +268,7 @@ export async function applyVerifiedStack(
   } catch (error) {
     if (!(error instanceof AwsError)) throw error;
     if (error.code === "ApprovalChanged") {
-      await discardChangeSet(writer.cfn, arn, changeSetName, "applier");
+      if (!sentOnce) await discardChangeSet(writer.cfn, arn, changeSetName, "applier", planned.stack_id);
       return "refused";
     }
     if (

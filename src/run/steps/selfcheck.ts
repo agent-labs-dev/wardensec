@@ -8,15 +8,15 @@ import { type ProbeResult, probeTcp } from "../../net/http.js";
 import { type ClusterReads, sweepDied } from "../../obs/died.js";
 import { errorInfo } from "../../obs/errors.js";
 import { untrusted } from "../../obs/untrusted.js";
-import { StateStore } from "../../state/s3.js";
 import { sinkPinMismatch } from "../analyse.js";
 import { MirroredApiBudget, transportFor } from "../collect.js";
-import { type Composition, degrade } from "../composition.js";
+import { assertCollecting, type Composition, degrade } from "../composition.js";
 import { RUN_ACTIVE_DEADLINE_MS } from "../gate.js";
 import type { RunArtifacts, Stage, StepContext } from "../lifecycle.js";
 import { checkS3Path } from "../s3-path-check.js";
 import { scanRead, scanReadTrust } from "../scan-read.js";
 import { STATIC_REGIONS } from "../scope.js";
+import { runStateStore } from "../state-store.js";
 import { cadenceSelfSignal } from "../tick.js";
 import { ensureComposition, errorToken, type StageDeps } from "./common.js";
 
@@ -38,7 +38,7 @@ async function sweepStoppedRuns(ctx: StepContext, c: Composition, deps: StageDep
     const hub = await scanReadTrust("hub_session", () => ctx.broker.hub());
     const s3 =
       deps.state?.(ctx, hub).s3 ?? ctx.clients.client("s3", { account: hub.account, region: ctx.run.home_region });
-    const base = new StateStore({ s3, bucket: config.state.bucket, instance_id: config.instance_id, log: ctx.log });
+    const base = runStateStore(ctx, s3);
     const ns = config.namespace;
     const list = async (path: string): Promise<unknown[] | null> => {
       const transport = await transportFor(ctx, c, deps);
@@ -59,7 +59,7 @@ async function sweepStoppedRuns(ctx: StepContext, c: Composition, deps: StageDep
       pods: () => list(`/api/v1/namespaces/${ns}/pods`),
     };
     const hostname = PodName.safeParse(ctx.run.env.HOSTNAME);
-    c.died = await sweepDied({
+    const died = await sweepDied({
       stores: RunProfile.options.map((p) => [p, base.withProfile(p)] as const),
       cluster,
       own: ctx.run.run_id,
@@ -69,7 +69,9 @@ async function sweepStoppedRuns(ctx: StepContext, c: Composition, deps: StageDep
       log: ctx.log,
       signal: ctx.signal,
     });
-    for (const d of c.died.started) {
+    assertCollecting(c);
+    c.died = died;
+    for (const d of died.started) {
       c.signals.push({
         code: "RUN_STOPPED",
         account: hub.account,
@@ -78,6 +80,7 @@ async function sweepStoppedRuns(ctx: StepContext, c: Composition, deps: StageDep
       });
     }
   } catch (e) {
+    assertCollecting(c);
     ctx.log.warn("died.sweep.unavailable", { error: errorInfo(e) });
   }
 }
@@ -91,8 +94,10 @@ async function raiseCadence(ctx: StepContext, c: Composition): Promise<void> {
   if (raised.length === 0) return;
   try {
     const hub = await scanReadTrust("hub_session", () => ctx.broker.hub());
+    assertCollecting(c);
     for (const s of raised) c.signals.push(cadenceSelfSignal(s, { account: hub.account, region: ctx.run.home_region }));
   } catch {
+    assertCollecting(c);
     // No hub session: the run fails at the steps that need one, and says so there.
   }
 }
@@ -182,6 +187,7 @@ async function checkS3PathStep(ctx: StepContext, a: RunArtifacts, c: Composition
     partition: config.partition,
     nodeGroup: () => scanNodeGroup(ctx, c, deps),
   });
+  assertCollecting(c);
   c.signals.push(...result.signals);
   a.receipts.push(result.receipt);
   if (result.gaps.length === 0) return true;
@@ -199,20 +205,23 @@ export function stage(deps: StageDeps): Stage {
     const c = ensureComposition(ctx, a, deps);
     let mismatch = false;
     try {
-      c.preflight = await c.sink.preflight();
+      const preflight = await c.sink.preflight();
+      assertCollecting(c);
+      c.preflight = preflight;
       // The sink's codes, written as their hashes.
       ctx.log.info("sink.preflight", {
-        tiers: Object.entries(c.preflight.tiers).map(([slug, t]) => ({
+        tiers: Object.entries(preflight.tiers).map(([slug, t]) => ({
           slug: untrusted(slug),
           ok: t.ok,
           codes: t.codes.map((code) => untrusted(code)),
           detail: t.detail === undefined ? null : untrusted(t.detail),
         })),
-        codes: c.preflight.codes.map((code) => untrusted(code)),
+        codes: preflight.codes.map((code) => untrusted(code)),
       });
-      mismatch = sinkPinMismatch(c.preflight.slack_pinned);
+      mismatch = sinkPinMismatch(preflight.slack_pinned);
       if (mismatch) ctx.log.warn("sink.identity.mismatch", {});
     } catch (e) {
+      assertCollecting(c);
       c.preflightError = errorToken(e);
       ctx.log.warn("sink.preflight.unavailable", { error: errorInfo(e) });
     }
@@ -223,6 +232,8 @@ export function stage(deps: StageDeps): Stage {
     } catch {
       result = "error";
     }
+    // This step may outlive its wall: past the close, what it still reads is no part of the run.
+    assertCollecting(c);
     const dropped = result === "timeout" || result === "unreachable";
     c.egressProbe = { host, result, dropped };
     // The probed host is written as its hash; the manifest records it in clear.
@@ -230,8 +241,10 @@ export function stage(deps: StageDeps): Stage {
     else ctx.log.warn("selfcheck.egress.open", { host: untrusted(host), result });
     ctx.log.warn("selfcheck.fingerprints.absent", {});
     await sweepStoppedRuns(ctx, c, deps);
+    assertCollecting(c);
     await raiseCadence(ctx, c);
     const pathComplete = await checkS3PathStep(ctx, a, c, deps);
+    assertCollecting(c);
     if (mismatch) {
       degrade(c, "DEGRADED", "SINK_PIN_MISMATCH");
       return { state: "DEGRADED", note: "SINK_PIN_MISMATCH" };

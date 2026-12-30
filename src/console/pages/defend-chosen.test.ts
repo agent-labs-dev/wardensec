@@ -3,6 +3,7 @@ import { fold } from "../../authority/kernel/fold.js";
 import { a17ReadbackRecord } from "../../authority/kernel/genesiscarry.js";
 import { escHtml } from "../../render/html-escape.js";
 import { estate } from "../../testing/defend-authority.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { DEFEND_CHOSEN_WORDS as CW } from "../words/defend-setup.js";
@@ -142,9 +143,9 @@ it("renders the deploy-role field from signed state only, never from a link", as
   };
   const supplied = encodeURIComponent("arn:aws:iam::123456789012:role/SuppliedByLink AROAEXAMPLEDEPLOYR01");
   const results = await Promise.all([
-    h.get(ALICE, "/settings"),
-    h.get(ALICE, `/settings?deploy_assumers=${supplied}`),
-    h.get(ALICE, `/settings?defend-assumers=${supplied}&deploy_assumers=${supplied}`),
+    everySection(h, ALICE),
+    h.get(ALICE, `/settings?tab=defend&deploy_assumers=${supplied}`),
+    h.get(ALICE, `/settings?tab=defend&defend-assumers=${supplied}&deploy_assumers=${supplied}`),
   ]);
   const field = /<textarea id="defend-assumers"[^>]*>(.*?)<\/textarea>/s;
   const expected = field.exec(results[0]?.body ?? "")?.[1];

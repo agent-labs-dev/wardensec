@@ -77,6 +77,7 @@ export interface InstanceRead {
   // The hash matched the previous run's: its rows were reused and nothing was parsed again.
   unchanged: boolean;
   refused_rows: number;
+  snaps: number;
 }
 
 export const PATCH_SEVERITIES = ["Critical", "Important", "Medium", "Low", "Unspecified"] as const;
@@ -108,6 +109,8 @@ export interface SsmCounts {
   rows_reported: number;
   rows_admitted: number;
   rows_refused: number;
+  // Snap packages the instance listed among its deb packages.
+  snaps: number;
   patches_cut: number;
 }
 
@@ -319,6 +322,7 @@ export async function collectSsm(ctx: ScopeContext, deps: SsmDeps, input: SsmInp
     rows_reported: 0,
     rows_admitted: 0,
     rows_refused: 0,
+    snaps: 0,
     patches_cut: 0,
   };
   const empty = (): SsmResult => ({
@@ -381,6 +385,7 @@ export async function collectSsm(ctx: ScopeContext, deps: SsmDeps, input: SsmInp
     admitted: 0,
     unchanged: false,
     refused_rows: 0,
+    snaps: 0,
   });
   // Instances EC2 lists but SSM does not: unmanaged, only when SSM's own listing was complete.
   for (const id of input.known_instances ?? [])
@@ -498,6 +503,7 @@ export async function collectSsm(ctx: ScopeContext, deps: SsmDeps, input: SsmInp
     raw.set(id, read.rows);
     counts.read += 1;
     counts.rows_refused += read.read.refused_rows;
+    counts.snaps += read.read.snaps;
   }
 
   // 4. The final plan over what the instances really reported, then the rows it admits.
@@ -581,14 +587,18 @@ function readInstance(
   };
   if (app === undefined || eco === undefined) {
     return {
-      read: { ...base, read: "unfinished", reported: 0, admitted: 0, unchanged: false, refused_rows: 0 },
+      read: { ...base, read: "unfinished", reported: 0, admitted: 0, unchanged: false, refused_rows: 0, snaps: 0 },
       rows: [],
     };
   }
   const captured = isoOf(app.CaptureTime);
   // One hash for what the instance sent: the Application list's, joined with the update list's on Windows.
   const hash = win?.ContentHash === undefined ? app.ContentHash : `${app.ContentHash ?? ""}+${win.ContentHash}`;
-  const appRows = app.Content ?? [];
+  // SSM lists snaps with the deb packages. A snap is not one: no distro advisory describes it and its version does not
+  // compare.
+  const listed = app.Content ?? [];
+  const appRows = listed.filter((e) => !text(asRow(e) ?? {}, "PackageId").startsWith("pkg:snap/"));
+  const snaps = listed.length - appRows.length;
   const winRows = win?.Content ?? [];
   const reported = appRows.length + winRows.length;
   if (hash !== undefined && prev?.content_hash === hash && prev.rows !== undefined) {
@@ -602,6 +612,7 @@ function readInstance(
         admitted: 0,
         unchanged: true,
         refused_rows: 0,
+        snaps,
       },
       rows: [...prev.rows],
     };
@@ -651,6 +662,7 @@ function readInstance(
       admitted: 0,
       unchanged: false,
       refused_rows: refused,
+      snaps,
     },
     rows,
   };

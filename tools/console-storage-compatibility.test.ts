@@ -7,7 +7,7 @@ import { restoreSnapshot, storedSnapshot } from "../src/console/model/reach-stor
 import { eksRemovalScan } from "../src/footprint/__fixtures__/uninstall.js";
 import { writeInventory } from "../src/footprint/inventory.js";
 import { newestInventory } from "../src/footprint/read.js";
-import { parseInventory } from "../src/footprint/record.js";
+import { parseInventory, savedInventory } from "../src/footprint/record.js";
 import { countedHitsKey, serialiseCountedHits } from "../src/lane/counted-hits.js";
 import { ModelSlug } from "../src/model/ledger.js";
 import { dashboardInput } from "../src/render/__fixtures__/dashboard.js";
@@ -87,7 +87,9 @@ describe("previous console storage readers", () => {
       parsed,
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(await newestInventory(store)()).toEqual(inv);
+    const stored = await newestInventory(store)();
+    expect(stored).toEqual(savedInventory(parsed));
+    expect(parseInventory(stored)).toEqual(parsed);
     let wall = Date.parse(at);
     const scenario = new DemoScenario("attack", { wall: () => wall });
     wall += 200000;

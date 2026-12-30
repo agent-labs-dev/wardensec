@@ -153,6 +153,20 @@ describe("reading a failed create", () => {
     expect(f.removed.map((x) => x.split(" ")[0])).toEqual(["LedgerLogGroup"]);
   });
 
+  it("keeps the call and the words of a removal that names its own failure", async () => {
+    const r = await readRecovery(full(), IN);
+    const why = "its deletion protection could not be turned on again";
+    const w: RecoverWrites = {
+      deleteLogGroup: (n) => Promise.reject(new RecoveryStepFailed("PutLogGroupDeletionProtection", n, why)),
+      deleteBucket: () => Promise.reject(new Error("not reached")),
+    };
+    await expect(removeKept(w, r?.recovery as never)).rejects.toMatchObject({
+      call: "PutLogGroupDeletionProtection",
+      why,
+      removed: [],
+    });
+  });
+
   it.each([
     ["AWS::KMS::Key", KEY],
     ["AWS::KMS::Alias", `alias/wardensec-ledger-${INSTALL}`],

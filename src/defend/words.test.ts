@@ -16,6 +16,7 @@ import {
   ACTION_WORDS,
   BLAST_LABELS,
   CAVEAT_WORDS,
+  IDENTITY_WORDS,
   INVERSE_RULE_WORDS,
   REFUSAL_WORDS,
   RESIDUAL_WORDS,
@@ -83,6 +84,19 @@ describe("Defend's words", () => {
       expect(s, k).toMatch(/^[A-Z][A-Za-z0-9 '-]{1,60}[a-z0-9]$/);
       expect(s.toLowerCase(), k).not.toMatch(/\b(safe|verified|cleared|benign)\b/);
     }
+  });
+
+  it("say what a pod's quarantine policy can and cannot do, and why it was refused", () => {
+    const pod = ACTION_WORDS["k8s.pod.isolate"];
+    expect(pod.does).not.toMatch(/denies all/);
+    // Kubernetes holds are reported when lifted, never put back (verifier/reassert.ts).
+    for (const id of ["k8s.pod.isolate", "k8s.node.cordon", "k8s.cronjob.suspend"] as const)
+      expect(ACTION_WORDS[id].does, id).toContain("If someone lifts it early, Warden does not put it back.");
+    // Policies add up. The ones in place are checked before an isolation is confirmed, a later one is not.
+    expect(pod.does).toContain("A policy someone adds later can still allow some.");
+    expect(IDENTITY_WORDS.HostNetwork).toBe(REFUSAL_WORDS.host_network);
+    expect(IDENTITY_WORDS.OtherPoliciesSelecting).toContain("Isolate its node instead");
+    expect(IDENTITY_WORDS.OtherPoliciesUnread).toBeDefined();
   });
 
   it("keep the design's own sentence where it gives one", () => {

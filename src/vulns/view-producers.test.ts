@@ -122,6 +122,24 @@ describe("the vulnerability view's producers in the run", () => {
     ]);
   });
 
+  it("a check nothing in the run produces rows for is unobserved, never a clean result", async () => {
+    const { out } = await runDays(FEED, undefined, 1, { scenario: { dataPlants: true } });
+    const day = out[0];
+    if (day === undefined) throw new Error("one run");
+    for (const [rule, id] of [
+      ["V-048", "RUNTIME_DEPRECATED"],
+      ["V-048", "OS_END_OF_LIFE"],
+      ["V-048", "AMI_OLD"],
+      ["V-048", "IMAGE_STALE"],
+      ["V-049", "PATCHES_MISSING"],
+    ] as const) {
+      expect(check(day, rule, id), id).toMatchObject({ outcome: "unobserved", findings_open: 0 });
+    }
+    // The checks the collectors do produce rows for keep their result.
+    expect(check(day, "V-048", "ENGINE_SUPPORT")).toMatchObject({ outcome: "ran" });
+    expect(check(day, "V-049", "CACHE_SECURITY_UPDATE")).toMatchObject({ outcome: "ran" });
+  });
+
   it("a missing source is a gap and a blind row, never an empty list read as clean", async () => {
     // Day one reads the caches and raises their update; day two's cache read is refused.
     const {

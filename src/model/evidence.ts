@@ -327,6 +327,10 @@ export const KIND_COLLECTOR: Readonly<Record<EvidenceKind, CollectorId | null>> 
   canary: null,
 };
 
+// The kinds whose record is itself the answer that the state was read: no collector receipt stands behind it, and it is
+// written only when the read answered. It is held against the record of the run before; one missing is unread, never gone.
+export const SELF_VOUCHING_KINDS: ReadonlySet<EvidenceKind> = new Set<EvidenceKind>(["insp.status"]);
+
 // Which kinds a declared gap's `subject` leaves unread (DeclaredGap), keyed `<collector>:<subject>`: the join every
 // consumer of `declared[]` makes — the differ to hold a vanished record of the subject rather than call it GONE,
 // `declaredUnread` to withhold an absence claim over it.
@@ -334,6 +338,12 @@ export const DECLARED_SUBJECT_KINDS: Readonly<Record<string, readonly EvidenceKi
   "kms:keys": ["kms.key", "kms.grant"],
   "s3:trail_bucket": ["s3.bucket"],
   "s3:account_pab": ["s3.account_pab"],
+  // Classic load balancers are counted, not read (collectors/aws/elb.ts): what stands behind a load balancer there is
+  // not known whole.
+  "elb:classic_load_balancers": ["elb.load_balancer"],
+  // A database whose engine this release does not know (collectors/aws/rds.ts): its own record is read whole, and only
+  // the engine's version row is missing.
+  "rds:database_engines": ["sw.platform"],
   // A resource whose own policy refused the policy read (collectors/aws/resource-policies.ts).
   "lambda:functions": ["lambda.function"],
   "sqs:queues": ["sqs.queue"],

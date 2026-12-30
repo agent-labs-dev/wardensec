@@ -26,7 +26,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-031", title: "Workload runs a privileged container" }],
+      expect: [{ rule: "V-031", title: "Workload runs a privileged container", min: "high" }],
     },
     {
       id: "V-031.host-pid-and-container-socket",
@@ -41,8 +41,8 @@ export const technique: Technique = {
         );
       },
       expect: [
-        { rule: "V-031", title: "Workload shares the node's process, IPC or network namespace" },
-        { rule: "V-031", title: "Workload mounts a sensitive directory of the node" },
+        { rule: "V-031", title: "Workload shares the node's process, IPC or network namespace", min: "high" },
+        { rule: "V-031", title: "Workload mounts a sensitive directory of the node", min: "high" },
       ],
     },
     {
@@ -52,7 +52,7 @@ export const technique: Technique = {
       act(e) {
         e.k8s["/api/v1/pods"]?.push(pod("batch-tool", { securityContext: { runAsUser: 0 } }));
       },
-      expect: [{ rule: "V-031", title: "Workload runs a container as root" }],
+      expect: [{ rule: "V-031", title: "Workload runs a container as root", min: "medium" }],
     },
   ],
 };

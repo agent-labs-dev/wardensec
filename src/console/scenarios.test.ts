@@ -536,6 +536,7 @@ describe("zero rendered undefined, NaN, or template slots across console routes 
         state: "COMPLETE" as const,
         profile: "full" as const,
       },
+      accounts: [],
       findings: [],
       coverage: { accounts: [1, 1] as [number, number], receipts: [] },
       findings_truncated: false,

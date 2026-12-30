@@ -5,9 +5,11 @@ firewall, two DNS records and the change alerts. Cognito controls sign-in. The l
 An approver signs roster changes with a passkey under [Settings, People](/settings#people).
 The install service creates sign-ins for invited users and removes them when they leave the roster.
 
-Check each person's sign-in status under [Install, Sign-in](/install#door). [Install, Health](/install#health)
-shows the status of each endpoint component as "OK", "Needs you" or "Broken". An AWS administrator performs
-any manual AWS steps under their own identity. Neither the console nor CI changes the endpoint directly.
+Check each person's sign-in status under [Install, Sign-in](/install#door). The first line of
+[Install, Health](/install#health) gives the overall verdict: whether Warden is working. Each check tile below shows "OK",
+"Look", "Failing" or "Not checked". A tile can also show "Not due yet", "Running", "No current list" or "no data".
+An AWS administrator performs any manual AWS steps under their own identity. Neither the console nor CI changes
+the endpoint directly.
 
 Every command in this page is folded under an **Expert commands** note. Open it only when the console cannot be reached,
 or when the page tells you to. Set once per shell: `R=<home region>`, `POOL=<UserPoolId output>`,
@@ -104,8 +106,10 @@ repeats, an AWS administrator can check the load balancer access log for the aut
 |---|---|---|
 | Cognito refuses a correct password | the pool's own lockout after repeated failures, or the firewall's rate rule | wait it out (minutes), then try once. Confirm the firewall is attached in the note below |
 | Everyone gets the sign-in page in a loop | the app client or the pool changed outside the stack, so the console refuses the token it is handed | read the change alert, then ask an AWS administrator to run `warden refresh`, which puts the console endpoint back to what approvers signed |
-| A signed-in request answers 503, "Warden cannot check your sign-in" | the console could not fetch the load balancer's signing key through the egress proxy | read the proxy's log in the note below: a `TCP_DENIED` is the allowlist, a timeout is the CIDR pins |
+| A signed-in request answers 503, "Warden cannot check your sign-in" | the console could not fetch the load balancer's signing key through the egress proxy | read the proxy's `egress.refused` lines in the note below: `EGRESS_HOST_REFUSED` is the allowlist, `EGRESS_RESOLVE_FAILED` is DNS, `EGRESS_UPSTREAM_FAILED` is the connection to AWS, the CIDR pins included |
 | Everyone gets 503 behind sign-in | no healthy target: the console has no healthy targets | [Install, Health](/install#health) names the console row; the note below reads the target group |
+| Everyone in one office gets 403 | the firewall's rate rule counts the whole office as one address | wait five minutes with fewer tabs open, or approve from another network |
+| "Sign out" ends on "Page not found" | the signing address answers only the networks set in `SignerIngressCidrs`, and this browser is outside them, so the sign-in page still remembers the session | sign out again from one of those networks, or clear this browser's cookies for the sign-in page's address |
 | Nobody can reach the address at all | the four name-server records, or the console endpoint stopped (`warden edge stop`) | [Install, AWS checks](/install#checks) runs the DNS delegation check; [Install, Parameters](/install#parameters) shows the switch, and an approver starts a reopening plan with `warden edge start` |
 | Your own AWS console is locked out too | this page needs an AWS administrator with MFA; Warden cannot help | AWS account recovery |
 
@@ -244,7 +248,7 @@ replicas are not reading one key.
 1. **Read the log line.** The refusal logs `intent: other_key` with `intent_key` (the key the replica holds) and
    `intent_issued_key` (the key the form was signed with). A genuinely forged form is `intent: mismatch` (this replica's
    key, signing another person or another form) and never reaches this page.
-2. **Compare the replicas.** Each replica logs one `console intent key` line at boot with `intent_key` and `source`
+2. **Compare the replicas.** Each replica logs one `console.intent_key` line at boot with `intent_key` and `source`
    (`read`, `written` or `adopted`). Every replica of one install prints the same `intent_key`. Two ids means two keys. A
    replica that could not read the object does not start at all, so check for a crash loop before anything else.
 3. **If the ids differ**, one replica is on an older image, or a replica is pointed at another bucket or instance id. Ask an
@@ -257,7 +261,7 @@ replicas are not reading one key.
 <summary>Expert commands: compare the replicas and restart the console</summary>
 
 ```sh
-kubectl -n wardensec logs -l app=wardensec-console --tail=-1 | grep "console intent key"
+kubectl -n wardensec logs -l app=wardensec-console --tail=-1 | grep "console.intent_key"
 kubectl -n wardensec rollout status deploy/wardensec-console
 ```
 
@@ -285,7 +289,7 @@ detail. It is expected on a deploy only if you just changed the console endpoint
 to the signer function, the user pool, the app client and the firewall.
 
 1. **Read the event**: CloudTrail, Event history, filtered to the time of the alert. Who, when, from where.
-2. **Compare with the stack.** [Install, Health](/install#health) shows a drifted edge piece as "Broken". Drift on a
+2. **Compare with the stack.** [Install, Health](/install#health) shows a failed check as "Failing". Drift on a
    listener rule, the pool, the client or the security group is the finding.
 3. **Check the console endpoint from outside**: an unknown host name answers 404; both addresses answer 302 to the sign-in
    domain the stack printed; every forwarding rule authenticates first.
@@ -294,10 +298,11 @@ to the signer function, the user pool, the app client and the firewall.
    forged page could have collected one. Look at [the Ledger](/ledger) for what was signed since, and revoke what is in
    doubt through the console. Then rotate the client.
 5. Run `warden edge stop`. Open the link for your approver on the signing page and sign with your passkey.
-   Run `warden authority submit <signed-file>` and then `warden edge stop` again. Once the required approvals
+   Run `warden authority submit --closing <signed-file>` and then `warden edge stop` again. Once the required approvals
    and wait have cleared, the applier updates the three console listener rules. The console is closed. The signing
    page stays reachable so reopening can be signed. The scanner continues running and recorded decisions stay in force.
-   Run `warden edge start` and follow the same signing steps to reopen the console.
+   Run `warden edge start` and follow the same signing steps to reopen the console. Send that file with
+   `warden authority submit <signed-file>`, without `--closing`.
 6. Then [`SELF-revoke`](SELF-revoke.md) if the principal had more than the console endpoint.
 
 <details>
@@ -319,6 +324,23 @@ warden edge start   # Draft or check the signed reopening plan
 ## Turn the console off
 
 - To close the console, sign and submit the plan from `warden edge stop`. To reopen it, sign and submit the plan from `warden edge start`.
+- `warden edge stop` also works when the release index has ended, or when the installed release was revoked as broken.
+  Submit the signed file with `warden authority submit --closing <signed-file>`, as the command prints. It takes only the
+  signed plan from `warden edge stop`, or a second approver's signature on that plan. Every other command waits for a
+  current index and a release that is still supported, `warden edge start` too.
+- Nothing runs on a release that was withdrawn, also when it was revoked as broken before, or on one that was revoked
+  for a security flaw. Move to the release that the refusal names first, then close the console.
+- During an unfinished upgrade the console can still run the earlier release. A console setting signed then is a record
+  that the earlier console cannot read, and it can sign nothing after that. So `warden edge start` drafts nothing until
+  the upgrade is finished, and `warden edge stop` drafts nothing either. To close the console anyway, run
+  `warden edge stop --during-upgrade`. Only finishing the upgrade or returning first keeps the console able to sign.
+  This command runs with the approved release that this machine recorded. If it says that this machine ran it with the
+  earlier release, or does not know the option, run `warden refresh` and then the command again.
+- `warden edge stop --during-upgrade` gives a signing link only once the console endpoint holds the approved release. The
+  install service applies a switch only then. Before that it drafts nothing and names the command that continues the
+  upgrade. To close the console at once, the account administrator signs in to AWS and follows the **Alb** resource in the
+  **wardensec-edge** CloudFormation stack to its HTTPS listener. Add a priority 4 rule for the exact console hostname that
+  returns a fixed HTTP 503. Delete that rule after the signed switch is applied, or to open the console again.
 - The console stays closed during release upgrades. Reopening requires its own signed plan.
 - To close signing too, the account administrator signs in to AWS and follows the **Alb** resource in the **wardensec-edge** CloudFormation stack to its HTTPS listener. Add a priority 19 rule for the exact signing hostname that returns a fixed HTTP 503. Delete that rule to reopen signing.
 - **The console in the cluster**: it stays on; [Install, Placement and console](/install#placement) shows it as a read

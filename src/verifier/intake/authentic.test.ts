@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { MANAGEMENT_ONLY, uncarriedCategory } from "../../model/lane-forward.js";
 import {
   authenticEvent,
   INTAKE_DETAIL_TYPES,
@@ -93,6 +94,19 @@ describe("DEF 3.14 step 3 at the verifier's intake", () => {
     expect(rejects(body(envelope({}, { eventSource: "iam.example.com" })))).toBe("event_source");
     expect(rejects(body(envelope({}, { eventTime: "2026-10-22 10:00:01" })))).toBe("event_time");
     expect(rejects(body(envelope({}, { eventTime: "2026-13-40T10:00:01Z" })))).toBe("event_time");
+  });
+
+  it("refuses exactly the categories the hub's rules and the lane drain leave out", () => {
+    const dropped = MANAGEMENT_ONLY[0]["anything-but"];
+    expect(dropped).toEqual(["Data", "NetworkActivity"]);
+    for (const eventCategory of [...dropped, "Management", "Insight", "data", "", null, 1, ["Data"], undefined])
+      expect(rejects(body(envelope({}, { eventCategory }))), String(eventCategory)).toBe(
+        uncarriedCategory(eventCategory) ? "event_category" : null,
+      );
+    // Only the record's own category counts, never the same text elsewhere in it.
+    expect(
+      rejects(body(envelope({ eventCategory: "Data" }, { requestParameters: { eventCategory: "Data" } }))),
+    ).toBeNull();
   });
 
   it("names every reject from a closed list", () => {

@@ -48,6 +48,26 @@ const commercial = [
   "us-west-1",
   "us-west-2",
 ];
+// STS can reject a valid session when the account has not enabled one of these Regions.
+export const optInRegions: readonly string[] = [
+  "af-south-1",
+  "ap-east-1",
+  "ap-east-2",
+  "ap-south-2",
+  "ap-southeast-3",
+  "ap-southeast-4",
+  "ap-southeast-5",
+  "ap-southeast-6",
+  "ap-southeast-7",
+  "ca-west-1",
+  "eu-central-2",
+  "eu-south-1",
+  "eu-south-2",
+  "il-central-1",
+  "me-central-1",
+  "me-south-1",
+  "mx-central-1",
+];
 const regional: ReadonlyArray<readonly [Partition, readonly string[], string]> = [
   ["aws", commercial, "amazonaws.com"],
   ["aws-cn", ["cn-north-1", "cn-northwest-1"], "amazonaws.com.cn"],
@@ -89,6 +109,14 @@ export const productionAuthorities: AuthorityTable = freeze({
     },
   ],
 });
+
+export function regionPartition(region: string) {
+  return productionAuthorities.authorities.find((row) => row.id === "sts" && row.region === region)?.partition;
+}
+
+export function hasCloudFront(partition: Partition | undefined) {
+  return productionAuthorities.authorities.some((row) => row.id === "cloudfront" && row.partition === partition);
+}
 
 export function productionArtifacts() {
   return { manifest: emitManifest(productionManifest), authorities: emitAuthorityTable(productionAuthorities) };

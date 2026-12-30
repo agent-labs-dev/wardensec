@@ -174,7 +174,9 @@ describe("V-041 on normaliser output", () => {
 
   it("GAAD's RoleLastUsed: {} is an answer, never used; a record without the key is unread", () => {
     const rootTrust = allow({ AWS: `arn:aws:iam::${ACCOUNT}:root` }, "sts:AssumeRole");
-    expect(detect([role("answered", ACCOUNT, rootTrust)]).map((f) => f.facts.check)).toEqual(["role_idle"]);
+    expect(detect([role("answered", ACCOUNT, rootTrust)]).map((f) => f.facts.check)).toEqual([
+      "role_idle_consumer_unknown",
+    ]);
     const { RoleLastUsed: _unread, ...raw } = roleRaw("unread", ACCOUNT, rootTrust);
     const unread = normalise("iam.role", raw);
     expect(detect([unread]).map((f) => f.facts.check)).toEqual(["role_use_unobserved"]);

@@ -561,6 +561,12 @@ export interface FoldTrust {
    * (`gate/derived/<release_sha256>.json`) and `params.json` files. Bytes that do not hash to their name are ignored.
    */
   readonly manifests?: ReadonlyMap<string, Uint8Array>;
+  /**
+   * The `params.json` hash of each release whose `release.txt` this folder read, by release hash. The ledger signs the
+   * release hash and `release.txt` hashes to it, so the line is as signed as the release. Read last: a hash the
+   * adoption signed, or the running release's own, is taken first.
+   */
+  readonly release_params?: ReadonlyMap<string, string>;
 }
 
 export interface FoldInput {
@@ -638,6 +644,11 @@ export interface DecisionView {
   /** Matured, but held until a Witness checkpoint names it (`signing.notice_hold`). */
   readonly notice_held?: boolean;
   readonly notice_sent?: boolean;
+  /**
+   * For `vetoed`, when a countermand of the veto could restore it: when that ends, epoch milliseconds. The reader asks
+   * its own clock whether that time has passed, on the early reading.
+   */
+  readonly restorable_until_ms?: number;
   /** For `failed`: why its effect could not apply when it took effect. */
   readonly failed?: FoldRefusal;
   /** For a policy change: when it drops out (its body's `expires`), epoch milliseconds. */
@@ -805,10 +816,21 @@ export interface InstallRecords {
   /** Why the newest distribution-form adoption waits its widening floor row (`root.long`), by body hash. */
   readonly adopt_widens: Readonly<Record<string, readonly AdoptWidening[]>>;
   /**
-   * Every adoption in a lane, in ledger order: genesis's release first, effective at position 0. The gate, the Witness
+   * Every adoption in a lane: genesis's release first, effective at position 0, then the effective ones in the order the
+   * fold applied them, so the last is the adopted release, then the active ones in ledger order. No time says that order:
+   * a locked adoption is applied a settle window after its `effective_at`, an unlocked one at once. The gate, the Witness
    * and the console decide what may run from these lanes and nothing else.
    */
   readonly adoptions: readonly AdoptionView[];
+  /** The releases each `install.params` record is judged by, refused records included, in the order they were read. */
+  readonly settings: readonly SettingReleases[];
+}
+
+/** The two releases whose `params.json` judge one `install.params`, by release hash; null for one it does not name. */
+export interface SettingReleases {
+  readonly named: string | null;
+  /** The release adopted at the record's position. */
+  readonly in_force: string | null;
 }
 
 /**
@@ -1362,6 +1384,9 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
   // Distribution: what the adopted release leaves for judging the next adoption, every adopted release's signed
   // params.json hash, and each keeper parameter's signed value.
   let adoptBase: AdoptBaseFacts | null = null;
+  /** Every adoption that took effect, in the order it was applied. */
+  const appliedAdoptions = new Set<Decision>();
+  const settings: (SettingReleases & { readonly e: Entry })[] = [];
   const releaseParams = new Map<string, string>();
   interface SignedParam {
     readonly stack: StackKey;
@@ -1936,6 +1961,7 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
           if (droppedFoldRules(rulesAt(), d.payload.release.fold_rules).length > 0) return "rules_dropped";
           adopt(d.payload.release);
           adoptBase = d.payload.base;
+          appliedAdoptions.add(d);
           if (d.payload.base.params_sha256 !== null) {
             releaseParams.set(d.payload.base.release_sha256, d.payload.base.params_sha256);
           }
@@ -2588,22 +2614,24 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
       }
       case "install.params": {
         const p = readInstallParams(body);
+        const in_force = (adopted as AdoptedRelease | null)?.release_sha256 ?? null;
+        settings.push({ e, named: p?.release_sha256 ?? null, in_force });
         const created = parseUtcSeconds(header.created);
         if (p === null || created === null) return fail("bad_body");
         if (!adoptedReleases.has(p.release_sha256)) return fail("release_not_adopted");
         // The named release's params.json: signed by its adoption, or the running release's own as its launcher
-        // verified it.
+        // verified it, or as the named release's own release.txt states it.
         const running = input.trust.release;
         const manifestOf = (release: string) => {
           const local = running?.release_sha256 === release ? running.params_sha256 : undefined;
-          const digest = releaseParams.get(release) ?? local;
+          const digest = releaseParams.get(release) ?? local ?? input.trust.release_params?.get(release);
           return readParamsManifest(manifestJson(manifestBytes(input.trust.manifests, digest)));
         };
         const named = manifestOf(p.release_sha256);
         if (named === null) return fail("params_unknown");
         // A body naming an older adopted release is judged by the stronger of its params.json and the adopted
         // release's, so it cannot take an older, weaker class.
-        const current = (adopted as AdoptedRelease | null)?.release_sha256 ?? p.release_sha256;
+        const current = in_force ?? p.release_sha256;
         let manifest: ParamsManifest = named;
         if (current !== p.release_sha256) {
           const adoptedManifest = manifestOf(current);
@@ -3770,6 +3798,16 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
   }
   const skew = new Set<NowQuestion>();
   const seqOf = (d: Decision): { seq?: number } => (d.seq === null ? {} : { seq: d.seq });
+  const countermandable = (s: Standdown): boolean =>
+    s.cls === "standdown" &&
+    !s.cosigned &&
+    !s.repeat_of_countermanded &&
+    s.countermanded_at === null &&
+    s.withdrawals.length === 0;
+  const restorable = (d: Decision): { restorable_until_ms?: number } => {
+    const veto = standdowns.find((s) => s.veto_of === d && countermandable(s));
+    return veto === undefined ? {} : { restorable_until_ms: veto.lm + timing("countermand_window_s") * S };
+  };
   const decisionViews: DecisionView[] = decisions.map((d) => {
     let s: LockState | null = null;
     if (d.status === "open") {
@@ -3840,6 +3878,7 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
       ...(d.payload.kind === "alert_test" ? { alert_test: d.payload.route } : {}),
       ...(held && heldByNotice(d, now) ? { notice_held: true } : {}),
       ...(needsNotice(d, isSolo(d)) && d.status === "open" ? { notice_sent: noticeAt(d) !== null } : {}),
+      ...(status === "vetoed" ? restorable(d) : {}),
       ...(d.failed === undefined ? {} : { failed: d.failed }),
       ...(d.payload.kind === "policy" && d.payload.change.expires_ms !== undefined
         ? { expires_ms: d.payload.change.expires_ms }
@@ -3860,7 +3899,8 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
     });
   });
 
-  // Distribution: signed parameter values at `now`, standing decommissions, and why distribution adoptions wait 72h.
+  // Distribution: signed parameter values at `now`, standing decommissions, and why distribution adoptions wait the
+  // widening floor row (`root.long`: 24 hours with one approver, 1 hour with two).
   const installRecords = (): InstallRecords => {
     const params: InstallParamValue[] = [];
     for (const p of signedParams.values()) {
@@ -3931,13 +3971,12 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
         }),
       );
     }
-    for (const d of decisions) {
+    for (const d of new Set([...appliedAdoptions, ...decisions])) {
       if (d.payload.kind !== "adopt") continue;
       const view = decisionViews.find((v) => v.body_sha256 === d.body_sha256);
-      if (view === undefined) continue;
-      const effective = view.status === "applied" && view.notice_held !== true;
-      const active = view.status === "locked" || (view.status === "applied" && view.notice_held === true);
-      if (!effective && !active) continue;
+      // A matured adoption that waits for its notice is shown locked, so an applied one is always in force.
+      if (view?.status !== "applied" && view?.status !== "locked") continue;
+      const effective = view.status === "applied";
       adoptions.push(
         Object.freeze({
           body_sha256: d.body_sha256,
@@ -3958,6 +3997,12 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
       decommissions: Object.freeze(decommissions),
       adopt_widens: Object.freeze(widens),
       adoptions: Object.freeze(adoptions),
+      // Anyone who may write the mailbox can leave a record there, so only an accepted one of those counts.
+      settings: Object.freeze(
+        settings
+          .filter(({ e }) => e.c.source === "hub" || acceptedBodies.has(e.body_sha256))
+          .map(({ named, in_force }) => Object.freeze({ named, in_force })),
+      ),
     });
   };
 
@@ -4384,12 +4429,7 @@ export function fold(input: FoldInput, now: Now, hooks?: FoldHooks): FoldState {
           body_sha256: s.body_sha256,
           cosigned: s.cosigned,
           countermanded_at: s.countermanded_at,
-          countermandable:
-            s.cls === "standdown" &&
-            !s.cosigned &&
-            !s.repeat_of_countermanded &&
-            s.countermanded_at === null &&
-            s.withdrawals.length === 0,
+          countermandable: countermandable(s),
           ...(s.kind === "defend.order_end" ? { order: s.target } : {}),
         }),
       ),

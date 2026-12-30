@@ -12,7 +12,7 @@ export const PLAN_NAMES: Readonly<Record<string, string>> = Object.freeze(
   }),
 );
 
-/** The table's name for a known id, the escaped id for any other. */
-export function planNameHtml(planId: string): string {
-  return Object.hasOwn(PLAN_NAMES, planId) ? (PLAN_NAMES[planId] as string) : escHtml(planId);
-}
+/** Plain text: whoever draws it escapes it. */
+export const planName = (planId: string): string => PLAN_NAMES[planId] ?? planId;
+
+export const planNameHtml = (planId: string): string => escHtml(planName(planId));

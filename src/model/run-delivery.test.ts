@@ -77,7 +77,7 @@ describe("per-run Slack and signed webhook delivery receipt", () => {
     expect(lines).toEqual(["Slack soc: 1 sent, 1 skipped: the time for notices ran out at 10 Sep 2026, 06:04:30 UTC."]);
   });
 
-  it("shows recorded channel outcomes beside the Notice receipt on both the runs list and run detail", () => {
+  it("names what did not arrive on the runs list, and every recorded channel outcome on run detail", () => {
     const first = dashboardHistory().runs[0];
     if (first === undefined) throw new Error("fixture history");
     const row = { ...first, run_id: RUN_ID };
@@ -112,13 +112,14 @@ describe("per-run Slack and signed webhook delivery receipt", () => {
     }).body;
 
     for (const html of [list, detail]) {
-      expect(html).toContain("Webhook siem-hook: sent at 10 Sep 2026, 06:04:30 UTC.");
       expect(html).toContain("Slack sec-ops: failed at 10 Sep 2026, 06:04:30 UTC.");
       expect(html).toContain(
         "Slack soc-backup: skipped (sent nothing because the time for notices ran out) at 10 Sep 2026, 06:04:30 UTC.",
       );
       expect(html).not.toContain("Slack soc-backup: refused");
     }
+    expect(detail).toContain("Webhook siem-hook: sent at 10 Sep 2026, 06:04:30 UTC.");
+    expect(list).not.toContain("siem-hook");
   });
 
   it("reports an absent receipt as not recorded rather than not sent", () => {

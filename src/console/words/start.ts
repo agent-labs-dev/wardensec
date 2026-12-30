@@ -8,7 +8,7 @@ export const START_WORDS = Object.freeze({
   headline: (since: string, span: string): string =>
     `Warden is starting: its first full scan has been running since ${since}, for ${span}. Nothing has failed.`,
   nothingRead:
-    "Nothing is read in full yet. Until the scan finishes, Warden cannot tell you whether anything is happening. The first scan is incomplete. Open Runs to follow it.",
+    "The first full scan is still running. Findings and coverage appear once it finishes. Follow progress in Runs.",
   changeRead: (at: string): string =>
     `A change check read your accounts' recent events at ${at}; the rest is read when the full scan finishes.`,
   fix: "Runs shows the scan while it runs; Install lists what it set up.",
@@ -20,14 +20,14 @@ export const START_WORDS = Object.freeze({
   /** The same pages before the first full scan has started. */
   page_due:
     "Warden's first full scan has not started yet. Nothing has been decided; this page fills in once it has run.",
-  page_recorded: "Runs has scan records. This page has no full scan board to show yet.",
+  page_recorded: "Runs has scan records. No full scan results yet.",
   list_failed: (at: string, cause?: string) =>
     failureCopy`The run list read failed at ${at}. ${cause === undefined ? "" : `${cause} `}The scan status is unknown.`,
   /** The latest time the first full scan can end, from the signed install time and the run's own deadline. */
   due: (at: string): string => `The first full scan is due by ${at}.`,
   next_after: (at: string): string => `After this scan, the next scheduled scan starts at ${at}.`,
-  noAccounts: "Warden has not read your accounts yet. The first scan is incomplete. Open Runs to follow it.",
-  noBoard: "Warden has not finished a scan that writes a board yet",
+  noAccounts: "Warden has not read your accounts yet: the first scan is incomplete. Open Runs to follow it.",
+  noBoard: "No full scan results yet",
   noFullScan: "No full scan has finished",
   noRun: "No scan has run on this install yet",
   noSoftware: "No run has read your software yet",
@@ -35,6 +35,8 @@ export const START_WORDS = Object.freeze({
   no_cases: "No case yet",
   /** A Health tile no verdict has answered yet. */
   pill: "First scan running",
+  /** The way on, on every page that waits for the first scan. */
+  see_scan: "See the scan",
   rail: (since: string): string => `First scan started at ${since}`,
 } as const);
 

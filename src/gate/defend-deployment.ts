@@ -8,7 +8,17 @@ export interface DefendDeployment {
   readonly stack_ids?: readonly string[];
   readonly since_ms: number | null;
   readonly issue?: GateIssue;
+  /** What a person should see to while Defend stays deployed: none of it holds new work back. */
+  readonly notices?: readonly string[];
 }
+
+export const MAX_DEFEND_NOTICES = 64;
+/** The longest notice or issue detail the console reads from a run's journal. */
+export const MAX_DEFEND_DETAIL = 500;
+
+/** What clears a protected list that grew too long after Defend was turned on. */
+export const PROTECTED_LIST_REMEDY =
+  "Defend is on: remove identities under Settings, Defend, Limits. The next run of the install service reads the shorter list.";
 
 export const DEFEND_PLAN_PREFIX = "defend deployment: ";
 

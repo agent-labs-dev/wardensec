@@ -304,6 +304,45 @@ describe("instance isolation", () => {
       history.set(asg, [{ ...standby, readOnly: null, cloudTrailEvent: record(role) }]);
       expect(await hands.foreignWrites(hash, 0, since)).toBe(expected);
     }
+    // Found by the group's name alone, a write counts only when it can move this instance, or cannot be read.
+    const write = (eventName: string, requestParameters: Json) => ({
+      ...standby,
+      eventName,
+      cloudTrailEvent: JSON.stringify({ requestParameters }),
+    });
+    const other = "i-0fedcba9876543210";
+    for (const [e, expected] of [
+      [write("SetDesiredCapacity", { autoScalingGroupName: asg, desiredCapacity: 5 }), "none"],
+      [write("UpdateAutoScalingGroup", { autoScalingGroupName: asg, maxSize: 9 }), "none"],
+      [write("SetDesiredCapacity", null), "some"],
+      [{ ...write("SetDesiredCapacity", {}), cloudTrailEvent: "{" }, "some"],
+      [write("DeleteAutoScalingGroup", { autoScalingGroupName: asg }), "some"],
+      ...["EnterStandby", "ExitStandby", "DetachInstances", "AttachInstances"].flatMap(
+        (name) =>
+          [
+            [write(name, { autoScalingGroupName: asg, instanceIds: [other, INSTANCE] }), "some"],
+            [write(name, { autoScalingGroupName: asg, instanceIds: [other] }), "none"],
+            [write(name, { autoScalingGroupName: asg, instanceIds: "?" }), "some"],
+          ] as const,
+      ),
+      ...["SetInstanceHealth", "TerminateInstanceInAutoScalingGroup"].flatMap(
+        (name) =>
+          [
+            [write(name, { instanceId: INSTANCE }), "some"],
+            [write(name, { instanceId: other }), "none"],
+            [write(name, {}), "some"],
+          ] as const,
+      ),
+    ] as const) {
+      history.set(asg, [e]);
+      expect(await hands.foreignWrites(hash, 0, since), `${e.eventName} ${e.cloudTrailEvent}`).toBe(expected);
+      // Attribution still sees every write on the group.
+      expect(await onTarget(hash, 0, since)).toEqual([e]);
+      // The same write found under the instance itself always counts.
+      history.set(INSTANCE, [e]);
+      expect(await hands.foreignWrites(hash, 0, since)).toBe("some");
+      history.delete(INSTANCE);
+    }
     history.set(asg, [{ ...standby, readOnly: "true" }]);
     expect(await hands.foreignWrites(hash, 0, since)).toBe("none");
     for (const name of [INSTANCE, ...enis, asg]) {

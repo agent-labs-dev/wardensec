@@ -188,7 +188,7 @@ export const RuleCtxInput = z.strictObject({
       .optional(),
     self_deployment_writers_h: z.array(KeyedHash).optional(),
     prior_trails: z.array(TrailRead).optional(),
-    self_policy_documents_h: z.record(KeyedHash, KeyedHash).optional(),
+    self_policy_documents_h: z.record(KeyedHash, z.array(KeyedHash).min(1)).optional(),
     self_access_clusters: z.array(z.strictObject({ region: Region, name_h: KeyedHash })).optional(),
     self_deploy: z
       .strictObject({
@@ -486,6 +486,19 @@ function validated<T>(
   return { ok: true, records };
 }
 
+// Puts the run's own value back in a parsed copy wherever the schema returned it unchanged. The history and the event
+// reads hold an entry per account and region, so a copy of either grows with the estate. A value the schema rewrote, or
+// whose keys it reordered, stays parsed; what it holds is still shared.
+function shareUnchanged(raw: unknown, parsed: unknown): void {
+  if (typeof raw !== "object" || typeof parsed !== "object" || raw === null || parsed === null) return;
+  const own = raw as Record<string, unknown>;
+  const out = parsed as Record<string, unknown>;
+  for (const k of Object.keys(out)) {
+    if (sameData(own[k], out[k])) out[k] = own[k];
+    else shareUnchanged(own[k], out[k]);
+  }
+}
+
 // Typed as RuleCtxInput.parse is: the input is checked here, not by the caller's types.
 export function parseRuleCtxInput(input: unknown): ParsedRuleCtx {
   const records = Object.fromEntries(
@@ -542,6 +555,8 @@ export function parseRuleCtxInput(input: unknown): ParsedRuleCtx {
     ...(rawHeld === undefined ? {} : { held: { ...(rawHeld as object), evidence: [] } }),
   });
   if (!shell.success) return whole();
+  shareUnchanged(raw.scoped_history, shell.data.scoped_history);
+  shareUnchanged(raw.event_families, shell.data.event_families);
   const data: RuleCtxData = {
     ...shell.data,
     evidence: out.evidence as RuleCtxData["evidence"],

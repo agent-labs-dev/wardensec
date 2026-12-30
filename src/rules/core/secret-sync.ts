@@ -3,11 +3,13 @@ import {
   type CollectorReceipt,
   type EventRecord,
   type EvidenceRecord,
+  foreignNetwork,
   KeyedHash as Hash,
   type KeyedHash,
   sha256Hex,
   type Tid,
 } from "../../model/index.js";
+import { namedResources } from "../../normalise/named-secrets.js";
 import { HELD_MAX_AGE_HOURS } from "../checks.js";
 import { type RuleCtx, stateSnapshot } from "../types.js";
 
@@ -73,22 +75,22 @@ interface Minute {
   cut: boolean;
 }
 
+// The secrets are part of what makes a minute the sync's own: the same number of reads of any other secrets, from the
+// same address and client, is another minute. A call that names no secret, or several, gives its minute no profile.
 function fingerprint(minute: Minute): string | undefined {
-  if (
-    minute.cut ||
-    minute.calls.some((e) => e.resources.length !== 1 || e.resources[0]?.type !== "AWS::SecretsManager::Secret")
-  )
-    return undefined;
-  return sha256Hex(
-    JSON.stringify(
-      minute.calls
-        .map((e) => JSON.stringify([e.src.ip_h, e.request.role_ua_h, e.vpc_endpoint === true, e.resources[0]?.arn_h]))
-        .sort(),
-    ),
-  );
+  if (minute.cut) return undefined;
+  const calls: string[] = [];
+  for (const e of minute.calls) {
+    const [secret, ...more] = namedResources(e);
+    if (secret === undefined || more.length > 0 || secret.type !== "AWS::SecretsManager::Secret") return undefined;
+    calls.push(JSON.stringify([e.src.ip_h, e.request.role_ua_h, e.vpc_endpoint === true, secret.arn_h]));
+  }
+  return sha256Hex(JSON.stringify(calls.sort()));
 }
 
-function samples(input: SyncInput, observed = false): Map<string, Map<number, Minute>> {
+// `foreign` picks the reads made through a VPC endpoint that is not the estate's own instead of all the others. Whoever
+// owns that endpoint picks the address, so those reads are never part of a job's profile.
+function samples(input: SyncInput, observed = false, foreign = false): Map<string, Map<number, Minute>> {
   const windows = windowIndex(input, observed);
   if (windows.size === 0) return new Map();
   const mints = new Map<KeyedHash, EventRecord | null>();
@@ -127,6 +129,7 @@ function samples(input: SyncInput, observed = false): Map<string, Map<number, Mi
       e.request.sync_current_version !== true ||
       !Hash.safeParse(e.request.role_ua_h).success ||
       e.src.net_h === undefined ||
+      (foreignNetwork(e) !== undefined) !== foreign ||
       e.src.ip_class === "tor_exit" ||
       e.src.ip_class === "known_bad" ||
       (e.ember?.length ?? 0) > 0 ||
@@ -277,6 +280,13 @@ export function secretSyncContext(ctx: RuleCtx): { routine: ReadonlySet<Tid>; di
           for (const e of minute.calls) routine.add(e.tid);
         }
       }
+    }
+  }
+  if (baseline.size > 0) {
+    for (const [cohort, minutes] of samples(input, false, true)) {
+      const prior = baseline.get(cohort);
+      if (prior === undefined) continue;
+      for (const [at, minute] of minutes) if (at >= prior.after) for (const e of minute.calls) differs.add(e.tid);
     }
   }
   if (!input.windows.some((w) => Date.parse(w.from) + 2 * MINUTE_MS <= watching)) {

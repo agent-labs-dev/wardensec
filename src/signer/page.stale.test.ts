@@ -10,7 +10,7 @@ import {
   heartbeatWarning,
   isHeartbeat,
 } from "../verifier/heartbeat.js";
-import { openPage, testAuthenticator } from "./__fixtures__/browser.js";
+import { draftedAt, openPage, testAuthenticator } from "./__fixtures__/browser.js";
 import { type HeartbeatSource, handler, resetSignerConfigForTest, SIGNER_ENV } from "./lambda.js";
 import { signerPage } from "./page.js";
 
@@ -134,9 +134,13 @@ describe("the warning above a response plan", () => {
       facts: { install_sha256: "a".repeat(64), signer_key_class: "device_bound" },
       credentials: [{ id: testAuthenticator("", HOST).credential.id, key_class: "device_bound" }],
       return: `/defend/plans/${id}/sign`,
-      intent: new IntentSigner(Buffer.alloc(32, 3)).issue("sub-alice", "defend:plan-sign", NOW),
+      intent: new IntentSigner(Buffer.alloc(32, 3)).issue("sub-alice", "defend:plan-sign", draftedAt(plan.text) ?? NOW),
     };
-    return openPage(html, { hash: Buffer.from(JSON.stringify(link)).toString("base64url"), hostname: HOST });
+    return openPage(html, {
+      hash: Buffer.from(JSON.stringify(link)).toString("base64url"),
+      hostname: HOST,
+      now: draftedAt(plan.text),
+    });
   }
 
   it("shows the words as text above the plan, and nothing when fresh", async () => {

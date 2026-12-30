@@ -17,6 +17,7 @@ import { GO_TERMINAL_WORDS, goStopped } from "./go-output.js";
 import { type PlanAct, type WholePlan, wholePlanSha256 } from "./go-plan.js";
 import { goStepLabel, goStepWords } from "./go-summary.js";
 import { formatSetupRefusal, raiseSetupRefusal } from "./refusal.js";
+import { regionalAuditStop } from "./regional-audit-run.js";
 import { remainingMarginForStep, type StepBudget } from "./session-budget.js";
 import type { SetupStop } from "./stop-screen.js";
 import { creationDifferences } from "./template-intent.js";
@@ -53,7 +54,7 @@ export {
   SUMMARY_SHOWN,
   type SummaryFacts,
 } from "./go-summary.js";
-export { approvalQuestion, goSummaryLines, showGoPlan, wholePlanLines } from "./plan-summary.js";
+export { approvalAdvice, approvalQuestion, goSummaryLines, showGoPlan, wholePlanLines } from "./plan-summary.js";
 
 export type GoStart =
   | { readonly kind: "plan" }
@@ -136,7 +137,7 @@ export interface GoStep {
 }
 
 export interface GoPort {
-  heldSession?: Pick<import("./held-session.js").SetupHeldSession, "park" | "finish">;
+  heldSession?: Pick<import("./held-session.js").SetupHeldSession, "park" | "finish"> & { readonly active?: boolean };
   catalogue: BoundCatalogue;
   reason?(id: string): string | undefined;
   /** When R9 holds the cluster step only on the controller's Deny: the role, the stack's statement and the resume line. */
@@ -179,6 +180,11 @@ export interface GoPort {
    * printed; "unavailable" stops as the session's end does.
    */
   renew?(neededMs: number): Promise<"renewed" | "unavailable" | number>;
+  /**
+   * At a checkpoint with no window held: the exit that takes a fresh session early, when that costs no prompt and this
+   * one is past half its life or short of the step's need. Null goes on with the session as it is.
+   */
+  renewEarly?(neededMs: number): number | null;
   approvalRefusal?(): string | null;
   notice?(id: string, row: RowId, state: DeferredState, lines: readonly string[]): void;
   progress?: {
@@ -449,6 +455,20 @@ async function runGoBody(
     });
   const expired = () =>
     !!port.approvalRefusal?.() || (port.sessionEnded !== undefined && (port.remainingMs() ?? Infinity) <= 0);
+  // A checkpoint that answered false has printed its own lines. The run still ends on one screen that says why.
+  const stoppedAfter = async (act: PlanAct): Promise<GoEnd> => {
+    if (expired()) return stoppedSession();
+    const regional = act.id === ACT.hub && !!plan.regional_audit?.regions.length;
+    const resume = port.approvedLine ?? shortCommand("setup", "go", ["--plan-sha", wholePlanSha256(plan)]);
+    const issue = regional ? regionalAuditStop(plan.regional_audit, { fresh: await port.freshLine(), resume }) : null;
+    return stop(
+      issue ?? {
+        code: raiseSetupRefusal("COMMAND_FAILED", "APPROVED"),
+        cause: `${goStepLabel(plan, act)} is in place, but ${regional ? "regional forwarding" : "its follow-up check"} did not finish. The lines above say what to fix.`,
+        ...(regional ? {} : { next: resume }),
+      },
+    );
+  };
   if (expired()) return stoppedSession();
   let states = await port.states();
   if (expired()) return stoppedSession();
@@ -587,8 +607,8 @@ async function runGoBody(
     if (state === "done") {
       const after = await port.after?.(act);
       if (typeof after === "object") return stop(after);
-      if (after === false || typeof after === "number")
-        return { state: "stopped", code: after === false ? FAILED : after };
+      if (after === false) return stoppedAfter(act);
+      if (typeof after === "number") return { state: "stopped", code: after };
       completed.add(act.id);
       if (act.id === ACT.hub) startEarlyFinding();
       if (port.boundSession !== "installer") port.say([`${heading}: already done.`]);
@@ -633,6 +653,11 @@ async function runGoBody(
         cause: `Your sign-in ends in ${Math.max(0, Math.floor((fit.leftMs ?? 0) / 60_000))} min; this step needs about ${Math.ceil(fit.neededMs / 60_000)} min.`,
         next: port.approvedLine ?? shortCommand("setup", "go", ["--plan-sha", wholePlanSha256(plan)]),
       });
+    }
+    // Between steps with nothing held is the one safe moment. The step fits already, so a refusal changes nothing.
+    if (fit !== null && !port.heldSession?.active) {
+      const early = port.renewEarly?.(fit.neededMs) ?? null;
+      if (early !== null) return { state: "stopped", code: early };
     }
     port.progress?.begin(`${at + 1}/${plan.acts.length} ${goStepLabel(plan, act)}`);
     if (!(awaitingReadback && port.boundSession === "installer"))
@@ -728,8 +753,8 @@ async function runGoBody(
     if (act.id === "A07") repairWatchers = false;
     const checkpoint = await port.after?.(act);
     if (typeof checkpoint === "object") return stop(checkpoint);
-    if (checkpoint === false || typeof checkpoint === "number")
-      return { state: "stopped", code: checkpoint === false ? FAILED : checkpoint };
+    if (checkpoint === false) return stoppedAfter(act);
+    if (typeof checkpoint === "number") return { state: "stopped", code: checkpoint };
     states = await port.states(act.id);
     if (expired()) return stoppedSession();
     let after = states.get(act.id);

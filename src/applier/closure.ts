@@ -162,6 +162,8 @@ export async function sealApproval(
   denial?: Denial,
   legacyClaim?: (hash: string) => Promise<boolean>,
   terminalToken?: string,
+  /** The refusing stack's one CREATE proposal failed and is deleted, so its operation was never sent. */
+  neverSent = false,
 ) {
   if (!hashes.includes(refusing) || !Number.isSafeInteger(time)) throw Error("invalid closure scope");
   const intents: Record<string, Exclude<State, { state: "unknown" }>> = {};
@@ -259,8 +261,10 @@ export async function sealApproval(
   for (const r of results) if (r.status === "rejected") throw r.reason;
   if (code === "APPLIER_CHANGE_SET_FAILED" && !denial) {
     const failed = intents[refusing];
-    if (failed?.state !== "attempted" || (terminalToken !== undefined && failed.token !== terminalToken))
-      throw Error("terminal operation changed before closure");
+    const bound = neverSent
+      ? failed?.state === "unsent" && !failed.noChange
+      : failed?.state === "attempted" && (terminalToken === undefined || failed.token === terminalToken);
+    if (!bound) throw Error("terminal operation changed before closure");
   }
   const closure: Closure = { v: 2, approval, refusing, code, reason: refusalPolicy[code], time, intents };
   const bytes = Buffer.from(canon(closure as unknown as Parameters<typeof canon>[0]));

@@ -38,6 +38,8 @@ async function stale(minutes = 25, intervalS?: number) {
 }
 
 const clock = (ms: number) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
+// The clock that runs on the page: hours and minutes, as in the header.
+const running = (ms: number) => `${new Date(ms).toISOString().slice(11, 16)} UTC`;
 
 describe("the clock on Cases and a case page", () => {
   it("is the request's time, and the last event is counted from it", async () => {
@@ -45,8 +47,8 @@ describe("the clock on Cases and a case page", () => {
     for (const path of ["/cases", `/c/${c.case_id}`]) {
       const body = (await h.get(ALICE, path)).body;
       expect(body, path).toContain(`data-now="${new Date(now).toISOString()}"`);
-      expect(body, path).toContain(`data-live-clock>${clock(now)}`);
-      expect(body, path).not.toContain(`data-live-clock>${clock(Date.parse(s.at))}`);
+      expect(body, path).toContain(`data-live-clock>${running(now)}`);
+      expect(body, path).not.toContain(`data-live-clock>${running(Date.parse(s.at))}`);
     }
   });
 
@@ -71,7 +73,7 @@ describe("a live record older than the change-check interval", () => {
         expect(body, path).toContain(`record read ${clock(Date.parse(s.at)).slice(0, 5)} UTC, 1 h ago`);
       }
       expect(body, path).not.toContain('class="live-dot"');
-      expect(body, path).toContain(`data-live-clock>${clock(now)}`);
+      expect(body, path).toContain(`data-live-clock>${running(now)}`);
     }
     const live = JSON.parse((await h.get(ALICE, "/live.json")).body) as { live: boolean };
     expect(live.live).toBe(false);

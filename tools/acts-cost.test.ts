@@ -6,11 +6,13 @@ import { footprintCard } from "../src/console/pages/install.js";
 import { templateOfStack } from "../src/footprint/expected.js";
 import { regionalPriceSource } from "../src/footprint/list-prices.js";
 import type { StackResource } from "../src/footprint/live.js";
+import { priceOf } from "../src/footprint/prices.js";
 import { parseInventory } from "../src/footprint/record.js";
 import { staysText, uninstallPlan, uninstallPlanLines } from "../src/footprint/uninstall-plan.js";
 import type { FootprintSize } from "../src/install/footprint-size.js";
 import node from "../src/model/embedded-node.json" with { type: "json" };
 import { runFootprint } from "../src/run/footprint-step.js";
+import type { CostLine } from "../src/setup/act.js";
 import { Answers } from "../src/setup/answers.js";
 import { bindCatalogue, CatalogueFile } from "../src/setup/catalogue.js";
 import { dollarLine } from "../src/setup/defend-act.js";
@@ -18,7 +20,13 @@ import { buildWholePlan, wholePlanLines } from "../src/setup/go.js";
 import { catalogueFor, ecsWalkAnswers, type HostingKind } from "../src/setup/hosting-view.js";
 import { installPrices, planLines, walkOf } from "../src/setup/walk.js";
 import { buildCatalogue } from "./acts/index.js";
-import { LISTING_PRICE_FILE, pricingTemplate, QUOTE_PLACE, renderListingPriceFacts } from "./acts/pricing.js";
+import {
+  LISTING_PRICE_FILE,
+  pricingTemplate,
+  QUOTE_PLACE,
+  quotedRows,
+  renderListingPriceFacts,
+} from "./acts/pricing.js";
 import type { CfnObject } from "./cfn.js";
 import { conditionStates, ROOT } from "./plan.js";
 
@@ -107,15 +115,21 @@ function listings(
     group.push({ logical_id: r.logicalId, type: r.type, status: "CREATE_COMPLETE", physical_id: r.logicalId });
     stacks.set(r.name, group);
   }
-  const baseParams = { Hosting: hosting, PublicZoneName: dns === "elsewhere" ? "wardensec.example.com" : "" };
-  const base = pricingTemplate(ROOT, "base");
-  const live = conditionStates(base, baseParams, QUOTE_PLACE.region);
-  stacks.set(
-    "wardensec-base",
-    Object.entries(base.Resources as Record<string, CfnObject>)
-      .filter(([, r]) => typeof r.Condition !== "string" || live[r.Condition])
-      .map(([name, r]) => ({ logical_id: name, type: String(r.Type), status: "CREATE_COMPLETE", physical_id: name })),
-  );
+  const foundationParams = {
+    Hosting: hosting,
+    PublicZoneName: dns === "elsewhere" ? "wardensec.example.com" : "",
+    DefendProduct: defend ? "defend" : "watch",
+  };
+  for (const name of ["base", "boundaries"] as const) {
+    const body = pricingTemplate(ROOT, name);
+    const live = conditionStates(body, foundationParams, QUOTE_PLACE.region);
+    stacks.set(
+      `wardensec-${name}`,
+      Object.entries(body.Resources as Record<string, CfnObject>)
+        .filter(([, r]) => typeof r.Condition !== "string" || live[r.Condition])
+        .map(([id, r]) => ({ logical_id: id, type: String(r.Type), status: "CREATE_COMPLETE", physical_id: id })),
+    );
+  }
   // The final apply of each stack determines which resources the full scan can see.
   for (const act of view.acts) {
     if (act.stack === undefined || !(go.acts.some((a) => a.id === act.id) || (defend && act.id === "A17"))) continue;
@@ -265,6 +279,8 @@ describe("the dated install price", () => {
       expect(ledgerKey?.usd_month).toBeGreaterThan(0);
       expect(removal.usd_month_kept).toBeGreaterThanOrEqual(ledgerKey?.usd_month ?? Infinity);
       expect(inv.rows.some((r) => r.part === "defend")).toBe(defend);
+      const confirmKeys = inv.rows.filter((r) => r.name === "ConfirmKey" && r.kind === "AWS::KMS::Key");
+      expect(confirmKeys).toHaveLength(defend ? 1 : 0);
       expect(inv.rows.some((r) => r.kind === "AWS::ECS::Service" && (r.usd_month ?? 0) > 0)).toBe(hosting === "ecs");
       expect(inv.rows.some((r) => r.kind === "AWS::EKS::Nodegroup" && (r.usd_month ?? 0) > 0)).toBe(hosting === "eks");
 
@@ -285,6 +301,40 @@ describe("the dated install price", () => {
         expect(rendered).toContain(regionalPriceSource(QUOTE_PLACE.region));
         expect(rendered).not.toContain(estateText);
       }
+    },
+  );
+
+  it.each([
+    ["eks", "standard", "elsewhere", "us-east-1"],
+    ["eks", "standard", "route53-here", "eu-central-1"],
+    ["ecs", "standard", "elsewhere", "us-east-1"],
+    ["ecs", "standard", "route53-here", "eu-central-1"],
+    ["ecs", "small", "elsewhere", "us-east-1"],
+  ] as const)(
+    "%s with %s capacity and DNS %s in %s adds the Defend stack and one confirmation key to the Watch price",
+    (hosting, footprint, dns, region) => {
+      const { view } = setup(hosting, true, dns, { region, reuse: true }, footprint);
+      const priced = (name: "boundaries" | "defend", overrides: Record<string, string>) =>
+        quotedRows(name, pricingTemplate(ROOT, name), overrides, region)
+          .map((row) => ({ name: row.name, usd: priceOf(row.kind, row.priceFacts, region)?.usd_month ?? 0 }))
+          .filter(({ usd }) => usd > 0);
+      const keys = priced("boundaries", { Hosting: hosting, DefendProduct: "defend" });
+      expect(keys.map(({ name }) => name)).toEqual(["ConfirmKey"]);
+      expect(priced("boundaries", { Hosting: hosting, DefendProduct: "watch" })).toEqual([]);
+
+      const keyCount = (cost: readonly CostLine[] | undefined) =>
+        (cost ?? []).reduce(
+          (sum, line) => sum + (line.kind === "quoted" && line.what === "Encryption keys" ? line.count : 0),
+          0,
+        );
+      const watchKeys = keyCount(view.acts.find(({ id }) => id === "A02")?.disclosure.cost);
+      expect(watchKeys).toBeGreaterThan(0);
+      expect(keyCount(view.defendCosts?.get("A02"))).toBe(watchKeys + 1);
+
+      const added = [...priced("defend", { Hosting: hosting }), ...keys].reduce((sum, { usd }) => sum + cents(usd), 0);
+      const prices = installPrices(view);
+      expect(cents(prices.defend)).toBe(added);
+      expect(cents(prices.withDefend) - cents(prices.watch)).toBe(added);
     },
   );
 

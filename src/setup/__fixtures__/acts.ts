@@ -123,9 +123,19 @@ export interface FakeAws {
   calls: { action: string; input: Record<string, unknown>; region: string }[];
 }
 
-export function fakeAws(handler: Handler, allow: readonly AwsActionPair[] = SETUP_TEST_ACTIONS): FakeAws {
+type Next = (args: unknown) => Promise<unknown>;
+
+/** `serverDate`, when given, is the Date header of every answer, read through the SDK's middleware as in production. */
+export function fakeAws(
+  handler: Handler,
+  allow: readonly AwsActionPair[] = SETUP_TEST_ACTIONS,
+  serverDate?: () => string | undefined,
+): FakeAws {
   const calls: { action: string; input: Record<string, unknown>; region: string }[] = [];
   class Command {
+    readonly wraps: ((next: Next) => Next)[] = [];
+    readonly middlewareStack =
+      serverDate === undefined ? undefined : { add: (wrap: (next: Next) => Next) => void this.wraps.push(wrap) };
     constructor(
       readonly action: string,
       readonly input: Record<string, unknown>,
@@ -145,8 +155,18 @@ export function fakeAws(handler: Handler, allow: readonly AwsActionPair[] = SETU
       }
       send(c: Command): Promise<unknown> {
         calls.push({ action: c.action, input: c.input, region: this.region });
-        const answer = handler(c.action, c.input);
-        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+        const wire: Next = () => {
+          const output = handler(c.action, c.input);
+          return output instanceof Error
+            ? Promise.reject(output)
+            : Promise.resolve({ output, response: { headers: { date: serverDate?.() } } });
+        };
+        return c.wraps
+          .reduceRight(
+            (next, wrap) => wrap(next),
+            wire,
+          )({ request: {} })
+          .then((answer) => (answer as { output: unknown }).output);
       }
     },
   };

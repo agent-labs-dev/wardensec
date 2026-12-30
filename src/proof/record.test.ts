@@ -5,23 +5,31 @@ import { MODEL_FOUND_CASE_WORDS } from "../model/case-index.js";
 import { ahashFor } from "../normalise/canonical.js";
 import { baselineFinding, protectedInputs } from "../rules/__fixtures__/finding-admission.js";
 import { cite } from "../rules/build.js";
+import type { EntryDraft } from "../verifier/ledger.js";
+import { FOLLOW_ITEM_BASE, PLAN_STEP_OUTCOMES } from "../verifier/parse.js";
 import { HEAD_KEY } from "../verifier/store.js";
+import { hashOf, makePlan } from "../verifier/testing/plan-world.js";
 import { STORE_ID } from "./__fixtures__/anchor-events.js";
 import {
   ACCT,
   ACT,
   CASE,
+  call,
+  defendKey,
   EXPECTED,
   FID,
   INSTANCE,
   inputFor,
+  type LaterEntry,
   LEDGER_KEY,
   MODEL_FOUND_CASE,
   ORDERS,
+  ROLE,
   RUN,
   RUNS,
   seededStores,
   TRIAGE,
+  USER,
 } from "./__fixtures__/record-stores.js";
 import { rowFor } from "./__fixtures__/referee-rows.js";
 import { signedLake, signedTrail } from "./__fixtures__/signed-trail.js";
@@ -189,6 +197,133 @@ describe("buildProofRecord", () => {
     expect(built.result.join.unjoined).toEqual([]);
     expect(built.result.join.joined).toBe(calls.length);
     expect(Buffer.from(built.files.get("record.json") as Uint8Array).toString("utf8")).toBe(canon(r));
+  });
+});
+
+// A ledger row says which numbered item it is about, what came of it and what that item was signed to act on, so the
+// scorer can tell a step that ran from one that did not (score.ts).
+describe("what each ledger row says of its item", () => {
+  const plan = makePlan([{ target: "r1" }, { target: "r2" }]);
+  const PLAN = hashOf(plan);
+  const at = (s: number): string => `2026-10-30T12:41:${String(s).padStart(2, "0")}Z`;
+  const taken: LaterEntry = [
+    at(0),
+    {
+      kind: "plan_accepted",
+      act_hash: PLAN,
+      plan: { plan_id: plan.plan_id, case_id: CASE, tranche: "now", steps: [1, 2], apply_at: at(0) },
+      expires_at: "2026-10-30T13:41:00Z",
+    } as EntryDraft,
+  ];
+  const step = (s: number, n: number, outcome: string, more: object = {}): LaterEntry => [
+    at(s),
+    { kind: "plan_step_outcome", act_hash: PLAN, step: { n, outcome, ...more } } as unknown as EntryDraft,
+  ];
+  const planKey = defendKey(`defend/plans/${plan.plan_id}.json`);
+  const build = async (later: readonly LaterEntry[], stored: string | null = canon(plan)) => {
+    const s = await seededStores({ later });
+    if (stored !== null) s.state.put(planKey, stored);
+    const r = await buildProofRecord(inputFor(s));
+    expect(r.ledger_integrity).toBe("ok");
+    return r.ledger.filter((l) => l.seq > 4);
+  };
+
+  it("names the item, outcome, target and direction of an applied call, and leaves them null where there is none", async () => {
+    const r = await buildProofRecord(inputFor(await seededStores()));
+    expect(r.ledger.map((l) => [l.kind, l.item, l.outcome, l.target, l.mode])).toEqual([
+      ["plan_accepted", null, null, null, null],
+      ["accepted", null, null, null, null],
+      ["applied", 0, "ok", ROLE, "act"],
+      ["applied", 1, "ok", USER, "act"],
+    ]);
+  });
+
+  it("keeps an undo apart from the act: its call is applied too, in revert mode", async () => {
+    const back = call(0, "detach_role_policy", ROLE, "req-undo-1");
+    const undo = { ...back, session: { ...back.session, mode: "revert" } };
+    const rows = await build([[at(1), { kind: "applied", act_hash: ACT, call: undo } as unknown as EntryDraft]]);
+    expect(rows).toEqual([expect.objectContaining({ kind: "applied", item: 0, outcome: "ok", mode: "revert" })]);
+  });
+
+  it("carries every plan step outcome, with the act and target the signed plan gives that step", async () => {
+    const why: Record<string, object> = {
+      held_cap: { why: "live_items" },
+      not_started: { why: "paused" },
+      class_rose: { why: "live_cap" },
+      protected_now: { why: "protected_customer" },
+    };
+    const rows = await build([taken, ...PLAN_STEP_OUTCOMES.map((o, i) => step(i + 1, 2, o, why[o]))]);
+    expect(rows.slice(1).map((l) => l.outcome)).toEqual([...PLAN_STEP_OUTCOMES]);
+    // A step's own number, the one its calls carry as their item.
+    for (const l of rows.slice(1))
+      expect(l).toMatchObject({
+        case_id: CASE,
+        item: 2,
+        action_id: "aws.iam.role.quarantine",
+        target: plan.steps[1]?.target.arn,
+        mode: null,
+      });
+  });
+
+  it("numbers a plan step's calls and its outcome alike", async () => {
+    const arn = String(plan.steps[0]?.target.arn);
+    const did = { kind: "applied", act_hash: PLAN, call: call(1, "attach_role_policy", arn, "req-plan-1") };
+    const rows = await build([taken, [at(1), did as unknown as EntryDraft], step(2, 1, "applied")]);
+    expect(rows.slice(1).map((l) => [l.kind, l.item, l.action_id, l.target])).toEqual([
+      ["applied", 1, "aws.iam.role.quarantine", arn],
+      ["plan_step_outcome", 1, "aws.iam.role.quarantine", arn],
+    ]);
+  });
+
+  it("gives a step no act or target when the plan is missing, or is not the one the ledger names", async () => {
+    const other = canon({ ...plan, nonce: "m".repeat(22) });
+    for (const stored of [null, other]) {
+      const rows = await build([taken, step(1, 1, "applied")], stored);
+      expect(rows[1]).toMatchObject({ item: 1, outcome: "applied", action_id: null, target: null });
+    }
+  });
+
+  it("resolves a follow item from the firing that derived it", async () => {
+    const arn = `arn:aws:iam::${ACCT}:role/followed`;
+    const s = await seededStores();
+    // The builder reads what the ledger holds; this firing is not sealed into the chain, so only the rows are read.
+    const firing = {
+      v: 1,
+      seq: 5,
+      kind: "follow_fired",
+      at: at(1),
+      act: ACT.slice(0, 12),
+      act_hash: ACT,
+      follow: {
+        outcome: "followed",
+        n: 1,
+        first_k: 1,
+        held: 0,
+        items: [{ action: "aws.iam.role.fence", target: { cloud: "aws", type: "iam.role", arn } }],
+      },
+    };
+    const did = {
+      v: 1,
+      seq: 6,
+      kind: "applied",
+      at: at(2),
+      act: ACT.slice(0, 12),
+      act_hash: ACT,
+      call: call(FOLLOW_ITEM_BASE + 1, "attach_role_policy", arn, "req-follow-1"),
+    };
+    s.state.put(LEDGER_KEY(5), canon(firing));
+    s.state.put(LEDGER_KEY(6), canon(did));
+    const rows = (await buildProofRecord(inputFor(s))).ledger.filter((l) => l.seq > 4);
+    expect(rows).toEqual([
+      expect.objectContaining({ kind: "follow_fired", item: null, outcome: "followed", target: null }),
+      expect.objectContaining({
+        kind: "applied",
+        item: FOLLOW_ITEM_BASE + 1,
+        action_id: "aws.iam.role.fence",
+        outcome: "ok",
+        target: arn,
+      }),
+    ]);
   });
 });
 

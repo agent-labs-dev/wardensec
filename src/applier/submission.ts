@@ -5,6 +5,7 @@ import { collectPages } from "../awslite/protocol.js";
 import { StackDoesNotExist } from "../awslite/query.js";
 import { type DeploymentIntent, deploymentIntentSha256 } from "../install/deployment-intent.js";
 import { readMemberState } from "../install/member-deployment-state.js";
+import { holdsState } from "../install/upgraded-stack.js";
 import { memberOperationId } from "./member.js";
 import { parseOutcome } from "./outcome.js";
 import { readStartingState, startingStateSha256 } from "./starting-state.js";
@@ -118,6 +119,7 @@ export async function retryEvidence(
   attempt: NonNullable<ReturnType<typeof unpackAttempt>>,
   at: number,
   early: number,
+  read: (key: string) => Promise<Uint8Array | null>,
 ): Promise<"redeliver" | "not-applied" | "pending"> {
   if (!Number.isSafeInteger(at) || !Number.isSafeInteger(early) || early < at + WRITER_TAKEOVER_MS) return "pending";
   const { call, held } = attempt;
@@ -180,7 +182,7 @@ export async function retryEvidence(
     return "not-applied";
   }
   const before = await readStartingState(cfn, intent, intent.install_id);
-  return before && startingStateSha256(before) === intent.before_sha256
+  return before && (await holdsState(before, intent.release_sha256, intent.before_sha256, read))
     ? "redeliver"
     : before
       ? "not-applied"

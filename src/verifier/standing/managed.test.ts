@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { fromLastModified } from "../../authority/kernel/clock.js";
 import { type ManagedOrder, readManagedOrder } from "../../authority/kernel/kinds/order.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
+import type { Raw } from "../../rules/clauses/__fixtures__/trail.js";
 import { loadRegistry, templateDigest } from "../../standing/template-reader.js";
 import { DEFAULT_LIMITS } from "../judge/limits.js";
 import { MAX_ORDER_ACTIVE, NEVER_ACTED_ON, readFiringBody } from "../parse.js";
@@ -190,6 +191,9 @@ describe("T2 fresh-identity", () => {
   it("never fires on a call an AWS service made for itself, and holds a caller with history", async () => {
     const service = createUser({ ...mallory(), invokedBy: "sso.amazonaws.com" }, "temp");
     expect(why((await decide(service, t2())).d)).toBe("where_false");
+    // Nor on one CloudFormation made for a new caller: a person reads that, and no slot is claimed.
+    const stack = await decide(createUser({ ...mallory(), invokedBy: "cloudformation.amazonaws.com" }, "temp"), t2());
+    expect([why(stack.d), holds(stack.d), fired(stack.d)]).toEqual(["hold", ["offspring:clause_unknown"], []]);
     const usual = await decide(createUser(helpdesk(), "newhire"), t2(), {
       facts: {
         ...ctx(t2()).facts,
@@ -254,6 +258,20 @@ describe("T3, T4 and T6 without evidence", () => {
   });
 });
 
+describe("T3 and T4 on a call CloudFormation made for a new caller", () => {
+  it.each([
+    ["T3-escalation", (caller: Raw) => attachUserPolicy(caller, "ops", "AdministratorAccess")],
+    ["T4-console-door", (caller: Raw) => loginProfile(caller, "CreateLoginProfile", "bob")],
+  ] as const)("%s holds it for a person and claims no slot, where the caller's own call fires", async (id, call) => {
+    const o = order(id, MALLORY_LISTED);
+    const facts = { ...ctx(o).facts, caller: baselines([]) };
+    expect(why((await decide(call(mallory()), o, { facts })).d)).toBe("fire");
+    const { d, store } = await decide(call({ ...mallory(), invokedBy: "cloudformation.amazonaws.com" }), o, { facts });
+    expect([why(d), fired(d), store.keys.size]).toEqual(["hold", [], 0]);
+    expect(new Set(holds(d).map((h) => h.split(":")[1]))).toEqual(new Set(["clause_unknown"]));
+  });
+});
+
 describe("the order's own bounds, re-checked before every act", () => {
   it("holds every match while the bundled template is not the one signed, and ignores a template it never carried", async () => {
     const changed = order("T1-fresh-key", {}, "e".repeat(64));
@@ -314,6 +332,18 @@ describe("caps under a burst", () => {
     const others = Array.from({ length: 40 }, () => ({ order: "c".repeat(64), account: ACCT }));
     const row = await decide(createAccessKey(mallory(), "bob"), order("T1-fresh-key"), { live: others });
     expect(holds(row.d)).toEqual(["offspring:budget"]);
+  });
+
+  it("leaves the event to another order when its own hour is spent", async () => {
+    const store = new MemorySlots();
+    const o = order("T1-fresh-key", { caps: { per_hour: 1, per_activation: 10, live: 30 } });
+    await evaluateManaged(delivered(createAccessKey(mallory(), "bob", 0)), ctx(o), store);
+    const raw = createAccessKey(mallory(), "carol", 1);
+    expect(holds(await evaluateManaged(delivered(raw), ctx(o), store))).toEqual(["offspring:budget"]);
+    expect(store.keys.has(eventSlotKey(String(raw.eventID)))).toBe(false);
+    const other = ctx(order("T1-fresh-key"), { order_hash: "d".repeat(64) });
+    expect(why(await evaluateManaged(delivered(raw), other, store))).toBe("fire");
+    expect(store.keys.has(eventSlotKey(String(raw.eventID)))).toBe(true);
   });
 
   it("keeps standing orders' live acts in their own pool: a hundred live anywhere hold the next", async () => {

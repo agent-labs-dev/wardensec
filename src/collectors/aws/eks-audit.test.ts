@@ -10,10 +10,22 @@ import {
 } from "@aws-sdk/client-cloudwatch-logs";
 import { DescribeClusterCommand, EKSClient } from "@aws-sdk/client-eks";
 import { mockClient } from "aws-sdk-client-mock";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUSTER_LOG_OFF, CollectorReceipt } from "../../model/receipt.js";
 import { budgetTruncations, SCAN_BUDGET_TRUNCATED } from "../budget.js";
-import { ACCOUNT, accessDenied, makeCtx, notFound, offlineClients } from "./__fixtures__/context.js";
+import {
+  ACCOUNT,
+  abortingOnSleep,
+  abortingOnWait,
+  accessDenied,
+  hungCall,
+  makeCtx,
+  neverAnswers,
+  notFound,
+  offlineClients,
+  onTimers,
+  throttled,
+} from "./__fixtures__/context.js";
 import { collectEksAudit, type EksAuditOptions, logGroupFor, POLL_MS, QUERY_WALL_MS } from "./eks-audit.js";
 import { QUERY_LIMIT, QUERY_TEXT, type QueryName } from "./eks-audit-queries.js";
 import type { RawPage } from "./types.js";
@@ -493,6 +505,166 @@ describe("eks-audit collector", () => {
     expect(startedNames(g)).toEqual(["probe", "audit_classes", "authenticator", "self_admission", "node_identity"]);
   });
 
+  it("a query still running when the run is aborted is stopped", async () => {
+    install({ running: Number.POSITIVE_INFINITY });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    ctx.signal = abortingOnSleep(ctx.clock);
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+    expect(r.receipt.errors).toEqual([{ api: "logs:GetQueryResults", code: "StepDeadline", count: 1 }]);
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+  });
+
+  it("a query whose poll is still out at the abort is stopped at once, and the late answer is dropped", async () => {
+    install();
+    const poll = hungCall();
+    logs.on(GetQueryResultsCommand).callsFake(poll.send);
+    const { ctx, sink } = makeCtx({ region: REGION });
+    ctx.signal = poll.signal;
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+    expect(r.receipt).toMatchObject({ status: "FAILED", reason: "BudgetExhausted" });
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+    expect(await poll.fail()).toEqual([]);
+    expect(logs.commandCalls(GetQueryResultsCommand)).toHaveLength(1);
+  });
+
+  it("a query is stopped when the run ends during a poll's backoff or its wait for a token, and on a refused poll", async () => {
+    const read = async (fail: () => Error, signal: (ctx: ReturnType<typeof makeCtx>) => AbortSignal | undefined) => {
+      logs.reset();
+      install();
+      logs.on(GetQueryResultsCommand).callsFake(() => {
+        throw fail();
+      });
+      const t = makeCtx({ region: REGION });
+      t.ctx.signal = signal(t);
+      const r = await collectEksAudit(t.ctx, { clients: offlineClients() }, t.sink, opts({ streams: ["audit"] }));
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+      return r.receipt;
+    };
+    // The first wait is the poll's own, the second the backoff after a throttle, the third the drained bucket's.
+    for (const nth of [2, 3])
+      expect(await read(throttled, (t) => abortingOnWait(t.clock, nth))).toMatchObject({
+        status: "FAILED",
+        reason: "BudgetExhausted",
+      });
+    expect(await read(accessDenied, () => undefined)).toMatchObject({ status: "FAILED", reason: "AccessDenied" });
+  });
+
+  it("a query it could not stop is named in the receipt, with the action it was refused", async () => {
+    install();
+    // The probe answers; the queries after it never end.
+    logs
+      .on(GetQueryResultsCommand)
+      .callsFake((input: GetQueryResultsCommandInput) =>
+        input.queryId === "q-1" ? { status: "Complete", results: defaultRows().probe } : { status: "Running" },
+      );
+    logs.on(StopQueryCommand).rejects(accessDenied());
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+    expect(logs.commandCalls(StopQueryCommand).length).toBeGreaterThan(0);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "AccessDenied" });
+    expect(r.receipt.expected_actions_denied).toEqual(["logs:StopQuery"]);
+    expect(r.receipt.errors.map((e) => e.api)).toContain("logs:StopQuery");
+  });
+
+  it("counts the most a query reported scanning once, however its polling ended", async () => {
+    const scanned = 12_345;
+    const reading = async (after: () => object, step?: number) => {
+      logs.reset();
+      install();
+      let polls = 0;
+      logs.on(GetQueryResultsCommand).callsFake(() => {
+        polls += 1;
+        return polls === 1 ? { status: "Running", statistics: { bytesScanned: scanned } } : after();
+      });
+      const { ctx, sink, clock } = makeCtx({ region: REGION });
+      if (step !== undefined) ctx.budget.deadline_ms = clock.now() + step;
+      const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+      return { bytes: r.bytes_scanned, reason: r.receipt.reason, stops: logs.commandCalls(StopQueryCommand).length };
+    };
+    const refused = () => {
+      throw accessDenied();
+    };
+    const state = (status: string, bytesScanned?: number) => () => ({ status, statistics: { bytesScanned } });
+    expect(await reading(refused)).toEqual({ bytes: scanned, reason: "AccessDenied", stops: 1 });
+    // Still running at the query's wall and at the step's deadline, its later polls naming a smaller count or none.
+    expect(await reading(state("Running", 1))).toEqual({ bytes: scanned, reason: "Timeout", stops: 1 });
+    const cut = await reading(state("Running"), 4 * POLL_MS);
+    expect(cut).toEqual({ bytes: scanned, reason: "BudgetExhausted", stops: 1 });
+    expect(await reading(state("Failed", scanned))).toMatchObject({ bytes: scanned, stops: 0 });
+  });
+
+  it.each([
+    ["a quiet group", [row({ "@logStream": "kube-apiserver-audit-a", n: "7", bytes: "700", first: T0, last: T1 })]],
+    ["an empty hour", []],
+  ])("spends the budget on what a running poll reported when the last answer has no counts: %s", async (_, probe) => {
+    const g = install();
+    const seen = new Set<string | undefined>();
+    logs.on(GetQueryResultsCommand).callsFake(({ queryId }: GetQueryResultsCommandInput) => {
+      if (seen.has(queryId)) return { status: "Complete", results: queryId === "q-1" ? probe : [] };
+      seen.add(queryId);
+      const statistics = { bytesScanned: 1_000_000, recordsMatched: 7, recordsScanned: 90 };
+      return { status: "Running", statistics };
+    });
+    const { ctx, pages, sink } = makeCtx({ region: REGION });
+    const over = { streams: ["audit"] as const, scan_budget_bytes: 1_000_000 };
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts(over));
+    expect(startedNames(g)).toEqual(["probe"]);
+    expect(r.bytes_scanned).toBe(1_000_000);
+    expect(r.receipt.status).not.toBe("OK");
+    expect(r.receipt.pages_skipped).toBe(4);
+    expect(r.narrowed).toBe(true);
+    expect(budgetTruncations([r.receipt])).toMatchObject([
+      { code: SCAN_BUDGET_TRUNCATED, subject: "sensors.eks_audit_gb_per_run", facts: { pages_skipped: 4 } },
+    ]);
+    expect(pages.at(-1)?.body).toMatchObject({
+      statistics: { bytes_scanned: 1_000_000, records_matched: 7, records_scanned: 90 },
+    });
+  });
+
+  it.each([
+    ["at", 999_000, ["probe", "audit_classes"], 3],
+    ["one byte short of", 998_999, ["probe", "audit_classes", "rbac_use"], 2],
+  ])("starts no main query once those before it have scanned the budget: %s it", async (_, first, sent, skipped) => {
+    const g = install();
+    g.rows.probe = [row({ "@logStream": "kube-apiserver-audit-a", n: "7", bytes: "700", first: T0, last: T1 })];
+    const seen = new Set<string | undefined>();
+    logs.on(GetQueryResultsCommand).callsFake(({ queryId }: GetQueryResultsCommandInput) => {
+      if (queryId === "q-1") return { status: "Complete", results: g.rows.probe, statistics: { bytesScanned: 1_000 } };
+      // Only the running poll carries the counts.
+      if (seen.has(queryId)) return { status: "Complete", results: [] };
+      seen.add(queryId);
+      return { status: "Running", statistics: { bytesScanned: queryId === "q-2" ? first : 999_000 } };
+    });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const over = { streams: ["audit"] as const, scan_budget_bytes: 1_000_000 };
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts(over));
+    expect(startedNames(g)).toEqual(sent);
+    expect(r.bytes_scanned).toBe(1_000 + first + (sent.length - 2) * 999_000);
+    expect(r.narrowed).toBe(true);
+    expect(r.receipt).toMatchObject({
+      status: "PARTIAL",
+      reason: "HighVolumeSkipped",
+      reached_from: "2026-09-16T11:00:00.000Z",
+      pages_skipped: skipped,
+    });
+    expect(budgetTruncations([r.receipt])).toMatchObject([
+      { code: SCAN_BUDGET_TRUNCATED, subject: "sensors.eks_audit_gb_per_run" },
+    ]);
+  });
+
+  it("names a stop CloudWatch did not confirm", async () => {
+    const reading = async (success: boolean) => {
+      logs.reset();
+      install({ running: Number.POSITIVE_INFINITY });
+      logs.on(StopQueryCommand).resolves({ success });
+      const { ctx, sink } = makeCtx({ region: REGION });
+      return (await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }))).receipt;
+    };
+    const unconfirmed = { api: "logs:StopQuery", code: "StopUnconfirmed", count: 1 };
+    expect((await reading(true)).errors).not.toContainEqual(unconfirmed);
+    expect((await reading(false)).errors).toContainEqual(unconfirmed);
+  });
+
   it("a query still running at the wall is stopped and the read is PARTIAL(Timeout)", async () => {
     install({ running: Number.POSITIVE_INFINITY });
     const { ctx, sink, clock } = makeCtx({ region: REGION });
@@ -502,6 +674,64 @@ describe("eks-audit collector", () => {
     expect(r.receipt.errors).toEqual([{ api: "logs:GetQueryResults", code: "QueryWall", count: 1 }]);
     expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
     expect(clock.totalSlept).toBeGreaterThanOrEqual(QUERY_WALL_MS);
+  });
+
+  it("sends no poll past the query's wall, a throttled one's retry included", async () => {
+    install();
+    const { ctx, clock, sink } = makeCtx({ region: REGION });
+    const polls: number[] = [];
+    let wall = 0;
+    logs.on(GetQueryResultsCommand).callsFake(() => {
+      polls.push(clock.now());
+      if (polls.length === 1) {
+        wall = clock.now() - POLL_MS + QUERY_WALL_MS;
+        clock.advance(QUERY_WALL_MS - 2 * POLL_MS - 1);
+      }
+      if (polls.length === 2) throw throttled();
+      return { status: "Running" };
+    });
+    await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+    expect(polls).toHaveLength(2);
+    expect(Math.max(...polls)).toBeLessThan(wall);
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+  });
+
+  it.each([
+    ["query's wall", QUERY_WALL_MS, undefined, "Timeout", "QueryWall"],
+    ["step's deadline", 5_000, 5_000, "BudgetExhausted", "StepDeadline"],
+  ])("a query is stopped at the %s while a poll is still out", async (_name, ends, step, reason, code) => {
+    vi.useFakeTimers();
+    try {
+      install();
+      logs.on(GetQueryResultsCommand).callsFake(neverAnswers);
+      const { ctx, sink } = makeCtx({ region: REGION });
+      onTimers(ctx);
+      if (step !== undefined) ctx.budget.deadline_ms = Date.now() + step;
+      const read = collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+      await vi.advanceTimersByTimeAsync(ends - 1);
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+      expect((await read).receipt).toMatchObject({
+        status: "FAILED",
+        reason,
+        errors: [{ api: "logs:GetQueryResults", code, count: 1 }],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a denied poll names the poll's own action, not the start that succeeded", async () => {
+    install();
+    logs.on(GetQueryResultsCommand).rejects(accessDenied());
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectEksAudit(ctx, { clients: offlineClients() }, sink, opts({ streams: ["audit"] }));
+    expect(r.receipt).toMatchObject({
+      status: "FAILED",
+      reason: "AccessDenied",
+      expected_actions_denied: ["logs:GetQueryResults"],
+    });
   });
 
   it.each([true, false])("holds audit coverage after malformed evidence, valid sibling present %s", async (mixed) => {

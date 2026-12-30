@@ -5,7 +5,12 @@ import { formatUtcSeconds } from "../../authority/kernel/clock.js";
 import { fold } from "../../authority/kernel/fold.js";
 import { evaluateChange, POLICY_DEFAULTS, type PolicyChange, policyRow } from "../../authority/kernel/policykeys.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
+import { RUN_ID as BOARD_RUN_ID } from "../../model/__fixtures__/samples.js";
+import { emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
+import type { DashboardInput } from "../../render/dashboard-types.js";
 import { escHtml } from "../../render/html-escape.js";
+import { ulid } from "../../run/lifecycle.js";
+import { fillDraftForm, fillPostForm } from "../../signer/__fixtures__/draft-roundtrip.js";
 import {
   ACCOUNT,
   DAY,
@@ -19,10 +24,20 @@ import {
   RP_ID,
 } from "../../testing/authority-ledger.js";
 import { TEST_LICENSE_KEY_FILE, TEST_LICENSE_KEYS, testLicense } from "../../testing/authority-run.js";
+import { ALICE, consoleHarness, HIGH, seedBoard } from "../__fixtures__/signing.js";
+import { newestRunBasis } from "../command.js";
 import { settingsBody } from "../pages/settings/index.js";
 import { accountsPicker } from "../pages/settings/watching.js";
-import { EFFECT_REFUSAL_WORDS, SCOPE_FORM_WORDS, WAIT_WORDS } from "../words/settings.js";
+import {
+  EFFECT_REFUSAL_WORDS,
+  SCAN_FIRST_WORDS,
+  SCOPE_FORM_WORDS,
+  settingHeadline,
+  WAIT_WORDS,
+} from "../words/settings.js";
 import { dateTimeWords } from "../words/when.js";
+import { SignOutcomes } from "./decide.js";
+import { AUTHORITY_DRAFT_FORM } from "./draft.js";
 import { policyForm, renderPolicyForm } from "./policy-form.js";
 import { scopeEffectOf } from "./scope-effect.js";
 
@@ -490,6 +505,8 @@ describe("scope-form waits and admission from the kernel fold", () => {
       journal: null,
       now_ms: L.t,
       board: null,
+      // Settings opens as an index; the row stands on its section's page.
+      tab: "watching",
     });
     const accountsRow = /<tr class="setting" id="s-scope-accounts"[\s\S]*?<\/tr>/.exec(page)?.[0] ?? "";
     expect(effectOf(accountsRow, 'name="mode" value="only"')).toEqual([
@@ -619,5 +636,185 @@ describe("scope-form waits and admission from the kernel fold", () => {
         }
       }
     }
+  });
+});
+
+// A full scan that stopped at a limit is still a scan. One read of 416 that stopped early must not make every change of
+// Regions impossible, and a refusal must never throw away what the person typed.
+describe("a change of Regions, judged by the newest finished scan", () => {
+  const PAGE = "/settings/change/scope.regions";
+  const DRAFT = "/authority/policy.change/draft";
+  const NOT_SAVED = "Warden needs one finished full scan first.";
+
+  const scan = (L: Ledger, state: string): Partial<DashboardInput> => {
+    const empty = emptyDashboardInput();
+    return {
+      run: {
+        ...empty.run,
+        run_id: BOARD_RUN_ID,
+        started: new Date(L.t - 20 * MIN).toISOString(),
+        finished: new Date(L.t - 10 * MIN).toISOString(),
+        state: state as DashboardInput["run"]["state"],
+      },
+      coverage: {
+        ...empty.coverage,
+        receipts: ["us-east-1", "eu-west-1", "ap-south-1"].map((region) => ({
+          collector: "s3",
+          account: ACCOUNT,
+          region,
+          ...(region === "ap-south-1" && state !== "COMPLETE"
+            ? { status: "FAILED", reason: "Throttled" }
+            : { status: "OK" }),
+        })),
+      },
+    };
+  };
+
+  /** The console over a licensed install whose newest full scan ended in `state`; null before any scan. */
+  async function withScan(state: string | null) {
+    const { L } = licensedLedger();
+    const h = await consoleHarness(undefined, state === null ? { empty: true } : {});
+    h.clock.now = new Date(L.t);
+    if (state !== null) await seedBoard(h.state, [HIGH], scan(L, state), h.bucket);
+    h.deps.authority = {
+      fold: () => Promise.resolve(fold(L.input({ run_facts: runFactsAt(L) }), L.now())),
+      invoke: () => Promise.reject(new Error("nothing is signed here")),
+      keeperOf: (identity) => (identity.email === ALICE ? K1 : null),
+      outcomes: new SignOutcomes(),
+      quietBasis: newestRunBasis(h.store),
+    };
+    h.deps.kube = {
+      cronJob: () => Promise.resolve({ schedule: "*/5 * * * *", suspend: false, lastScheduleTime: null }),
+      activeJobs: () => Promise.resolve([]),
+    };
+    const page = await h.get(ALICE, PAGE);
+    const typed = fillDraftForm(page.body, "policy.change", {
+      "v.mode": "only",
+      ...(state === null ? {} : { "v.item": ["eu-west-1"] }),
+      note: 'Only where we run "things"',
+      expires: new Date(L.t + 20 * DAY).toISOString().slice(0, 16),
+    });
+    return { L, h, page, typed };
+  }
+
+  it.each(["PARTIAL", "DEGRADED"])("reaches the review with a %s scan, which says what was not read", async (state) => {
+    const t = await withScan(state);
+    expect(t.page.body).not.toContain('data-effect="refused"');
+    const res = await t.h.post(ALICE, DRAFT, t.typed);
+    expect(res.status, res.body).toBe(200);
+    expect(res.body).toContain("Review before you sign");
+    expect(res.body).toMatch(
+      /Based on the scan of \d+ \w+(?: \d{4})?, \d\d:\d\d UTC\. It finished 2 of 3 reads\. Findings from the missing read are not counted here\./,
+    );
+  });
+
+  it("names a whole scan by its time alone", async () => {
+    const t = await withScan("COMPLETE");
+    const res = await t.h.post(ALICE, DRAFT, t.typed);
+    expect(res.status, res.body).toBe(200);
+    expect(res.body).toContain("Based on the scan of");
+    expect(res.body).not.toContain("It finished");
+  });
+
+  it.each(["FAILED", "FAILED_POST", null])("asks for a scan after %s and keeps everything typed", async (state) => {
+    const t = await withScan(state);
+    const res = await t.h.post(ALICE, DRAFT, t.typed);
+    expect(res.status).toBe(422);
+    const notice = /<div [^>]*data-not-saved[\s\S]*?<\/div>/.exec(res.body)?.[0] ?? "";
+    expect(notice).toContain(`Not saved.</strong> ${NOT_SAVED} The next one starts at `);
+    expect(notice).toMatch(/starts at \d\d:\d\d UTC(?: tomorrow)?\./);
+    // The words are about Regions: nothing here is quieted, and no board is blamed.
+    expect(notice).not.toMatch(/quiet|board/i);
+    expect(res.body).toContain(`<h1>${settingHeadline("scope.regions")}</h1>`);
+    // The form comes back as it was sent, and its link leads to it.
+    expect({ ...fillDraftForm(res.body, "policy.change", {}), intent: "" }).toEqual({ ...t.typed, intent: "" });
+    const form = /href="#([\w-]+)">the form below</.exec(notice)?.[1];
+    expect(res.body).toContain(`id="${form}"`);
+
+    // The button starts a scan, in a tab of its own.
+    expect(notice).toContain('target="_blank"');
+    const ask = await t.h.post(ALICE, "/runs/request", fillPostForm(res.body, "/runs/request", {}, "Start a scan now"));
+    expect(ask.status, ask.body).toBe(200);
+    expect(ask.body).toContain(SCAN_FIRST_WORDS.why(settingHeadline("scope.regions")));
+
+    // Forty minutes later that scan has finished, and the same form is good as it stands.
+    t.h.clock.now = new Date(t.L.t + 40 * MIN);
+    const again = fillDraftForm(res.body, "policy.change", {});
+    await seedBoard(t.h.state, [HIGH], scan(t.L, "COMPLETE"), t.h.bucket);
+    const done = await t.h.post(ALICE, DRAFT, again);
+    expect(done.status, done.body).toBe(200);
+    expect(done.body).toContain("Based on the scan of");
+  });
+
+  it("leaves the time out when nobody can tell it, and offers no second scan while the first one runs", async () => {
+    const t = await withScan(null);
+    const noticeNow = async () => {
+      const res = await t.h.post(ALICE, DRAFT, t.typed);
+      expect(res.status).toBe(422);
+      return /<div [^>]*data-not-saved[\s\S]*?<\/div>/.exec(res.body)?.[0] ?? "";
+    };
+    t.h.deps.kube = { cronJob: () => Promise.resolve(null), activeJobs: () => Promise.resolve([]) };
+    const unknown = await noticeNow();
+    expect(unknown).toContain(`Not saved.</strong> ${NOT_SAVED}</p>`);
+    expect(unknown).toContain("Start a scan now");
+
+    const started = t.L.t - 15 * MIN;
+    t.h.deps.kube = {
+      cronJob: () => Promise.resolve({ schedule: "*/5 * * * *", suspend: false, lastScheduleTime: null }),
+      activeJobs: () => Promise.resolve([{ name: "scan", startTime: new Date(started).toISOString() }]),
+    };
+    t.h.state.listRuns = () =>
+      Promise.resolve([{ run_id: ulid(started) as never, manifest: false, post: false, started: true }]);
+    const running = await noticeNow();
+    expect(running).toContain(`${NOT_SAVED} One started at ${new Date(started).toISOString().slice(11, 16)} UTC`);
+    expect(running).toContain(" and is still running.");
+    expect(running).not.toContain("<button");
+  });
+
+  it("gives the accounts checklist back with its ticks", async () => {
+    const { L, h } = await withScan("FAILED");
+    const path = "/settings/accounts/draft";
+    const other = "3".repeat(12);
+    const accounts = [{ id: SPOKE }, { id: other, alias: "sandbox" }];
+    await seedBoard(h.state, [HIGH], { ...scan(L, "FAILED"), accounts }, h.bucket);
+    const page = await h.get(ALICE, "/settings/change/scope.accounts");
+    const sent = fillPostForm(page.body, path, {
+      mode: "except",
+      account: [other],
+      expires: new Date(L.t + 20 * DAY).toISOString().slice(0, 16),
+      note: "Sandbox account.",
+    });
+    const res = await h.post(ALICE, path, sent, AUTHORITY_DRAFT_FORM);
+    expect(res.status).toBe(422);
+    expect(res.body).toContain(NOT_SAVED);
+    const back = fillPostForm(res.body, path, {});
+    expect(back).toMatchObject({ mode: "except", account: other, note: "Sandbox account." });
+    expect({ ...back, intent: "" }).toEqual({ ...sent, intent: "" });
+  });
+
+  it("passes over a failed scan to the last one that finished", async () => {
+    const t = await withScan("PARTIAL");
+    const store = t.h.store;
+    const finished = await store.dashboard();
+    if (finished === null) throw new Error("no board");
+    const failed = {
+      ...finished,
+      run: { ...finished.run, run_id: "01J9Q3ZK2M7HX8ABCDEFGHJKZZ" as never, state: "FAILED" as const },
+      history: {
+        schema_version: 1 as const,
+        runs: [
+          {
+            ...(finished.history.runs[0] as DashboardInput["history"]["runs"][number]),
+            run_id: BOARD_RUN_ID,
+            started: finished.run.started,
+            state: "PARTIAL",
+          },
+        ],
+      },
+    };
+    store.dashboard = async () => failed;
+    const res = await t.h.post(ALICE, DRAFT, t.typed);
+    expect(res.status, res.body).toBe(200);
+    expect(res.body).toContain("It finished 2 of 3 reads.");
   });
 });

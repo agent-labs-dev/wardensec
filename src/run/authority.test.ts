@@ -11,6 +11,7 @@ import {
   trustOutcome,
 } from "../authority/__fixtures__/trust-release.js";
 import { evidenceOf } from "../authority/evidence.js";
+import { checkRunFacts, type RunFacts } from "../authority/kernel/caps.js";
 import type { FoldRefusal } from "../authority/kernel/fold.js";
 import { setupCommitment } from "../authority/kernel/genesis.js";
 import { carriedChoices, GENESIS_CHOICES } from "../authority/kernel/genesiscarry.js";
@@ -18,12 +19,14 @@ import { exceptionHashes } from "../authority/kernel/kinds/exceptions.js";
 import type { HubVersion } from "../authority/kernel/walk.js";
 import { authorityCounts } from "../authority/project.js";
 import {
+  type AuthorityRead,
   GENESIS_TAG,
   type HubSource,
   type ListedObject,
   type MailboxSource,
   type TagSource,
 } from "../authority/read.js";
+import { NO_RUN_FACTS } from "../authority/run-facts.js";
 import { FoldClock } from "../authority/time.js";
 import type { HubSession } from "../aws/identity.js";
 import { AuthorityBlock, LicenseBlock, type RunLedgerRecord } from "../model/ledger.js";
@@ -41,8 +44,10 @@ import {
   authorityPhase,
   authoritySignals,
   licenseBlock,
+  runsReader,
   sdkRunLedger,
   seenFrom,
+  settleRunHistory,
 } from "./authority.js";
 import { type StepContext, ulid } from "./lifecycle.js";
 
@@ -585,5 +590,73 @@ describe("run facts in the scanner's fold", () => {
       clock: new FoldClock({ wall: () => L.t, mono: () => 0 }),
     });
     expect(without.state.decisions.find((d) => d.body_sha256 === rec.body_sha256)?.lock_s).toBe(3600);
+  });
+
+  // The history only ever shortens a wait, so a scan that finds no first week in it keeps a clean fold and its last
+  // known good.
+  it.each([
+    { when: "the first records are past their retention", run_facts: "read", open: false },
+    { when: "one log stream is empty", run_facts: "read", open: true },
+    { when: "the log cannot be read", run_facts: "unread", open: false },
+  ])("keeps the fold clean when $when", async ({ when, run_facts, open }) => {
+    const L = new Ledger();
+    L.genesis([newKey(K1)]);
+    const a = ledgerFor(ulid(L.t - 2 * DAY) as RunId, GENESIS_CHAIN_HASH as Sha256Hex, { state: "COMPLETE" });
+    const b = ledgerFor(ulid(L.t - DAY) as RunId, a.chain_hash, { state: "COMPLETE" });
+    const runs = [
+      { record: a, at: L.t - 2 * DAY + 60_000 },
+      { record: b, at: L.t - DAY + 60_000 },
+    ];
+    const { logs } = ledgerLogs(when === "the first records are past their retention" ? runs.slice(1) : runs);
+    const empty = { logStreamName: `${INSTANCE}/${ulid(L.t - 2 * DAY + HOUR)}` };
+    const client = {
+      async send(cmd: object) {
+        if (when === "the log cannot be read") throw new Error("AccessDenied");
+        const out = (await logs.send(cmd as never)) as { logStreams?: object[] };
+        return when === "one log stream is empty" && out.logStreams ? { logStreams: [...out.logStreams, empty] } : out;
+      },
+    } as unknown as CloudWatchLogsClient;
+    const lines: { event: string; fields: unknown }[] = [];
+    const sources = sourcesFor(() => L.hub);
+    const run = await authorityPhase({
+      ctx: ctxFor(lines),
+      hub: hubSession,
+      store: fakeStore() as unknown as StateStore,
+      sources: (signal) => ({ ...sources(signal), runs: sdkRunLedger(client, "/wardensec/ledger/x", signal) }),
+      seen: null,
+      clock: new FoldClock({ wall: () => L.t, mono: () => 0 }),
+    });
+    expect(evidenceOf(run.state)).toEqual([]);
+    expect(run.state.degraded).toBeNull();
+    expect(run.lkg).toBe("kept");
+    expect(run.report.run_facts).toBe(run_facts);
+    // What was not read is absent from the fold's input, and so from an export of it.
+    expect(run.input !== undefined && "run_facts" in run.input).toBe(run_facts === "read");
+    expect(lines.at(-1)?.fields).toEqual(expect.objectContaining({ run_facts, baseline_open: open }));
+  });
+
+  // Whoever hands the read on may copy its facts. An unread history must not become one that was read and proves nothing.
+  it.each([
+    ["the same object", (f: RunFacts) => f],
+    ["a spread copy", (f: RunFacts) => ({ ...f })],
+    ["a structured clone", (f: RunFacts) => structuredClone(f)],
+    ["a trip through JSON", (f: RunFacts) => JSON.parse(JSON.stringify(f)) as RunFacts],
+  ])("tells an unread history from one that proves nothing through %s", async (_how, copy) => {
+    const settled = async (send: () => Promise<object>) => {
+      const port = sdkRunLedger({ send } as unknown as CloudWatchLogsClient, "/wardensec/ledger/x");
+      const facts = await runsReader({ runs: port }, INSTANCE)?.();
+      if (facts === undefined) throw new Error("no reader");
+      const read = { input: { run_facts: copy(facts) }, report: { run_facts: "read" } } as unknown as AuthorityRead;
+      return { facts, ...settleRunHistory(read) };
+    };
+    const unread = await settled(() => Promise.reject(new Error("AccessDenied")));
+    expect(unread.report.run_facts).toBe("unread");
+    expect(unread.input).not.toHaveProperty("run_facts");
+    // Not settled, it still gives the kernel no facts.
+    expect(checkRunFacts(copy(unread.facts))).toBeNull();
+    const none = await settled(async () => ({ logStreams: [] }));
+    expect(none.report.run_facts).toBe("read");
+    expect(none.input.run_facts).toEqual(NO_RUN_FACTS);
+    expect(checkRunFacts(copy(none.facts))).toEqual(NO_RUN_FACTS);
   });
 });

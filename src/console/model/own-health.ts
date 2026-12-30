@@ -377,6 +377,17 @@ export const PagingWindow = z
   })
   .optional();
 
+/** When an alarm that setup rang is due to clear. */
+function settlesAt(a: PagingAlarm, window?: import("../types.js").ConsoleHealthRead["pagingWindow"]): number {
+  const intervals = window?.intervals ?? {
+    full: defaultSchedule().interval_seconds,
+    log: LOG_CADENCE.interval_seconds,
+  };
+  return a.defend_setup
+    ? Date.parse(a.defend_setup.due)
+    : Date.parse(a.defend_reported ?? window?.started ?? a.read_at) + deadmanSettleS(a.alarm, intervals) * 1000;
+}
+
 /** A cached alarm can excuse only the same episode, and only until its producer deadline. */
 export function stillSettling(
   a: PagingAlarm,
@@ -384,14 +395,23 @@ export function stillSettling(
   window?: import("../types.js").ConsoleHealthRead["pagingWindow"],
 ) {
   if (!settling(a) || !(Date.parse(a.read_at) <= now)) return false;
-  const intervals = window?.intervals ?? {
-    full: defaultSchedule().interval_seconds,
-    log: LOG_CADENCE.interval_seconds,
-  };
-  const due = a.defend_setup
-    ? Date.parse(a.defend_setup.due)
-    : Date.parse(a.defend_reported ?? window?.started ?? a.read_at) + deadmanSettleS(a.alarm, intervals) * 1000;
-  return now < due;
+  return now < settlesAt(a, window);
+}
+
+/** The time by which every one of these alarms is due to clear, or null when that is not known for one of them. */
+export function alarmsClearAt(
+  read: import("../types.js").ConsoleHealthRead | null,
+  ringing: readonly { readonly name: string; readonly since: string | null }[],
+  now: number,
+): string | null {
+  const due = ringing.map((live) => {
+    const known = read?.paging?.find((a) => alarmNameOf(a.alarm) === live.name && a.since === live.since);
+    return known === undefined || !stillSettling(known, now, read?.pagingWindow)
+      ? Number.NaN
+      : settlesAt(known, read?.pagingWindow);
+  });
+  const last = Math.max(...due);
+  return ringing.length === 0 || !Number.isFinite(last) ? null : new Date(last).toISOString();
 }
 
 export function settlingAlarms(read: import("../types.js").ConsoleHealthRead | null, firstScan: boolean, now: number) {

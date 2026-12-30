@@ -1027,7 +1027,8 @@ Resources:
       EventBusName: "wardensec-trail"
       State: ENABLED
       EventPattern:
-        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"]}
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail","AWS Console Sign In via CloudTrail"],
+         "detail":{"eventCategory":[{"anything-but":["Data","NetworkActivity"]},{"exists":false}]}}
       Targets:
         - {Arn: !GetAtt IntakeQueue.Arn, Id: intake}
 
@@ -1470,7 +1471,7 @@ Resources:
       EventBusName: "wardensec-trail"
       State: ENABLED
       EventPattern:
-        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"detail":{"userIdentity":{"sessionContext":{"ec2RoleDelivery":[{"exists":true}]},"invokedBy":[{"exists":false}]}}}
+        {"source":[{"prefix":"aws."}],"detail-type":["AWS API Call via CloudTrail"],"detail":{"eventCategory":[{"anything-but":["Data","NetworkActivity"]},{"exists":false}],"userIdentity":{"sessionContext":{"ec2RoleDelivery":[{"exists":true}]},"invokedBy":[{"exists":false}]}}}
       Targets:
         - {Arn: !GetAtt OrderWideQueue.Arn, Id: orders-wide}
 
@@ -1784,7 +1785,12 @@ Resources:
 
   # Pages on any change to the verifier, its rules, the state bucket's notifications or the enclave's own resources
   # (defend 3.9 item 4). CloudTrail names Lambda calls with the API version as a suffix, so each is a prefix. IAM
-  # changes to the verifier role arrive in the global region, where the hub's global watcher covers Wardensec-* roles.
+  # changes to the verifier role arrive in the global region, where the hub's global stack names every Defend role in
+  # wardensec-watch-iam-service-roles and covers their boundaries in wardensec-watch-iam-boundaries. A newer EC2 call can
+  # carry its ids one level down, under <call>Request, so a group and an endpoint are each named in both shapes, and a
+  # deleted endpoint as text or as {content, tag}. UpdateFunction, PutFunction and DeleteFunction each start every such
+  # call on a function (code, configuration, concurrency, code signing, invoke settings), and PutRuntime the one on its
+  # runtime, to stay inside 2,048 characters.
   DefendWatcherRule:
     Type: AWS::Events::Rule
     Condition: DefendActive
@@ -1793,23 +1799,26 @@ Resources:
       Description: Any change to the Defend verifier, its rules, the state bucket notifications or the enclave
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
-          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"AddPermission"},{"prefix":"RemovePermission"},
-            {"prefix":"PutFunctionConcurrency"},{"prefix":"DeleteFunctionConcurrency"},{"prefix":"DeleteFunction"},
-            {"prefix":"PutFunctionCodeSigningConfig"},{"prefix":"DeleteFunctionCodeSigningConfig"},{"prefix":"UpdateAlias"},{"prefix":"PublishVersion"},{"prefix":"PutRuntimeManagementConfig"},
-            {"prefix":"PutFunctionEventInvokeConfig"},{"prefix":"UpdateFunctionEventInvokeConfig"}],
+        {"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}]},"$or":[
+          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunction"},{"prefix":"PutFunction"},{"prefix":"DeleteFunction"},{"prefix":"AddPermission"},
+            {"prefix":"RemovePermission"},{"prefix":"UpdateAlias"},{"prefix":"PublishVersion"},{"prefix":"PutRuntime"}],
             "requestParameters":{"functionName":[{"prefix":"wardensec-defend"},{"wildcard":"*:function:wardensec-defend*"}]}}},
-          {"source":["aws.events"],"detail":{"eventName":["PutRule","DeleteRule","DisableRule","EnableRule"],
-            "requestParameters":{"name":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}}},
-          {"source":["aws.events"],"detail":{"eventName":["PutTargets","RemoveTargets"],
-            "requestParameters":{"rule":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}}},
+          {"source":["aws.events"],"detail":{"$or":[
+            {"eventName":["PutRule","DeleteRule","DisableRule","EnableRule"],"requestParameters":{"name":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}},
+            {"eventName":["PutTargets","RemoveTargets"],"requestParameters":{"rule":[{"prefix":"wardensec-defend"},"wardensec-watch-defend"]}}]}},
           {"source":["aws.s3"],"detail":{"eventName":["PutBucketNotification"],"requestParameters":{"bucketName":[!Ref StateBucket]}}},
           {"source":["aws.ec2"],"detail":{"requestParameters":{"$or":[
             {"vpcId":[!Ref DefendVpc]},
             {"routeTableId":[!Ref PrivateRouteTable, !Ref PublicRouteTable]},
             {"groupId":[!Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup]},
+            {"ModifySecurityGroupRulesRequest":{"GroupId":[!Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup]}},
+            {"vpcEndpointId":[!Ref StsEndpoint, !Ref S3Endpoint]},
+            {"ModifyVpcEndpointRequest":{"VpcEndpointId":[!Ref StsEndpoint, !Ref S3Endpoint]}},
+            {"DeleteVpcEndpointsRequest":{"VpcEndpointId":[!Ref StsEndpoint, !Ref S3Endpoint]}},
+            {"DeleteVpcEndpointsRequest":{"VpcEndpointId":{"content":[!Ref StsEndpoint, !Ref S3Endpoint]}}},
             {"resourcesSet":{"items":{"resourceId":[!Ref DefendVpc, !Ref PrivateSubnetA, !Ref PrivateSubnetB,
-              !Ref PublicSubnet, !Ref PrivateRouteTable, !Ref PublicRouteTable, !Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup, !Ref NatGateway]}}}]}}}]}
+              !Ref PublicSubnet, !Ref PrivateRouteTable, !Ref PublicRouteTable, !Ref VerifierSecurityGroup, !Ref StsEndpointSecurityGroup, !Ref NatGateway,
+              !Ref StsEndpoint, !Ref S3Endpoint]}}}]}}}]}
       Targets:
         - Arn: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:wardensec-pager"
           Id: pager
@@ -1822,6 +1831,7 @@ Resources:
   # account to the signed scope, and PutEvents refuses an aws. source from any caller, so only an event AWS recorded in
   # such an account pages. A dry run answers Client.DryRunOperation and is not a write. The hub stack, which this
   # stack follows, makes the bus, and a rule on it is a wardensec-trail* rule the organisation guard protects.
+  # It takes refused calls too: only a session of Defend's own roles matches, so no other key can flood it.
   ActedPageRule:
     Type: AWS::Events::Rule
     Condition: DefendActive
@@ -1847,6 +1857,8 @@ Resources:
   # attaches (DenyAll, its boundary form, the perimeter), however the call cases their ARN. A rewritten version would
   # leave the attachment in place and the re-assertion reading it as held, and an account held by re-assertion has no
   # SCP to refuse it, so this page is that mode's alarm. Its name starts wardensec-defend, so wardensec-watch-defend pages when it is disabled or retargeted.
+  # UpdateFunction, PutFunction and DeleteFunction each start every such call on a function: a scope of 64 accounts, the
+  # most a signature may name, has to fit in the 2,048 characters of a pattern (tools/mail-rules.test.ts measures it).
   SpokeWatcherRule:
     Type: AWS::Events::Rule
     Condition: DefendActive
@@ -1856,9 +1868,9 @@ Resources:
       EventBusName: "wardensec-trail"
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"account": !Ref DefendAccounts,"$or":[
-          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunctionCode"},{"prefix":"UpdateFunctionConfiguration"},{"prefix":"PutFunctionCodeSigningConfig"},
-            {"prefix":"DeleteFunctionCodeSigningConfig"},{"prefix":"PublishVersion"},{"prefix":"UpdateAlias"},{"prefix":"AddPermission"},{"prefix":"DeleteFunction"}],
+        {"detail-type":["AWS API Call via CloudTrail"],"account": !Ref DefendAccounts,"detail":{"errorCode":[{"exists":false}]},"$or":[
+          {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"UpdateFunction"},{"prefix":"PutFunction"},{"prefix":"DeleteFunction"},
+            {"prefix":"PublishVersion"},{"prefix":"UpdateAlias"},{"prefix":"AddPermission"}],
             "requestParameters":{"functionName":[{"prefix":"wardensec-fence-writer"},{"wildcard":"*:function:wardensec-fence-writer*"}]}}},
           {"source":["aws.lambda"],"detail":{"eventName":[{"prefix":"CreateFunction"}],"requestParameters":{"role":[{"suffix":":role/Wardensec-Defend-FenceWriter"}]}}},
           {"source":["aws.iam"],"detail":{"eventName":["CreatePolicyVersion","SetDefaultPolicyVersion","DeletePolicyVersion","DeletePolicy"],
@@ -1886,7 +1898,7 @@ Resources:
       Description: Any write to the Defend confirmation key, its alias or its topic, but the install gate's Subscribe naming the record it applies
       State: ENABLED
       EventPattern:
-        {"detail-type":["AWS API Call via CloudTrail"],"$or":[
+        {"detail-type":["AWS API Call via CloudTrail"],"detail":{"errorCode":[{"exists":false}]},"$or":[
           {"source":["aws.kms"],"detail":{"eventName":["PutKeyPolicy","UpdateAlias","DeleteAlias","CreateGrant","DisableKey","ScheduleKeyDeletion","UpdateKeyDescription"],
             "resources":{"ARN":[!Ref ConfirmKeyArn]}}},
           {"source":["aws.kms"],"detail":{"eventName":["CreateAlias","UpdateAlias","DeleteAlias"],"requestParameters":{"aliasName":["alias/wardensec-defend-confirm"]}}},

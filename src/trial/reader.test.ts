@@ -16,6 +16,7 @@ import {
 } from "../run/pq-load-balancers.js";
 import { authorityFor } from "./admission.js";
 import { productionAuthorities, productionManifest } from "./artifacts.js";
+import { TRY_READ_ACTIONS } from "./operations.js";
 import { distributionReportInput, validateProjection } from "./projections.js";
 import { readInventory } from "./reader.js";
 import { classifyResponse, constructRequest, validateResponse } from "./wire.js";
@@ -214,6 +215,19 @@ describe("broker wire contract", () => {
       "denied",
     );
   });
+
+  it.each(["ExpiredToken", "SignatureDoesNotMatch", "RequestExpired", "InvalidClientTokenId", "RequestTimeTooSkewed"])(
+    "tells a rejected session from a missing permission on every read: %s",
+    (code) => {
+      const answer = (name: string) =>
+        response(`<ErrorResponse><Error><Code>${name}</Code></Error></ErrorResponse>`, 403);
+      for (const { id } of TRY_READ_ACTIONS) {
+        const read = operation(id).operation;
+        expect(classifyResponse(read, answer(code), limits), id).toBe("expired");
+        expect(classifyResponse(read, answer("AccessDenied"), limits), id).toBe("denied");
+      }
+    },
+  );
 
   it("refuses oversized headers, extra projected fields and nested collection overflow", () => {
     expect(() => validateResponse({ ...distribution, headers: { date: "x".repeat(4097) } }, limits)).toThrow("framing");

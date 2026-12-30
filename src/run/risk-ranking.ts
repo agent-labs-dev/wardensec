@@ -1,30 +1,39 @@
 import { type LiveSnapshot, type PostureStory, RANKED_FINDING_IDS_MAX, sentenceParts } from "../console/model/cases.js";
 import { themeOfRule } from "../console/pages/findings-links.js";
 import { RANK_WORDS, rankEvidenceWords } from "../console/words/posture.js";
+import { isAlertRecord, rowWhat } from "../console/words/row.js";
 import { unreadSentences } from "../console/words/unread.js";
 import { CREDENTIAL_DETECTOR_IDS, detect } from "../fieldpolicy/detectors.js";
 import { beforeWatch } from "../intel/cases.js";
 import { compareRank, rankOf } from "../intel/harden-rank.js";
 import type { CaseIndex } from "../model/case-index.js";
 import type { EvidenceRecord } from "../model/evidence.js";
+import type { Finding } from "../model/finding.js";
 import { isOwnFinding } from "../model/own-finding.js";
 import { sevRank } from "../model/primitives.js";
 import { copyFor, observationTitle } from "../render/templates.js";
 import { eventAhash } from "../rules/build.js";
 import { passThroughOf } from "../rules/pass-through.js";
-import { isOpen } from "./digest.js";
+import { guardDutyTypeOf, isOpen } from "./digest.js";
 import type { RunArtifacts } from "./lifecycle.js";
 import type { CasesResult } from "./steps/common.js";
 
 type Ranking = Pick<LiveSnapshot, "posture" | "risk_ranking">;
 const RANKING = "watch.risk-ranking";
 
-function safeValue(value: string, field?: string): string {
-  if (/^wd[-_]withheld[-_]/.test(value)) return RANK_WORDS.withheld;
-  const hit = detect(value, field === undefined ? {} : { hint: field });
-  return hit && (CREDENTIAL_DETECTOR_IDS.has(hit.detector) || hit.detector === "instruction_bait")
-    ? RANK_WORDS.withheld
-    : value;
+/** The value, or nothing when the secret check hides it. */
+function safeValue(value: string): string | undefined {
+  if (/^wd[-_]withheld[-_]/.test(value)) return undefined;
+  const hit = detect(value, {});
+  return hit && (CREDENTIAL_DETECTOR_IDS.has(hit.detector) || hit.detector === "instruction_bait") ? undefined : value;
+}
+
+/** What is wrong in plain words. The snapshot holds no names: the page takes them from the board. */
+function plainWords(f: Finding, alert: string | null): string {
+  const title = safeValue(observationTitle(f.rule_id, f.title));
+  if (title === undefined) return RANK_WORDS.hidden;
+  const what = rowWhat({ rule_id: f.rule_id, title: alert === null ? title : `${title} · ${alert}` });
+  return `${what.charAt(0).toUpperCase()}${what.slice(1)}.`;
 }
 
 /** Call after the full run's findings and coverage have landed, before the agents stage. */
@@ -78,6 +87,7 @@ export function recordRiskRanking(
           id: f.finding_id,
           rank: rankOf([f], { exploited: activeCase.has(f.finding_id) ? [f.finding_id] : [] }),
           f,
+          alert: guardDutyTypeOf(f),
           citations,
           theme,
           fix: copyFor(f).fix,
@@ -86,9 +96,9 @@ export function recordRiskRanking(
     })
     .sort(
       (a, b) =>
-        // Warden's own findings rank before another service's alerts it has not confirmed (rules/pass-through.ts).
-        Number(passThroughOf(a.f) !== undefined) - Number(passThroughOf(b.f) !== undefined) ||
         sevRank(b.f.severity.assigned) - sevRank(a.f.severity.assigned) ||
+        // In one severity, another service's alerts that Warden has not confirmed come last (rules/pass-through.ts).
+        Number(passThroughOf(a.f) !== undefined) - Number(passThroughOf(b.f) !== undefined) ||
         compareRank(a.rank, b.rank, a.id, b.id),
     );
 
@@ -96,7 +106,7 @@ export function recordRiskRanking(
   const groups: Group[] = [];
   const tailByRemedy = new Map<string, Group>();
   for (const row of ranked) {
-    const key = JSON.stringify([row.f.rule_id, row.f.title, row.fix]);
+    const key = JSON.stringify([row.f.rule_id, row.f.title, row.alert, row.fix]);
     const group = tailByRemedy.get(key);
     if (group === undefined || group.length === 200) {
       const next: Group = [row];
@@ -107,19 +117,19 @@ export function recordRiskRanking(
   const rankedGroups = [...groups.values()];
   const posture = rankedGroups.slice(0, 20).map((group, index): PostureStory => {
     const [first] = group;
-    const { f, theme, citations, fix } = first;
+    const { f, alert, theme, citations, fix } = first;
     // The lead is the worst member by severity; an attack case on any member still ranks and explains the group.
     const exploited = group.filter((row) => activeCase.has(row.id)).map((row) => row.id);
     const rank = rankOf(
       group.map((row) => row.f),
       { exploited },
     );
-    const title = safeValue(observationTitle(f.rule_id, f.title));
+    const what = sentenceParts(plainWords(f, alert));
     const impact = new Set(
       group.flatMap(({ f: member }) =>
-        member.resources.map(({ type, handle }) =>
-          JSON.stringify([member.account, member.region, member.cluster, type, handle]),
-        ),
+        member.resources
+          .filter((r) => !isAlertRecord(r))
+          .map(({ type, handle }) => JSON.stringify([member.account, member.region, member.cluster, type, handle])),
       ),
     );
     const why = rankEvidenceWords(
@@ -136,7 +146,7 @@ export function recordRiskRanking(
       theme,
       severity: {
         word: f.severity.assigned,
-        because: [title],
+        because: what,
         confidence: {
           level: "weak",
           basis: {
@@ -148,7 +158,7 @@ export function recordRiskRanking(
           },
         },
       },
-      sentence: [title],
+      sentence: what,
       why,
       fix: sentenceParts(fix),
       closes: { findings: group.length, paths: 0 },

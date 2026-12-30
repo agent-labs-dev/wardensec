@@ -36,6 +36,8 @@ export interface RestMethodRead {
   readonly integrationType: string | null;
   readonly integrationUri: string | null;
   readonly connectionType: string | null;
+  /** The load balancer (or its listener) a VPC link sends the request to; absent on a link that names none. */
+  readonly integrationTarget?: string;
 }
 
 export interface RestDomainRead {
@@ -196,6 +198,7 @@ export function apiGatewayClient(opts: ServiceOptions): ApiGatewayClient {
               type: opt(str({ pattern: WORD })),
               uri: opt(str({ maxLength: TARGET })),
               connectionType: opt(str({ pattern: WORD })),
+              integrationTarget: opt(str({ maxLength: TARGET })),
             }),
           ),
         }),
@@ -206,6 +209,7 @@ export function apiGatewayClient(opts: ServiceOptions): ApiGatewayClient {
         integrationType: i?.type ?? null,
         integrationUri: i?.uri ?? null,
         connectionType: i?.connectionType ?? null,
+        ...(typeof i?.integrationTarget === "string" ? { integrationTarget: i.integrationTarget } : {}),
       };
     },
 

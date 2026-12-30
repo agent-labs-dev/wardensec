@@ -99,7 +99,6 @@ describe("what each read-only command reads", () => {
     const help = launcherRunShell();
     const headlines: Readonly<Record<string, string>> = READ_COMMAND_HEADLINES;
     for (const [name, words] of Object.entries(READ_COMMAND_SOURCES)) {
-      expect(USAGE, name).toContain(`  ${name.padEnd(38)}${words}\n`);
       const headline = headlines[name];
       const launcherWords = name === "verify" ? LAUNCHER_VERIFY_SOURCE : words;
       // Each row ends with the command's pinned form after its words.
@@ -107,6 +106,8 @@ describe("what each read-only command reads", () => {
         headline === undefined ? `\t${launcherWords}\t` : `\t${headline}\t${launcherWords}\t`,
       );
     }
+    // The deployed usage names where the read descriptions are, and does not print them all.
+    expect(USAGE).toContain("Run warden help <command> for what a command reads and the permissions it needs.\n");
     expect(READ_COMMAND_SOURCES.verify).toContain("Verify the run chain by default");
     expect(USAGE).not.toContain("Check release files offline");
     expect(LAUNCHER_VERIFY_SOURCE).toContain("Check release files offline");

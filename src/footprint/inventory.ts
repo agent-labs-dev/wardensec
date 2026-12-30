@@ -27,6 +27,7 @@ import {
   type MissingRow,
   type RowState,
   StoredInventory,
+  savedInventory,
 } from "./record.js";
 import { strandedCertificates } from "./stranded-certificate.js";
 
@@ -455,7 +456,7 @@ export async function writeInventory(
   const { stranded_certificates, certificate_details_unread, inventory_listing_gap: _listingGap, ...base } = inv;
   if (!StoredInventory.safeParse(base).success) throw new TypeError("an inventory outside its own shape");
   const key = inventoryKey(runId);
-  const bytes = new TextEncoder().encode(`${JSON.stringify(base)}\n`);
+  const bytes = new TextEncoder().encode(`${JSON.stringify(savedInventory(base))}\n`);
   const outcome = stranded_certificates?.length ? newOutcome(detailDeadline(), runId) : undefined;
   const reference =
     outcome?.reference ?? (certificate_details_unread ? `not saved: ${certificate_details_unread}` : "empty");

@@ -90,6 +90,9 @@ export interface ActionWords {
   readonly undo: string;
 }
 
+// Unlike an AWS hold, a Kubernetes one is never re-applied (verifier/reassert.ts).
+const LIFTED_K8S_HOLD = "If someone lifts it early, Warden does not put it back.";
+
 export const ACTION_WORDS: Readonly<Record<DefendActionId, ActionWords>> = Object.freeze({
   "aws.iam.role.quarantine": {
     name: "Contain role",
@@ -123,17 +126,17 @@ export const ACTION_WORDS: Readonly<Record<DefendActionId, ActionWords>> = Objec
   },
   "k8s.pod.isolate": {
     name: "Isolate pod",
-    does: "Labels this pod so the namespace's quarantine network policy denies all its traffic.",
-    undo: "Removes the label, so the pod's own network policies apply again.",
+    does: `Adds a network policy that allows this pod no new traffic. A policy someone adds later can still allow some. ${LIFTED_K8S_HOLD}`,
+    undo: "Removes the label and the policy, so the pod's own network policies apply again.",
   },
   "k8s.node.cordon": {
     name: "Cordon node",
-    does: "Marks this node unschedulable, so no new pod lands on it.",
+    does: `Marks this node unschedulable, so no new pod lands on it. ${LIFTED_K8S_HOLD}`,
     undo: "Restores the node's recorded schedulable setting.",
   },
   "k8s.cronjob.suspend": {
     name: "Suspend cron job",
-    does: "Suspends this cron job, so it starts no new job.",
+    does: `Suspends this cron job, so it starts no new job. ${LIFTED_K8S_HOLD}`,
     undo: "Restores the cron job's recorded suspend setting.",
   },
   "aws.iam.role.fence": {
@@ -310,9 +313,46 @@ export const STANDING_NOTICE_WORDS = Object.freeze({
   held: "A standing order matched and the target was held for a person to review.",
 });
 
+// Between a release's adoption and its stack step Defend starts nothing: what a person has to know meanwhile.
+export const UPGRADE_GAP_WORDS = Object.freeze({
+  hold_undone:
+    "Someone else undid an action Warden holds while Defend is being upgraded. Warden puts it back once the upgrade finishes, so the target may be free until then. Finish the upgrade, or contain the target yourself.",
+  orders_waiting:
+    "Defend is not running the release you approved, so standing orders judge nothing until its upgrade finishes. An event that waits longer than an hour is never judged. Finish the upgrade, then review what happened since it began.",
+});
+
+/** The page for the triggers one drain discarded while Defend was paused. */
+export const DISCARDED_WORDS = (n: number): string =>
+  `Defend is paused, so it discarded ${n === 1 ? "1 event" : `${n} events`} that a standing order watches for. No order will act on ${n === 1 ? "it" : "them"}, even after you resume. Review what happened during the pause, and contain by hand what needs it.`;
+
+// What a `held_contested` entry's outcome says of a hold that is not in place as signed, or that could not be read.
+export const HOLD_LOST_WORDS = Object.freeze({
+  InterfaceAdded:
+    "A network interface was attached to a host after Warden isolated it. That interface is not isolated, and Warden changes only what an approver signed; it needs a person.",
+  IsolationGroupOpened:
+    "The security group that isolates a host was opened or replaced, so the host may not be isolated; it needs a person.",
+  LeftUndone: "Part of an action Warden holds was undone, and Warden did not put it back; it needs a person.",
+  HoldUnread:
+    "Warden has not been able to check an action it holds for ten minutes, so it may no longer be in place. Warden keeps trying; it needs a person.",
+});
+
+// What a `revert_held` entry's outcome says of an undo that is late and still being tried.
+export const LATE_UNDO_WORDS = Object.freeze({
+  UndoDeferred:
+    "An undo is late, because Warden has not been able to start it. What it undoes may still be in place. Warden runs it as soon as it can.",
+  UndoUnread:
+    "An undo is late, because Warden could not check that it is safe to run. What it undoes may still be in place. Warden tries again for a few minutes before it leaves the undo to a person.",
+  InterfaceRetained:
+    "A host Warden isolated is gone, but a network interface it had may still be isolated. Warden does not change an interface that may have a new owner; it needs a person.",
+});
+
+export const ACT_ALERT_WORDS = Object.freeze({ ...HOLD_LOST_WORDS, ...LATE_UNDO_WORDS });
+
 export const ACT_MAIL_WORDS = Object.freeze({
   accepted: "This action was approved. Warden is applying it.",
   verified_item: "Warden changed your environment. Warden checked the result for one item.",
+  never_started:
+    "An approved action, or one item of it, did not start within ten minutes, so Warden made no change for it. Defend was paused, being upgraded or could not reach AWS. Sign it again if you still need it.",
   bridge_renewal: "Warden renewed a critical action for up to 4 hours under the one-approver rule.",
   reasserted: "Someone else undid an action Warden holds, and Warden put it back.",
   held_contested:
@@ -467,6 +507,11 @@ export const IDENTITY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   FencePolicyChanged: SESSION_CUTOFF_WORDS.FencePolicyChanged,
   FenceAlreadyAttached: SESSION_CUTOFF_WORDS.FenceAlreadyAttached,
   "not.held": SESSION_CUTOFF_WORDS.holdMissing,
+  HostNetwork: REFUSAL_WORDS.host_network,
+  OtherPoliciesSelecting:
+    "Another network policy allows this pod's traffic, so a quarantine policy would not isolate it. Isolate its node instead.",
+  OtherPoliciesUnread:
+    "Warden could not read the namespace's other network policies, so it cannot tell whether a quarantine would hold.",
 });
 
 export function undoFailureWords(step: string, reason: string): string {

@@ -142,7 +142,11 @@ function errorName(e: unknown): string {
     : "";
 }
 
-export async function collectEcsImages(reads: EcsReads, opts: { maxCalls: number }): Promise<EcsImagesResult> {
+/** `expired` says the reading time is over: no further call is made, and the gap says `budget`. */
+export async function collectEcsImages(
+  reads: EcsReads,
+  opts: { maxCalls: number; expired?: () => boolean },
+): Promise<EcsImagesResult> {
   const tasks: EcsTaskInput[] = [];
   const gaps = new Map<EcsGapReason, number>();
   let failures = 0;
@@ -152,15 +156,18 @@ export async function collectEcsImages(reads: EcsReads, opts: { maxCalls: number
   };
   // true: the call may be made. Every call is counted before it is sent.
   const take = (): boolean => {
-    if (calls >= opts.maxCalls) return false;
+    if (calls >= opts.maxCalls || opts.expired?.() === true) return false;
     calls += 1;
     return true;
   };
   let stopped = false;
   const fail = (e: unknown): void => {
     const n = errorName(e);
-    gap(n === "AccessDeniedException" || n === "AccessDenied" ? "denied" : "error");
-    if (n === "AccessDeniedException" || n === "AccessDenied") stopped = true;
+    const denied = n === "AccessDeniedException" || n === "AccessDenied";
+    // The account's signed call budget is spent, or the step's time ended the call (aws/ratelimit.ts): not a failed read.
+    const spent = n === "BudgetExhaustedError" || n === "AbortError";
+    gap(denied ? "denied" : spent ? "budget" : "error");
+    if (denied || spent) stopped = true;
   };
 
   const clusters: string[] = [];

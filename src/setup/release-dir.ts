@@ -1,4 +1,12 @@
-import { adoptable, publicationAge, releaseInIndex, verifyIndex, verifyIndexChain } from "../release/index.js";
+import {
+  adoptable,
+  extendStoredRun,
+  parseIndex,
+  publicationAge,
+  releaseInIndex,
+  resetOf,
+  verifyIndexChain,
+} from "../release/index.js";
 import { manifestOfText } from "../release/manifest-of.js";
 import { type RootFile, type RootState, verifyRootChain } from "../release/root.js";
 import { verifyRelease } from "../release/verify.js";
@@ -12,7 +20,8 @@ import { readWitnessProof, witnessPlacementRefusal, witnessSetupRefusal } from "
 // layout the website serves under releases/root/). The built-in root 1 is the only root the image holds: roots 2 and up
 // are verified from it, one by one, before any key they add is used for the release or the index. The launcher stores no release.json: release.txt does not name its hash, so setup derives its exact bytes from
 // the signed release.txt (manifest-of.ts) and refuses a release.json on disk that is not those bytes. Older indexes
-// come as `index/<serial>.txt` and their signatures.
+// come as `index/<serial>.txt` and their signatures. index.txt is held to its full quorum under the newest root; an older
+// index is held by the hash the next one names, as the gate holds it, so a key distrusted since breaks no history.
 
 export interface DirIo {
   /** The file's bytes, or null when it is absent or unreadable. */
@@ -41,7 +50,8 @@ export interface ReleaseDirBytes {
   /** Roots 2 and up, in serial order, exactly the bytes the chain was verified from; root 1 is never among them. */
   readonly roots: readonly { serial: number; bytes: Uint8Array }[];
   readonly indexes: readonly { serial: number; bytes: Uint8Array; sigs?: readonly Uint8Array[] }[];
-  readonly reset?: string | null;
+  /** The index each verified root's `reset` line names: what an index under that `root`, and no other, may extend. */
+  readonly resets?: readonly { root: number; serial: number; sha256: string }[];
   /** The signed index lists the release above its minimum and without a revocation or withdrawal. */
   readonly bootstrapEligible?: boolean;
   readonly publishedAt?: string;
@@ -159,7 +169,9 @@ export function loadReleaseDir(
         ({ file, kid, bytes }) => ({ file, kid, bytes }),
       ),
       roots: carried.files.map((f) => ({ serial: f.serial, bytes: f.bytes })),
-      reset: roots.state.current.reset?.sha256 ?? null,
+      resets: [...roots.state.roots.values()].flatMap((r) =>
+        r.reset === null ? [] : [{ root: r.serial, ...r.reset }],
+      ),
       indexes: kept === null ? [] : [...history.map(({ serial, bytes, sigs }) => ({ serial, bytes, sigs })), kept],
       ...(publishedAt !== null && (age?.ok === true || age?.code === "RELEASE_TOO_YOUNG") ? { publishedAt } : {}),
       ...(idx?.ok === true && placement?.ok === true
@@ -180,7 +192,10 @@ type Run = {
   named: { file: "index.txt"; kid: string; bytes: Uint8Array }[];
 };
 
-/** The unbroken run below index.txt, kept only when it and index.txt verify as one chain. */
+/**
+ * The unbroken run below index.txt, each index the one the next names by hash: the serial before it, or a reset's
+ * target. Kept only when it and index.txt verify as one chain.
+ */
 function readIndexRun(
   io: DirIo,
   at: (name: string) => string,
@@ -190,9 +205,14 @@ function readIndexRun(
   const names = io.list(at("index"));
   const have = new Set(names.flatMap((n) => LOG_FILE.exec(n)?.[1] ?? []).map(Number));
   const run: Run[] = [];
-  for (let serial = top.serial - 1; serial >= 1 && have.has(serial) && run.length < MAX_CARRIED; serial--) {
-    const bytes = io.read(at(`index/${serial}.txt`));
+  let next = parseIndex(top.bytes);
+  while (next.ok && run.length < MAX_CARRIED) {
+    const { prev } = next.index;
+    const serial = resetOf(next.index, roots)?.serial ?? next.index.serial - 1;
+    const bytes = have.has(serial) ? io.read(at(`index/${serial}.txt`)) : null;
     if (bytes === null) break;
+    next = parseIndex(bytes);
+    if (!next.ok || next.index.sha256 !== prev || next.index.serial !== serial) break;
     const named = names
       .flatMap((n) => {
         const m = LOG_SIG.exec(n);
@@ -204,12 +224,10 @@ function readIndexRun(
         const sig = io.read(at(`index/${s.name}`));
         return sig === null ? [] : [{ file: "index.txt" as const, kid: s.kid, bytes: sig }];
       });
-    // A distrusted key ends the run; newer indexes stay.
-    if (!verifyIndex(null, { bytes, sigs: named.map((n) => n.bytes) }, roots, null).ok) break;
     run.unshift({ serial, bytes, sigs: named.map((n) => n.bytes), named });
   }
   if (run.length === 0) return [];
-  const chain = verifyIndexChain(null, [...run, { bytes: top.bytes, sigs: top.sigs }], roots, null);
+  const chain = extendStoredRun(null, [...run, { bytes: top.bytes, sigs: top.sigs }], roots, null);
   return chain.ok && chain.index.serial === top.serial ? run : [];
 }
 

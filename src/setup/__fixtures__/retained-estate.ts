@@ -3,6 +3,7 @@ import type { ZodType } from "zod";
 import type { HttpRequest, HttpResponse, Transport } from "../../awslite/http.js";
 import type { UninstallWrite } from "../../install/__fixtures__/uninstall-writes.js";
 import { AwsCallError, type AwsCaller, type AwsService } from "../../install/aws-call.js";
+import { INITIAL_EMBERS_DESCRIPTION } from "../../install/embers.js";
 import { jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { edgeCertificate } from "../uninstall/__fixtures__/edge-rollback-failed.js";
 import { batchRecorder, localApproval } from "../uninstall/local-approval.js";
@@ -449,6 +450,11 @@ export function retainedWorld(
           })),
       });
     }
+    if (t === "secretsmanager.DescribeSecret")
+      return jsonAnswer({
+        Description: INITIAL_EMBERS_DESCRIPTION,
+        VersionIdsToStages: { seed: ["AWSCURRENT"] },
+      });
     if (t === "TrentService.ListAliases") {
       const id = String(body.KeyId ?? "").replace(/^.*key\//, "");
       return jsonAnswer({ Aliases: (seed.aliases?.[id] ?? []).map((AliasName) => ({ AliasName })), Truncated: false });

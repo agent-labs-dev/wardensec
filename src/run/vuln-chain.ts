@@ -11,13 +11,16 @@ import {
   type AdvisoryObjects,
   type HeldKnowledge,
   type Knowledge,
+  type KnowledgeNotice,
   loadKnowledge,
   s3Objects,
   type View,
   type Watermark,
 } from "../advisories/store.js";
+import { clientUntil } from "../collectors/aws/until.js";
 import { verifyStocked } from "../gate/release-load.js";
 import { ADVISORIES_FETCH_MODES, type AdvisoriesFetchMode } from "../model/config.js";
+import type { Facts } from "../model/finding.js";
 import type { KnowledgeRecord } from "../model/knowledge.js";
 import {
   type AccountId,
@@ -48,9 +51,8 @@ import type { StepContext } from "./lifecycle.js";
 import { scanReadPass } from "./scan-read.js";
 import { readStockedPacks, type StockedPacks } from "./vendor-pack.js";
 
-// The vulnerability chain of the full run: That object is overwritable, so its feed floor is also held to the last
-// sealed manifest's watermark: a rewrite of the object can never take this run's floor below what a sealed run already
-// recorded.
+// The vulnerability chain of the full run. The state it goes on from is overwritable, so its feed floor is also held to
+// what every run and check recorded (list-floor.ts): a rewrite of that object can never take this run's floor below it.
 
 /** Why a run holds no root chain: closed words, the record's and the signal's, never a refusal's text. */
 export const ROOT_REASONS = ["no_builtin_root", "release_unknown", "release_unverified", "release_unread"] as const;
@@ -188,6 +190,7 @@ export function inventoryOf(
         (p): PackageComponent => ({
           kind: "package",
           purl: p.purl as PurlIdentity,
+          ...(p.path === undefined ? {} : { path: p.path }),
           source: p.source,
           reported_by: p.reported_by,
         }),
@@ -217,8 +220,10 @@ export interface ChainInput {
   mode: AdvisoriesFetchMode;
   /** What the last run left; null on an install's first run (or when the object did not read). */
   prior: KnowledgeState | null;
-  /** The last sealed manifest's watermark: the floor a rewrite of `prior` cannot lower. */
+  /** The list no accepted one may be below, whatever `prior` says (list-floor.ts). */
   sealed: { feed_seq: number; head_sha256?: string } | null;
+  /** A state object that may hold a higher floor is there and does not read: nothing is matched, whatever the list. */
+  floor_unread?: boolean;
 }
 
 export interface ChainResult {
@@ -324,6 +329,39 @@ function staleSignal(
   };
 }
 
+/** The feed has nothing in it yet: no head, or no delegation. A snapshot a head names and nobody holds is a failure. */
+const feedAbsent = (f: NonNullable<Knowledge["fallback"]>): boolean =>
+  f.check === "empty" && (f.kind === "head" || f.kind === "delegation");
+
+/** The split view the fetch function refused, as its status records it until a verified fetch settles it. */
+function splitViewSignal(hub: AccountId, status: FetchStatus | null): SelfSignal[] {
+  const r = status?.rejected;
+  if (r?.check !== "split_view") return [];
+  return [
+    {
+      code: "ADVISORIES_SPLIT_VIEW",
+      account: hub,
+      subject: "advisories",
+      facts: { kind: r.kind, since: r.since },
+    },
+  ];
+}
+
+/**
+ * The expired snapshots the run's notices name, as facts: how many, and their serials in order. A fact is a bounded
+ * token, so past its length the newest serials are listed and the count still covers every one.
+ */
+export function expiredFacts(notices: readonly KnowledgeNotice[]): Facts {
+  const serials = [...new Set(notices.flatMap((n) => n.expired_snapshots ?? []))].sort((a, b) => a - b);
+  if (serials.length === 0) return {};
+  // Each serial takes a digit and a separator at least, so no more than half the length ever fits.
+  let from = Math.max(0, serials.length - FACT_CHARS / 2);
+  while (serials.slice(from).join("+").length > FACT_CHARS) from++;
+  return { expired_snapshots: serials.length, expired_snapshot_serials: serials.slice(from).join("+") };
+}
+/** The most characters a finding's fact holds (model/primitives.ts Token). */
+const FACT_CHARS = 128;
+
 /** One run's chain: knowledge, matches, the record the manifest and ledger carry, its signals and the state to keep. */
 export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
   const inventory =
@@ -346,12 +384,14 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
 
   if (input.sources === null || input.sources.root === null) {
     const reason = input.sources === null ? "no_source" : "no_root";
-    const record = none(reason);
+    const record = none(input.floor_unread === true ? "unread" : reason);
     // a run that can verify nothing is never quiet about it, whatever the age thresholds of its mode say: the keeper is
     // told why there is no knowledge, at medium at least, so "no matches" can never read as "no vulnerabilities".
     const stale = staleSignal(input, null, null, firstRunAt);
     const level = stale?.facts?.level === "high" ? "high" : "medium";
     const rootReason = input.sources?.root_reason;
+    // The fetch function's status needs no root to read, so a split view it recorded is still said.
+    const status = input.sources === null ? null : await readStatus(input.sources.objects);
     const signal: SelfSignal = {
       code: "ADVISORIES_STALE",
       account: input.hub,
@@ -369,7 +409,7 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
       matches: [],
       advisories: new Map(),
       records: [],
-      signals: [signal],
+      signals: [...splitViewSignal(input.hub, status), signal],
       next: input.prior === null ? emptyState(input.now) : input.prior,
     };
   }
@@ -378,6 +418,7 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
   const status = await readStatus(src.objects);
   let k: Knowledge;
   try {
+    if (input.floor_unread === true) throw new Error("the floor did not read");
     k = await loadKnowledge({
       objects: src.objects,
       baseline: src.baseline?.baseline ?? null,
@@ -399,13 +440,13 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
       matches: [],
       advisories: new Map(),
       records: [],
-      signals: stale === null ? [] : [stale],
+      signals: [...splitViewSignal(input.hub, status), ...(stale === null ? [] : [stale])],
       next: input.prior ?? emptyState(input.now),
     };
   }
-  const signals: SelfSignal[] = [];
-  // A file that was there and failed a check is a rejection; a feed with nothing in it yet is only absent.
-  if (k.fallback !== null && k.fallback.check !== "empty") {
+  const signals: SelfSignal[] = splitViewSignal(input.hub, status);
+  // A file that failed a check, or that a verified file names and is missing, is a rejection.
+  if (k.fallback !== null && !feedAbsent(k.fallback)) {
     signals.push({
       code: "ADVISORIES_REJECTED",
       account: input.hub,
@@ -413,14 +454,19 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
       facts: { kind: k.fallback.kind, check: k.fallback.check },
     });
   }
-  let heldCount = 0;
-  for (const n of k.notices) {
-    heldCount += n.held;
+  const heldCount = k.notices.reduce((sum, n) => sum + n.held, 0);
+  if (k.notices.length > 0) {
+    // One signal a run: the engine refuses a second finding with the same subject.
     signals.push({
       code: "ADVISORIES_DIFF_HELD",
       account: input.hub,
       subject: "advisories",
-      facts: { held: n.held, volume: n.volume, exploited: n.exploited },
+      facts: {
+        held: heldCount,
+        volume: k.notices.some((n) => n.volume),
+        exploited: k.notices.reduce((sum, n) => sum + n.exploited, 0),
+        ...expiredFacts(k.notices),
+      },
     });
   }
   const stale = staleSignal(input, status, k.watermark, firstRunAt);
@@ -430,7 +476,7 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
   const record: KnowledgeRecord =
     k.watermark === null
       ? {
-          ...none(k.fallback === null || k.fallback.check === "empty" ? "no_feed" : "rejected", k.fallback),
+          ...none(k.fallback === null || feedAbsent(k.fallback) ? "no_feed" : "rejected", k.fallback),
           held: heldCount,
         }
       : {
@@ -442,10 +488,15 @@ export async function runVulnChain(input: ChainInput): Promise<ChainResult> {
           matches: matches.length,
           held: heldCount,
         };
+  // The same list again leaves the chain as it was: one that does not say when its list was issued takes that list's.
+  const lastIssued = k.chain?.lastIssued ?? (k.watermark?.source === "feed" ? k.watermark.issued : null);
   const next: KnowledgeState = {
     v: 1,
     first_run_at: new Date(firstRunAt).toISOString(),
-    chain: k.chain === null ? null : { ...k.chain, last: { ...k.chain.last, signers: [...k.chain.last.signers] } },
+    chain:
+      k.chain === null
+        ? null
+        : { ...k.chain, last: { ...k.chain.last, signers: [...k.chain.last.signers] }, lastIssued },
     held:
       k.watermark === null
         ? (input.prior?.held ?? null)
@@ -607,7 +658,7 @@ export async function sdkAdvisories(
   const scope = ctx.broker.scope(hub.account, hub.region);
   if (scope === null) return null;
   return await advisorySourcesOf({
-    s3: ctx.clients.client("s3", scope),
+    s3: clientUntil(ctx.clients.client("s3", scope), ctx.signal),
     stateBucket: ctx.run.config.config.state.bucket,
     release_sha256,
     account: hub.account,
@@ -632,6 +683,8 @@ export async function sdkVendorPacks(
   return await readStockedPacks({ release_sha256, builtInRoot, get: (key) => get(key, STOCKED_MAX_BYTES) });
 }
 
+const NO_OBJECTS: AdvisoryObjects = { bytes: () => Promise.resolve(null), stream: () => Promise.resolve(null) };
+
 /** The same sources over any hub S3 client (the tick's): the step's composition without a StepContext. */
 export async function advisorySourcesOf(i: {
   s3: S3Client;
@@ -647,7 +700,8 @@ export async function advisorySourcesOf(i: {
     get: s3StockedGet(i.s3, bucket, i.account, MIRROR_PREFIX),
   });
   return {
-    objects: s3Objects(i.s3, bucket),
+    // Before the first signature no release says what to trust: nothing in the bucket is read, its status included.
+    objects: i.release_sha256 === null ? NO_OBJECTS : s3Objects(i.s3, bucket),
     root: stocked.root,
     ...(stocked.root_reason === undefined ? {} : { root_reason: stocked.root_reason }),
     baseline: stocked.baseline,

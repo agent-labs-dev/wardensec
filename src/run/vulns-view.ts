@@ -5,6 +5,7 @@ import type { DataEngineFact } from "../collectors/aws/dataservices.js";
 import type { EksClusterSummary } from "../collectors/aws/eks.js";
 import type { RdsEngineFact } from "../collectors/aws/rds-versions.js";
 import type { CaseId } from "../intel/cases.js";
+import { declaredKinds } from "../model/evidence.js";
 import {
   AccountId,
   type CollectorReceipt,
@@ -15,6 +16,7 @@ import {
   IsoDateTime,
   Region,
 } from "../model/index.js";
+import type { KnowledgeRecord } from "../model/knowledge.js";
 import { stateKeys } from "../model/manifest.js";
 import { errorInfo } from "../obs/errors.js";
 import { guardDutyActivityAt } from "../rules/build.js";
@@ -29,6 +31,7 @@ import type { VulnMatch } from "../vulns/match/index.js";
 import { platformOfMatch } from "../vulns/open.js";
 import type { PurlIdentity } from "../vulns/purl.js";
 import { VulnInventoryDoc, VulnViewDoc } from "../vulns/read.js";
+import { versionsFor } from "../vulns/versions/index.js";
 import {
   type VulnBlindRow,
   type VulnCellView,
@@ -72,6 +75,28 @@ export interface VulnBuild {
   priorPackages?: ReadonlyMap<Eid, Pick<EvidenceRecord, "ahash" | "observed_at">>;
   priorImages?: ReadonlyMap<Eid, EvidenceRecord>;
 }
+
+/**
+ * What the view is built from. A run hands its whole composition; the first match of a run's stored inventory
+ * (run/first-match.ts) hands what that run stored.
+ */
+export type VulnViewSource = Pick<
+  Composition,
+  | "platforms"
+  | "packages"
+  | "platformEids"
+  | "packageEids"
+  | "vulnsOpen"
+  | "vulnBlindSeen"
+  | "vulnInspector"
+  | "vulnCells"
+  | "keyed"
+  | "jewelReach"
+> & {
+  /** null: the lifecycle and update facts were not kept, so the view leaves both out instead of showing none. */
+  readonly vulnSources: Composition["vulnSources"] | null;
+  readonly knowledge: { readonly record: Pick<KnowledgeRecord, "source"> } | null;
+};
 
 /** The graph's answer for the view: what the rules step hands the rebuild. Absent before the graph step ran. */
 export interface VulnGraphInput {
@@ -162,6 +187,15 @@ const DATA_PARTS: readonly (readonly [VulnCellView["cell"], readonly string[]])[
   ["vuln.data", ["kafka:", "mq:"]],
 ];
 
+/**
+ * An RDS receipt is OK with a database whose engine or version is not one this release judges: that one has no version
+ * row, so the cell is partial and an open finding on an engine is held, never closed by the row's absence.
+ */
+function enginesStatus(r: CollectorReceipt): VulnCellView["status"] {
+  const unjudged = (r.declared ?? []).some((d) => declaredKinds(r.collector, d.subject)?.includes("sw.platform"));
+  return unjudged ? worse(cellStatus(r), "PARTIAL") : cellStatus(r);
+}
+
 /** The cells the platform collectors' receipts make, one per source, account and region, the worst status where several meet. */
 export function platformCells(receipts: readonly CollectorReceipt[]): VulnCellView[] {
   const by = new Map<string, VulnCellView>();
@@ -178,7 +212,7 @@ export function platformCells(receipts: readonly CollectorReceipt[]): VulnCellVi
   for (const r of receipts) {
     if (r.region === undefined || r.cluster !== undefined) continue;
     if (r.collector === "eks") put("vuln.eks", r, cellStatus(r));
-    else if (r.collector === "rds") put("vuln.data", r, cellStatus(r));
+    else if (r.collector === "rds") put("vuln.data", r, enginesStatus(r));
     else if (r.collector === "dataservices") for (const [cell, p] of DATA_PARTS) put(cell, r, partStatus(r, p));
   }
   return [...by.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v);
@@ -187,7 +221,7 @@ export function platformCells(receipts: readonly CollectorReceipt[]): VulnCellVi
 // ---- records ----
 
 /** The records of the run's platform rows, by resource: the key a row is found by, and its record. */
-function rowIndex(c: Composition): Map<string, { key: string; name: string; eid: Eid }[]> {
+function rowIndex(c: VulnViewSource): Map<string, { key: string; name: string; eid: Eid }[]> {
   const out = new Map<string, { key: string; name: string; eid: Eid }[]>();
   for (const p of c.platforms) {
     const key = platformKey(p);
@@ -229,7 +263,7 @@ function arnScope(arn: string): { account: string; region: string } | undefined 
  * carries in every run (normalise/evidence.ts eidFor over the row's stable id), from the account and region its ARN
  * names. Undefined when the resource names neither.
  */
-function rowEid(c: Composition, platform: string, resource: string): Eid | undefined {
+function rowEid(c: VulnViewSource, platform: string, resource: string): Eid | undefined {
   const have = c.platformEids.get(platform);
   if (have !== undefined) return have;
   const at = arnScope(resource);
@@ -240,13 +274,13 @@ function rowEid(c: Composition, platform: string, resource: string): Eid | undef
 
 const EKS_ROWS = ["k8s/control-plane", "eks/platform"] as const;
 
-export function lifecycleFacts(c: Composition): { facts: VulnLifeFact[]; left_out: number } {
+export function lifecycleFacts(c: VulnViewSource): { facts: VulnLifeFact[]; left_out: number } {
   const idx = rowIndex(c);
   const facts: VulnLifeFact[] = [];
   let leftOut = 0;
   // Exposure is the graph's to tell, and the graph does not model a platform's network path yet (open item).
   const exposure = "unknown" as const;
-  for (const s of c.vulnSources.eks) {
+  for (const s of c.vulnSources?.eks ?? []) {
     for (const cl of s.clusters) {
       const eid = eidOf(idx, cl.arn ?? `eks:cluster/${cl.name}`, EKS_ROWS);
       if (eid === undefined) {
@@ -266,7 +300,7 @@ export function lifecycleFacts(c: Composition): { facts: VulnLifeFact[]; left_ou
       );
     }
   }
-  for (const s of c.vulnSources.rds) {
+  for (const s of c.vulnSources?.rds ?? []) {
     for (const e of s.engines) {
       const eid = eidOf(idx, e.resource, [e.name]);
       if (eid === undefined) {
@@ -285,7 +319,7 @@ export function lifecycleFacts(c: Composition): { facts: VulnLifeFact[]; left_ou
       if (f !== null) facts.push(f);
     }
   }
-  for (const s of c.vulnSources.data) {
+  for (const s of c.vulnSources?.data ?? []) {
     for (const e of s.engines) {
       const eid = eidOf(idx, e.resource, [e.name]);
       if (eid === undefined) {
@@ -300,13 +334,13 @@ export function lifecycleFacts(c: Composition): { facts: VulnLifeFact[]; left_ou
   return { facts, left_out: leftOut };
 }
 
-export function pendingUpdates(c: Composition): { updates: VulnUpdate[]; left_out: number } {
+export function pendingUpdates(c: VulnViewSource): { updates: VulnUpdate[]; left_out: number } {
   const idx = rowIndex(c);
   const updates: VulnUpdate[] = [];
   let leftOut = 0;
   const all: PendingAwsUpdate[] = [
-    ...c.vulnSources.rds.flatMap((s) => s.pending),
-    ...c.vulnSources.data.flatMap((s) => s.pending),
+    ...(c.vulnSources?.rds ?? []).flatMap((s) => s.pending),
+    ...(c.vulnSources?.data ?? []).flatMap((s) => s.pending),
   ];
   for (const u of all) {
     const eid = eidOf(idx, u.resource);
@@ -323,7 +357,10 @@ export function pendingUpdates(c: Composition): { updates: VulnUpdate[]; left_ou
 
 // ---- blind spots (V-050) ----
 
-export function blindRows(c: Composition, reachOf: (eid: Eid) => boolean): { rows: VulnBlindRow[]; left_out: number } {
+export function blindRows(
+  c: VulnViewSource,
+  reachOf: (eid: Eid) => boolean,
+): { rows: VulnBlindRow[]; left_out: number } {
   const rows: VulnBlindRow[] = [];
   let leftOut = 0;
   for (const o of c.vulnsOpen?.open ?? []) {
@@ -350,13 +387,35 @@ export function blindRows(c: Composition, reachOf: (eid: Eid) => boolean): { row
 
 // ---- items ----
 
+// Each run's package rows by resource. Every match looks its row up, and a large estate has both by the hundred thousand.
+const rowsByResource = new WeakMap<readonly PackageRaw[], { size: number; by: Map<string, PackageRaw[]> }>();
+
+function rowsOf(resource: string, packages: readonly PackageRaw[]): readonly PackageRaw[] {
+  let index = rowsByResource.get(packages);
+  // The collectors append to the run's list, so an index over fewer rows is not this one's.
+  if (index === undefined || index.size !== packages.length) {
+    const by = new Map<string, PackageRaw[]>();
+    for (const p of packages) {
+      const rows = by.get(p.resource);
+      if (rows === undefined) by.set(p.resource, [p]);
+      else rows.push(p);
+    }
+    index = { size: packages.length, by };
+    rowsByResource.set(packages, index);
+  }
+  return index.by.get(resource) ?? [];
+}
+
 /**
  * the package row a package match stands on: the resource's row at the installed version whose identity the matcher
  * keyed the match by. Undefined when none is (the match is then left out and counted, never guessed).
  */
 export function packageKeyOf(m: VulnMatch, packages: readonly PackageRaw[]): string | undefined {
-  for (const p of packages) {
-    if (p.resource !== m.resource || p.purl.version !== m.installed) continue;
+  for (const p of rowsOf(m.resource, packages)) {
+    // A match carries the version as its ecosystem prints it ("1.2-3"), a row as the source sent it ("0:1.2-3").
+    if (p.purl.version !== m.installed && versionsFor(p.purl.ecosystem).canonical(p.purl.version) !== m.installed) {
+      continue;
+    }
     const ids = new Set<string>();
     packageWants({ kind: "package", purl: p.purl as PurlIdentity, source: p.source, reported_by: p.reported_by }, ids);
     if (ids.has(m.identity)) return p.key;
@@ -373,9 +432,9 @@ const GdFinding = z.looseObject({ Type: z.string().optional(), CreatedAt: z.stri
  * on that cluster's control plane can be `here` by (src/vulns/here.ts keeps only the closed list, dated after the
  * vulnerable version was first seen running).
  */
-function guardDutyByCluster(c: Composition, evidence: readonly EvidenceRecord[]): Map<string, RefEvidence[]> {
+function guardDutyByCluster(c: VulnViewSource, evidence: readonly EvidenceRecord[]): Map<string, RefEvidence[]> {
   const clusterArn = new Map<string, string>();
-  for (const s of c.vulnSources.eks) {
+  for (const s of c.vulnSources?.eks ?? []) {
     for (const cl of s.clusters) clusterArn.set(`${s.account}\u0000${s.region}\u0000${cl.name}`, cl.arn ?? "");
   }
   const out = new Map<string, RefEvidence[]>();
@@ -521,7 +580,7 @@ function exposureGraph(g: VulnGraphInput | undefined): { complete: false; reason
 }
 
 /** The proven jewel reach of each record (steps/graph.ts jewelReachOf), by record id. */
-function jewelsOf(c: Composition, subjects: Iterable<Eid>): Map<Eid, number> {
+function jewelsOf(c: VulnViewSource, subjects: Iterable<Eid>): Map<Eid, number> {
   const out = new Map<Eid, number>();
   const wanted = [...new Set(subjects)].sort();
   if (c.jewelReach === null || wanted.length === 0) return out;
@@ -545,7 +604,7 @@ interface Prepared {
 }
 
 function prepareItems(
-  c: Composition,
+  c: VulnViewSource,
   build: VulnBuild,
   reach: ReachIndex,
   records: ReadonlyMap<Eid, EvidenceRecord>,
@@ -573,7 +632,7 @@ function prepareItems(
 }
 
 function itemsOf(
-  c: Composition,
+  c: VulnViewSource,
   build: VulnBuild,
   prepared: readonly Prepared[],
   evidence: readonly EvidenceRecord[],
@@ -643,7 +702,7 @@ function itemsOf(
 
 /** The view the rules read. */
 export function vulnViewOf(
-  c: Composition,
+  c: VulnViewSource,
   build: VulnBuild,
   receipts: readonly CollectorReceipt[],
   evidence: readonly EvidenceRecord[],
@@ -706,7 +765,9 @@ export function vulnViewOf(
     items,
     code: [],
     cells,
-    ...(c.knowledge?.record.source === "none" ? {} : { lifecycle: life.facts, updates: ups.updates }),
+    ...(c.vulnSources === null || c.knowledge?.record.source === "none"
+      ? {}
+      : { lifecycle: life.facts, updates: ups.updates }),
     blind: blindRowsOut,
   });
   return { view, ec2BlindInternet, left_out: left_out + life.left_out + ups.left_out + blind.left_out };

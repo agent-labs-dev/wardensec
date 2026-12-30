@@ -32,6 +32,7 @@ import {
   digestLinks,
   rulesBlind,
 } from "./layouts.js";
+import { bodyWord, headerWord, namesTheAccount } from "./own-words.js";
 import { type DigestInput, type DigestThread, MAX_REPLIES } from "./types.js";
 
 // The never-post list as a pure function over the input and the rendered output.
@@ -153,6 +154,12 @@ function referencedHandles(input: DigestInput): Set<string> {
   return out;
 }
 
+// Every finding whose fixed copy the document can print.
+function shownFindings(input: DigestInput): Finding[] {
+  const listed = [...input.items, ...(input.board?.open ?? [])].map((e) => e.finding);
+  return [...listed, ...input.resolved, ...input.standing_crit];
+}
+
 // Strings that legitimately occur untagged in a digest, so a label or tag carrying one is no leak.
 const STATIC_VOCABULARY: readonly RegExp[] = [
   /^(us|eu|ap|sa|ca|me|af|il|mx|cn)(-gov|-iso[a-z]?)?-(east|west|north|south|central|northeast|southeast|northwest|southwest)-[0-9]$/, // a region
@@ -216,10 +223,11 @@ function textChecks(input: DigestInput, all: string, push: Emit): void {
   }
 
   const referenced = referencedHandles(input);
+  const own = bodyWord(shownFindings(input));
   for (const [handle, raw] of Object.entries(input.handles)) {
     if (!referenced.has(handle)) continue;
     const probe = raw.trim();
-    if (probe.length >= 6 && !staticVocabulary(probe) && untagged.includes(probe)) {
+    if (probe.length >= 6 && !staticVocabulary(probe) && namesTheAccount(untagged, probe, own)) {
       push("UNTAGGED_UNTRUSTED", handle);
     }
   }
@@ -283,7 +291,7 @@ function headerChecks(input: DigestInput, message: SlackMessage, push: Emit): vo
     if (text.includes(TAG_OPEN) || text.includes(TAG_CLOSE)) push("HEADER_UNTRUSTED", "tagged span");
     for (const [handle, raw] of Object.entries(input.handles)) {
       const probe = raw.trim();
-      if (probe.length >= 6 && !staticVocabulary(probe) && text.includes(probe)) {
+      if (probe.length >= 6 && !staticVocabulary(probe) && namesTheAccount(text, probe, headerWord)) {
         push("HEADER_UNTRUSTED", handle);
       }
     }

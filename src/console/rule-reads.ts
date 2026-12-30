@@ -164,6 +164,7 @@ function referenceKinds(over: string, field: string): readonly string[] {
     case "FunctionArn":
     case "RotationLambdaArn":
     case "openLambdaTargets[]":
+    case "openLambdaRoutes[].function":
     case "lambdaTargets[]":
       return ["lambda.function"];
     case "SnsTopicARN":
@@ -188,6 +189,8 @@ function referenceKinds(over: string, field: string): readonly string[] {
     case "instanceArn":
       return ["identitycenter.instance"];
     case "balancerTargets[]":
+    case "balancerTargetPaths[].balancer":
+    case "openBalancerTargets[]":
       return ["elb.load_balancer"];
     default:
       return [];

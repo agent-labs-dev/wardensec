@@ -7,7 +7,7 @@ import { principalHash } from "../rules/custom/caller.js";
 import { CustomWindow } from "../rules/custom/count-window.js";
 import { baselinesFromAggregates, compileCustomEntry, evalEventRule } from "../rules/custom/event-eval.js";
 import { rcpt } from "./__fixtures__/records.js";
-import { rollAggregates } from "./aggregates.js";
+import { baselinePrincipal, roleHistory, rollAggregates } from "./aggregates.js";
 
 const TODAY = "2026-09-08";
 const exhausted = rcpt({
@@ -94,7 +94,7 @@ describe("rollAggregates", () => {
   );
 
   it.each(["AssumedRole", "FederatedUser"] as const)(
-    "learns issuer aliases only for unscoped role sessions (%s)",
+    "learns a role's sessions under the role in regional history, and under both in the unscoped one (%s)",
     (type) => {
       const issuer = keyed("issuer");
       const session = ev({
@@ -121,7 +121,7 @@ describe("rollAggregates", () => {
           Object.keys(counter)
             .map((k) => k.split("|")[0])
             .sort();
-        expect(owners(regional[dimension])).toEqual([session.principal.arn_h]);
+        expect(owners(regional[dimension])).toEqual([type === "AssumedRole" ? issuer : session.principal.arn_h]);
         const expected = type === "AssumedRole" ? [session.principal.arn_h, issuer] : [session.principal.arn_h];
         expect(owners(broad[dimension])).toEqual(expected.sort());
       }
@@ -616,5 +616,52 @@ describe("learning rules and counters", () => {
       scopes: [scope("2026-09-07T04:45:00.000Z", "2026-09-08T05:45:00.000Z", true)],
     });
     expect(d2.aggregates.daily["2026-09-07"]?.days_complete).toEqual({ [`${ACCOUNT}|us-east-1|tamper`]: 1 });
+  });
+});
+
+describe("a role is one principal across its sessions", () => {
+  const role = keyed("arn/role");
+  const session = (name: string, over = {}): EventRecord =>
+    ev({
+      principal: {
+        ...event().principal,
+        type: "AssumedRole",
+        arn_h: keyed(`arn/session/${name}`),
+        session_issuer_h: role,
+        ...over,
+      },
+    });
+
+  it("names the role, except for an Identity Center session, which AWS names after the person", () => {
+    expect(baselinePrincipal(session("a"))).toBe(role);
+    expect(baselinePrincipal(session("b"))).toBe(role);
+    expect(baselinePrincipal(session("ana", { sso: true }))).toBe(keyed("arn/session/ana"));
+    expect(baselinePrincipal(session("a", { session_issuer_h: undefined }))).toBe(keyed("arn/session/a"));
+    expect(baselinePrincipal(session("u", { type: "IAMUser" }))).toBe(keyed("arn/session/u"));
+  });
+
+  it("reads days stored under a session's name as the role's, never counting a call twice", () => {
+    const a = keyed("arn/session/a");
+    const b = keyed("arn/session/b");
+    const other = keyed("arn/session/other");
+    const { aggregates } = rollAggregates({
+      previous: null,
+      date: TODAY,
+      events: [],
+      receipts: [exhausted],
+      fingerprintKeyId: KEY_ID,
+    });
+    const day = aggregates.daily[TODAY];
+    if (day === undefined) throw new Error("missing day");
+    day.principal_net = { [`${a}|${H32}`]: 2, [`${b}|${H32}`]: 3, [`${role}|${H32}`]: 5, [`${other}|${H32}`]: 7 };
+    day.key_signer = { [`${H32B}|${a}:${ACCOUNT}:us-east-1`]: 4 };
+    day.first_seen = { [a]: "2026-09-02T00:00:00.000Z", [b]: "2026-09-01T00:00:00.000Z" };
+    const before = structuredClone(aggregates);
+    const read = roleHistory(aggregates, [session("a"), session("b")])?.daily[TODAY];
+    expect(read?.principal_net).toEqual({ [`${role}|${H32}`]: 5, [`${other}|${H32}`]: 7 });
+    expect(read?.key_signer).toEqual({ [`${H32B}|${role}:${ACCOUNT}:us-east-1`]: 4 });
+    expect(read?.first_seen).toEqual({ [role]: "2026-09-01T00:00:00.000Z" });
+    expect(aggregates).toEqual(before);
+    expect(roleHistory(null, [session("a")])).toBeNull();
   });
 });

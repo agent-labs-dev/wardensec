@@ -6,8 +6,6 @@ import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { createObsLogger } from "../log.js";
 import { stateKeys } from "../model/index.js";
 import { DeliveryBook } from "../notify/delivery.js";
-import { SEND_TEST_DRAFT } from "../notify/destination.js";
-import { slackBody } from "../notify/slack-webhook.js";
 import { DAY, HOUR, keeperId, Ledger, MIN, newKey } from "../testing/authority-ledger.js";
 import { ledgerSources } from "../testing/authority-run.js";
 import type { PinnedRequest } from "../witness/courier/webhook.js";
@@ -98,6 +96,19 @@ function runWith(w: ReturnType<typeof world>, verdict: GateRun): Promise<RunResu
   });
 }
 
+// The whole message as the room gets it: the fixed words in the frame that names the account, with previews off.
+const TEST_BODY = JSON.stringify({
+  text: [
+    `TEST RUN: Warden alert test (account ending ${HUB.slice(-4)})`,
+    "TEST RUN. Nothing happened: this mail checks that Warden's alerts reach you.",
+    "If it reached the wrong person, change the address under Alerts in Settings.",
+  ].join("\n"),
+  unfurl_links: false,
+  unfurl_media: false,
+});
+// Any post with the test's words, whatever else it says.
+const isSendTest = (p: PinnedRequest): boolean => p.body.includes("TEST RUN");
+
 const manual = (send_test?: string): GateRun => ({
   run: true,
   trigger: "manual",
@@ -145,15 +156,16 @@ describe("the push step sends Send test's fixed words to the one channel named",
   }, TIMEOUT);
 
   it("posts the fixed body, once, to the named channel's staged URL and nowhere else", () => {
-    const testPosts = (sent.named ?? []).filter((p) => p.body === slackBody(SEND_TEST_DRAFT));
+    const testPosts = (sent.named ?? []).filter(isSendTest);
     expect(testPosts.map((p) => p.url.toString())).toEqual([ROOM_URL]);
+    expect(testPosts[0]?.body).toBe(TEST_BODY);
     expect(testPosts[0]?.hostname).toBe("hooks.slack.com");
     expect(testPosts[0]?.proxy).toBe(proxy);
   });
 
   it("sends nothing when the channel's address stage has not applied, to an e-mail channel, or with no Send test", () => {
     for (const name of ["unstaged", "email", "none"]) {
-      expect((sent[name] ?? []).filter((p) => p.body === slackBody(SEND_TEST_DRAFT))).toEqual([]);
+      expect((sent[name] ?? []).filter(isSendTest)).toEqual([]);
     }
   });
 

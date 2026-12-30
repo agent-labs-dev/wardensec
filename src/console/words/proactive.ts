@@ -1,5 +1,6 @@
 import { failureCopy } from "./failure-copy.js";
 import { readFailures } from "./read-failures.js";
+import { STATUS_WORDS } from "./status.js";
 // These three console entry points help visitors discover capabilities they might otherwise miss.
 // Install's "What Warden runs in your account" card, Defend's "Standing orders" card with the case page's
 // "Make this a standing order", and Now's "Proactive" panel.
@@ -58,7 +59,7 @@ export const PROACTIVE_WORDS = Object.freeze({
   fix: "Fix",
   // No ranking written is never "none open": the ranking says what is open only once a run has written it.
   unranked: "Not ranked yet.",
-  features_unchecked: "Not checked",
+  features_unchecked: STATUS_WORDS.unknown,
   feature_enable: "How to turn it on",
   features_from_scan: "Not checked means the available records did not establish that setting.",
   see_more: "Warden only reads these settings.",
@@ -82,7 +83,7 @@ export const PROACTIVE_WORDS = Object.freeze({
   night: "Standing orders",
   footprint: "What Warden runs in your account",
   pack_inputs_unread: (detail: string) => failureCopy`Pack observations ${detail}`,
-  pack_adoption_unread: failureCopy`Signing-key pack adoption could not be read from the ledger. The signed history read failed. Open Ledger and retry.`,
+  pack_adoption_unread: failureCopy`Signing-key pack adoption could not be read from the signed record. The signed history read failed. Open Ledger and retry.`,
   pack_signing_keys_title: "Signing-key rule pack",
   pack_signing_keys_gap: (n: number): string =>
     n === 1
@@ -95,20 +96,11 @@ export const PROACTIVE_WORDS = Object.freeze({
 // is a claim about the newest full scan, so a full scan that did not read everything says so even after a clean change
 // check, and before any full scan the line says there is none yet.
 export const NOW_SCOPE_WORDS = Object.freeze({
-  all_reporting: "Every source Warden reads is reporting.",
-  no_full_scan:
-    "No full scan has written its results yet. Until one does, Warden does not say every source is reporting.",
-  full_missed: (at: string): string => `The full scan of ${at} did not read everything:`,
-  full_partial: (at: string): string => `The full scan of ${at} did not read or finish everything.`,
-  full_late: (at: string, steps: readonly string[]): string =>
-    `The full scan of ${at} read and wrote everything; its ${steps.length === 1 ? `${steps[0]} step` : `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)} steps`} ran past ${steps.length === 1 ? "its time budget" : "their time budgets"}.`,
-  /** The change check whose read this record is, by its start; and the newer one, when one has started since. */
+  /** The change check whose read this record is, by its start; and the newer one, when its read is not here yet. */
   check_unseen: (at: string, newer: string | null): string =>
     newer === null
       ? `The change check of ${at} could not see`
-      : `The change check of ${at}, the newest whose read this page holds (the one of ${newer} has not written its own), could not see`,
-  check_unknown: "Change check time not recorded",
-  on_runs: "See the run",
+      : `The change check of ${newer} has not saved its results yet. The one of ${at} could not see`,
 });
 
 /** What the install is priced for, said once under its total: the count each priced line multiplies by. */

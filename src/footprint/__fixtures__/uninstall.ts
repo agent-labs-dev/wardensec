@@ -69,6 +69,9 @@ export const HUB_STACKS: readonly (readonly [TemplateName, string])[] = [
   ["edge", "wardensec-edge"],
 ];
 
+// The name Defend gives a pod's policy: the pod's UID, then the start of the act's id.
+export const QUARANTINE_POLICY = "wardensec-quarantine-6f1c2d3e-0000-4000-8000-000000000001-0123456789ab";
+
 export const DEFEND_ROWS: readonly ExpectedRow[] = [
   {
     place: {
@@ -85,7 +88,7 @@ export const DEFEND_ROWS: readonly ExpectedRow[] = [
     uninstall: "removed_when_acts_end",
     match: {
       by: "defend",
-      id: "shop/wd-quarantine",
+      id: `shop/${QUARANTINE_POLICY}`,
     },
   },
   {
@@ -209,6 +212,15 @@ export function expectedRows(
   return rows;
 }
 
+/** The same inventory with member stacks under the names AWS gives a StackSet's instances. */
+export const asInstances = (inv: InstallInventory): InstallInventory => ({
+  ...inv,
+  rows: inv.rows.map((r) => {
+    const set = /^stack:(wardensec-member(?:-defend)?)$/.exec(r.origin)?.[1];
+    return set === undefined ? r : { ...r, origin: `stack:StackSet-${set}-2f1c5a80-0000-4000-8000-000000000001` };
+  }),
+});
+
 /** The physical id a stack gives a resource: CloudFormation's own form where the uninstall reads it. */
 export function physicalOf(kind: string, logical: string): string {
   if (kind === "AWS::Events::EventBus" && logical === "TrailBus") return "wardensec-trail";
@@ -259,7 +271,12 @@ export function liveOf(rows: readonly ExpectedRow[], tagged: TaggedResource[] = 
   // Defend's quarantine policy in a workload cluster; an install with no cluster rows (ECS) reads no cluster at all.
   const clusters = rows.some((r) => r.match.by === "k8s");
   if (clusters)
-    k8s.push({ api_version: "networking.k8s.io/v1", kind: "NetworkPolicy", namespace: "shop", name: "wd-quarantine" });
+    k8s.push({
+      api_version: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      namespace: "shop",
+      name: QUARANTINE_POLICY,
+    });
   // The live map is keyed by stack name; a StackSet's instances share one, so the first account's read stands for it.
   const byName = new Map<string, { place: AwsPlace; resources: StackResource[] }>();
   for (const [key, v] of stacks) {

@@ -37,7 +37,7 @@ export const technique: Technique = {
           },
         });
       },
-      expect: [{ rule: "V-051", title: "Security group opens a remote admin port to the internet" }],
+      expect: [{ rule: "V-051", title: "Security group opens a remote admin port to the internet", min: "medium" }],
     },
     {
       id: "V-051.database-minor-upgrades-off",
@@ -59,7 +59,7 @@ export const technique: Technique = {
           InstanceCreateTime: "2026-04-01T00:00:00.000Z",
         });
       },
-      expect: [{ rule: "V-051", title: "Database instance does not take minor version upgrades" }],
+      expect: [{ rule: "V-051", title: "Database instance does not take minor version upgrades", min: "medium" }],
     },
   ],
 };

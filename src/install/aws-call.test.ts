@@ -126,6 +126,27 @@ describe("runtimeAwsCaller", () => {
     },
   );
 
+  it("says when a request is handed to the client, and a throw there sends nothing", async () => {
+    const order: string[] = [];
+    const { module } = fakeSdk((name) => {
+      order.push(name);
+      return Promise.resolve({ Stacks: [] });
+    });
+    const aws = runtimeAwsCaller({
+      region: REGION,
+      allow: [["cloudformation", "DescribeStacks"]],
+      loader: () => Promise.resolve(module),
+    });
+    await aws.call("cloudformation", "DescribeStacks", {}, Stacks, { onSend: () => void order.push("handed over") });
+    expect(order).toEqual(["handed over", "DescribeStacks"]);
+    const onSend = () => {
+      throw new Error("stopped");
+    };
+    const stopped = aws.call("cloudformation", "DescribeStacks", {}, Stacks, { onSend, singleAttempt: true });
+    await expect(stopped).rejects.toThrow();
+    expect(order).toHaveLength(2);
+  });
+
   // The generic SDK path refuses any SNS subject that is not Warden's own string, before
   // the SDK is loaded or a command is built.
   it.each([

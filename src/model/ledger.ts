@@ -446,7 +446,7 @@ export type RunChainBlock = z.infer<typeof RunChainBlock>;
 export const ObjectBucket = z.enum(["state", "spool"]);
 export type ObjectBucket = z.infer<typeof ObjectBucket>;
 
-// One entry of runs/<run_id>.objects.json: a write-once object the run wrote, the SHA-256 of its bytes and its size.
+// One entry of runs/<run_id>.objects.json: an object the run wrote once, the SHA-256 of its bytes and its size.
 export const RunObjectEntry = z
   .strictObject({
     key: z

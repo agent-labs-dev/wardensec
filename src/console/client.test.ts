@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { evidence, finding } from "../model/__fixtures__/samples.js";
+import { OWN_HEALTH_RULE } from "../model/own-finding.js";
 import { ahashFor } from "../normalise/canonical.js";
 import { dashboardInput } from "../render/__fixtures__/dashboard.js";
 import { copyFor } from "../render/templates.js";
 import { projectEvidence } from "../rules/evidence-view.js";
-import { CONSOLE_JS, NOW_COACH_JS } from "./client.js";
+import { DemoScenario } from "./__fixtures__/scenarios.js";
+import { ALICE, consoleHarness, NOW } from "./__fixtures__/signing.js";
+import { CONSOLE_JS, FOLD_TARGET_JS, NOW_COACH_JS } from "./client.js";
 import { attackStripHtml, healthPill, railBadgeHtml, railState } from "./html.js";
+import { RECORD_STALE_MS } from "./model/record-time.js";
 import { renderFinding } from "./pages/finding.js";
+import { footWords } from "./words/verdict.js";
 
 // The console's one script, driven with stand-ins for the globals it touches. The poller's subject changed: the
 // decision ledger's head and the "someone recorded a decision" notice went with the frozen ledger, so the poller writes
@@ -451,7 +456,7 @@ function run(answers: readonly unknown[], world: World = page(), slice = "") {
   };
 }
 
-it("keeps the page header flush with the sticky demo banner when the explanation scrolls away", () => {
+it("keeps the page header flush with the sticky demo banner when the page scrolls", () => {
   const world = page({ list: false });
   const bar = make("div", "demo-banner");
   const app = make("div", "app");
@@ -461,7 +466,6 @@ it("keeps the page header flush with the sticky demo banner when the explanation
   Object.assign(app, { getBoundingClientRect: () => ({ top: height + 28 - 400 }) });
   Object.assign(world.document, { documentElement: { style: { setProperty } } });
   world.document.body.appendChild(bar);
-  world.document.body.appendChild(make("p", "demo-preview", { "data-demo-explain": "" }));
   world.document.body.appendChild(app);
   const resize: Array<() => void> = [];
   vi.stubGlobal("window", {
@@ -754,6 +758,24 @@ describe("the list cursor and the keyboard", () => {
     expect(labels.filter((s) => s?.startsWith("Severity "))).toEqual(["Severity critical", "Severity high"]);
   });
 
+  it("leaves the arrows, Home and End to a control outside the list, and keeps j and k", () => {
+    const c = run([status()]);
+    const outside = c.chips[0] as El;
+    for (const key of ["End", "Home", "ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"]) {
+      outside.focus();
+      expect(c.key(key).defaultPrevented, key).toBe(false);
+    }
+    expect(c.key("j").defaultPrevented).toBe(true);
+    c.rows[0]?.focus();
+    expect(c.key("End").defaultPrevented).toBe(true);
+    // The skip link leaves the focus on the page's own main: that is the page, not a control.
+    const main = make("main", "", { id: "main" });
+    Object.assign(main, { id: "main" });
+    c.document.body.appendChild(main);
+    main.focus();
+    expect(c.key("Home").defaultPrevented).toBe(true);
+  });
+
   it("shows the shortcut sheet on ?, and says in words that no shortcut records a decision", () => {
     const c = run([status()]);
     c.key("?");
@@ -832,7 +854,7 @@ describe("the command center's live poller (pages/now.ts)", () => {
     live.appendChild(sect);
     body.appendChild(live);
     // What GET /now/live answers once the version moves: the same section with one new item on top.
-    const fresh = make("div", "now", { "data-live-root": "", "data-page": "now" });
+    const fresh = make("div", "now", { "data-live-root": "", "data-page": "now", "data-version": "v2" });
     const next = make("section", "now-sect", { "data-sect": "feed" });
     next.appendChild(make("li", "feed-item", { "data-key": "act/b" }));
     next.appendChild(make("li", "feed-item", { "data-key": "act/a" }));
@@ -892,7 +914,8 @@ describe("the command center's live poller (pages/now.ts)", () => {
     const settle = async () => {
       for (let i = 0; i < 12; i += 1) await Promise.resolve();
     };
-    expect(w.clock.textContent).toMatch(/^\d\d:\d\d:\d\d UTC$/);
+    // The header's clock has no seconds, so nothing in the header moves while a person reads.
+    expect(w.clock.textContent).toMatch(/^\d\d:\d\d UTC$/);
     expect(w.ago.textContent).toMatch(/ ago$/);
     expect(w.coarse.textContent).toBe("1 h ago");
     const poll = intervals.at(-1) as () => void;
@@ -1002,7 +1025,67 @@ describe("the command center's live poller (pages/now.ts)", () => {
     expect(reloads).toEqual([]);
   });
 
-  it.each([true, false])("updates the rail while the health verdict is current: %s", async (healthy) => {
+  // The case page opened just after the signature: one item waits. Half a minute later the attack is contained and
+  // three items wait. The page stays open the whole time.
+  it("keeps the 'Needs you' number in the menu current on a page that stays open", async () => {
+    const root = new El("html");
+    const body = new El("body");
+    root.appendChild(body);
+    const nav = make("div", "nav");
+    const needsLink = make("a", "", { href: "/needs" });
+    const drawn = make("span", "count");
+    drawn.textContent = "1";
+    needsLink.appendChild(drawn);
+    nav.appendChild(needsLink);
+    body.appendChild(nav);
+    // Every shell page carries the strip, empty while no attack is live.
+    const strip = make("p", "attack-strip", { "data-attack-strip": "" });
+    strip.hidden = true;
+    strip.appendChild(make("b", ""));
+    strip.appendChild(make("span", "", { "data-attack-text": "" }));
+    strip.appendChild(make("a", "", { "data-attack-link": "" }));
+    body.appendChild(strip);
+    const document = Object.assign(root, {
+      body,
+      getElementById: () => null,
+      createElement: (tag: string) => new El(tag),
+      importNode: (node: El) => node.cloneDeep(),
+      activeElement: null as El | null,
+    });
+    const answers = [1, 3, 0].map((needs_you, i) => ({
+      v: 1,
+      live: true,
+      version: `v${i}`,
+      heartbeat: {},
+      counters: { needs_you, active: 0, suspected: 0, contained: 1 },
+      cases: [],
+    }));
+    let n = 0;
+    const fetch = () => {
+      const a = answers[Math.min(n++, answers.length - 1)];
+      return Promise.resolve({ status: 200, ok: true, headers: { get: () => null }, json: () => Promise.resolve(a) });
+    };
+    const intervals: (() => void)[] = [];
+    new Function("document", "fetch", "setInterval", "setTimeout", "location", "DOMParser", "navigator", CONSOLE_JS)(
+      document,
+      fetch,
+      (fn: () => void) => intervals.push(fn),
+      () => 0,
+      { href: "/c/x", search: "", pathname: "/c/x", reload: () => undefined },
+      class {},
+      {},
+    );
+    const poll = intervals.at(-1) as () => void;
+    const shown: (string | undefined)[] = [];
+    for (const _ of answers) {
+      poll();
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+      shown.push(needsLink.querySelector(".count")?.textContent);
+    }
+    expect(shown).toEqual(["1", "3", undefined]);
+  });
+
+  it("paints the foot: an open attack on its own line, and Warden's one state in the words of the server", async () => {
     const root = new El("html");
     const body = new El("body");
     root.appendChild(body);
@@ -1013,24 +1096,12 @@ describe("the command center's live poller (pages/now.ts)", () => {
     strip.appendChild(text);
     strip.appendChild(make("a", "", { "data-attack-link": "", href: "/cases" }));
     body.appendChild(strip);
-    const attack = make("a", "pill health health-under-attack", {
-      "data-rail-attack": "",
-      "data-word": "Under attack",
-      "data-one": "case",
-      "data-many": "cases",
-      href: "/cases",
-    });
+    const attack = make("a", "pill health health-under-attack", { "data-rail-attack": "" });
     attack.hidden = true;
-    const calm = make("span", "rail-calm", { "data-rail-calm": "" });
-    const status = make("a", "pill health health-watching", { "data-rail-status": "", "data-rail-healthy": "" });
-    calm.appendChild(status);
-    expect(attack.textContent ?? "").toBe("");
-    expect(strip.textContent ?? "").toBe("");
-    for (const el of [attack, calm]) body.appendChild(el);
-    if (!healthy) {
-      status.attrs.delete("data-rail-healthy");
-      body.appendChild(make("div", "now", { "data-live-root": "", "data-home-quiet": "yes", "data-version": "v3" }));
-    }
+    const status = make("a", "pill health health-watching", { "data-rail-status": "" });
+    status.textContent = "Warden: working";
+    const box = make("div", "warden-alert", { "data-warden-alert": "not-watching" });
+    for (const el of [box, attack, status]) body.appendChild(el);
     const document = Object.assign(root, {
       body,
       getElementById: () => null,
@@ -1041,27 +1112,29 @@ describe("the command center's live poller (pages/now.ts)", () => {
     });
     const a = "a".repeat(64);
     const b = "b".repeat(64);
+    const answer = (version: string, cases: unknown[], kind: string, label: string) => ({
+      v: 1,
+      live: true,
+      version,
+      heartbeat: {},
+      counters: {},
+      cases,
+      verdict: { kind, label },
+    });
     const answers: unknown[] = [
-      {
-        v: 1,
-        live: true,
-        version: "v1",
-        heartbeat: {},
-        counters: {},
-        cases: [
+      answer(
+        "v1",
+        [
           { case_id: a, status: "active_attack", headline: "A key of ‹ci-deploy-bot› is used." },
           { case_id: b, status: "active_attack", headline: "x" },
         ],
-      },
-      {
-        v: 1,
-        live: true,
-        version: "v2",
-        heartbeat: {},
-        counters: { needs_you: 1 },
-        cases: [{ case_id: a, status: "contained" }],
-      },
-      { v: 1, live: true, version: "v3", heartbeat: {}, counters: {}, cases: [] },
+        "action_needed",
+        "Warden: not watching",
+      ),
+      { v: 1, live: false, reason: "unread", at: "2026-10-19T14:00:00Z", words: "could not read" },
+      answer("v2", [{ case_id: a, status: "contained" }], "working_with_gaps", "Warden: working, 3 gaps"),
+      answer("v3", [], "working", "Warden: working"),
+      answer("v4", [], "no such state", "anything"),
     ];
     let n = 0;
     const fetch = () => {
@@ -1078,15 +1151,15 @@ describe("the command center's live poller (pages/now.ts)", () => {
       class {},
       {},
     );
-    const settle = async () => {
+    const poll = async () => {
+      (intervals.at(-1) as () => void)();
       for (let i = 0; i < 12; i += 1) await Promise.resolve();
     };
-    const poll = intervals.at(-1) as () => void;
-    poll();
-    await settle();
+    const foot = () => [attack.hidden ? null : attack.textContent, status.textContent, status.className];
+    await poll();
     expect(strip.hidden).toBe(false);
-    expect([attack.hidden, calm.hidden]).toEqual([false, true]);
-    expect(attack.textContent).toBe("Under attack");
+    const open = ["Active attack: 2 cases", "Warden: not watching", "pill health health-failing"];
+    expect(foot()).toEqual(open);
     expect(attack.getAttribute("href")).toBe(`/c/${a}`);
     // The strip's name is a chip built from elements, its ‹› kept as text for a screen reader and for copy.
     const chip = text.childNodes.find((c) => c.className === "nm");
@@ -1096,14 +1169,20 @@ describe("the command center's live poller (pages/now.ts)", () => {
       "[chip]",
       " is used.",
     ]);
-    poll();
-    await settle();
-    expect([attack.hidden, calm.hidden]).toEqual([true, false]);
-    expect(status.textContent).toBe("Needs attention");
-    poll();
-    await settle();
-    expect([attack.hidden, calm.hidden]).toEqual([true, false]);
-    expect(status.textContent).toBe(healthy ? "All quiet" : "Needs attention");
+    // A record that could not be read says nothing new: the attack stays in sight.
+    await poll();
+    expect(foot()).toEqual(open);
+    expect(box.hidden).toBe(false);
+    await poll();
+    expect(foot()).toEqual([null, "Warden: working, 3 gaps", "pill health health-look"]);
+    expect([attack.textContent, attack.getAttribute("href")]).toEqual(["", null]);
+    // The red box goes with the red state.
+    expect(box.hidden).toBe(true);
+    const good = [null, "Warden: working", "pill health health-watching"];
+    await poll();
+    expect(foot()).toEqual(good);
+    await poll();
+    expect(foot()).toEqual(good);
   });
 
   it("keeps a live Now page and marks it stale when /live.json says unread, and reloads only when the source goes away", async () => {
@@ -1163,15 +1242,245 @@ describe("the command center's live poller (pages/now.ts)", () => {
   });
 });
 
-describe("Now's coach line", () => {
-  // A page of three nodes: the live root, the banner's one action and its hidden coach line.
+describe("a lost connection", () => {
+  type Answer = "ok" | "drop" | "hang" | "ended" | 401 | 403 | 503;
+  const T0 = Date.UTC(2026, 9, 19, 14, 0, 0);
+
+  function open() {
+    const root = new El("html");
+    const content = make("div", "content");
+    const header = make("header", "pagehead");
+    const head = make("span", "livehead", { "data-livehead": "" });
+    const clock = make("time", "clock", { "data-clock": "" });
+    const ago = make("b", "", { "data-ago": new Date(T0 - 5000).toISOString() });
+    const left = make("b", "", { "data-left": new Date(T0 + 600_000).toISOString() });
+    for (const el of [clock, ago, left]) head.appendChild(el);
+    header.appendChild(head);
+    content.appendChild(header);
+    content.appendChild(make("p", "attack-strip", { "data-attack-strip": "" }));
+    root.appendChild(content);
+    const document = Object.assign(root, {
+      body: content,
+      documentElement: root,
+      hidden: false,
+      getElementById: () => null,
+      createElement: (tag: string) => new El(tag),
+      createTextNode: (text: string) => Object.assign(new El("#text"), { textContent: text }),
+      importNode: (node: El) => node.cloneDeep(),
+      activeElement: null as El | null,
+    });
+    const net = { answer: "ok" as Answer, onLine: true };
+    let now = T0;
+    const urls: { url: string; redirect?: string }[] = [];
+    const fetch = (url: string, init: { redirect?: string } = {}) => {
+      urls.push({ url, ...(init.redirect === undefined ? {} : { redirect: init.redirect }) });
+      if (net.answer === "hang") return new Promise(() => undefined);
+      if (net.answer === "ended" && init.redirect === "manual")
+        return Promise.resolve({ status: 0, ok: false, type: "opaqueredirect" });
+      if (net.answer === "drop" || net.answer === "ended") return Promise.reject(new TypeError("Failed to fetch"));
+      const status = net.answer === "ok" ? 200 : net.answer;
+      return Promise.resolve({
+        status,
+        ok: status === 200,
+        headers: { get: () => null },
+        json: () => Promise.resolve({ v: 1, live: true, version: "v1", heartbeat: {}, counters: {}, cases: [] }),
+      });
+    };
+    const intervals: (() => void)[] = [];
+    class FakeDate extends Date {
+      constructor(at?: number) {
+        super(at ?? now);
+      }
+      static override now() {
+        return now;
+      }
+    }
+    const names = ["document", "fetch", "setInterval", "setTimeout", "location", "DOMParser", "navigator", "Date"];
+    // The page's own shared reader (live-poll.ts) has its own tests; here every poll is a request.
+    new Function(...names, CONSOLE_JS.replaceAll("doc.wardenPollLive || fetch", "fetch"))(
+      document,
+      fetch,
+      (fn: () => void) => intervals.push(fn),
+      () => 0,
+      { href: "/cases?q=a", search: "?q=a", pathname: "/cases", reload: () => undefined },
+      class {},
+      {
+        get onLine() {
+          return net.onLine;
+        },
+      },
+      FakeDate,
+    );
+    const [tick, poll] = intervals.slice(-2) as [() => void, () => void];
+    const settle = async () => {
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    };
+    const step = async (answer: Answer, ms = 2500) => {
+      net.answer = answer;
+      now += ms;
+      poll();
+      tick();
+      await settle();
+    };
+    const wait = async (ms: number) => {
+      now += ms;
+      tick();
+      await settle();
+    };
+    const note = content.querySelector("[data-connection]") as El;
+    const text = () => note.textContent + note.childNodes.map((n) => n.textContent).join("");
+    return { root, header, head, clock, ago, left, note, text, net, urls, step, wait };
+  }
+
+  it("says so after two polls without an answer, under the header, and stands the clock and ages at the last answer", async () => {
+    const w = open();
+    expect(w.header.nextElementSibling).toBe(w.note);
+    expect(w.note.getAttribute("role")).toBe("status");
+    expect(w.note.hidden).toBe(true);
+    await w.step("ok");
+    await w.step("drop");
+    expect(w.note.hidden).toBe(true);
+    await w.step("drop");
+    expect(w.note.hidden).toBe(false);
+    expect(w.text()).toBe("Connection lost. Showing data from 14:00:02 UTC. Retrying.");
+    expect(w.clock.textContent).toBe("14:00 UTC");
+    expect(w.head.className).toContain("stale");
+    expect(w.head.querySelector(".stale-mark")?.textContent).toBe("Stale");
+    expect(w.root.hasAttribute("data-disconnected")).toBe(true);
+    const age = w.ago.textContent;
+    const left = w.left.textContent;
+    await w.wait(60_000);
+    expect(w.clock.textContent).toBe("14:00 UTC");
+    expect(w.ago.textContent).toBe(age);
+    // The time left to sign runs on: a plan lapses whether or not the page is connected.
+    expect(w.left.textContent).not.toBe(left);
+  });
+
+  it("clears the strip and resumes the clock on the next good answer", async () => {
+    const w = open();
+    await w.step("ok");
+    await w.step("drop");
+    await w.step("drop");
+    expect(w.note.hidden).toBe(false);
+    await w.step("ok", 5000);
+    expect(w.note.hidden).toBe(true);
+    expect(w.text()).toBe("");
+    expect(w.root.hasAttribute("data-disconnected")).toBe(false);
+    expect(w.head.className).toBe("livehead");
+    expect(w.head.querySelector(".stale-mark")).toBeNull();
+    await w.step("ok", 60_000);
+    expect(w.clock.textContent).toBe("14:01 UTC");
+    // One miss is not a pattern: the count starts again.
+    await w.step("drop");
+    expect(w.note.hidden).toBe(true);
+  });
+
+  it("counts a server error as no answer, and a request that hangs for ten seconds", async () => {
+    const w = open();
+    await w.step("ok");
+    await w.step(503);
+    await w.step(503);
+    expect(w.text()).toContain("Connection lost.");
+    const hung = open();
+    await hung.step("ok");
+    await hung.step("hang");
+    await hung.wait(9000);
+    expect(hung.note.hidden).toBe(true);
+    await hung.wait(1000);
+    expect(hung.text()).toContain("Connection lost.");
+  });
+
+  it("does not take a repeated answer for a new one while the browser is offline", async () => {
+    const w = open();
+    await w.step("ok");
+    w.net.onLine = false;
+    await w.step("ok");
+    expect(w.text()).toContain("Connection lost.");
+    w.net.onLine = true;
+    await w.step("ok");
+    expect(w.note.hidden).toBe(true);
+  });
+
+  it.each([401, 403] as const)(
+    "says the person is signed out on a %s, with the way back to this page",
+    async (code) => {
+      const w = open();
+      await w.step("ok");
+      await w.step(code);
+      expect(w.note.hidden).toBe(false);
+      expect(w.text()).toBe("You are signed out. Sign in again.");
+      expect(w.note.querySelector("a")?.getAttribute("href")).toBe("/cases?q=a");
+      await w.step("ok");
+      expect(w.note.hidden).toBe(true);
+    },
+  );
+
+  it("tells a session that ended (the load balancer's redirect) from a dropped network", async () => {
+    const w = open();
+    await w.step("ok");
+    await w.step("ended");
+    await w.step("ended");
+    expect(w.urls.at(-1)).toEqual({ url: "/live.json", redirect: "manual" });
+    expect(w.text()).toBe("You are signed out. Sign in again.");
+  });
+});
+
+describe("a link into a closed fold", () => {
+  it("opens every fold around its target, on load and when it is followed on the same page", () => {
+    interface Part {
+      fold: boolean;
+      open: boolean;
+      parentElement: Part | null;
+      closest(sel: string): Part | null;
+      scrollIntoView(): void;
+    }
+    let shown = 0;
+    const part = (parentElement: Part | null, fold: boolean): Part => ({
+      fold,
+      open: false,
+      parentElement,
+      closest() {
+        let at: Part | null = this;
+        while (at !== null && !(at.fold && !at.open)) at = at.parentElement;
+        return at;
+      },
+      scrollIntoView: () => {
+        shown += 1;
+      },
+    });
+    const outer = part(null, true);
+    const inner = part(outer, true);
+    const target = part(inner, false);
+    const location = { hash: "#target" };
+    let follow = (): void => undefined;
+    new Function("document", "location", "window", FOLD_TARGET_JS)(
+      { getElementById: (id: string) => (id === "target" ? target : null) },
+      location,
+      {
+        addEventListener: (_type: string, fn: () => void) => {
+          follow = fn;
+        },
+      },
+    );
+    expect([outer.open, inner.open, shown]).toEqual([true, true, 1]);
+    outer.open = false;
+    location.hash = "#elsewhere";
+    follow();
+    expect([outer.open, shown]).toEqual([false, 1]);
+    location.hash = "#target";
+    follow();
+    expect([outer.open, shown]).toEqual([true, 2]);
+  });
+});
+
+describe("the ring on Now's one action", () => {
+  // A page of three nodes: the live root, the banner's one action and the line that says what it does.
   function now(opts: { action?: boolean; page?: string } = {}) {
     const attrs = new Map<string, Map<string, string>>();
     const node = (name: string) => {
       const a = new Map<string, string>();
       attrs.set(name, a);
       return {
-        hidden: true,
         hasAttribute: (k: string) => a.has(k),
         setAttribute: (k: string, v: string) => {
           a.set(k, v);
@@ -1215,38 +1524,37 @@ describe("Now's coach line", () => {
     const fire = (type: string) => {
       for (const fn of listeners.get(type) ?? []) fn();
     };
-    return { act, coach, wait, fire, attrs, doc, armed: () => tick !== null };
+    return { act, wait, fire, attrs, doc, armed: () => tick !== null };
   }
 
-  it("shows the line and rings the action after 20 s with no input while the plan waits", () => {
+  it("rings the action after 20 s with no input while the plan waits", () => {
     const w = now();
     w.wait(19_000);
-    expect(w.coach.hidden).toBe(true);
+    expect(w.act.hasAttribute("data-coached")).toBe(false);
     w.wait(1_000);
-    expect(w.coach.hidden).toBe(false);
     expect(w.act.hasAttribute("data-coached")).toBe(true);
   });
 
-  it("starts the 20 s again on any input, and keeps the line once shown", () => {
+  it("starts the 20 s again on any input, and keeps the ring once shown", () => {
     const w = now();
     w.wait(15_000);
     w.fire("keydown");
     w.wait(15_000);
-    expect(w.coach.hidden).toBe(true);
+    expect(w.act.hasAttribute("data-coached")).toBe(false);
     w.fire("pointermove");
     w.wait(19_000);
-    expect(w.coach.hidden).toBe(true);
+    expect(w.act.hasAttribute("data-coached")).toBe(false);
     w.wait(2_000);
-    expect(w.coach.hidden).toBe(false);
+    expect(w.act.hasAttribute("data-coached")).toBe(true);
     w.fire("pointerdown");
     w.wait(1_000);
-    expect(w.coach.hidden).toBe(false);
+    expect(w.act.hasAttribute("data-coached")).toBe(true);
   });
 
   it("does nothing with no action to point at, or off Now", () => {
     const none = now({ action: false });
     none.wait(30_000);
-    expect(none.coach.hidden).toBe(true);
+    expect(none.act.hasAttribute("data-coached")).toBe(false);
     expect(now({ page: "cases" }).armed()).toBe(false);
   });
 
@@ -1256,7 +1564,7 @@ describe("Now's coach line", () => {
     w.wait(30_000);
     w.doc.hidden = false;
     w.wait(1_000);
-    expect(w.coach.hidden).toBe(true);
+    expect(w.act.hasAttribute("data-coached")).toBe(false);
   });
 
   it("is part of the console's one script", () => {
@@ -1354,5 +1662,607 @@ describe("the shell's live status on a quiet page", () => {
     expect(strip.hidden).toBe(true);
     expect(rail.hidden).toBe(true);
     expect(said()).toBe("");
+  });
+});
+
+describe("the live record between two answers", () => {
+  const T0 = Date.UTC(2026, 9, 19, 14, 0, 0);
+  const CASE = "a".repeat(64);
+  const HEADLINE = "A leaked key is breaking in.";
+  const ATTACK = { case_id: CASE, status: "active_attack", headline: HEADLINE };
+  const WORKING = { kind: "working", label: footWords("working") };
+  const RED = { kind: "action_needed", label: footWords("not-watching") };
+  const ok = (over: object = {}) => ({
+    v: 1,
+    live: true,
+    verdict: WORKING,
+    version: "v1",
+    heartbeat: {},
+    counters: {},
+    cases: [],
+    ...over,
+  });
+  // An answer read from a record that is old: no reason, the whole record, and the server's own stale need.
+  const behind = (over: object = {}) =>
+    ok({ live: false, stale: true, snapshot_age_s: 1200, counters: { needs_you: 1 }, ...over });
+
+  const say = (tag: string, text: string, attrs: Record<string, string> = {}, ...kids: El[]) => {
+    const el = make(tag, "", attrs);
+    el.textContent = text;
+    for (const kid of kids) el.appendChild(kid);
+    return el;
+  };
+  const sect = (name: string, ...kids: El[]) => say("section", "", { "data-sect": name }, ...kids);
+  const home = (version: string | null, attrs: Record<string, string>, ...kids: El[]) =>
+    say(
+      "div",
+      "",
+      { "data-live-root": "", "data-page": "now", ...(version === null ? {} : { "data-version": version }), ...attrs },
+      ...kids,
+    );
+
+  /** As in a browser: the text of an element is the text of its children, and writing it takes them out. */
+  const written = (el: El): El => {
+    let own = "";
+    return Object.defineProperty(el, "textContent", {
+      get: () => own + el.childNodes.map((c) => c.textContent).join(""),
+      set: (t: string) => {
+        for (const c of [...el.childNodes]) el.removeChild(c);
+        own = t;
+      },
+    });
+  };
+
+  function open(first: unknown, live: El | null = null) {
+    const root = new El("html");
+    const body = new El("body");
+    root.appendChild(body);
+    const head = make("span", "livehead", { "data-livehead": "" });
+    const strip = make("p", "attack-strip", { "data-attack-strip": "", role: "status" });
+    strip.hidden = true;
+    const word = make("b", "");
+    const text = make("span", "", { "data-attack-text": "" });
+    for (const el of [word, text, make("a", "", { "data-attack-link": "" })]) strip.appendChild(el);
+    const attack = make("a", "pill health health-under-attack", { "data-rail-attack": "" });
+    attack.hidden = true;
+    const rail = make("a", "pill health health-watching", { "data-rail-status": "" });
+    rail.textContent = WORKING.label;
+    const box = make("div", "warden-alert", { "data-warden-alert": "working" });
+    box.hidden = true;
+    const updates = make("p", "sr-only", { "data-attack-updates": "" });
+    for (const el of [head, strip, attack, rail, box, updates]) body.appendChild(el);
+    if (live !== null) body.appendChild(live);
+    El.focusedEl = null;
+    const document = Object.assign(root, {
+      body,
+      getElementById: () => null,
+      createElement: (tag: string) => written(new El(tag)),
+      createTextNode: (t: string) => Object.assign(new El("#text"), { textContent: t }),
+      importNode: (node: El) => node.cloneDeep(),
+    });
+    Object.defineProperty(document, "activeElement", { get: () => El.focusedEl });
+    const server = { live: first, now: { key: "k1" }, sections: [] as (El | 503 | "drop")[] };
+    let now = T0;
+    const asked: number[] = [];
+    const reloads: number[] = [];
+    let sent: El | null = null;
+    const answer = (body: unknown, etag: string | null = null) => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => etag },
+      json: () => Promise.resolve(body),
+    });
+    const fetch = (url: string, init: { headers: Record<string, string> }) => {
+      if (url === "/api/now") return Promise.resolve(answer(server.now));
+      if (url === "/live.json") {
+        const tag = JSON.stringify(server.live);
+        if (init.headers["if-none-match"] === tag) return Promise.resolve({ status: 304, ok: false });
+        return Promise.resolve(answer(server.live, tag));
+      }
+      asked.push(now - T0);
+      const next = server.sections.length > 1 ? server.sections.shift() : server.sections[0];
+      if (next === "drop") return Promise.reject(new TypeError("Failed to fetch"));
+      if (!(next instanceof El)) return Promise.resolve({ status: 503, ok: false });
+      sent = next;
+      return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("sections") });
+    };
+    const timers = new Map<number, () => void>();
+    class FakeDate extends Date {
+      constructor(at?: number) {
+        super(at ?? now);
+      }
+      static override now() {
+        return now;
+      }
+    }
+    class Parser {
+      parseFromString() {
+        return { querySelector: () => sent };
+      }
+    }
+    const names = ["document", "fetch", "setInterval", "setTimeout", "location", "DOMParser", "navigator", "Date"];
+    new Function(...names, CONSOLE_JS)(
+      document,
+      fetch,
+      (fn: () => void, ms: number) => timers.set(ms, fn),
+      () => 0,
+      { href: "/", search: "", pathname: "/", reload: () => reloads.push(1) },
+      Parser,
+      {},
+      FakeDate,
+    );
+    const run = async (every: number, body?: unknown) => {
+      if (body !== undefined) server.live = body;
+      now += every;
+      timers.get(every)?.();
+      for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    };
+    return {
+      body,
+      strip,
+      word,
+      text,
+      attack,
+      rail,
+      box,
+      updates,
+      server,
+      asked,
+      reloads,
+      mark: () => head.querySelector(".stale-mark")?.textContent,
+      root: () => body.querySelector("[data-live-root]") as El,
+      poll: (body?: unknown) => run(2500, body),
+      check: () => run(15_000),
+    };
+  }
+
+  describe("Health's own line about Warden, on a page that stays open", () => {
+    type State = "fine" | "self-critical-new" | "unexpected-write" | "alarms-unread";
+    /** The console's own pages and answers, with a state that the test sets. */
+    async function health() {
+      const h = await consoleHarness();
+      h.clock.now = new Date(NOW);
+      let state: State = "fine";
+      const board = dashboardInput();
+      const [sample] = board.findings;
+      const critical = {
+        ...sample,
+        parked: undefined,
+        rule_id: OWN_HEALTH_RULE,
+        title: "Trail forwarder changed outside its template",
+        severity: "critical",
+        state: "NEW",
+      } as NonNullable<typeof sample>;
+      h.deps.store.dashboard = async () => ({ ...board, findings: state === "self-critical-new" ? [critical] : [] });
+      h.deps.installAlarms = () => {
+        const alarm = { name: "wardensec-unexpected-write", since: NOW.toISOString(), pages: true, condition: null };
+        if (state === "alarms-unread") return Promise.resolve({ at: NOW.toISOString(), alarms: null });
+        const now = state === "unexpected-write" ? ("ALARM" as const) : ("OK" as const);
+        return Promise.resolve({ at: NOW.toISOString(), alarms: [{ ...alarm, state: now }] });
+      };
+      const quiet = await new DemoScenario("quiet", { wall: () => NOW.getTime() - 60_000 }).snapshot();
+      const at = new Date(NOW.getTime() - 60_000).toISOString();
+      h.deps.live = {
+        version: async () => state,
+        snapshot: async () => ({ ...quiet, at, cases: [], plans: [], needs_you: [] }),
+      };
+      const line = async (path: string) => {
+        const { status, body } = await h.get(ALICE, path);
+        expect(status, path).toBe(200);
+        expect(body, path).not.toContain('<div class="warden-alert"');
+        const [html] = /<section data-verdict=[\s\S]*?<p class="state-line"[\s\S]*?<\/p>/.exec(body) ?? [];
+        const [section] = parseHtml(`${html}</section>`);
+        const p = section?.querySelector("[data-health-state]") as El;
+        const [text, kids] = [p.textContent, [...p.childNodes]];
+        written(p).textContent = text;
+        for (const kid of kids) p.appendChild(kid);
+        return { section: section as El, p };
+      };
+      return {
+        line,
+        set: (next: State) => {
+          state = next;
+        },
+        answer: async () => JSON.parse((await h.get(ALICE, "/live.json")).body),
+        later: (minutes: number) => {
+          h.clock.now = new Date(h.clock.now.getTime() + minutes * 60_000);
+        },
+      };
+    }
+    const looks = ({ section, p }: { section: El; p: El }) => ({
+      lead: p.querySelector("b")?.textContent,
+      link: [p.querySelector("a")?.getAttribute("href"), p.querySelector("a")?.textContent],
+      state: p.getAttribute("data-health-state"),
+      shell: [p.getAttribute("data-shell-state"), p.getAttribute("data-shell-verdict")],
+      foot: p.getAttribute("data-verdict-label"),
+      verdict: section.getAttribute("data-verdict"),
+      role: p.getAttribute("role"),
+    });
+
+    it.each([
+      ["/install", "fine"],
+      ["/install", "self-critical-new"],
+      ["/install/reference/health", "fine"],
+      ["/install/reference/health", "self-critical-new"],
+    ] as const)("%s opened while the state is %s follows every state to its words and link", async (path, start) => {
+      const h = await health();
+      h.set(start);
+      const drawn = await h.line(path);
+      const w = open(await h.answer(), drawn.section);
+      await w.poll();
+      const seen: string[] = [];
+      for (const next of ["self-critical-new", "unexpected-write", "self-critical-new", "fine"] as const) {
+        h.set(next);
+        const answer = await h.answer();
+        await w.poll(answer);
+        const { verdict } = answer;
+        const fresh = looks(await h.line(path));
+        const link = [verdict.act?.href, verdict.act?.label];
+        // What the page shows now is what a page opened now shows. Only a new list of gaps is elsewhere: on Home.
+        expect(looks(drawn), next).toEqual(next === "fine" ? { ...fresh, link } : fresh);
+        expect(looks(drawn).link, next).toEqual(link);
+        expect(drawn.p.textContent, next).toContain(verdict.rest);
+        expect(w.rail.textContent, next).toBe(verdict.label);
+        expect(verdict.kind === "action_needed", next).toBe(next !== "fine");
+        seen.push(verdict.act?.href);
+      }
+      expect(seen[0]).not.toBe(seen[1]);
+      expect(drawn.section.parentNode).not.toBeNull();
+    });
+
+    it.each(["/install", "/install/reference/health"])(
+      "%s says that the state is not known when a record that is behind says so, as a reload does",
+      async (path) => {
+        const h = await health();
+        const drawn = await h.line(path);
+        const w = open(await h.answer(), drawn.section);
+        await w.poll();
+        const calm = await h.answer();
+        const before = drawn.p.getAttribute("data-health-state");
+        expect(before).not.toBe("unknown");
+        h.later(20);
+        h.set("alarms-unread");
+        const late = await h.answer();
+        expect([late.live, late.reason, late.verdict.state]).toEqual([false, undefined, "unknown"]);
+        await w.poll(late);
+        expect(looks(drawn)).toEqual(looks(await h.line(path)));
+        expect([w.rail.textContent, w.rail.className]).toEqual([footWords("unknown"), "pill health health-unknown"]);
+        // An old record that calls the state good again proves nothing. A current one does.
+        await w.poll({ ...calm, live: false, stale: true, snapshot_age_s: 1200 });
+        expect(drawn.p.getAttribute("data-health-state")).toBe("unknown");
+        await w.poll(calm);
+        expect(drawn.p.getAttribute("data-health-state")).toBe(before);
+      },
+    );
+
+    it("stays red while the record is behind or gone, and is written only when it changed", async () => {
+      const h = await health();
+      h.set("unexpected-write");
+      const drawn = await h.line("/install");
+      const w = open(await h.answer(), drawn.section);
+      await w.poll();
+      const words = drawn.p.querySelector("b");
+      await w.poll();
+      expect(drawn.p.querySelector("b")).toBe(words);
+      h.set("fine");
+      const calm = await h.answer();
+      for (const late of [{ stale: true, snapshot_age_s: 1200 }, { reason: "none" }]) {
+        await w.poll({ ...calm, live: false, ...late });
+        expect(drawn.p.getAttribute("data-health-state")).toBe("check-install");
+      }
+      await w.poll(calm);
+      expect(drawn.p.getAttribute("data-health-state")).not.toBe("check-install");
+    });
+  });
+
+  it("keeps the attack strip and the pill lit when the record falls behind, and says it is behind", async () => {
+    const w = open(ok({ cases: [ATTACK] }));
+    await w.poll();
+    expect([w.strip.hidden, w.text.textContent]).toEqual([false, HEADLINE]);
+    await w.poll(behind({ cases: [ATTACK] }));
+    expect(w.strip.hidden).toBe(false);
+    expect(w.strip.getAttribute("role")).toBe("alert");
+    expect(w.word.textContent).toBe("Attack in progress");
+    expect(w.text.textContent).toBe(`${HEADLINE} The live record is behind.`);
+    expect(w.strip.querySelector("[data-attack-link]")?.getAttribute("href")).toBe(`/c/${CASE}`);
+    expect([w.attack.hidden, w.attack.textContent]).toEqual([false, "Active attack: 1 case"]);
+    await w.poll(ok({ cases: [ATTACK] }));
+    expect(w.text.textContent).toBe(HEADLINE);
+  });
+
+  it("lights the strip and the pill for an attack first heard of in a record that is behind", async () => {
+    const w = open(behind({ cases: [ATTACK], lane: { state: "stalled" } }));
+    await w.poll();
+    expect([w.strip.hidden, w.word.textContent, w.attack.hidden]).toEqual([false, "Attack in progress", false]);
+  });
+
+  it("says nothing on a quiet install whose record is only between two writes", async () => {
+    const w = open(behind({ lane: { state: "behind", incomplete: false } }));
+    await w.poll();
+    expect([w.strip.hidden, w.rail.textContent]).toEqual([true, WORKING.label]);
+    // Past the server's own limit it is a warning. The script writes that limit out, so the two are held together here.
+    await w.poll(behind({ snapshot_age_s: RECORD_STALE_MS / 1000 }));
+    expect(w.strip.hidden).toBe(true);
+    await w.poll(behind({ snapshot_age_s: RECORD_STALE_MS / 1000 + 1 }));
+    expect(w.strip.hidden).toBe(false);
+  });
+
+  it.each([{ lane: { state: "stalled" } }, { lane: { state: "ok", incomplete: true } }])(
+    "says the record is behind when its lane is not current: %j",
+    async (lane) => {
+      const w = open(ok());
+      await w.poll();
+      await w.poll(behind(lane));
+      expect(w.strip.hidden).toBe(false);
+      expect(w.strip.getAttribute("role")).toBe("status");
+      expect(w.word.textContent).toBe("The live record is behind");
+      expect(w.strip.querySelector("[data-attack-link]")?.getAttribute("href")).toBe("/install#health");
+    },
+  );
+
+  it("never says all is well from a record that is behind, and raises the state from one", async () => {
+    const w = open(ok());
+    await w.poll();
+    expect([w.rail.textContent, w.box.hidden]).toEqual([WORKING.label, true]);
+    await w.poll(behind({ verdict: RED }));
+    expect([w.rail.textContent, w.box.hidden]).toEqual([RED.label, false]);
+    expect(w.rail.className).toBe("pill health health-failing");
+    // An old record that says Warden works leaves the red foot and the red box alone.
+    await w.poll(behind({ verdict: WORKING }));
+    expect([w.rail.textContent, w.box.hidden]).toEqual([RED.label, false]);
+    await w.poll(ok());
+    expect([w.rail.textContent, w.rail.className, w.box.hidden]).toEqual([
+      WORKING.label,
+      "pill health health-watching",
+      true,
+    ]);
+  });
+
+  it("takes each worse state from a record that is behind, and no better or equal one", async () => {
+    const GAPS = { kind: "working_with_gaps", label: footWords("gaps", 1) };
+    const UNKNOWN = { kind: "working_with_gaps", label: footWords("unknown") };
+    const straight = open(ok());
+    await straight.poll();
+    await straight.poll(behind({ verdict: UNKNOWN }));
+    expect(straight.rail.textContent).toBe(UNKNOWN.label);
+    const w = open(ok());
+    await w.poll();
+    for (const [verdict, shown] of [
+      [GAPS, GAPS],
+      [WORKING, GAPS],
+      [UNKNOWN, UNKNOWN],
+      [GAPS, UNKNOWN],
+      [RED, RED],
+      [UNKNOWN, RED],
+    ] as const) {
+      await w.poll(behind({ verdict }));
+      expect(w.rail.textContent, verdict.label).toBe(shown.label);
+    }
+  });
+
+  const TAMPER = {
+    kind: "action_needed",
+    label: "Warden: check the install",
+    state: "check-install",
+    lead: "Check your Warden install.",
+    rest: "Warden's own access was used for a change.",
+    act: { href: "/runbooks/SELF-revoke", label: "See what to do" },
+  };
+  /** As the server draws it on a page that opened in a good state: hidden, empty and with nowhere to go. */
+  const emptyBox = (w: ReturnType<typeof open>) => {
+    w.box.setAttribute("data-warden-alert", "");
+    const shown = () => [
+      w.box.hidden,
+      w.box.querySelector("p")?.textContent ?? "",
+      w.box.querySelector("a")?.getAttribute("href") ?? null,
+      w.box.querySelector("a")?.textContent ?? null,
+    ];
+    return { shown };
+  };
+
+  it("shows the red box with its words and its link when an alarm starts while the page is open", async () => {
+    const w = open(ok());
+    const { shown } = emptyBox(w);
+    await w.poll();
+    expect(shown()).toEqual([true, "", null, null]);
+    await w.poll(ok({ verdict: TAMPER }));
+    expect(shown()).toEqual([false, `${TAMPER.lead} ${TAMPER.rest}`, TAMPER.act.href, TAMPER.act.label]);
+    expect(w.box.getAttribute("data-warden-alert")).toBe("check-install");
+    // Another red state takes the words and the link of the first.
+    const stopped = {
+      ...TAMPER,
+      label: "Warden: not watching",
+      state: "not-watching",
+      lead: "Warden is not watching.",
+      rest: "",
+      act: { href: "/runs", label: "See why" },
+    };
+    await w.poll(ok({ verdict: stopped }));
+    expect(shown()).toEqual([false, stopped.lead, "/runs", "See why"]);
+    expect(w.box.querySelectorAll("a")).toHaveLength(1);
+    expect(w.box.querySelectorAll("p")).toHaveLength(1);
+    await w.poll(ok());
+    expect(w.box.hidden).toBe(true);
+  });
+
+  it("says on Cases what a Warden that does not watch means for an empty list", async () => {
+    const w = open(ok());
+    const { shown } = emptyBox(w);
+    w.box.setAttribute("data-quiet", "New cases may be missing.");
+    await w.poll(ok({ verdict: { ...TAMPER, state: "not-watching" } }));
+    expect(shown()[1]).toBe(`${TAMPER.lead} ${TAMPER.rest} New cases may be missing.`);
+    await w.poll(ok({ verdict: TAMPER }));
+    expect(shown()[1]).toBe(`${TAMPER.lead} ${TAMPER.rest}`);
+  });
+
+  it.each(["https://example.com/", "//example.com/", "/\\example.com", "javascript:alert(1)", "/a b", 7])(
+    "draws no link to %j",
+    async (href) => {
+      const w = open(ok());
+      const { shown } = emptyBox(w);
+      await w.poll(ok({ verdict: { ...TAMPER, act: { href, label: "x" } } }));
+      expect(shown()).toEqual([false, `${TAMPER.lead} ${TAMPER.rest}`, null, null]);
+    },
+  );
+
+  it.each(["none", "unread"])(
+    "raises the alarm without a live record (%s), and never lowers it from there",
+    async (reason) => {
+      const w = open(ok());
+      const { shown } = emptyBox(w);
+      await w.poll();
+      const gone = (verdict: object) => ({ v: 1, live: false, reason, verdict });
+      const unknown = { kind: "working_with_gaps", label: "Warden: state unknown", state: "unknown" };
+      await w.poll(gone(unknown));
+      expect([w.rail.textContent, w.rail.className]).toEqual([unknown.label, "pill health health-unknown"]);
+      expect(w.box.hidden).toBe(true);
+      await w.poll(gone(TAMPER));
+      expect([w.rail.textContent, w.rail.className]).toEqual([TAMPER.label, "pill health health-failing"]);
+      expect(shown()[0]).toBe(false);
+      await w.poll(gone(unknown));
+      expect([w.rail.textContent, w.box.hidden]).toEqual([TAMPER.label, false]);
+      await w.poll(ok());
+      expect([w.rail.textContent, w.box.hidden]).toEqual([WORKING.label, true]);
+    },
+  );
+
+  it("keeps an attack in the foot until a current record no longer holds it", async () => {
+    const w = open(ok({ cases: [ATTACK] }));
+    await w.poll();
+    await w.poll(behind());
+    expect([w.attack.hidden, w.attack.textContent]).toEqual([false, "Active attack: 1 case"]);
+    await w.poll({ v: 1, live: false, reason: "unread" });
+    expect(w.attack.hidden).toBe(false);
+    await w.poll(ok());
+    expect([w.attack.hidden, w.attack.textContent]).toEqual([true, ""]);
+  });
+
+  it("still hides the strip when the agent is not running", async () => {
+    const w = open(ok({ cases: [ATTACK] }));
+    await w.poll();
+    await w.poll({ v: 1, live: false, reason: "none" });
+    expect([w.strip.hidden, w.word.textContent, w.text.textContent]).toEqual([true, "", ""]);
+  });
+
+  it("brings a behind record's new sections to Home, marks them, and never reloads the page", async () => {
+    const w = open(ok(), home("v1", {}, sect("state", say("p", "one"))));
+    await w.poll();
+    w.server.sections = [home("v2", {}, sect("state", say("p", "two")))];
+    await w.poll(behind({ version: "v2" }));
+    await w.poll();
+    expect(w.asked).toHaveLength(1);
+    expect(w.root().querySelector("p")?.textContent).toBe("two");
+    expect(w.mark()).toBe("Stale: the live record is behind");
+    expect(w.reloads).toEqual([]);
+  });
+
+  it.each([503, "drop"] as const)("asks for the sections again after a %s", async (fault) => {
+    const w = open(ok({ version: "v2" }), home("v1", {}, sect("state", say("p", "one"))));
+    w.server.sections = [fault, home("v2", {}, sect("state", say("p", "two")))];
+    await w.poll();
+    expect(w.root().querySelector("p")?.textContent).toBe("one");
+    await w.poll();
+    expect(w.asked).toHaveLength(2);
+    expect(w.root().querySelector("p")?.textContent).toBe("two");
+    await w.poll();
+    expect(w.asked).toHaveLength(2);
+  });
+
+  it("asks again when the state's own key moved and its sections did not arrive", async () => {
+    const w = open(ok(), home("v1", { "data-now": "k1" }, sect("state", say("p", "one"))));
+    w.server.now = { key: "k2" };
+    w.server.sections = ["drop", home("v1", {}, sect("state", say("p", "two")))];
+    await w.check();
+    await w.check();
+    expect(w.asked).toHaveLength(2);
+    expect(w.root().querySelector("p")?.textContent).toBe("two");
+    await w.check();
+    expect(w.asked).toHaveLength(2);
+  });
+
+  it("asks again for a page whose record could not be read, which carries no version", async () => {
+    const w = open(ok({ version: "v2" }), home("v1", {}, sect("state", say("p", "one"))));
+    w.server.sections = [
+      home(null, {}, sect("state", say("p", "Could not read"))),
+      home("v2", {}, sect("state", say("p", "two"))),
+    ];
+    await w.poll();
+    expect(w.root().querySelector("p")?.textContent).toBe("Could not read");
+    await w.poll();
+    expect(w.root().querySelector("p")?.textContent).toBe("two");
+  });
+
+  it("asks less and less often while the sections are refused, down to once a minute", async () => {
+    const w = open(ok({ version: "v2" }), home("v1", {}, sect("state")));
+    w.server.sections = [503];
+    for (let i = 0; i < 120; i += 1) await w.poll();
+    const gaps = w.asked.slice(1).map((at, i) => at - (w.asked[i] as number));
+    expect(gaps[0]).toBe(2500);
+    expect(gaps).toEqual([...gaps].sort((a, b) => a - b));
+    expect(gaps.at(-1)).toBe(60_000);
+  });
+
+  it("keeps the same nodes when only a clock's words moved", async () => {
+    const seen = (words: string) => sect("feed", say("b", words, { "data-ago": new Date(T0 - 5000).toISOString() }));
+    const w = open(ok(), home("v1", {}, seen("5 s ago")));
+    const before = w.body.querySelector("[data-sect]");
+    w.server.sections = [home("v2", {}, seen("9 s ago"))];
+    await w.poll(ok({ version: "v2" }));
+    expect(w.asked).toHaveLength(1);
+    expect(w.body.querySelector("[data-sect]")).toBe(before);
+  });
+
+  it("keeps the focus on the same control, or on its section's heading when the control is gone", async () => {
+    const link = () => say("a", "Open the case", { href: "/c/1" });
+    const state = (words: string, ...kids: El[]) => sect("state", say("h2", words), ...kids);
+    const w = open(ok(), home("v1", {}, state("one", link())));
+    const first = w.body.querySelector("[data-live-root] a") as El;
+    first.focus();
+    w.server.sections = [home("v2", {}, state("two", say("a", "Runs", { href: "/runs" }), link()))];
+    await w.poll(ok({ version: "v2" }));
+    expect(El.focusedEl).not.toBe(first);
+    expect(El.focusedEl).toBe(w.root().querySelectorAll("a")[1]);
+    w.server.sections = [home("v3", {}, state("three", say("a", "Runs", { href: "/runs" })))];
+    await w.poll(ok({ version: "v3" }));
+    expect(El.focusedEl).toBe(w.root().querySelector("h2"));
+    expect(El.focusedEl?.getAttribute("tabindex")).toBe("-1");
+    // The page's shape changed: the whole root is replaced, and the reader's place is kept the same way.
+    w.server.sections = [home("v4", {}, sect("needs", say("h2", "Needs you")), state("four", link()))];
+    await w.poll(ok({ version: "v4" }));
+    expect(El.focusedEl).toBe(w.root().querySelectorAll("h2")[1]);
+  });
+
+  it("keeps open the one section the reader opened, among others with the same words", async () => {
+    const fold = (attrs: Record<string, string> = {}) => say("details", "", attrs, say("summary", "Details"));
+    const w = open(ok(), home("v1", {}, sect("state", fold(), fold({ open: "" }))));
+    w.server.sections = [home("v2", {}, sect("state", say("p", "new"), fold(), fold()))];
+    await w.poll(ok({ version: "v2" }));
+    expect(w.root().querySelector("p")?.textContent).toBe("new");
+    expect(
+      w
+        .root()
+        .querySelectorAll("details")
+        .map((d) => d.hasAttribute("open")),
+    ).toEqual([false, true]);
+  });
+
+  it("says a new warning once in the page's own status line, not again with every redraw", async () => {
+    const band = (since: string) =>
+      sect("state", say("div", "", { role: "alert" }, say("b", since), make("h1", "band-head")));
+    const alarm = (since: string) => {
+      const s = band(since);
+      (s.querySelector(".band-head") as El).textContent = "No scan has finished since 06:00.";
+      return s;
+    };
+    const w = open(ok(), home("v1", {}, sect("state", say("p", "Watching"))));
+    w.server.sections = [home("v2", {}, alarm("for 1 h"))];
+    await w.poll(ok({ version: "v2" }));
+    expect(w.updates.textContent).toBe("No scan has finished since 06:00.");
+    expect(w.root().querySelector("[role=alert]")).toBeNull();
+    w.updates.textContent = "";
+    w.server.sections = [home("v3", {}, alarm("for 2 h"))];
+    await w.poll(ok({ version: "v3" }));
+    expect(w.root().querySelector("b")?.textContent).toBe("for 2 h");
+    expect(w.updates.textContent).toBe("");
   });
 });

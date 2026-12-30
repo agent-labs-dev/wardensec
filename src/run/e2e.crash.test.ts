@@ -276,8 +276,8 @@ describe("a run that crashes part-way is recorded and shown as stopped, and is n
         now: new Date(estate.clock.now()),
       });
       expect(page.found).toBe(true);
-      if (b.stopped_before === "manifest") expect(page.body).toContain("stopped before it wrote its manifest");
-      if (b.stopped_before === "ledger") expect(page.body).toContain("stopped before the ledger recorded it");
+      if (b.stopped_before === "manifest") expect(page.body).toContain("stopped before it wrote its run summary");
+      if (b.stopped_before === "ledger") expect(page.body).toContain("stopped before it was recorded");
       if (b.stopped_before !== null) expect(page.body).toContain('<span class="state st-STOPPED">stopped</span>');
     }, 120_000);
   }

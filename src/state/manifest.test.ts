@@ -9,15 +9,17 @@ import {
   receipt,
   SHA_A,
 } from "../model/__fixtures__/samples.js";
-import { NOT_PUSHED } from "../model/ledger.js";
+import { NOT_PUSHED, RunLedgerRecord } from "../model/ledger.js";
 import { GENESIS_CHAIN_HASH, stateKeys } from "../model/manifest.js";
-import { IsoDateTime } from "../model/primitives.js";
+import { IsoDateTime, sha256Hex } from "../model/primitives.js";
 import type { CollectorReceipt } from "../model/receipt.js";
+import { dashboardInput } from "../render/__fixtures__/dashboard.js";
 import {
   BUCKET,
   boardFor,
   fakeBucket,
   INSTANCE,
+  ledgerFor,
   manifestFor,
   RUN_A,
   RUN_B,
@@ -25,6 +27,7 @@ import {
   silentLog,
   snapshotFor,
 } from "./__fixtures__/fakes.js";
+import { canonicalJson } from "./chain.js";
 import {
   type Baseline,
   baselineView,
@@ -39,7 +42,8 @@ import {
   ulidTime,
   watchingSinceOf,
 } from "./manifest.js";
-import { StateStore } from "./s3.js";
+import { objectsListBytes, type RunObjectEntry, sealRun } from "./rc.js";
+import { type ListedObject, objectBytes, PostRecord, StateStore } from "./s3.js";
 
 function storeOn(bucket = fakeBucket()) {
   return {
@@ -111,6 +115,17 @@ describe("selectBaseline", () => {
     expect((await selectBaseline(store)).skipped).toContainEqual({ run_id: RUN_B, reason: "foreign" });
   });
 
+  it("skips a manifest that names another run than the one it is stored under, and takes no claim from it", async () => {
+    const { bucket, store } = storeOn();
+    bucket.putJson(stateKeys.manifest(INSTANCE, RUN_A), manifestFor(RUN_A));
+    bucket.putJson(stateKeys.post(INSTANCE, RUN_A), post(RUN_A));
+    bucket.putJson(stateKeys.manifest(INSTANCE, RUN_B), manifestFor(RUN_C, { set_aside: [RUN_A] }));
+    bucket.putJson(stateKeys.post(INSTANCE, RUN_B), post(RUN_B));
+    const b = await selectBaseline(store);
+    expect(b.run_id).toBe(RUN_A);
+    expect(b.skipped).toEqual([{ run_id: RUN_B, reason: "invalid" }]);
+  });
+
   it("walks past a SUSPECT manifest to the last trusted one and reports the suspect", async () => {
     const { bucket, store } = storeOn();
     bucket.putJson(stateKeys.manifest(INSTANCE, RUN_A), manifestFor(RUN_A));
@@ -175,6 +190,160 @@ describe("selectBaseline", () => {
   });
 });
 
+// A refused report is a fault of the report: the findings were judged and sealed before it was made. The board says so,
+// and the board can be written over, so it counts only at the bytes the run's ledger record seals.
+describe("selectBaseline over a run whose report was refused", () => {
+  type Run = Partial<ReturnType<typeof dashboardInput>["run"]>;
+  const board = (over: Run = {}) => {
+    const { known_good_candidates: _k, pack_inputs: _p, ...input } = dashboardInput();
+    const own = { run_id: RUN_B, instance_id: INSTANCE, state: "DEGRADED", layout: "failed", degraded_by: [] } as const;
+    return { ...input, run: { ...input.run, ...own, ...over } };
+  };
+  const receipts: CollectorReceipt[] = [
+    receipt(),
+    { ...receipt(), collector: "ec2", region: "us-east-1", status: "FAILED", reason: "AccessDenied" },
+  ];
+  const partlyRead = { state: "DEGRADED", coverage: { ...manifest().coverage, receipts } } as const;
+  const BOARD = stateKeys.dashboardRunInput(INSTANCE, RUN_B);
+  const MANIFEST = stateKeys.manifest(INSTANCE, RUN_B);
+
+  interface Stored {
+    board?: unknown;
+    manifest?: Parameters<typeof manifestFor>[1];
+    // Objects the run did not list.
+    unlisted?: readonly string[];
+    record?: Partial<RunLedgerRecord>;
+  }
+  /** A good RUN_A, then a RUN_B with this board, each object listed and the list sealed by RUN_B's record. */
+  async function stored(run: Stored = {}) {
+    const { bucket, store } = storeOn();
+    bucket.putJson(stateKeys.manifest(INSTANCE, RUN_A), manifestFor(RUN_A));
+    bucket.putJson(stateKeys.post(INSTANCE, RUN_A), post(RUN_A));
+    const degraded = manifestFor(RUN_B, { state: "DEGRADED", ...run.manifest });
+    const entries: RunObjectEntry[] = [];
+    const list = (o: ListedObject) => {
+      if (run.unlisted?.includes(o.key) !== true) entries.push({ ...o, bucket: "state" });
+    };
+    await store.putSnapshot(snapshotFor(RUN_B), list);
+    await store.putFindings(boardFor(RUN_B), list);
+    await store.putManifest(degraded, list);
+    await store.putPost(PostRecord.parse(post(RUN_B)), list);
+    if (run.board !== undefined) {
+      const bytes = objectBytes(canonicalJson(run.board));
+      bucket.objects.set(BOARD, bytes);
+      list({ key: BOARD, sha256: sha256Hex(bytes), bytes: bytes.byteLength });
+    }
+    const listBytes = objectsListBytes(entries);
+    await store.putObjectsList(RUN_B, listBytes);
+    const { prev_chain_hash, report_hash } = degraded;
+    const base = ledgerFor(RUN_B, prev_chain_hash, { state: degraded.state, ...run.record }, report_hash);
+    const record = RunLedgerRecord.parse(sealRun(base, listBytes, null));
+    const choose = (given: RunLedgerRecord | null = record) =>
+      selectBaseline(store, { recordFor: (id) => Promise.resolve(id === RUN_B ? given : null) });
+    return { bucket, store, record, choose };
+  }
+  const runBefore = {
+    run_id: RUN_A,
+    skipped: [{ run_id: RUN_B, reason: "state", state: "DEGRADED" }],
+  };
+
+  it("is that run when the refusal is its one fault, and only the scopes it read count", async () => {
+    const b = await (await stored({ board: board(), manifest: partlyRead })).choose();
+    expect(b).toMatchObject({ mode: "BASELINE", run_id: RUN_B, partial: true, skipped: [] });
+    expect(b.ok_scopes).toEqual(new Set([receiptScopeId(receipt())]));
+  });
+
+  it("is that run when part of the account was unread as well: the unread scopes do not count", async () => {
+    for (const mark of ["COLLECT_PARTIAL", "K8S_PARTIAL", "STEP_COLLECT_AWS_BREACHED", "STEP_RULES_OVERRAN"]) {
+      const b = await (await stored({ board: board({ degraded_by: [mark] }), manifest: partlyRead })).choose();
+      expect(b.run_id, mark).toBe(RUN_B);
+      expect(b.ok_scopes, mark).toEqual(new Set([receiptScopeId(receipt())]));
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ["no board was stored", undefined],
+    ["the board cannot be read", { garbage: true }],
+    ["the board is another run's", board({ run_id: RUN_C })],
+    ["the board is another install's", board({ instance_id: "sat-1" })],
+    ["the run on the board is not degraded", board({ state: "PARTIAL" })],
+    ["the report was made", board({ layout: "daily" })],
+    ["the rules were cut short", board({ degraded_by: ["STEP_RULES_BREACHED"] })],
+    ["a record was rejected", board({ degraded_by: ["COLLECT_PARTIAL", "NORMALISE_REJECTED"] })],
+    ["the state could not be written", board({ degraded_by: ["CHECKPOINT_WRITE_FAILED"] })],
+    ["the mark is not one it knows", board({ degraded_by: ["SOMETHING_ELSE"] })],
+    ["the list of marks is full", board({ degraded_by: Array.from({ length: 32 }, () => "COLLECT_PARTIAL") })],
+  ])("is the run before when %s", async (_case, input) => {
+    expect(await (await stored({ board: input })).choose()).toMatchObject(runBefore);
+  });
+
+  it("is the run before when a degraded run's board is written over to say its report was refused", async () => {
+    const forged = board();
+    // The run never sealed its board: its report was made, or something else degraded it too.
+    const unsealed = await stored({ board: board({ degraded_by: ["NORMALISE_REJECTED"] }), unlisted: [BOARD] });
+    unsealed.bucket.putJson(BOARD, forged);
+    expect(await unsealed.choose()).toMatchObject(runBefore);
+    // It did, over other bytes.
+    const sealed = await stored({ board: board({ degraded_by: ["NORMALISE_REJECTED"] }) });
+    sealed.bucket.putJson(BOARD, forged);
+    expect(await sealed.choose()).toMatchObject(runBefore);
+    // The list is written over with the board.
+    const both = await stored({ board: board({ degraded_by: ["NORMALISE_REJECTED"] }), unlisted: [BOARD] });
+    both.bucket.putJson(BOARD, forged);
+    const bytes = both.bucket.objects.get(BOARD) ?? new Uint8Array();
+    const listKey = stateKeys.objects(INSTANCE, RUN_B);
+    const entries = both.bucket.getJson(listKey) as RunObjectEntry[];
+    const entry = { key: BOARD, sha256: sha256Hex(bytes), bytes: bytes.byteLength };
+    both.bucket.objects.set(listKey, objectsListBytes([...entries, entry]));
+    expect(await both.choose()).toMatchObject(runBefore);
+  });
+
+  it("is the run before when the ledger does not hold the run's own sealed record", async () => {
+    const run = await stored({ board: board() });
+    const { rc: _rc, schema: _schema, ...unsealed } = run.record;
+    const listed = run.bucket.objects.get(stateKeys.objects(INSTANCE, RUN_B)) ?? new Uint8Array();
+    const reseal = (over: Partial<RunLedgerRecord>) => sealRun({ ...unsealed, ...over }, listed, null);
+    expect((await run.choose()).run_id).toBe(RUN_B);
+    expect(await selectBaseline(run.store)).toMatchObject(runBefore);
+    for (const [why, given] of [
+      ["no record", null],
+      ["no seal", unsealed],
+      ["changed after its seal", { ...run.record, digest_sha256: "f".repeat(64) }],
+      ["another state", reseal({ state: "FAILED" })],
+      ["another profile", reseal({ profile: "log" })],
+      ["another install", reseal({ instance_id: "sat-1" })],
+      ["another run", reseal({ run_id: RUN_C })],
+      ["other findings", reseal({ report_hash: "e".repeat(64) })],
+    ] as const) {
+      expect(await run.choose(given), why).toMatchObject(runBefore);
+    }
+    const failing = selectBaseline(run.store, { recordFor: () => Promise.reject(new Error("throttled")) });
+    expect(await failing).toMatchObject(runBefore);
+  });
+
+  it("is the run before when its manifest, snapshot or findings are not the ones it sealed", async () => {
+    for (const key of [MANIFEST, stateKeys.snapshot(INSTANCE, RUN_B), stateKeys.findings(INSTANCE, RUN_B)]) {
+      expect(await (await stored({ board: board(), unlisted: [key] })).choose(), key).toMatchObject(runBefore);
+      const run = await stored({ board: board() });
+      if (key === MANIFEST) run.bucket.putJson(key, manifestFor(RUN_B, partlyRead));
+      else run.bucket.objects.set(key, objectBytes("other"));
+      expect(await run.choose(), key).toMatchObject(runBefore);
+    }
+  });
+
+  it("is the run before when the scan itself failed or its digest is not trusted, whatever the board says", async () => {
+    for (const state of ["FAILED", "FAILED_POST"] as const) {
+      expect((await (await stored({ board: board(), manifest: { state } })).choose()).run_id, state).toBe(RUN_A);
+    }
+    const { store, record } = await stored({ board: board() });
+    const suspect = await selectBaseline(store, {
+      recordFor: () => Promise.resolve(record),
+      verifyDigest: () => Promise.resolve("SUSPECT"),
+    });
+    expect(suspect.mode).toBe("BOOTSTRAP");
+  });
+});
+
 describe("scopes and the baseline view", () => {
   const k8sReceipt: CollectorReceipt = {
     ...receipt(),
@@ -233,6 +402,13 @@ describe("scopes and the baseline view", () => {
     expect(view.events).toEqual([]);
     expect(view.excluded_events).toBe(1);
     expect(scopeContributes(partial, `cloudtrail-events|${ACCOUNT}/us-east-1`)).toBe(false);
+
+    // The Inspector status record is written only when the read answered: no collector's receipt stands behind it.
+    const status = { ...evidence(), eid: "e/5555555555Ab", kind: "insp.status" as const };
+    const vouched = baselineView(partial, { ...snap, evidence: [...snap.evidence, status] });
+    expect(vouched.evidence.map((e) => e.eid)).toEqual([evidence().eid, status.eid]);
+    expect(vouched.index[status.eid]).toEqual({ ahash: status.ahash, vhash: status.vhash });
+    expect(vouched.excluded_evidence).toBe(2);
 
     const complete: Baseline = { ...partial, partial: false, ok_scopes: "all" };
     const all = baselineView(complete, snap);

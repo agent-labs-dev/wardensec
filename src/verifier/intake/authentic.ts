@@ -11,6 +11,10 @@
 //   - the envelope's `account` (set by EventBridge from the true source account, which the hub bus policy holds equal
 //     to the forwarding role's account) is inside Defend scope, and the record's own `recipientAccountId` is that same
 //     account; the envelope's `region` has a region's shape;
+//   - the record's `eventCategory` is neither `Data` nor `NetworkActivity`: the lane drain never stores those, so one
+//     indexed here would read as an event the lane was made to lose. The rule leaves them out too, but a queue filled
+//     before the rule did still holds them. The two names are model/lane-forward.ts's, restated because the verifier
+//     does not import it; a test holds them equal;
 //   - the record's `eventID`, `eventName`, `eventSource` and `eventTime` each have their closed shape.
 //
 // Anything else is a reject with a closed reason. Nothing from a rejected body is ever returned or logged.
@@ -40,6 +44,7 @@ export const INTAKE_REJECTS = Object.freeze([
   "region",
   "detail",
   "account_mismatch",
+  "event_category",
   "event_id",
   "event_name",
   "event_source",
@@ -148,6 +153,8 @@ export function authenticEvent(body: unknown, scope: IntakeScope): Authentic {
   // The forwarding account and the record's own account are one account: a record about another account, re-sent from
   // this one, is not this account's event.
   if (own(d, "recipientAccountId") !== account) return no("account_mismatch");
+  const category = own(d, "eventCategory");
+  if (category === "Data" || category === "NetworkActivity") return no("event_category");
   const eventId = own(d, "eventID");
   if (!shaped(eventId, EVENT_ID)) return no("event_id");
   const eventName = own(d, "eventName");

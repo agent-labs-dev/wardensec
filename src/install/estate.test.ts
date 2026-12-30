@@ -456,6 +456,15 @@ describe("the environment screen: already half-done", () => {
     expect(item?.leaves.join(" ")).toContain("KMS");
   });
 
+  it("never names a delete for a stack whose update was put back, and finishes a stuck rollback instead", async () => {
+    const back = await found({ hub: { status: "UPDATE_ROLLBACK_COMPLETE" } });
+    expect(back.residue.items.find((i) => i.what === "wardensec-hub")).toBeUndefined();
+    const stuck = await found({ hub: { status: "UPDATE_ROLLBACK_FAILED" } });
+    expect(stuck.residue.items.filter((i) => i.what === "wardensec-hub").map((i) => i.command)).toEqual([
+      `aws cloudformation continue-update-rollback --stack-name wardensec-hub --region ${REGION}`,
+    ]);
+  });
+
   it("finds a service with two endpoints in one VPC, which nothing else ever notices", async () => {
     const view = await found({
       routes: {

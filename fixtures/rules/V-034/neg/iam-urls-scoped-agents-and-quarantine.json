@@ -356,7 +356,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#273",
@@ -440,7 +441,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#276",
@@ -522,7 +524,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#279",
@@ -536,7 +539,7 @@
       {
         "eid": "e/3V68DuPakwEo",
         "ahash": "3a16923019cc13b5e2e2152be66cc5c0eee1ae8bae14593ad4d598bb90f6cc24",
-        "vhash": "d1569a759edbdfb484a36b8b8feae3752346a41c5cf9edd6c7f69cf279a528d8",
+        "vhash": "7a43c362865f8214a99451668573846df7f3daf0648a2655c997ac86b4e3eefb",
         "kind": "iam.user",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -580,7 +583,10 @@
           "MFADevices": [],
           "AgentClass": "coding_agent"
         },
-        "volatile": {},
+        "volatile": {
+          "AtRootPath": true,
+          "PolicyEntriesRead": true
+        },
         "untrusted": {
           "material.UserName": "STR#282",
           "material.Path": "STR#283"

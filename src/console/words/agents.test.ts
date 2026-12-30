@@ -20,3 +20,12 @@ it.each(Object.entries(commandByPause))("gives the catalogued next command for %
   if (option !== undefined) expect(entry?.[2]?.join(" ")).toContain(option);
   expect(signedLanePauseSentence(reason as keyof typeof LANE_PAUSE_WORDS)).toContain(`Run warden ${command} to `);
 });
+
+it("sends a paused access check to a new signature and promises no check by itself", () => {
+  expect(signedLanePauseSentence("denied", true)).toBe(
+    "Paused. Bedrock denied access to the signed model. Fix its access, then sign the choice again to run a new check.",
+  );
+  expect(signedLanePauseSentence("unknown", true)).toBe(
+    "Paused. Warden could not confirm the model call's outcome. Review the access check, then sign the choice again to run a new one.",
+  );
+});

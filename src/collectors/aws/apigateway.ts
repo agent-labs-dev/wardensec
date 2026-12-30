@@ -81,8 +81,15 @@ export const ENDPOINT_TYPES = ["EDGE", "REGIONAL", "PRIVATE"] as const;
 const API_ID = /^[A-Za-z0-9]{1,20}$/;
 const LISTENER_ARN =
   /^arn:aws(-[a-z]+)*:elasticloadbalancing:[a-z0-9-]{1,32}:\d{12}:listener\/(app|net)\/[A-Za-z0-9-]{1,32}\/[0-9a-f]{16}\/[0-9a-f]{16}$/;
-const FUNCTION_ARN =
-  /arn:aws(?:-[a-z]+)*:lambda:[a-z0-9-]{1,32}:\d{12}:function:[A-Za-z0-9_-]{1,64}(?::[A-Za-z0-9_$-]{1,128})?/;
+const BALANCER_ARN =
+  /^arn:aws(-[a-z]+)*:elasticloadbalancing:[a-z0-9-]{1,32}:\d{12}:loadbalancer\/(app|net)\/[A-Za-z0-9-]{1,32}\/[0-9a-f]{16}$/;
+const DISCOVERY_ARN = /^arn:aws(-[a-z]+)*:servicediscovery:[a-z0-9-]{1,32}:\d{12}:service\//;
+// The name ends the ARN, or a version, an alias or the rest of the path follows it: a name a stage variable finishes is
+// no function's name.
+const FUNCTION_ARN = /arn:aws(?:-[a-z]+)*:lambda:[a-z0-9-]{1,32}:\d{12}:function:[A-Za-z0-9_-]{1,64}(?=$|[:/])/;
+const STAGE_VARIABLE = /\$\{stageVariables\./;
+// A stage variable in one of these names a web address or another AWS service, never a function.
+const NOT_FUNCTION = /^(?:https?:|arn:aws(?:-[a-z]+)*:apigateway:[^:]*:(?!lambda:))/i;
 const INTEGRATION_TARGET = /^integrations\/([A-Za-z0-9]{1,20})$/;
 
 const opt = z.string().optional();
@@ -108,7 +115,7 @@ const RestResources = loose({
 });
 const RestMethod = loose({
   authorizationType: opt,
-  methodIntegration: loose({ type: opt, uri: opt, connectionType: opt }).optional(),
+  methodIntegration: loose({ type: opt, uri: opt, connectionType: opt, integrationTarget: opt }).optional(),
 });
 const HttpApis = loose({
   Items: z
@@ -162,6 +169,14 @@ const oneOf = <const T extends readonly string[]>(list: T, v: string | undefined
   v !== undefined && (list as readonly string[]).includes(v) ? (v as T[number]) : undefined;
 const next = (v: string | undefined): string | undefined => (v === undefined || v === "" ? undefined : v);
 
+/** The code of a function an open method or route runs: what is deployed now, one published version, or an alias. */
+interface LambdaRoute {
+  function: string;
+  qualifier: "latest" | "version" | "alias";
+  /** The function's ARN with its version or alias; absent for an alias a stage variable names. */
+  target?: string;
+}
+
 interface Api {
   key: string;
   id: string;
@@ -173,8 +188,11 @@ interface Api {
   stagesRead: boolean;
   targetsRead: boolean;
   openLambdaTargets: Set<string>;
+  openLambdaRoutes: Map<string, LambdaRoute>;
   openListenerTargets: Set<string>;
+  openBalancerTargets: Set<string>;
   openRestVpcLink?: true;
+  openDiscoveryTarget?: true;
   customDomains: {
     domain: string;
     securityPolicy?: string;
@@ -196,8 +214,13 @@ function bodyOf(a: Api): Record<string, unknown> {
     stagesRead: a.stagesRead,
     targetsRead: a.targetsRead,
     openLambdaTargets: sorted(a.openLambdaTargets),
+    ...(a.openLambdaRoutes.size === 0
+      ? {}
+      : { openLambdaRoutes: sorted(new Set(a.openLambdaRoutes.keys())).map((k) => a.openLambdaRoutes.get(k)) }),
     openListenerTargets: sorted(a.openListenerTargets),
+    ...(a.openBalancerTargets.size === 0 ? {} : { openBalancerTargets: sorted(a.openBalancerTargets) }),
     ...(a.openRestVpcLink === true ? { openRestVpcLink: true } : {}),
+    ...(a.openDiscoveryTarget === true ? { openDiscoveryTarget: true } : {}),
     ...(a.customDomains.length === 0
       ? {}
       : {
@@ -208,12 +231,36 @@ function bodyOf(a: Api): Record<string, unknown> {
 }
 
 // The function a REST integration's target text names (".../functions/<arn>/invocations") or an HTTP API's names whole,
-// by its ARN alone.
+// by its ARN alone: without the version or alias, as the function's own record names it (lambdaRouteOf reads those).
 export function functionOf(uri: string | null | undefined): string | undefined {
-  const found = uri == null || uri.length > 2048 ? undefined : FUNCTION_ARN.exec(uri)?.[0];
-  // Without the version or alias, as the function's own record names it.
-  return found === undefined ? undefined : found.split(":").slice(0, 7).join(":");
+  return uri == null || uri.length > 2048 ? undefined : FUNCTION_ARN.exec(uri)?.[0];
 }
+
+// What follows a function's name up to the end or the rest of the path: a version, an alias, or `$LATEST`, whose dollar
+// sign a URI may carry encoded.
+const QUALIFIER = /^:([^:/?]+)/;
+const VERSION = /^[1-9][0-9]{0,17}$/;
+const ALIAS = /^[A-Za-z0-9_-]{1,128}$/;
+export function lambdaRouteOf(uri: string | null | undefined): LambdaRoute | undefined {
+  const fn = functionOf(uri);
+  if (fn === undefined || uri == null) return undefined;
+  const text = QUALIFIER.exec(uri.slice(uri.indexOf(fn) + fn.length))?.[1];
+  if (text === undefined || /^(?:\$|%24)LATEST$/i.test(text)) return { function: fn, qualifier: "latest", target: fn };
+  if (VERSION.test(text)) return { function: fn, qualifier: "version", target: `${fn}:${text}` };
+  return { function: fn, qualifier: "alias", ...(ALIAS.test(text) ? { target: `${fn}:${text}` } : {}) };
+}
+
+function openLambda(a: Api, uri: string | null | undefined): boolean {
+  const route = lambdaRouteOf(uri);
+  if (route === undefined) return false;
+  a.openLambdaTargets.add(route.function);
+  a.openLambdaRoutes.set(`${route.function} ${route.qualifier} ${route.target ?? ""}`, route);
+  return true;
+}
+
+// Whether the text leaves a function to a stage variable: each stage may name another, and none is read here.
+const functionByStage = (uri: string | undefined): boolean =>
+  uri !== undefined && functionOf(uri) === undefined && STAGE_VARIABLE.test(uri) && !NOT_FUNCTION.test(uri);
 
 function aggregate(chunk: { apis: unknown[] }, page: number): PageEnvelope<unknown> {
   const body = jsonReady(chunk);
@@ -276,7 +323,9 @@ export async function collectApiGateway(
           stagesRead: false,
           targetsRead: true,
           openLambdaTargets: new Set(),
+          openLambdaRoutes: new Map(),
           openListenerTargets: new Set(),
+          openBalancerTargets: new Set(),
           customDomains: [],
         });
       }
@@ -312,7 +361,9 @@ export async function collectApiGateway(
           stagesRead: false,
           targetsRead: true,
           openLambdaTargets: new Set(),
+          openLambdaRoutes: new Map(),
           openListenerTargets: new Set(),
+          openBalancerTargets: new Set(),
           customDomains: [],
         });
       }
@@ -431,12 +482,16 @@ export async function collectApiGateway(
           }
           if (m.authorizationType !== "NONE") continue;
           if (m.methodIntegration?.connectionType === "VPC_LINK") {
-            // The REST integration URI supplies a Host header, so it cannot resolve the destination of the link.
-            a.openRestVpcLink = true;
+            // The integration URI supplies a Host header, so only the target beside it says where the link leads. A
+            // link to a network balancer alone carries none.
+            const into = m.methodIntegration.integrationTarget;
+            if (into !== undefined && BALANCER_ARN.test(into)) a.openBalancerTargets.add(into);
+            else if (into !== undefined && LISTENER_ARN.test(into)) a.openListenerTargets.add(into);
+            else a.openRestVpcLink = true;
             continue;
           }
-          const target = functionOf(m.methodIntegration?.uri);
-          if (target !== undefined) a.openLambdaTargets.add(target);
+          if (openLambda(a, m.methodIntegration?.uri)) continue;
+          if (functionByStage(m.methodIntegration?.uri)) unread(a);
         }
       }
       continue;
@@ -479,9 +534,11 @@ export async function collectApiGateway(
       const id = route.Target === undefined ? undefined : INTEGRATION_TARGET.exec(route.Target)?.[1];
       const uri = id === undefined ? undefined : uris.get(id);
       if (uri === undefined) continue;
-      const fn = functionOf(uri);
-      if (fn !== undefined) a.openLambdaTargets.add(fn);
-      else if (LISTENER_ARN.test(uri)) a.openListenerTargets.add(uri);
+      if (openLambda(a, uri)) continue;
+      if (LISTENER_ARN.test(uri)) a.openListenerTargets.add(uri);
+      // A Cloud Map service: what is registered in it is not read.
+      else if (DISCOVERY_ARN.test(uri)) a.openDiscoveryTarget = true;
+      else if (functionByStage(uri)) unread(a);
     }
   }
 

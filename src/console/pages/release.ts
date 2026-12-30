@@ -13,6 +13,8 @@ import {
   type FoldRule,
   type ReleaseRef,
 } from "../../authority/kernel/trust.js";
+import { inEffectOrder } from "../../gate/adoption-order.js";
+import { releaseCommand } from "../../release/command.js";
 import { CLASS_SHORT, pendingLines, type ReleaseTrust, rootLine } from "../../release/posture.js";
 import { shownVersion } from "../../release/shown.js";
 import { escHtml } from "../../render/escape.js";
@@ -22,20 +24,28 @@ import { advisoryStatusHtml, type CanonicalAdvisoryStatus } from "../model/advis
 import {
   adoptFields,
   adoptionDropsRules,
+  adoptionHold,
+  allowedRelease,
+  type ConsoleStack,
   foldRulesTurnOn,
+  goesBack,
+  indexEnded,
   latestSigned,
   missingFoldRules,
+  type ReturnOffer,
   repairAdoptFields,
+  returnOffer,
   runningSourceCommit,
   type StockedRead,
   type StockedRelease,
   stockedOffer,
   type VersionChange,
+  type WaitingAdoption,
 } from "../stocked-releases.js";
 import { VERSION_VERDICT_WORDS as VVW } from "../words/ops.js";
-import { VERSION_WORDS as VW } from "../words/version.js";
+import { adoptionHoldWords, VERSION_WORDS as VW } from "../words/version.js";
 import { isoDateTimeWords } from "../words/when.js";
-import type { Signing } from "./pending.js";
+import { isWaiting, type Signing, stopButton, vetoTooLate } from "./pending.js";
 
 /** One sentence per delta change. Widening first, as the kernel lists them. */
 export const DELTA_WORDS: Readonly<Record<DeltaChange, string>> = {
@@ -69,6 +79,8 @@ export interface ReleaseInput {
   /** The release this console runs, as its launcher verified it; absent when the console does not know. */
   readonly running: ReleaseRef | null;
   readonly signing: Signing | null;
+  /** The time of this request (ms). The read of the release bucket can be some minutes older. */
+  readonly now_ms: number;
   /** The keys behind the running release, as its launcher verified them; null or absent when not known. */
   readonly trust?: ReleaseTrust | null;
   /**
@@ -78,6 +90,10 @@ export interface ReleaseInput {
   readonly affected_rules?: AffectedRules | null;
   /** The loaded releases, verified; null when unread, absent when not wired. */
   readonly stocked?: StockedRead | null;
+  /** How the stack this console runs in stands for a return; absent is unread, so no return is offered. */
+  readonly consoleStack?: ConsoleStack;
+  /** The signed adoptions still in their wait. */
+  readonly waiting?: readonly WaitingAdoption[];
   readonly repairCommitment?: string;
   /** Canonical advisory-list freshness, shared identically with Settings, Install, Health, and Vulnerabilities. */
   readonly advisory?: CanonicalAdvisoryStatus;
@@ -116,7 +132,8 @@ function ledgerRulesHtml(input: ReleaseInput): string {
     const form =
       input.signing === null
         ? ""
-        : adoptForm(input.signing, turnOn.fields, "rules-note", undefined, {
+        : adoptClosed(input, adopted.release_sha256) ||
+          adoptForm(input.signing, turnOn.fields, "rules-note", undefined, {
             cls: turnOn.missing.every((r) => FOLD_RULE_TABLE[r as FoldRule].restraining) ? "restraint" : "root",
             note: VW.rules_note_label,
             button: VW.rules_button,
@@ -124,11 +141,9 @@ function ledgerRulesHtml(input: ReleaseInput): string {
     return `${head}<p>${escHtml(VW.rules_off)}</p><p>${escHtml(VW.rules_turn_on(turnOn.missing.length))}:</p><ul class="delta">${items}</ul><p>${escHtml(FOLD_RULES_FORECLOSE)}</p>${form}</section>`;
   }
   if (missingFoldRules(input.state).length > 0) return "";
-  const applied = [...input.state.decisions]
-    .reverse()
-    .find((d) => d.kind === "release.adopt" && d.status === "applied");
-  if (applied === undefined) return `${head}<p>${escHtml(VW.rules_in_force_genesis)}</p></section>`;
-  const at = new Date(applied.effective_at ?? applied.lm).toISOString();
+  const since = inEffectOrder(input.state.install_records.adoptions).at(-1)?.effective_at ?? null;
+  if (since === null) return `${head}<p>${escHtml(VW.rules_in_force_genesis)}</p></section>`;
+  const at = new Date(since).toISOString();
   return `${head}<p>${escHtml(VW.rules_in_force_since(isoDateTimeWords(at)))}</p></section>`;
 }
 
@@ -138,6 +153,14 @@ function adoptionWait(state: FoldState): string {
 
 const releaseLine = (r: StockedRelease): string =>
   VW.release(shownVersion(r.version), r.seq, r.channel === "candidate");
+
+/** The line that stands where a release's form would, or "" when it can be adopted. The draft route decides again. */
+function adoptClosed(input: ReleaseInput, release_sha256: string, hold = holdOf(input, release_sha256)): string {
+  if (hold === null) return "";
+  return `<p class="warn" data-adopt-closed>${escHtml(adoptionHoldWords(hold, input.stocked))}</p>`;
+}
+const holdOf = (input: ReleaseInput, release_sha256: string) =>
+  adoptionHold(input.stocked, release_sha256, input.now_ms);
 
 /** What the install service will also see change, from the two releases' own file lines. */
 function changesHtml(changes: readonly VersionChange[], from: string): string {
@@ -153,7 +176,44 @@ function changesHtml(changes: readonly VersionChange[], from: string): string {
   return `<p>${escHtml(VW.changes_head)}</p><ul class="delta">${changes.map((c) => `<li>${escHtml(line(c))}</li>`).join("")}</ul><p>${escHtml(VW.changes_scope)}</p>`;
 }
 
-/** Install › Version's Available block: the newer releases loaded into the release bucket and Adopt for the newest. */
+/** The one older release this install may go back to: the plan command and the approval, or why it may not. */
+function returnHtml(input: ReleaseInput, back: ReturnOffer): string {
+  const r = back.release;
+  const version = shownVersion(r.version);
+  const closed = back.blocked === null ? adoptClosed(input, r.release_sha256) : "";
+  const offered = back.blocked === null && closed === "";
+  const heading = offered ? VW.return_heading(version) : VW.return_refused_heading(version);
+  const head = `<h3 id="return">${escHtml(heading)}</h3><p>${escHtml(VW.return_loaded(releaseLine(r)))}<span class="mono">${escHtml(r.release_sha256)}</span>.</p>`;
+  if (back.blocked !== null) return `${head}<p class="warn">${escHtml(VW.return_blocked[back.blocked])}</p>`;
+  if (closed !== "") return `${head}${closed}`;
+  const form =
+    input.signing === null
+      ? ""
+      : adoptForm(input.signing, back.fields, "adopt-return-note", undefined, {
+          cls: "root",
+          note: VW.return_note_label,
+          button: VW.return_heading(version),
+        });
+  return `${head}<p>${escHtml(VW.return_steps)}</p>${commandSnippet(releaseCommand("upgrade", undefined, [], version), OPERATOR_SESSION)}<p>${escHtml(`${adoptionWait(input.state)} ${VW.return_settings}`)}</p>${form}`;
+}
+
+/** A signed return in its wait while the console stack is not settled: why it cannot finish, and the way to stop it
+ * while there still is one here. */
+function returnWaitingHtml(input: ReleaseInput, read: StockedRead, stack: ConsoleStack): string {
+  if (stack === "usable") return "";
+  const back = input.waiting?.find(({ release }) => release !== null && goesBack(input.state, read, release) === true);
+  const release = allowedRelease(read, back?.release?.release_sha256 ?? "");
+  if (back === undefined || release === undefined) return "";
+  const { decision } = back;
+  const open = isWaiting(decision) && !vetoTooLate(decision, input.now_ms, true);
+  const head = `<h3 id="return">${escHtml(VW.return_waits_heading(shownVersion(release.version)))}</h3><p class="warn">${escHtml((open ? VW.return_waits : VW.return_closing)[stack])}</p>`;
+  if (!open) return head;
+  const stop = input.signing === null ? null : stopButton(decision, input.signing, input.now_ms);
+  return `${head}${stop || `<p>${escHtml(VW.return_waits_cancel)} <a href="/pending">${escHtml(VW.return_waits_link)}</a></p>`}`;
+}
+
+/** Install › Version's Available block: the newer releases loaded into the release bucket, Adopt for the newest, and
+ * the return to the one before. */
 export function availableHtml(input: ReleaseInput): string {
   const read = input.stocked;
   if (read === undefined) return "";
@@ -174,13 +234,22 @@ export function availableHtml(input: ReleaseInput): string {
       changesHtml(o.offer.changes, input.state.trust.adopted?.version ?? ""),
     );
     const runsIt = !input.state.trust.current && input.running?.release_sha256 === r.release_sha256;
+    const closed = adoptClosed(input, r.release_sha256);
     if (adoptionDropsRules(input.state, r)) parts.push(`<p class="warn">${escHtml(VW.rules_cannot_drop)}</p>`);
-    else if (runsIt) parts.push(`<p>${escHtml(VW.runs_it)}</p>`);
+    else if (runsIt) parts.push(closed === "" ? `<p>${escHtml(VW.runs_it)}</p>` : "");
+    else if (closed !== "") parts.push(closed);
     else if (input.signing !== null) parts.push(adoptForm(input.signing, o.offer.fields, "adopt-stocked-note"));
   }
+  const stack = input.consoleStack ?? "unread";
+  const back = returnOffer(input.state, read, stack);
+  const waits = returnWaitingHtml(input, read, stack);
+  if (waits !== "") parts.push(waits);
+  else if (back !== null) parts.push(returnHtml(input, back));
   for (const r of o.skipped) parts.push(`<p>${escHtml(VW.skipped(releaseLine(r)))}</p>`);
   for (const r of o.candidates) parts.push(`<p>${escHtml(VW.candidate(releaseLine(r)))}</p>`);
-  for (const r of o.older) parts.push(`<p>${escHtml(VW.older(releaseLine(r)))}</p>`);
+  for (const r of o.older) {
+    if (r.release_sha256 !== back?.release.release_sha256) parts.push(`<p>${escHtml(VW.older(releaseLine(r)))}</p>`);
+  }
   for (const f of read.refused) {
     parts.push(`<p class="warn">${escHtml(VW.refused(f.release_sha256.slice(0, 12), f.code))}</p>`);
   }
@@ -355,30 +424,44 @@ function versionVerdictHtml(input: ReleaseInput): string {
   return `<section class="card" data-version-verdict="${tone}"><h2>${escHtml(VVW.heading)} <span class="pill${pillCls}">${escHtml(answer)}</span></h2><p>${escHtml(line)}</p></section><section class="card" data-upgrade-block><h2>${escHtml(VVW.upgrade_heading)}</h2>${upgrade}</section>`;
 }
 
+/** The end date of the signed release index, judged now. */
+function indexEndHtml(read: StockedRead | null | undefined, now: number): string {
+  if (read?.index_expires === undefined) return "";
+  const at = isoDateTimeWords(read.index_expires);
+  const ended = indexEnded(read, now);
+  return `<p${ended ? ' class="warn"' : ""} data-index-end>${escHtml(ended ? VW.index_ended(at) : VW.index_ends(at))}</p>`;
+}
+
 /** Install › Version: genuine/current verdict first, upgrade block, release table, and folded signing details. */
 export function versionHtml(input: ReleaseInput): string {
   const t = input.state.trust;
   const parts: string[] = [
     versionVerdictHtml(input),
     releaseTable(input),
+    indexEndHtml(input.stocked, input.now_ms),
     releaseSourceHtml(runningSourceCommit(input.stocked)),
   ];
   if (input.advisory !== undefined) parts.push(advisoryStatusHtml(input.advisory));
   parts.push(
     `<details class="fold" data-signing-details><summary>${escHtml(VVW.signing_fold)}</summary>${releaseTrustHtml(input.trust ?? null)}</details>`,
   );
+  const repair = repairAdoptFields(input.state, input.stocked);
+  const repairForm =
+    input.signing !== null && repair !== null && input.repairCommitment !== undefined
+      ? adoptClosed(input, t.adopted?.release_sha256 ?? "") ||
+        adoptForm(input.signing, repair, "repair-note", input.repairCommitment)
+      : "";
   if (t.current) {
     if (input.running !== null && input.running.release_sha256 === t.adopted?.release_sha256)
       parts.push(`<p>${escHtml(VW.console_matches_adoption)}</p>`);
-    const repair = repairAdoptFields(input.state, input.stocked);
-    if (input.signing !== null && repair !== null && input.repairCommitment !== undefined)
-      parts.push(adoptForm(input.signing, repair, "repair-note", input.repairCommitment));
+    parts.push(repairForm);
     parts.push(availableHtml(input));
     parts.push(ledgerRulesHtml(input));
     return parts.join("");
   }
   if (input.running !== null && input.running.release_sha256 !== t.adopted?.release_sha256)
     parts.push(`<p>${escHtml(VW.console_differs_from_adoption)}</p>`);
+  parts.push(repairForm);
   if (t.delta === null) {
     parts.push(
       `<p>The adopted release's files are not held here, so this console cannot say what adopting would change. ${escHtml(adoptionWait(input.state))}</p>`,
@@ -396,8 +479,19 @@ export function versionHtml(input: ReleaseInput): string {
   const own = t.own;
   if (input.running !== null && adoptionDropsRules(input.state, input.running)) {
     parts.push(`<p class="warn">${escHtml(VW.rules_cannot_drop)}</p>`);
-  } else if (input.signing !== null && input.running !== null && own !== null) {
-    parts.push(adoptForm(input.signing, adoptFields(input.running, own), "adopt-note"));
+  } else if (input.running !== null && own !== null) {
+    // Adopting what this console runs can be a return, and Available judges that one. Anything else is offered here,
+    // but only as the bucket holds it: `running` can be what this console was started with.
+    const { running, stocked, signing } = input;
+    const sha = running.release_sha256;
+    const back = goesBack(input.state, stocked ?? null, running);
+    const verified = stocked?.running?.release_sha256 === sha ? stocked.running : null;
+    const closed = adoptClosed(input, sha) || (verified === null ? adoptClosed(input, sha, "not_listed") : "");
+    if (back === "unread") parts.push(closed || `<p class="warn">${escHtml(VW.return_blocked.unread)}</p>`);
+    // Available names no return to a release that the index refuses, so the reason stands here.
+    else if (back) parts.push(holdOf(input, sha) === "not_listed" ? closed : "");
+    else if (signing !== null)
+      parts.push(closed || (verified === null ? "" : adoptForm(signing, adoptFields(verified, own), "adopt-note")));
   }
   parts.push(availableHtml(input));
   parts.push(ledgerRulesHtml(input));

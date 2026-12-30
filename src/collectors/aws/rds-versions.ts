@@ -23,8 +23,37 @@ export const MAJOR_VERSION_ENGINES: ReadonlySet<string> = new Set([
   "aurora-postgresql",
 ]);
 
-// Legacy engines still belong in inventory and exact version reads.
-const RDS_ENGINES = new Set([...MAJOR_VERSION_ENGINES, "oracle-se1", "oracle-se", "aurora"]);
+// Engines that belong in inventory and exact version reads, and whose major versions are not asked about: the legacy ones,
+// and those CreateDBInstance names beside the list above.
+const RDS_ENGINES = new Set([
+  ...MAJOR_VERSION_ENGINES,
+  "oracle-se1",
+  "oracle-se",
+  "aurora",
+  "db2-ce",
+  "sqlserver-dev-ee",
+  "custom-oracle-ee",
+  "custom-oracle-ee-cdb",
+  "custom-oracle-se2",
+  "custom-oracle-se2-cdb",
+  "custom-sqlserver-ee",
+  "custom-sqlserver-se",
+  "custom-sqlserver-web",
+  "custom-sqlserver-dev",
+]);
+
+// The declared gap for a database whose engine this release does not know, or whose version its owner named (RDS Custom)
+// in a form the version grammar does not take: the database is read, and no version of it is judged.
+export const ENGINE_NOT_JUDGED = "DatabaseEngineNotJudged";
+const ENGINE_WORD = /^[a-z][a-z0-9-]{0,63}$/;
+const CUSTOM_VERSION = /^[0-9][A-Za-z0-9._-]{0,63}$/;
+
+// Whether an engine or version that cannot be judged is still one RDS could have answered; anything else is malformed.
+export function engineNotJudged(engine: string, version: string | undefined): boolean {
+  if (!ENGINE_WORD.test(engine)) return false;
+  if (engineName(engine) === null) return true;
+  return engine.startsWith("custom-") && version !== undefined && CUSTOM_VERSION.test(version);
+}
 
 // "rds/postgres", "docdb/docdb", "neptune/neptune": the AWS-engine identity name, or null for an unknown engine.
 export function engineName(engine: unknown): string | null {

@@ -1,0 +1,30 @@
+name: Detection gap
+description: Something Warden should have detected but did not. Missing detection content belongs here, not in a vulnerability report.
+title: "Detection gap: "
+labels: ["detection-gap"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the pattern with a synthetic example only: no real account data, credentials or logs.
+  - type: input
+    id: version
+    attributes:
+      label: Warden version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: pattern
+    attributes:
+      label: Pattern that was missed
+      description: The API calls, resources or behaviour involved, in fictional terms.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What Warden should have reported
+      description: The finding or case you expected, and any rule you think should have caught it (see docs/reference/CATALOG.md).
+    validations:
+      required: true

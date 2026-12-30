@@ -325,9 +325,22 @@ const ARN_PARTS = /^arn:(aws|aws-cn|aws-us-gov):([a-z0-9-]{1,64}):([a-z0-9-]{0,3
 // The resource part of an ARN in the run's partition and account, for one service, with the Region the run's scope
 // names ("scope"), no Region ("none") or any Region ("any"); null for anything else.
 export function arnResource(value: unknown, scope: Scope, service: string, region: "scope" | "none" | "any") {
+  return resource(value, scope, service, region, scope.account);
+}
+
+// Only terminal references may belong to a different account. A value
+// used for another read must pass arnResource with the bound account.
+function resource(
+  value: unknown,
+  scope: Scope,
+  service: string,
+  region: "scope" | "none" | "any",
+  owner: string | null,
+) {
   if (typeof value !== "string") return null;
   const match = ARN_PARTS.exec(value);
-  if (!match || match[1] !== scope.partition || match[2] !== service || match[4] !== scope.account) return null;
+  if (!match || match[1] !== scope.partition || match[2] !== service || (owner !== null && match[4] !== owner))
+    return null;
   if (region === "scope" && match[3] !== scope.region) return null;
   if (region === "none" && match[3] !== "") return null;
   return match[5] ?? null;
@@ -348,13 +361,12 @@ const REGION = /^[a-z]{2}(?:-[a-z0-9]+)+-\d{1,2}$/;
 const BACKEND_ELB = /^loadbalancer\/(?:app|net)\/[^/\s]+\/[^/\s]+$/;
 const BACKEND_EC2 = /^instance\/i-[0-9a-f]{8,17}$/;
 
-// A regional resource of the run's partition and account behind a VPC origin: an Application/Network Load Balancer or
-// an EC2 instance, in any Region the ARN names well.
-function ownBackend(value: unknown, scope: Scope): boolean {
+// A shared VPC origin can point at a regional backend in the owner's account.
+// Neither this ARN nor the VPC origin ARN is used to issue a handle.
+function originBackend(value: unknown, scope: Scope): boolean {
   if (typeof value !== "string") return false;
   const match = ARN_PARTS.exec(value);
-  if (match === null || match[1] !== scope.partition || match[4] !== scope.account || !REGION.test(match[3] ?? ""))
-    return false;
+  if (match === null || match[1] !== scope.partition || !REGION.test(match[3] ?? "")) return false;
   const resource = match[5] ?? "";
   return (
     (match[2] === "elasticloadbalancing" && BACKEND_ELB.test(resource)) ||
@@ -376,17 +388,18 @@ function childText(element: XmlElement, names: readonly string[]): string | null
   return found.length === 1 ? (found[0]?.text ?? null) : null;
 }
 
-// A CloudFront resource of the run's partition and account: a global ARN with the exact operation-specific resource
-// type and the element's own Id, matching the requested Id when there was one.
-function ownCloudFront(
+// Global ARN with the element's own Id, matching the requested Id when there was one.
+// Only a VPC origin may be shared into this account.
+function cloudFrontId(
   element: XmlElement,
   scope: Scope,
   kind: "distribution" | "distribution-tenant" | "connection-group" | "vpcorigin",
   wanted: string | null = null,
 ): string | null {
   const id = childText(element, ["Id"]);
-  const resource = arnResource(childText(element, ["ARN", "Arn"]), scope, "cloudfront", "none");
-  if (id === null || resource !== `${kind}/${id}`) return null;
+  const arn = childText(element, ["ARN", "Arn"]);
+  const owner = kind === "vpcorigin" ? null : scope.account;
+  if (id === null || resource(arn, scope, "cloudfront", "none", owner) !== `${kind}/${id}`) return null;
   return wanted === null || wanted === id ? id : null;
 }
 
@@ -397,7 +410,7 @@ function ownListing(
   rowId: (row: Row, context: RowContext) => string | null,
 ) {
   return (root: XmlElement, projection: unknown, context: RowContext) => {
-    const ids = named(root, summary).map((element) => ownCloudFront(element, context.scope, kind));
+    const ids = named(root, summary).map((element) => cloudFrontId(element, context.scope, kind));
     const rows = Array.isArray(projection) ? (projection as Row[]) : [];
     return (
       ids.every((id) => id !== null) &&
@@ -434,7 +447,7 @@ export const rowRules: Readonly<Record<string, RowRule>> = {
         Array.isArray(row.certificates) &&
         row.certificates.every((certificate: unknown) => ownCertificate(certificate, context.scope, true)) &&
         (store === null ||
-          arnResource(store, context.scope, "elasticloadbalancing", "scope")?.startsWith("truststore/") === true)
+          resource(store, context.scope, "elasticloadbalancing", "scope", null)?.startsWith("truststore/") === true)
       );
     },
   },
@@ -490,18 +503,18 @@ export const rowRules: Readonly<Record<string, RowRule>> = {
       row.id === slot(context, "parent", "id") &&
       ownCertificate((row.certificate as Row | null)?.acmCertificateArn ?? null, context.scope, false),
     answer: (root, _projection, context) =>
-      ownCloudFront(root, context.scope, "distribution", slot(context, "parent", "id")) !== null,
+      cloudFrontId(root, context.scope, "distribution", slot(context, "parent", "id")) !== null,
   },
   // The answer names no resource ARN.
   "pq.cloudfront.origin-access-control": { list: false, key: null, check: ALWAYS },
   // Two identities: the origin itself (a global CloudFront vpcorigin ARN matching the id asked for, read from the
-  // answer) and the regional ALB, NLB or EC2 instance behind it (the projected ARN), each held to partition and account.
+  // answer) and the regional ALB, NLB or EC2 instance behind it (the projected ARN), both in the run's partition.
   "pq.cloudfront.vpc-origin": {
     list: false,
     key: null,
-    check: (row, context) => ownBackend(row.arn, context.scope),
+    check: (row, context) => originBackend(row.arn, context.scope),
     answer: (root, _projection, context) =>
-      ownCloudFront(root, context.scope, "vpcorigin", slot(context, "parent", "vpcOriginId")) !== null,
+      cloudFrontId(root, context.scope, "vpcorigin", slot(context, "parent", "vpcOriginId")) !== null,
   },
 };
 

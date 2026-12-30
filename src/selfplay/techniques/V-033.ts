@@ -46,8 +46,8 @@ export const technique: Technique = {
         );
       },
       expect: [
-        { rule: "V-033", title: "Build project starts from pull requests anyone can open" },
-        { rule: "V-033", title: "Build project runs as an administrator role" },
+        { rule: "V-033", title: "Build project starts from pull requests anyone can open", min: "high" },
+        { rule: "V-033", title: "Build project runs as an administrator role", min: "high" },
       ],
     },
     {
@@ -70,8 +70,8 @@ export const technique: Technique = {
         );
       },
       expect: [
-        { rule: "V-033", title: "Build project is readable by anyone" },
-        { rule: "V-033", title: "Build project holds secret-named variables in plaintext" },
+        { rule: "V-033", title: "Build project is readable by anyone", min: "high" },
+        { rule: "V-033", title: "Build project holds secret-named variables in plaintext", min: "medium" },
       ],
     },
     {
@@ -85,7 +85,7 @@ export const technique: Technique = {
           authType: "PERSONAL_ACCESS_TOKEN",
         });
       },
-      expect: [{ rule: "V-033", title: "Source-provider credential is a long-lived token" }],
+      expect: [{ rule: "V-033", title: "Source-provider credential is a long-lived token", min: "medium" }],
     },
   ],
 };

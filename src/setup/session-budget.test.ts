@@ -1,15 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { WINDOW_CLOSURE_SETTLEMENT_MS } from "../install/deploy-window.js";
 import {
   requireSetupStackBudget,
   SetupWindowSessionEnded,
   withSetupWindowSession,
 } from "../install/deploy-window-caller.js";
+import { forgetRoundTrips, recordRoundTrip } from "../install/network-profile.js";
 import { setupSessionWorkLine } from "./go-summary.js";
 import { HELD_PLAN } from "./plan.js";
 import {
   actStepBudget,
   classifySource,
+  earlyRenewalMs,
   effectiveLifetime,
   INSTALLER_MFA_WINDOW_SECONDS,
   mfaAgeLine,
@@ -19,6 +21,8 @@ import {
   remainingMarginForStep,
   SETUP_PROPOSAL_ESTIMATE_MS,
   SOURCE_MODES,
+  sessionDisclosure,
+  stepOutlastsSignIn,
   WINDOW_CLOSE_BUDGET_MS,
 } from "./session-budget.js";
 
@@ -27,6 +31,20 @@ const MIN = 60_000;
 const USER = "arn:aws:iam::123456789012:user/jane";
 const ROLE = "arn:aws:sts::123456789012:assumed-role/Admin/jane";
 const SSO = "arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_Admin_0123456789abcdef/jane";
+
+it("takes a fresh role session early once past half, never by asking for a code, and never twice in a row", () => {
+  const hour = { neededMs: 5 * MIN, receivedMs: 60 * MIN, leftMs: 29 * MIN, sourceLeftMs: 4 * 60 * MIN };
+  expect(earlyRenewalMs(hour)).toBe(30 * MIN);
+  expect(earlyRenewalMs({ ...hour, leftMs: 31 * MIN })).toBeNull();
+  // A long step wants more than half.
+  expect(earlyRenewalMs({ ...hour, neededMs: 40 * MIN, leftMs: 35 * MIN })).toBe(40 * MIN);
+  expect(earlyRenewalMs({ ...hour, sourceLeftMs: null })).toBeNull();
+  // A source that ends first cannot help.
+  expect(earlyRenewalMs({ ...hour, sourceLeftMs: 29 * MIN })).toBeNull();
+  // The fresh one, as the next process receives it.
+  expect(earlyRenewalMs({ ...hour, leftMs: 60 * MIN })).toBeNull();
+  expect(earlyRenewalMs({ ...hour, receivedMs: Infinity, leftMs: Infinity })).toBeNull();
+});
 
 describe("the source mode and its effective lifetime (S1)", () => {
   it.each([
@@ -216,4 +234,51 @@ it("reserves both installer connection passes only for separate windows", () => 
   expect(legacy).toEqual({ workMs: 4 * MIN + 2 * SETUP_PROPOSAL_ESTIMATE_MS, closeMs: 2 * WINDOW_CLOSE_BUDGET_MS });
   expect(remainingMarginForStep(legacy, NOW + legacy.workMs + legacy.closeMs, NOW).fits).toBe(false);
   expect(actStepBudget({ id: "A06c", deploy_window: HELD_PLAN }, 4 * MIN).closeMs).toBe(WINDOW_CLOSE_BUDGET_MS);
+});
+
+describe("a step no sign-in of its kind can carry", () => {
+  afterEach(forgetRoundTrips);
+  const gate = () => {
+    const step = actStepBudget({ id: "A06c" }, 4 * MIN);
+    return step.workMs + step.closeMs;
+  };
+  const measured = (ms: number) => {
+    forgetRoundTrips();
+    for (let i = 0; i < 5; i++) recordRoundTrip(ms);
+  };
+
+  it("says so only when a fresh one cannot, and names the network only when the network is why", () => {
+    expect(stepOutlastsSignIn(gate(), 50 * MIN)).toBeNull();
+    measured(900);
+    expect(stepOutlastsSignIn(gate(), 50 * MIN)).toBeNull();
+    measured(1500);
+    expect(stepOutlastsSignIn(gate(), 50 * MIN)).toEqual({
+      cause:
+        "The next step needs about 57 min, and one sign-in of this kind lasts 50 min. The network is too slow for it: each request to this Region takes about 1.5 s from here.",
+      remedy:
+        "Resume this plan from a machine nearer the Region, or plan again with a sign-in that lasts longer, such as IAM Identity Center.",
+    });
+    // Past an hour no other source helps either.
+    expect(stepOutlastsSignIn(70 * MIN, 50 * MIN)?.remedy).toBe("Resume this plan from a machine nearer the Region.");
+    // The step's own work is too long: a nearer machine would not help.
+    measured(100);
+    expect(stepOutlastsSignIn(55 * MIN, 50 * MIN)).toEqual({
+      cause: "The next step needs about 55 min, and one sign-in of this kind lasts 50 min.",
+      remedy: "Plan again with a sign-in that lasts longer, such as IAM Identity Center.",
+    });
+  });
+
+  it("says it in the plan too, before the approval", () => {
+    measured(1500);
+    const life = effectiveLifetime("iam_user_mfa", { arn: USER, expiresAtMs: null, nowMs: NOW, mfaStartedMs: NOW });
+    const plan = (checkpoint: number) =>
+      sessionDisclosure({ mode: "iam_user_mfa", life, nowMs: NOW, checkpoints: [checkpoint] }).at(-1);
+    expect(plan(gate())).toBe(
+      "One checkpoint needs about 57 min, longer than one sign-in of this kind lasts. The network is too slow for it: each request to this Region takes about 1.5 s from here. Use a longer-lived source or a machine nearer the Region before approving.",
+    );
+    forgetRoundTrips();
+    expect(plan(55 * MIN)).toBe(
+      "One checkpoint needs about 55 min, longer than one sign-in of this kind lasts. Sign in with a longer-lived source before approving.",
+    );
+  });
 });

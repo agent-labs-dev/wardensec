@@ -112,10 +112,11 @@ describe("catalog thresholds", () => {
           keyRecord("alice-1", { user: "alice", created: daysAgo(40), last_used: daysAgo(30) }),
           keyRecord("alice-2", { user: "alice", created: daysAgo(ageDays) }),
         ],
+        events: [mintEvent({ by: "alice", time: daysAgo(ageDays), key: "alice-2" })],
       }).find((f) => f.facts.code === "multi_active");
     const atGrace = multiAtAge(GRACE_DAYS);
     const afterGrace = multiAtAge(GRACE_DAYS + 1);
-    expect(atGrace?.facts).toMatchObject({ newest_key_age_days: GRACE_DAYS, overdue: false, phase: "standing" });
+    expect(atGrace?.facts).toMatchObject({ newest_key_age_days: GRACE_DAYS, overdue: false, phase: "rotation" });
     expect(entryOf("V-004").thresholds.grace_days?.says).toContain("more than this many days");
     expect(atGrace?.severity.floor).toBe("high");
     expect(afterGrace?.facts).toMatchObject({ newest_key_age_days: GRACE_DAYS + 1, overdue: true, phase: "overdue" });
@@ -310,7 +311,21 @@ describe("catalog actor conditions", () => {
     expect(withSameRunCreate.some((f) => f.facts.code === "LOGIN_PROFILE_EXISTING_USER")).toBe(false);
     expect(checks.LOGIN_PROFILE_EXISTING_USER).toContain("unless the same run created that user");
 
-    expect(checks.LOGIN_PROFILE_EXISTING_USER).toContain("unknown target");
+    expect(checks.LOGIN_PROFILE_EXISTING_USER).toContain("a first password for an unknown target");
+    // The window after a CreateUser excuses a first password alone: a reset names a user that existed already.
+    const unnamed = (event_name: "CreateLoginProfile" | "UpdateLoginProfile") =>
+      runFixture(V022, {
+        ...eventsFixture,
+        input: {
+          ...eventsFixture.input,
+          events: [
+            { ...createdSameRun, resources: [], request: {} },
+            { ...lpEvent, event_name, resources: [], request: {} },
+          ],
+        },
+      }).findings.some((f) => f.facts.code === "LOGIN_PROFILE_EXISTING_USER");
+    expect(unnamed("CreateLoginProfile")).toBe(false);
+    expect(unnamed("UpdateLoginProfile")).toBe(true);
     const samlFixture = loadRuleFixture("fixtures/rules/V-022/pos/trusted-saml-provider-login.json");
     const trustedOut = runFixture(V022, samlFixture).findings.find((f) => f.facts.code === "IAM_USER_CONSOLE_LOGIN");
     expect(trustedOut?.facts).toMatchObject({ saml_providers_trusted: 1, console_users: 1 });

@@ -32,6 +32,7 @@ import {
 } from "../../signer/__fixtures__/draft-roundtrip.js";
 import { handleSignerRequest } from "../../signer/server.js";
 import { iso, RP_ID } from "../../testing/authority-ledger.js";
+import { everySection } from "../__fixtures__/settings-pages.js";
 import { ALICE, BOB, consoleHarness, VIEWER } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { emailHmac, personOf } from "../roles.js";
@@ -221,7 +222,8 @@ describe("the Approvers route", () => {
       if (invited) t.L.enrolling("keeper.accept", K3, Ledger.ref(invited.inv), [newKey(K3)]);
       if (kind === "withdraw") invite(t.L, t.a, K3);
       const h = await harness(t, {}, true);
-      const response = await h.get(person, "/settings");
+      // Settings opens as an index now, so this is read on its section page.
+      const response = await h.get(person, "/settings?tab=people");
       expect(response.status).toBe(200);
       const path = `/authority/${kind}/draft`;
       const html =
@@ -276,7 +278,7 @@ describe("the Approvers route", () => {
               canInvite: true,
               signing: { keeper: K1, intent: h.intent(ALICE, "authority-draft"), bodies: new Map() },
             })
-          : (await h.get(ALICE, pagePath)).body;
+          : (await h.get(ALICE, pagePath === "/settings" ? "/settings?tab=people" : pagePath)).body;
       const path = "/authority/credential.add/draft";
       const form = fillDraftForm(html, "credential.add", { note: "Add a spare." });
       const draft = await h.post(ALICE, path, form);
@@ -336,20 +338,20 @@ describe("the Approvers route", () => {
   it("tells the invitee they are invited, and nobody else", async () => {
     const t = invitedAndAccepted();
     const h = await harness(t);
-    const invited = await h.get(VIEWER, "/settings");
+    const invited = await h.get(VIEWER, "/settings?tab=people");
     expect(invited.status).toBe(200);
     expect(invited.body).toContain("You are invited");
-    expect((await h.get(BOB, "/settings")).body).not.toContain("You are invited");
+    expect((await h.get(BOB, "/settings?tab=people")).body).not.toContain("You are invited");
   });
 
   it("offers Enroll your passkeys only to the invited person, and drafts only for them", async () => {
     const t = invitedAndAccepted();
     const h = await harness(t, {}, true);
-    const invited = await h.get(VIEWER, "/settings");
+    const invited = await h.get(VIEWER, "/settings?tab=people");
     expect(invited.body).toContain("Enroll your passkeys");
     expect(invited.body).toContain('action="/authority/keeper.accept/draft"');
-    expect((await h.get(BOB, "/settings")).body).not.toContain('action="/authority/keeper.accept/draft"');
-    expect((await h.get(ALICE, "/settings")).body).not.toContain('action="/authority/keeper.accept/draft"');
+    expect((await h.get(BOB, "/settings?tab=people")).body).not.toContain('action="/authority/keeper.accept/draft"');
+    expect((await h.get(ALICE, "/settings?tab=people")).body).not.toContain('action="/authority/keeper.accept/draft"');
     // Another approver posting the same route with an intent of their own drafts nothing.
     const foreign = await h.post(BOB, "/authority/keeper.accept/draft", {
       intent: h.intent(BOB, "authority-draft"),
@@ -385,7 +387,7 @@ describe("the Approvers route", () => {
     const t = invitedAndAccepted();
     t.L.wait(7 * DAY);
     const h = await harness(t);
-    const page = await h.get(VIEWER, "/settings");
+    const page = await h.get(VIEWER, "/settings?tab=people");
     expect(page.body).not.toContain("You are invited");
     expect(page.body).not.toContain('action="/authority/keeper.accept/draft"');
     const post = await h.post(VIEWER, "/authority/keeper.accept/draft", {
@@ -401,7 +403,7 @@ describe("the Approvers route", () => {
   it("invites by a keyed fingerprint of the address, never the address", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const page = await h.get(ALICE, "/settings");
+    const page = await h.get(ALICE, "/settings?tab=people");
     const fields = formOf(page.body, "/authority/keeper.invite/draft", {
       email: "Dee@Example.com",
       display: "DE",
@@ -414,7 +416,7 @@ describe("the Approvers route", () => {
     expect(review.body.toLowerCase()).not.toContain("dee@example.com");
     // Without a people key the console offers no invite at all.
     const none = await harness(t, { emailHmac: undefined });
-    expect((await none.get(ALICE, "/settings")).body).not.toContain("/authority/keeper.invite/draft");
+    expect((await none.get(ALICE, "/settings?tab=people")).body).not.toContain("/authority/keeper.invite/draft");
   });
 
   it("shows the fingerprints to read aloud and a confirm that drafts exactly that confirmation", async () => {
@@ -424,7 +426,7 @@ describe("the Approvers route", () => {
     const s = fold(t);
     const fp = s.roster.keepers.find((k) => k.keeper_id === K3)?.accept?.fingerprints[0] ?? "";
     const h = await harness(t);
-    const page = await h.get(BOB, "/settings");
+    const page = await h.get(BOB, "/settings?tab=people");
     expect(page.body).toContain(fp);
     const fields = formOf(page.body, "/authority/keeper.confirm/draft", { note: "Read aloud, all match." });
     expect(JSON.parse(fields?.fields ?? "{}").spki_sha256).toEqual([fp]);
@@ -436,7 +438,7 @@ describe("the Approvers route", () => {
   it("freezes another approver's passkey as a stand-down with a closed reason", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const page = await h.get(ALICE, "/settings");
+    const page = await h.get(ALICE, "/settings?tab=people");
     // Bob's under Keepers (stand-down), then Alice's own under Your passkeys (restraint).
     const forms = [
       ...page.body.matchAll(/action="\/authority\/credential\.freeze\/draft">[\s\S]*?name="class" value="([a-z]+)"/g),
@@ -452,7 +454,7 @@ describe("the Approvers route", () => {
     const t = twoKeepers();
     invite(t.L, t.a, K3);
     const h = await harness(t);
-    const page = await h.get(ALICE, "/settings");
+    const page = await h.get(ALICE, "/settings?tab=people");
     expect(page.body).toContain("Cancel all waiting");
     const one = formOf(page.body, "/authority/withdraw/draft", { note: "Wrong person." });
     expect(JSON.parse(one?.fields ?? "{}").ref).toBeDefined();
@@ -483,7 +485,7 @@ describe("the Approvers route", () => {
     expect(placed.body_c14n).toBe(link.body);
     expect(run(t.L).refused, "withdraw(all_waiting) fold refusals").toEqual([]);
     // Bob authored nothing: nothing of his to cancel.
-    expect((await h.get(BOB, "/settings")).body).not.toContain("Cancel all waiting");
+    expect((await h.get(BOB, "/settings?tab=people")).body).not.toContain("Cancel all waiting");
   });
 
   it("answers /keepers with a redirect to People, which says when the ledger cannot be read", async () => {
@@ -491,7 +493,7 @@ describe("the Approvers route", () => {
     const res = await h.get(ALICE, "/keepers");
     expect(res.status).toBe(301);
     expect(res.headers.location).toBe("/settings#people");
-    expect((await h.get(ALICE, "/settings")).body).toContain(SETTINGS_PAGE.no_ledger);
+    expect((await h.get(ALICE, "/settings?tab=people")).body).toContain(SETTINGS_PAGE.no_ledger);
   });
 
   it("invites, enrols two passkeys from the panel, confirms, and the pair then decides together", async () => {
@@ -534,7 +536,7 @@ describe("the Approvers route", () => {
     };
 
     // A invites B through the real form, warrant and decide return.
-    const settingsA = await h.get(ALICE, "/settings");
+    const settingsA = await h.get(ALICE, "/settings?tab=people");
     const inviteForm = formOf(settingsA.body, "/authority/keeper.invite/draft", {
       email: VIEWER,
       display: "Cy",
@@ -551,7 +553,7 @@ describe("the Approvers route", () => {
     if (invite === undefined) throw new Error("the invitation did not take effect");
 
     // B signs in, sees only their own action, and drafts the acceptance from the panel.
-    const panel = await h.get(VIEWER, "/settings");
+    const panel = await h.get(VIEWER, "/settings?tab=people");
     expect(panel.status).toBe(200);
     expect(panel.body).toContain("Enroll your passkeys");
     const acceptForm = fillDraftForm(panel.body, "keeper.accept", { note: "I join as an approver." });
@@ -617,7 +619,7 @@ describe("the Approvers route", () => {
     const fingerprints = devices.map((d) => createHash("sha256").update(d.spki).digest("hex"));
     expect(pending?.accept?.fingerprints).toEqual(fingerprints);
     sync();
-    const waiting = await h.get(VIEWER, "/settings");
+    const waiting = await h.get(VIEWER, "/settings?tab=people");
     expect(waiting.body).toContain("Waiting for confirmation");
     for (const fp of fingerprints) expect(waiting.body).toContain(fp);
     expect(waiting.body).not.toContain('action="/authority/keeper.accept/draft"');
@@ -626,7 +628,7 @@ describe("the Approvers route", () => {
     expect(again.body).toContain("This invitation is not open for you");
 
     // A confirms after the call, through the shipped confirm form.
-    const confirmPage = await h.get(ALICE, "/settings");
+    const confirmPage = await h.get(ALICE, "/settings?tab=people");
     for (const fp of fingerprints) expect(confirmPage.body).toContain(fp);
     const confirmForm = formOf(confirmPage.body, "/authority/keeper.confirm/draft", {
       note: "Read aloud, all match.",
@@ -641,7 +643,7 @@ describe("the Approvers route", () => {
     expect(census(run(L))).toBe(2);
 
     // A change that needs two: A drafts and signs, it stands at one of two with the pair's facts, B approves.
-    const pairPage = await h.get(ALICE, "/settings");
+    const pairPage = await h.get(ALICE, "/settings?tab=people");
     const restrictForm = formOf(pairPage.body, "/authority/trust.restrict/draft", {
       aaguid: "01234567-abcd-4032-bcde-0123456789ab",
       note: "Refuse this model.",
@@ -765,7 +767,7 @@ describe("Settings › People pre-draft checks, danger styling, and synced passk
     const L = new Ledger();
     L.genesis([newKey(K1, true)]);
     const h = await harness({ L });
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     const people = sectionOf(res.body, "people");
 
@@ -843,7 +845,7 @@ describe("Settings › People pre-draft checks, danger styling, and synced passk
     const L = new Ledger();
     L.genesis([newKey(K1, true), newKey(K1, true)]);
     const h = await harness({ L });
-    const res = await h.get(ALICE, "/settings");
+    const res = await h.get(ALICE, "/settings?tab=people");
     expect(res.status).toBe(200);
     const people = sectionOf(res.body, "people");
 
@@ -865,7 +867,7 @@ describe("Settings › People pre-draft checks, danger styling, and synced passk
   it("marks keeper.remove with danger style and remaining approvers when two approvers exist", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const res = await h.get(ALICE, "/settings");
+    const res = await h.get(ALICE, "/settings?tab=people");
     expect(res.status).toBe(200);
     const people = sectionOf(res.body, "people");
 

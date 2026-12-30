@@ -137,6 +137,7 @@ const fixture = vi.hoisted(() => {
   ];
   const state = {
     interfaces: [] as Eni[],
+    vpcCidrs: [] as string[],
     rules: [] as ReturnType<typeof rule>[],
     publicAnswers: [
       { address: "52.206.25.151", family: 4 },
@@ -145,6 +146,7 @@ const fixture = vi.hoisted(() => {
   };
   const reset = () => {
     state.interfaces = [...endpointInterfaces, node, lookalike];
+    state.vpcCidrs = ["10.0.0.0/16"];
     state.rules = defaultRules();
   };
   reset();
@@ -199,7 +201,6 @@ const matches = (item: (typeof fixture.state.interfaces)[number], { Name, Values
       throw new Error(`unexpected filter ${Name}`);
   }
 };
-const everywhere = "10.0.0.0/16";
 const admin: AwsCaller = {
   call: (_service, action, input, output) => {
     const answers: Record<string, () => unknown> = {
@@ -219,7 +220,11 @@ const admin: AwsCaller = {
             RouteTableId: "rtb-0123456789abcdef0",
             VpcId: fixture.vpc,
             Associations: [{ Main: true }],
-            Routes: [{ DestinationCidrBlock: everywhere, GatewayId: "local", State: "active" }],
+            Routes: fixture.state.vpcCidrs.map((DestinationCidrBlock) => ({
+              DestinationCidrBlock,
+              GatewayId: "local",
+              State: "active",
+            })),
           },
         ],
       }),
@@ -229,13 +234,15 @@ const admin: AwsCaller = {
             NetworkAclId: "acl-0123456789abcdef0",
             VpcId: fixture.vpc,
             Associations: fixture.subnets.map(({ SubnetId }) => ({ SubnetId })),
-            Entries: [false, true].map((Egress) => ({
-              CidrBlock: everywhere,
-              Egress,
-              Protocol: "-1",
-              RuleNumber: 100,
-              RuleAction: "allow",
-            })),
+            Entries: [false, true].flatMap((Egress) =>
+              fixture.state.vpcCidrs.map((CidrBlock, index) => ({
+                CidrBlock,
+                Egress,
+                Protocol: "-1",
+                RuleNumber: 100 + index,
+                RuleAction: "allow",
+              })),
+            ),
           },
         ],
       }),
@@ -273,6 +280,37 @@ describe("the private cluster API path from outside the cluster VPC", () => {
       { interface: "eni-0000000000000000a", address: "10.0.1.9", subnet: "subnet-0123456789abcdef0" },
       { interface: "eni-0000000000000000b", address: "10.0.2.18", subnet: "subnet-0123456789abcdef1" },
     ]);
+  });
+
+  it("proves a private API interface in 100.64.0.0/10 and explains an out-of-range address", async () => {
+    fixture.reset();
+    const [endpoint, ...rest] = fixture.state.interfaces;
+    if (endpoint === undefined) throw new Error("missing fixture interface");
+    const subnet = { SubnetId: "subnet-0123456789abcdef2", CidrBlock: "100.64.1.0/24" };
+    fixture.subnets.push(subnet);
+    fixture.state.vpcCidrs.push("100.64.0.0/16");
+    try {
+      const address = "100.64.1.9";
+      fixture.state.interfaces = [
+        {
+          ...endpoint,
+          SubnetId: subnet.SubnetId,
+          PrivateIpAddress: address,
+          PrivateIpAddresses: [{ PrivateIpAddress: address }],
+        },
+        ...rest,
+      ];
+      expect((await confirm()).endpoints).toContainEqual({
+        interface: endpoint.NetworkInterfaceId,
+        address,
+        subnet: subnet.SubnetId,
+      });
+      fixture.state.interfaces = [{ ...endpoint, PrivateIpAddress: "100.128.1.9" }, ...rest];
+      await expect(confirm()).rejects.toThrow("100.128.1.9 is outside RFC 1918 and 100.64.0.0/10");
+    } finally {
+      fixture.subnets.pop();
+      fixture.reset();
+    }
   });
 
   it("returns the same proof when EC2 lists the endpoint interfaces in another order", async () => {

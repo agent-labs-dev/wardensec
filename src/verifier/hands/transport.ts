@@ -36,7 +36,7 @@ import { identityProtected } from "../judge/protect.js";
 import { actBodyOf, type DefendEntry } from "../ledger.js";
 import { type DefendTarget, FOLLOW_ITEM_BASE } from "../parse.js";
 import type { ResponsePlan } from "../plan/records.js";
-import type { CallDraft, CallMode, Hands } from "../reconcile.js";
+import type { CallDraft, CallMode, ForwardUntil, Hands, HostState } from "../reconcile.js";
 import { packedSizeOk, revertProbe, sessionPolicyFor } from "../session-policy.js";
 import { bindStep, type SessionFields, type StepInput, type TagContext, tagsFor } from "../tags.js";
 import { type AsgApi, asgHand } from "./asg.js";
@@ -84,6 +84,10 @@ export interface SessionKeys {
   readonly sessionToken: string;
   readonly expiration: Date;
 }
+
+/** A forward deadline as it is now, given the wall clock's reading; undefined when the call has none. */
+const endOf = (until: ForwardUntil | undefined, at?: number): number | undefined =>
+  typeof until === "function" ? until(at) : until;
 
 /** What one STS assume asks (src/awslite/svc/sts.ts `assumeRole`, by the fields this file fills). */
 export interface AssumeInput {
@@ -146,6 +150,11 @@ export interface TransportDeps {
   /** The signed protections in effect. Read at the forward write boundary, including when resuming an intent. */
   readonly inScope?: (t: Obj) => boolean;
   readonly protectedIds: () => ReadonlySet<string>;
+  /**
+   * The unique id IAM gives an access entry's principal now. `outside` is a principal in an account this install does
+   * not act in, whose id it cannot read. Absent, no access entry is suspended.
+   */
+  readonly principalId?: (arn: string) => Promise<{ readonly id: string } | "gone" | "unread" | "outside">;
   readonly assume: (input: AssumeInput) => Promise<{ readonly keys: SessionKeys; readonly packed: number | null }>;
   /** An IAM client signed with `keys` (src/awslite/svc/iam.ts). */
   readonly iam: (keys: SessionKeys) => IamApi & writerApi.FenceReader & PerimeterReader;
@@ -245,6 +254,30 @@ export function issuerOf(record: string, owner: TrailOwner): string | null {
 
 export function foreignWrite(e: TrailRecord, owner: TrailOwner): boolean {
   return e.readOnly !== "true" && !DEFEND_ROLES.has(issuerOf(e.cloudTrailEvent, owner) ?? "");
+}
+
+/** The Auto Scaling writes that move the instances they name in or out of a group, or out of service. */
+const MEMBER_WRITES = new Set([
+  ...["EnterStandby", "ExitStandby", "AttachInstances", "DetachInstances"],
+  ...["SetInstanceHealth", "TerminateInstanceInAutoScalingGroup"],
+]);
+
+/**
+ * Whether a write found only by its Auto Scaling group's name can have moved this instance. Resizing the group moves
+ * no named instance; a write whose parameters cannot be read counts.
+ */
+export function movesInstance(e: TrailRecord, id: string): boolean {
+  if (e.eventName === "DeleteAutoScalingGroup") return true;
+  let p: Json | undefined;
+  try {
+    p = (parseUnknown(e.cloudTrailEvent) as Obj | null)?.requestParameters;
+  } catch {
+    return true;
+  }
+  if (!isObj(p)) return true;
+  if (!MEMBER_WRITES.has(e.eventName)) return false;
+  const ids = Array.isArray(p.instanceIds) ? p.instanceIds : [p.instanceIds ?? p.instanceId];
+  return ids.includes(id) || !ids.every((x) => typeof x === "string" && /^i-[0-9a-f]+$/.test(x));
 }
 
 const WRITER_OUTCOMES = new Set(["ok", "already", "refused", "mismatch", "unconfirmed", "error"]);
@@ -484,7 +517,7 @@ export function transportHands(d: TransportDeps): Hands & {
     act_hash: string,
     item: number,
     beforeSend?: (call: Obj) => Promise<void>,
-    forwardUntil?: number,
+    forwardUntil?: ForwardUntil,
   ): Hand {
     const clock = { now: d.now, sleep: d.sleep };
     const guarded = <T extends object>(api: T, call: Obj): T => {
@@ -557,7 +590,7 @@ export function transportHands(d: TransportDeps): Hands & {
                 {
                   ...request,
                   principal_id: id,
-                  write_until_ms: clean ? null : (forwardUntil ?? null),
+                  write_until_ms: clean ? null : (endOf(forwardUntil) ?? null),
                 },
               ),
             );
@@ -623,8 +656,14 @@ export function transportHands(d: TransportDeps): Hands & {
         },
       });
     if (kind === "ec2")
-      return ec2Hand({ ...pair(c.ec2), instanceId, nodeGroupHash: d.nodeGroupHash?.(), nodeGroups: d.nodeGroups?.() });
-    if (kind === "asg") return asgHand({ ...pair(c.asg), instanceId });
+      return ec2Hand({
+        ...pair(c.ec2),
+        instanceId,
+        install: d.tags.instance,
+        nodeGroupHash: d.nodeGroupHash?.(),
+        nodeGroups: d.nodeGroups?.(),
+      });
+    if (kind === "asg") return asgHand({ ...pair(c.asg), instanceId, host: hostNow });
     if (kind === "ecs") return taskHand({ ...pair(c.ecs), protectedResource: (id) => d.protectedIds().has(id) });
     if (kind === "listener") return listenerPolicyHand(pair(c.listener));
     if (kind === "share") {
@@ -666,19 +705,32 @@ export function transportHands(d: TransportDeps): Hands & {
     return false;
   }
 
+  const hostNow = async (h: string, item: number): Promise<HostState | null> =>
+    (itemOf(bodyOf(h), item).target as Obj).type === "ec2.instance"
+      ? ((await handFor("ec2", h, item).host?.(h, item, d.entries())) ?? null)
+      : null;
+
   /** The hand for one call's item: only the routed ops have one. */
   const via = (
     act_hash: string,
     c: { readonly op?: Json; readonly item?: Json },
     beforeSend?: (call: Obj) => Promise<void>,
-    forwardUntil?: number,
+    forwardUntil?: ForwardUntil,
   ): Hand => {
     const kind = handOf(c.op);
     if (kind === null) throw new RangeError("no hand for this call");
     return handFor(kind, act_hash, typeof c.item === "number" ? c.item : -1, beforeSend, forwardUntil);
   };
-  /** Every write on the item's target since `since`, newest first as CloudTrail answers, by any principal. */
-  async function onTarget(act_hash: string, item: number, since: Date): Promise<readonly TrailRecord[] | null> {
+  /**
+   * Every write on the item's target since `since`, newest first as CloudTrail answers, by any principal. `moved`
+   * leaves out what the instance's Auto Scaling group shows and cannot have moved the instance.
+   */
+  async function onTarget(
+    act_hash: string,
+    item: number,
+    since: Date,
+    moved = false,
+  ): Promise<readonly TrailRecord[] | null> {
     const target = itemOf(bodyOf(act_hash), item).target as Obj;
     // ECS isolation changes rules on the group pinned by the forward intent, not the task itself.
     const task = target.type === "ecs.task" ? firstIntent(act_hash, item, 0)?.call : undefined;
@@ -711,6 +763,7 @@ export function transportHands(d: TransportDeps): Hands & {
 
     // Interface groups and standby can be undone without a write indexed under the instance id.
     const names = new Set([name]);
+    const scaling = new Set<string>();
     for (const e of d.entries()) {
       const c = e.call;
       if (e.kind !== "intent" || e.act_hash !== act_hash || !isObj(c) || c.item !== item) continue;
@@ -727,15 +780,16 @@ export function transportHands(d: TransportDeps): Hands & {
           prior?.AutoScalingGroupName ??
           (isObj(c.params) ? c.params.AutoScalingGroupName : null) ??
           /:autoScalingGroupName\/(.+)$/.exec(String(c.resource_arn))?.[1];
-        if (typeof group === "string" && group.length) names.add(group);
+        if (typeof group === "string" && group.length) scaling.add(group);
         else if (prior?.AutoScalingGroupName !== null) return null;
       }
     }
     const events = new Map<string, TrailRecord>();
-    for (const value of names) {
+    for (const value of new Set([...names, ...scaling])) {
       const page = await d.lookup(keys, region, { key: "ResourceName", value }, since);
       if (page === null) return null;
-      for (const e of page) events.set(e.eventId ?? e.cloudTrailEvent, e);
+      for (const e of page)
+        if (!moved || names.has(value) || movesInstance(e, name)) events.set(e.eventId ?? e.cloudTrailEvent, e);
     }
     return [...events.values()].sort((a, b) => b.eventTime.getTime() - a.eventTime.getTime());
   }
@@ -775,6 +829,7 @@ export function transportHands(d: TransportDeps): Hands & {
         return entryIdentity(
           lazy(act_hash, item, (k) => api(k, region, t)),
           t,
+          firstIntent(act_hash, item, 0) !== undefined,
         ).catch(gone);
       }
       case "iam.role":
@@ -797,8 +852,8 @@ export function transportHands(d: TransportDeps): Hands & {
         const id = String(t.instance_id);
         const page = await ec2.describeInstances([id], null).then((p) => p.items, gone);
         const host = page?.find((i) => i.instanceId === id);
-        if (host && forward) assertIsolatable(host.tags, d.nodeGroupHash?.(), d.nodeGroups?.());
-        return host ? id : null;
+        if (host && forward) assertIsolatable(host.tags, d.tags.instance, d.nodeGroupHash?.(), d.nodeGroups?.());
+        return host && host.state !== "terminated" ? id : null;
       }
       case "ec2.snapshot":
       case "ec2.image": {
@@ -988,11 +1043,23 @@ export function transportHands(d: TransportDeps): Hands & {
       const item = Number(c.item);
       const inverse = isObj(c.session) && c.session.mode === "revert";
       const target = itemOf(bodyOf(h), item).target as DefendTarget;
+      let principal: string | undefined;
       const protectedNow = () => {
         const ids = d.protectedIds();
-        return identityProtected(target, ids) || ids.has(identityOf(target));
+        return identityProtected(target, ids, principal) || ids.has(identityOf(target));
       };
       if (!inverse && (!d.inScope?.(target) || protectedNow())) return { outcome: "ProtectedTarget" };
+      if (!inverse && target.type === "eks.access_entry") {
+        const live = (await d.principalId?.(String(target.principal_arn))) ?? "unread";
+        if (live === "gone") return { outcome: "TargetIdentityMissing" };
+        if (live === "unread") {
+          // A plan's step waits for a later read. A standalone act records why it did not write.
+          if (acceptedOf(h)?.kind !== "accepted") throw new Error("access entry principal unread");
+          return { outcome: "TargetIdentityUnread" };
+        }
+        if (live !== "outside") principal = live.id;
+        if (protectedNow()) return { outcome: "ProtectedTarget" };
+      }
       const fenceTag = isObj(c.params) && c.params.Key === fence.FENCE_TAG;
       if (fenceTag && /^tag_(role|user)$/.test(String(c.op))) {
         try {
@@ -1030,8 +1097,10 @@ export function transportHands(d: TransportDeps): Hands & {
       try {
         await assertPinned(h, item, principalOnly);
       } catch (e) {
-        if (e instanceof Answer) return { outcome: e.outcome };
-        throw e;
+        if (!(e instanceof Answer)) throw e;
+        // An interface can outlive its host, so its restore is done only once each one was read.
+        const missing = c.op === "restore_eni_groups" && e.outcome === "TargetIdentityMissing";
+        return { outcome: (missing ? await hostNow(h, item) : null) ?? e.outcome };
       }
       let sends = 0;
       const beforeSend = async () => {
@@ -1051,8 +1120,10 @@ export function transportHands(d: TransportDeps): Hands & {
             await assertPinned(h, item, principalOnly);
           }
           if (!inverse && (!d.inScope?.(target) || protectedNow())) throw new Answer("ProtectedTarget");
-          if (!inverse && (forwardUntil === undefined ? standalone : d.now() >= forwardUntil))
-            throw new Answer("ForwardWindowClosed");
+          // The reads above may outlast the deadline, or see the wall clock set back: it is asked for again here.
+          const now = d.now();
+          const end = endOf(forwardUntil, now);
+          if (!inverse && (end === undefined ? standalone : now >= end)) throw new Answer("ForwardWindowClosed");
         } catch (e) {
           if (sends > 0) throw new Error("a previous mutation may have landed");
           throw e;
@@ -1108,6 +1179,8 @@ export function transportHands(d: TransportDeps): Hands & {
       }
       return forward.every((c) => handOf(c.op) !== null);
     },
+    isolation: async (h, c) => (await via(h, c).isolation?.(h, c)) ?? "held",
+    host: hostNow,
     heldDocument: (h, c) =>
       heldDocumentOf(lazy(h, typeof c.item === "number" ? c.item : -1, d.iam), (a) => clients().egress(a), c),
     async trail(act_hash: string, call: Obj): Promise<"seen" | "not_seen"> {
@@ -1137,7 +1210,7 @@ export function transportHands(d: TransportDeps): Hands & {
       try {
         // Kubernetes mutations are not CloudTrail writes. Only separable, UID-checked inverses may proceed.
         if ((itemOf(bodyOf(act_hash), item).target as Obj).cloud === "k8s") return "some";
-        const events = await onTarget(act_hash, item, since);
+        const events = await onTarget(act_hash, item, since, true);
         if (events === null) return "unknown";
         const target = owner(act_hash, item);
         const foreign = events.some((e) => foreignWrite(e, target));

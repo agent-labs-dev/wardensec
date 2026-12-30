@@ -39,7 +39,7 @@ import { DEPLOYMENT_REVIEW_READ_ACTIONS } from "./deployment-review.js";
 import { ADMIN_DOOR_ACTIONS } from "./doors.js";
 import { MEMBER_REVIEW_READ_ACTIONS } from "./member-deployment.js";
 import { MODE as SETUP_MODE } from "./mode.setup.js";
-import { ORG_DOOR } from "./org/door.js";
+import { ORG_DOOR, ORG_READ_DOOR } from "./org/door.js";
 import { STOPPED_ACTIONS } from "./uninstall/stopped.js";
 
 // The mode boundary (setup). Deployed mode's inability to create is not one fact, it is six, and they are asserted here
@@ -268,6 +268,8 @@ describe("(b) what each tree's call sites may name", () => {
       ([service, action]) => service === "cognito-idp" && ["DescribeUserPool", "UpdateUserPool"].includes(action),
     ),
     "src/setup/org/admin-door.ts": ORG_DOOR,
+    // The read-only org tree alone asks whether the organization has a resource policy.
+    "src/setup/org/door.ts": ORG_READ_DOOR,
   };
 
   it("holds every AWS call site under src/setup to SETUP_ACTIONS, or its own door's list, with no computed action names", () => {
@@ -680,9 +682,10 @@ describe("(d) `setup` typed at the deployed entry point", () => {
     expect(text).toContain("unknown command setup");
     expect(text).toContain(SETUP_ENTRY);
     expect(text).toContain(DEPLOYED_ENTRY);
-    expect(text).toContain("Read-only for life");
+    expect(text).toContain("the read-only scanner");
     // And it says how setup is run: the launcher, on the operator's own machine. No image digest or docker line.
-    expect(text).toContain("Follow the signed setup instructions linked from https://wardensec.ai/install");
+    expect(text).toContain("Run it on your own machine with your AWS session");
+    expect(text).toContain("\n  warden setup");
     expect(text).toContain("https://wardensec.ai/install");
     expect(text).not.toContain("docker run");
     vi.doUnmock("./main.js");
@@ -696,9 +699,12 @@ describe("(d) `setup` typed at the deployed entry point", () => {
 
   it("has no setup in the command table, and cannot build one", () => {
     expect(Object.keys(commandsFor("deployed"))).not.toContain("setup");
-    expect(() => commandsFor("setup")).toThrow(/is not a command/);
     expect(() => commandsFor("setup")).toThrow(
-      "Your AWS session starts setup. CloudTrail records the caller, including the role used for delegated calls.",
+      [
+        `setup does not run from ${DEPLOYED_ENTRY}, the read-only scanner. It is a separate program, ${SETUP_ENTRY}.`,
+        "Run it on your own machine with your AWS session (full steps: https://wardensec.ai/install):",
+        "  warden setup",
+      ].join("\n"),
     );
   });
 

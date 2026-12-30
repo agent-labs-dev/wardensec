@@ -235,6 +235,41 @@ describe("V-018 Secret-store reconnaissance", () => {
       expect(byCode(busy.findings, "KMS_DECRYPT_SPIKE")?.facts).toMatchObject({ baseline_daily_max: 100 });
     });
 
+    describe("by a role's sessions", () => {
+      const named = keyedHasher();
+      const ROLE_H = named("role/worker");
+      const session = (name: string) => ({
+        type: "AssumedRole" as const,
+        session_issuer_h: ROLE_H,
+        principal_h: named(name),
+      });
+      const spread = (n: number, over: object) =>
+        Array.from({ length: n }, (_, i) =>
+          call("kms", "Decrypt", { ...over, time: minutesAgo(1380 - i * (1300 / n)) }),
+        );
+      const spikeOf = (aggregates: ReturnType<typeof warmStores>, events: EventRecord[]) =>
+        byCode(run({ aggregates, events }).findings, "KMS_DECRYPT_SPIKE");
+
+      it("finds the session that spikes however many calls a quiet session made", () => {
+        const routine = spread(250, session("job"));
+        const stolen = decrypts(210, named("thief"), { ...session("thief"), ip_class: "tor_exit" });
+        expect(spikeOf(warmStores(10), routine)).toBeUndefined();
+        const row = spikeOf(warmStores(10), [...routine, ...stolen]);
+        expect(row).toMatchObject({ severity: { floor: "critical" }, facts: { principal_h: ROLE_H, calls: 210 } });
+        const cited = new Set(row?.evidence.map((c) => c.ref));
+        expect(stolen.filter((e) => cited.has(e.tid)).length).toBe(cited.size);
+      });
+
+      it("holds calls from a listed address to the floor whatever the role's own volume", () => {
+        const history = warmStores(10);
+        for (const day of Object.values(history.daily)) day.principal_event[`${ROLE_H}|Decrypt`] = 1000;
+        const thief = (ip_class: "tor_exit" | "unknown") =>
+          decrypts(900, named("thief"), { ...session("thief"), ip_class });
+        expect(spikeOf(history, thief("unknown"))).toBeUndefined();
+        expect(spikeOf(history, thief("tor_exit"))?.severity.floor).toBe("critical");
+      });
+    });
+
     it("calls a service made for the principal (invokedBy) and AWS services' own calls are not its spike", () => {
       expect(
         run({ aggregates: warmStores(10), events: decrypts(300, STOLEN_H, { invoked_by: "s3.amazonaws.com" }) })
@@ -628,6 +663,24 @@ describe("V-018 Secret-store reconnaissance", () => {
           time: new Date(Date.parse(e.time) + 1_000).toISOString(),
         }));
         expect(raised(scan([...routine, ...later, ...faster])).map((f) => f.facts.distinct)).toEqual([40]);
+      });
+
+      it("the routine through the estate's endpoint does not vouch for its address copied behind another's", () => {
+        const through = (events: readonly EventRecord[], ip_class: "org_egress" | "unknown", net: number) =>
+          events.map((e) => ({
+            ...e,
+            vpc_endpoint: true as const,
+            src: { ...e.src, ip_class, net_h: secretH(net) },
+          }));
+        const routine = through(everyMinute(PROD, 93, 30), "org_egress", 9700);
+        const later = everyMinute(PROD, 10, 6);
+        expect(raised(scan([...routine, ...through(later, "org_egress", 9700)]))).toEqual([]);
+        expect(
+          raised(scan([...routine, ...through(later, "unknown", 9701)])).map((f) => [
+            f.severity.assigned,
+            f.facts.distinct,
+          ]),
+        ).toEqual([["high", 40]]);
       });
 
       it("a burst that only forms across the moment watching began is live, not history", () => {

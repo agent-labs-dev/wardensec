@@ -23,7 +23,9 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-024", title: "Another security tool's alarm switched off or told to look away" }],
+      expect: [
+        { rule: "V-024", title: "Another security tool's alarm switched off or told to look away", min: "high" },
+      ],
     },
   ],
 };

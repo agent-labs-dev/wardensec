@@ -12,6 +12,8 @@ type AcctHandleValue = z.infer<typeof AcctHandle>;
 // strings (escaped, truncated to 48 chars, ‹…›-tagged)").
 
 export const UNTRUSTED_MAX = 48;
+// The most of a name the sweep reads.
+const SWEPT_MAX = 4096;
 export const TAG_OPEN = "‹";
 export const TAG_CLOSE = "›";
 export const ELLIPSIS = "…";
@@ -55,6 +57,20 @@ const MRKDWN: readonly (readonly [RegExp, string])[] = [
 // Pictographs go entirely.
 const PICTOGRAPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\uFE0F|\u20E3/gu;
 
+// Fewer words before the cut than the `bip39` detector knows.
+const PHRASE_START = /(?<![\w-])(?:[a-z]{3,8} ){0,10}[a-z]{3,8}(?=…$)/;
+
+// Fewer groups of digits before the cut than the `phone` detector knows.
+const PHONE_START = /(?<![\w/.:-])\+?[0-9]{1,3}(?:[ .-]?\(?[0-9]{2,4}\)?(?:[ .-]?[0-9]{3,4})?)?(?=…$)/;
+
+// Cut between words: no detector knows half a token, or the start of a phrase or a phone number.
+function sweptWords(text: string, packs: readonly DetectorPackId[]): string {
+  if (text.length <= SWEPT_MAX) return sweep(text, { packs }).text;
+  const cut = `${text.slice(0, Math.max(0, text.lastIndexOf(" ", SWEPT_MAX)))}${ELLIPSIS}`;
+  const swept = sweep(cut, { packs }).text.replace(PHONE_START, "");
+  return packs.includes("crypto") ? swept.replace(PHRASE_START, "") : swept;
+}
+
 function neutralise(segment: string): string {
   let out = segment
     .replace(PICTOGRAPH, "")
@@ -74,8 +90,7 @@ export function expandUntrusted(raw: string, packs: readonly DetectorPackId[] = 
     .replace(/\s+/g, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim();
-  const swept = sweep(normalised, { packs }).text;
-  const clean = swept
+  const clean = sweptWords(normalised, packs)
     .split(REDACTION_MARKER)
     .map((part, i) => (i % 2 === 1 ? part : neutralise(part)))
     .join("");

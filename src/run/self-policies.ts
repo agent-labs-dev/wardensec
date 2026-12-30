@@ -33,6 +33,43 @@ export function renderPolicy(name: string, hosting: string, map: NormaliseMap): 
   }
 }
 
+/**
+ * The ARN of a Defend confirmation key exactly as the release makes it. No signed record names that key: the
+ * administrator's update creates it with the verifier boundary that allows its one use. A key with the released policy
+ * can compute a MAC for the verifier role and nobody else, so whoever made it holds nothing by it. Key material from
+ * outside KMS, another policy or an ended key is not one.
+ */
+export function releasedConfirmKey(
+  raw: Readonly<Record<string, unknown>>,
+  hub: string,
+  region: string,
+  keyed: KeyedHasher,
+): string | undefined {
+  const { KeyPolicy, KeySpec, KeyUsage } = documents.confirmKey;
+  const arn = raw.Arn;
+  if (
+    typeof arn !== "string" ||
+    !arn.startsWith(`arn:aws:kms:${region}:${hub}:key/`) ||
+    !/:key\/[0-9a-f-]{36}$/.test(arn) ||
+    raw.KeySpec !== KeySpec ||
+    raw.KeyUsage !== KeyUsage ||
+    raw.KeyState !== "Enabled" ||
+    raw.KeyManager !== "CUSTOMER" ||
+    raw.Origin !== "AWS_KMS" ||
+    raw.MultiRegion === true
+  )
+    return undefined;
+  const released = normalise(KeyPolicy as unknown as CfnValue, {
+    refs: {},
+    getAtts: {},
+    conditions: {},
+    pseudo: { "AWS::Partition": "aws", "AWS::Region": region, "AWS::AccountId": hub },
+  });
+  const expected = policyDocumentKey(released, keyed);
+  return expected !== undefined && policyDocumentKey(raw.Policy, keyed) === expected ? arn : undefined;
+}
+
+/** Each install policy's released documents, by keyed ARN: one, or one a product where the product is not known. */
 export function signedPolicies(
   config: Pick<LoadedConfig, "config" | "installedScanner" | "hosting">,
   authority: Pick<AuthorityRun, "state" | "input" | "watch"> | null,
@@ -40,25 +77,29 @@ export function signedPolicies(
   region: string,
   keyed: KeyedHasher,
   trailGroups: readonly string[],
-): Record<KeyedHash, KeyedHash> {
+  // Every key of the hub's home Region that `releasedConfirmKey` accepted.
+  confirmKeys: readonly string[] = [],
+): Record<KeyedHash, KeyedHash[]> {
   const state = authority?.state;
   const install = state?.install;
   const hosting = installHostingOf(config);
-  const release = authority?.input?.trust.release?.release_sha256;
+  // An installed scanner is not told its release (only the console's pod is), so the fold cannot call its trust current.
+  // Its image is the one the adopted release pins, so its documents are that release's, as the fold takes its guarded
+  // code to be. A folder that does know its release must be running the adopted one.
+  const running = authority?.input?.trust.release;
+  const adopted = state?.trust.adopted;
   if (
     !install ||
     !hosting ||
     !config.installedScanner ||
-    !release ||
+    !adopted ||
     authority?.watch ||
     state?.status !== "folded" ||
     state.degraded !== null ||
-    !state.trust.current ||
-    state.trust.adopted?.release_sha256 !== release ||
+    (running && (!state.trust.current || adopted.release_sha256 !== running.release_sha256)) ||
     install.hub_account_id !== hub ||
     install.instance_id !== config.config.instance_id ||
-    !/^[a-z2-7]{8}$/.test(install.instance_id) ||
-    (state.license.state !== "valid" && state.license.state !== "expiring")
+    !/^[a-z2-7]{8}$/.test(install.instance_id)
   )
     return {};
   const id = install.instance_id;
@@ -80,12 +121,11 @@ export function signedPolicies(
   const conditions: Record<string, boolean> = {
     IsEks: hosting === "eks",
     IsEcs: hosting === "ecs",
-    IncludesDefend: entitlementsOf(state.license).defend,
   };
   const getAtts: Record<string, string> = {};
-  // The raw confirmation key and the deployment inputs must be committed by the
-  // installation. Stack parameters, aliases and live outputs have no authority here.
-  const confirm = signed("defend", "ConfirmKeyArn");
+  // The deployment inputs must be committed by the installation, and the confirmation key by it or by its own released
+  // policy. Stack parameters, aliases and live outputs have no authority here. Two such keys prove neither.
+  const confirm = signed("defend", "ConfirmKeyArn") ?? (confirmKeys.length === 1 ? confirmKeys[0] : undefined);
   if (confirm?.startsWith(`arn:aws:kms:${region}:${hub}:key/`) && /:key\/[0-9a-f-]{36}$/.test(confirm))
     getAtts["ConfirmKey.Arn"] = confirm;
   for (const name of [
@@ -120,17 +160,25 @@ export function signedPolicies(
   if (flow !== undefined) refs.FlowLogBucket = flow;
   if (flow === "" || sensor === "off") conditions.HasFlowLogBucket = false;
   else if (flow && sensor === "on") conditions.HasFlowLogBucket = true;
-  const map = {
-    refs,
-    getAtts,
-    conditions,
-    pseudo: { "AWS::Partition": "aws", "AWS::Region": region, "AWS::AccountId": hub },
-  };
-  const out: Record<KeyedHash, KeyedHash> = {};
+  // Watch runs, and is updated, in every license state. A license in force says which product the release installs, and
+  // only that product's documents are its own. With none in force, the confirmation key says Defend is installed: the
+  // same stack makes it for Defend alone. With neither, the product is not known and both released documents are.
+  const license = entitlementsOf(state.license);
+  const products = license.policy_writes ? [license.defend] : confirmKeys.length > 0 ? [true] : [false, true];
+  const out: Record<KeyedHash, KeyedHash[]> = {};
   for (const name of Object.keys(policies)) {
-    const doc = renderPolicy(name, hosting, map);
-    const hash = doc === undefined ? undefined : policyDocumentKey(doc, keyed);
-    if (hash) out[keyed(`arn:aws:iam::${hub}:policy/${name}`)] = hash;
+    const hashes = new Set<KeyedHash>();
+    for (const IncludesDefend of products) {
+      const doc = renderPolicy(name, hosting, {
+        refs,
+        getAtts,
+        conditions: { ...conditions, IncludesDefend },
+        pseudo: { "AWS::Partition": "aws", "AWS::Region": region, "AWS::AccountId": hub },
+      });
+      const hash = doc === undefined ? undefined : policyDocumentKey(doc, keyed);
+      if (hash) hashes.add(hash);
+    }
+    if (hashes.size > 0) out[keyed(`arn:aws:iam::${hub}:policy/${name}`)] = [...hashes];
   }
   return out;
 }

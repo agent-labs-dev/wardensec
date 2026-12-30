@@ -212,6 +212,24 @@ describe("package rows", () => {
     expect(r.counts.rows_refused).toBe(2);
   });
 
+  it("leaves out the snaps SSM lists with the deb packages, and counts them", async () => {
+    describe1([{ id: UBU, ...UBUNTU }]);
+    inventory({
+      [UBU]: {
+        ...UBUNTU,
+        app: [
+          { Name: "openssl", Version: "3.0.2-0ubuntu1.20", PackageId: "openssl_3.0.2-0ubuntu1.20_amd64" },
+          { Name: "core22", Version: "20260101", PackageId: "pkg:snap/core22@20260101" },
+          { Name: "curl", Version: "7.81.0-1ubuntu1.20" },
+        ],
+      },
+    });
+    noPatches();
+    const r = await run();
+    expect(r.packages.map((p) => p.purl.name).sort()).toEqual(["curl", "openssl"]);
+    expect(r.counts).toMatchObject({ snaps: 1, rows_reported: 2, rows_refused: 0 });
+  });
+
   it("does not parse again when the ContentHash matches the previous run's", async () => {
     describe1([{ id: AL, ...LINUX_AL }]);
     inventory({ [AL]: { ...LINUX_AL, app: pkgs(3), hash: "H1" } });

@@ -49,6 +49,23 @@ aws cloudtrail lookup-events --region <region> --max-results 50 \
 
 No Warden act assumes this role. Treat the caller's access as lost: [`SELF-revoke`](SELF-revoke.md).
 
+## `Warden: watch-iam-service-roles` and `watch-iam-boundaries` (`wardensec-watch-iam-service-roles`, `wardensec-watch-iam-boundaries`)
+
+What it means: somebody other than CloudFormation acting as `Wardensec-Deploy` changed what one of Warden's service
+roles may do. The first rule covers the roles themselves: the install service (`Wardensec-Gate`), the approved setup
+(`Wardensec-Applier`), Defend's roles and the rest. The second covers their permission boundaries and policies. An
+administrator's own update of a base stack pages too.
+
+Next step: read the call in the global Region, where IAM records it.
+
+```sh
+aws cloudtrail lookup-events --region us-east-1 --max-results 50 \
+  --lookup-attributes AttributeKey=ResourceName,AttributeValue=<the role's name or the policy's ARN>
+```
+
+Compare the role with the stack that made it: its trust, its policies and its boundary. If nobody approved the change,
+do not start another deployment, and treat the caller's access as lost: [`SELF-revoke`](SELF-revoke.md).
+
 ## `Warden: watch-stack-calls` (`wardensec-watch-stack-calls`)
 
 What it means: somebody other than the install gate and retire made a stack call on a `wardensec-` stack of the hub

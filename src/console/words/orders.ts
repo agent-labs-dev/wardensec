@@ -142,7 +142,7 @@ export const ORDER_REVIEW_WORDS = Object.freeze({
   ]),
   signed: "Exactly what you sign",
   signed_lede:
-    "These are the fields of the record your passkey signs, in the order the ledger reads them. The signing page shows the same fields again.",
+    "These are the fields of the record your passkey signs, in the order the signed record holds them. The signing page shows the same fields again.",
   ledger_for: (hex: string) => `Signing this record: ${hex}`,
 });
 

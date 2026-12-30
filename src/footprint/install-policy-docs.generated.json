@@ -1,5 +1,78 @@
 {
   "generatedBy": "tools/install-policy-docs.ts",
+  "confirmKey": {
+    "KeyPolicy": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "AccountAdministration",
+          "Effect": "Allow",
+          "Principal": { "AWS": { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:root" } },
+          "NotAction": ["kms:GenerateMac", "kms:VerifyMac"],
+          "Resource": "*"
+        },
+        {
+          "Sid": "VerifierComputesWords",
+          "Effect": "Allow",
+          "Principal": { "AWS": { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:root" } },
+          "Action": "kms:GenerateMac",
+          "Resource": "*",
+          "Condition": {
+            "StringEquals": { "kms:MacAlgorithm": "HMAC_SHA_256" },
+            "ArnEquals": {
+              "aws:PrincipalArn": { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier" }
+            }
+          }
+        },
+        {
+          "Sid": "OnlyTheVerifierComputesWords",
+          "Effect": "Deny",
+          "Principal": "*",
+          "Action": "kms:GenerateMac",
+          "Resource": "*",
+          "Condition": {
+            "ArnNotEquals": {
+              "aws:PrincipalArn": { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/Wardensec-Defend-Verifier" }
+            }
+          }
+        },
+        {
+          "Sid": "NobodyVerifiesWords",
+          "Effect": "Deny",
+          "Principal": "*",
+          "Action": "kms:VerifyMac",
+          "Resource": "*"
+        },
+        {
+          "Sid": "NoWardenKeyAdministration",
+          "Effect": "Deny",
+          "Principal": "*",
+          "Action": [
+            "kms:ScheduleKeyDeletion",
+            "kms:PutKeyPolicy",
+            "kms:CreateGrant",
+            "kms:DisableKey",
+            "kms:UpdateAlias",
+            "kms:DeleteAlias",
+            "kms:UpdateKeyDescription"
+          ],
+          "Resource": "*",
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/Wardensec-*" },
+                { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/wardensec-*" },
+                { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/*/Wardensec-*" },
+                { "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/*/wardensec-*" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "KeySpec": "HMAC_256",
+    "KeyUsage": "GENERATE_VERIFY_MAC"
+  },
   "policies": {
     "Wardensec-Boundary-ModelLane": {
       "document": {

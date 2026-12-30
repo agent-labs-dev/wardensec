@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { baselinePrincipal } from "../../diff/aggregates.js";
 import type {
   AccountId,
   AttckId,
@@ -107,12 +108,19 @@ export const CHECKS: readonly CheckDecl[] = [
 // Thresholds. Bursts count objects (a DeleteObjects call counts the keys it named, at least one) over the window.
 export const DELETE_BURST = 1000;
 export const DELETE_BURST_SENSITIVE = 100;
+// CloudTrail records a DeleteObjects call without the keys it named, and one call names at most a thousand. A job that
+// clears its own temporary objects makes one or two; from this many by one role, on whichever buckets, they are a burst.
+export const DELETE_BATCH_CALLS = 3;
+// The sessions of one role a row names.
+const MAX_SESSIONS = 10;
 export const READ_BURST = 1000;
 export const READ_BURST_CRITICAL = 10_000;
 export const SSE_C_OBJECTS_CRITICAL = 100;
 // flow.egress_peer bytes_bucket is floor(log2(bytes)): 2^30 = 1 GiB, 2^34 = 16 GiB.
 export const EGRESS_BYTES_BUCKET = 30;
 export const EGRESS_BYTES_BUCKET_CRITICAL = 34;
+// An expiry further off than this leaves time to see it and take it back.
+export const EXPIRY_ROUTINE_DAYS = 30;
 
 const EVENT_FIELDS: FieldPath[] = [
   "event_name",
@@ -195,6 +203,35 @@ function judged(e: EventRecord): boolean {
   const p = e.principal;
   return !p.is_deployer && p.type !== "AWSService" && p.slr !== true;
 }
+
+// A lifecycle whose one expiration names its days, and a number past EXPIRY_ROUTINE_DAYS. A date, a delete marker, a
+// noncurrent version's expiry or a second expiration carries no day count of its own, so none of them is proven routine.
+function routineExpiry(e: EventRecord): boolean {
+  const days = num(e.request["lifecycle.expirationDays"]);
+  return (
+    days !== undefined &&
+    days > EXPIRY_ROUTINE_DAYS &&
+    num(e.request["lifecycle.expirations"]) === 1 &&
+    (num(e.request["lifecycle.noncurrentExpirations"]) ?? 0) === 0
+  );
+}
+
+// A batch delete whose size the trail did not record.
+function uncountedBatch(e: EventRecord): boolean {
+  return e.event_name === "DeleteObjects" && num(e.request["delete.objects"]) === undefined;
+}
+
+// Who a row is about. Deletes add up across a role's sessions, and across the names a user gives federated sessions, so
+// splitting them hides none; everything else is counted per session.
+function actorOf(e: EventRecord): KeyedHash {
+  if (codeOf(e) !== CODES.DELETE_BURST) return e.principal.arn_h;
+  return e.principal.type === "FederatedUser"
+    ? (e.principal.session_issuer_h ?? e.principal.arn_h)
+    : baselinePrincipal(e);
+}
+
+// One actor's uncounted batches in an account, over every bucket and Region: spreading them hides none either.
+const batchKey = (e: EventRecord): string => `${e.account}|${actorOf(e)}`;
 
 // The objects one call touched: the keys a DeleteObjects named (at least one), else one.
 function objectsOf(e: EventRecord): number {
@@ -301,9 +338,18 @@ interface Judged {
   facts: Facts;
 }
 
-function judgeGroup(ctx: RuleCtx, g: Group, view: View): Judged | null {
+function judgeGroup(ctx: RuleCtx, g: Group, view: View, batchesBy: ReadonlyMap<string, number>): Judged | null {
   const sensitive = g.bucket_h !== undefined && isVerifiedTrue(ctx.facts.ownership.sensitiveBucket(g.bucket_h));
-  const hostile = isVerifiedTrue(ctx.facts.reach.callerEscalates(g.events));
+  const escalates = ctx.facts.reach.callerEscalates(g.events);
+  const hostile = isVerifiedTrue(escalates);
+  // What an ordinary job's shape can excuse: a named bucket nobody marked sensitive, and a caller proven to be neither
+  // root nor outside the organization, and not at a listed address. An organization that was not read proves nothing.
+  const ordinary =
+    g.bucket_h !== undefined &&
+    !sensitive &&
+    escalates.status === "verified" &&
+    !hostile &&
+    !isVerifiedTrue(ctx.facts.reach.callerHostileIp(g.events));
   const objects = g.events.reduce((n, e) => n + objectsOf(e), 0);
   const base: Facts = { sensitive_bucket: sensitive };
   switch (g.code) {
@@ -315,6 +361,7 @@ function judgeGroup(ctx: RuleCtx, g: Group, view: View): Judged | null {
         const d = num(e.request["lifecycle.expirationDays"]);
         return d === undefined ? [] : [d];
       });
+      if (ordinary && g.events.every(routineExpiry)) return null;
       const facts: Facts = { ...base };
       if (days.length > 0) facts.min_expiration_days = Math.min(...days);
       return { floor: sensitive || hostile ? "critical" : "high", facts };
@@ -347,10 +394,10 @@ function judgeGroup(ctx: RuleCtx, g: Group, view: View): Judged | null {
       };
     case CODES.DELETE_BURST: {
       // CloudTrail can record the batch request without its XML body. Its size is unknown.
-      const batches = g.events.filter(
-        (e) => e.event_name === "DeleteObjects" && num(e.request["delete.objects"]) === undefined,
-      ).length;
-      if (!batches && objects < (sensitive ? DELETE_BURST_SENSITIVE : DELETE_BURST)) return null;
+      const batches = g.events.filter(uncountedBatch).length;
+      const enough = ordinary ? DELETE_BATCH_CALLS : 1;
+      const made = batches === 0 ? 0 : (batchesBy.get(batchKey(g.events[0] as EventRecord)) ?? batches);
+      if (made < enough && objects < (sensitive ? DELETE_BURST_SENSITIVE : DELETE_BURST)) return null;
       return {
         floor: (sensitive && objects >= DELETE_BURST) || hostile ? "critical" : "high",
         facts: batches ? { ...base, bulk_delete_calls: batches } : { ...base, objects },
@@ -399,14 +446,18 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>, view
       !isRead(e.account, e.region)
     )
       continue;
-    const k = conditionKeys(code, e.principal.arn_h, e.account, e.region, bucket_h ?? "?").join("|");
+    const k = conditionKeys(code, actorOf(e), e.account, e.region, bucket_h ?? "?").join("|");
     const g = groups.get(k);
     if (g === undefined) groups.set(k, { code, account: e.account, region: e.region, bucket_h, events: [e] });
     else g.events.push(e);
   }
+  const batchesBy = new Map<string, number>();
+  for (const g of groups.values()) {
+    for (const e of g.events) if (uncountedBatch(e)) batchesBy.set(batchKey(e), (batchesBy.get(batchKey(e)) ?? 0) + 1);
+  }
   const out: Finding[] = [];
   for (const g of groups.values()) {
-    const j = judgeGroup(ctx, g, view);
+    const j = judgeGroup(ctx, g, view, batchesBy);
     if (j === null) continue;
     const head = g.events[0] as EventRecord;
     const bucket = bucketResource(head);
@@ -422,7 +473,7 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>, view
     });
     const facts: Facts = {
       code: g.code,
-      principal_h: head.principal.arn_h,
+      principal_h: actorOf(head),
       principal_type: head.principal.type,
       calls: g.events.length,
       ...lastCallOf(g.events),
@@ -433,14 +484,16 @@ function eventFindings(rule: Rule, ctx: RuleCtx, live: ReadonlySet<string>, view
     if (g.bucket_h !== undefined) facts.bucket_h = g.bucket_h;
     out.push(
       makeFinding(rule, ctx.clock, {
-        conditionKeys: conditionKeys(g.code, head.principal.arn_h, g.account, g.region, g.bucket_h ?? "?"),
+        conditionKeys: conditionKeys(g.code, actorOf(head), g.account, g.region, g.bucket_h ?? "?"),
         mode: "log",
         title: TITLES[g.code],
         account: g.account,
         region: g.region,
         resources: [
           ...(bucket === undefined ? [] : [bucket]),
-          { handle: head.principal.handle, type: "AWS::IAM::Principal", asset_class: "identity" },
+          ...[...new Set(g.events.map((e) => e.principal.handle))]
+            .slice(0, MAX_SESSIONS)
+            .map((handle) => ({ handle, type: "AWS::IAM::Principal", asset_class: "identity" as const })),
         ],
         evidence: citedOf(g.events).map((e) => citeEvent(e, EVENT_FIELDS)),
         facts,

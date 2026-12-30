@@ -74,11 +74,17 @@ was not read this run. The finding names the budget (`budget.api_calls_per_accou
 the region or cluster. Medium. The budgets are settings: their values, and who signed them, are on Settings, Watching,
 Schedule, Details.
 
+One name is not a setting: `scan.software_read` is the full scan's read of running software and images (Amazon Inspector,
+ECS, ECR, Systems Manager, Lambda and Elastic Beanstalk), which stops at its own time or call limit. Each finding names
+one Region it did not finish. Known vulnerabilities there are held as not observed, never closed.
+
 **Is it real.** The run's completeness receipt for that collector says PARTIAL with the budget as its reason, or, for
 the cluster audit read, says where coverage starts.
 
 **Decide and fix.** If the environment has grown, raise the budget on Settings with its dollar line in view: a raise within
 the cost rule is one signature; a large raise waits. If one account or cluster is unusually noisy, narrow the watch
 scope instead, or leave the budget and accept the gap for that scope: it stays on the board every run it happens.
+For `scan.software_read`, raising a budget does not help: check that no Region answers slowly or throttles, raise the
+Regions read at once (`budget.region_concurrency`) if the account uses many, and report it when it stays for two days.
 
 **It is over when** a run reads the scope within its budget.

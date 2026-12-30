@@ -652,6 +652,60 @@ it("loads the carried generation's founding and adoption manifests before verify
   await expect(writer.readLedger()).rejects.toThrow("authority generation");
 });
 
+it.each(["ecs", "eks"] as const)(
+  "judges a return on %s by the live stacks and the stocked release",
+  async (hosting) => {
+    vi.stubEnv("AWS_REGION", "eu-west-1");
+    ports.identity.mockResolvedValue({ account: ACCOUNT, date: new Date() });
+    ports.base.mockResolvedValue({
+      next: null,
+      items: [
+        {
+          ...baseRole,
+          parameters: [
+            { key: "InstallId", value: "abcdefgh" },
+            { key: "Hosting", value: hosting },
+          ],
+        },
+      ],
+    });
+    const code = "c".repeat(64);
+    const runtime = { stackStatus: "UPDATE_ROLLBACK_COMPLETE", parameters: [{ key: "InstallId", value: "abcdefgh" }] };
+    const gate = { stackStatus: "UPDATE_COMPLETE", parameters: [{ key: "GateZipSha256", value: code }] };
+    const live = new Map<string, object>([
+      ["wardensec-ecs", runtime],
+      ["wardensec-gate", gate],
+    ]);
+    ports.stack.mockImplementation((name: string) =>
+      live.has(name)
+        ? Promise.resolve({ next: null, items: [live.get(name)] })
+        : Promise.reject(new AwsError("cloudformation", "DescribeStacks", "client", 400, "ValidationError", null)),
+    );
+    const store = { reads_min: 1, writes: 1 };
+    const schema = { authority: store, config: store, ledger: store, state: store };
+    const release_sha256 = "a".repeat(64);
+    const text = { release: "1.0.0", seq: 7, rollback_floor: 3, files: [], schema };
+    ports.verifyStocked.mockImplementation((_store, hash) =>
+      Promise.resolve(hash === release_sha256 ? { ok: true, release: { release_sha256, text } } : { ok: false }),
+    );
+    ports.route.mockResolvedValue({ ok: true });
+    await (hosting === "ecs" ? handlerEcs : handlerEks)({ op: "apply", intent: "return fixture" });
+    const writer = ports.route.mock.calls[0]?.[0] as import("./request.js").ApplierRequestPorts;
+    const { returns } = writer;
+
+    expect(await returns.facts(release_sha256)).toMatchObject({ release_sha256, seq: 7, rollback_floor: 3 });
+    expect(await returns.facts("b".repeat(64))).toBeNull();
+    // The Gate stack names its code and no release, so its code says whether the older release is installed.
+    expect(await returns.installed()).toBe(code);
+    expect(await returns.console()).toBe(hosting === "ecs" ? "UPDATE_ROLLBACK_COMPLETE" : undefined);
+    live.set("wardensec-ecs", { ...runtime, parameters: [{ key: "InstallId", value: "another2" }] });
+    expect(await returns.console()).toBe(hosting === "ecs" ? null : undefined);
+    live.clear();
+    expect(await returns.console()).toBe(hosting === "ecs" ? null : undefined);
+    expect(await returns.installed()).toBeNull();
+  },
+);
+
 it("keeps a second invocation out of the handler while its writer is sending", async () => {
   vi.stubEnv("AWS_REGION", "eu-west-1");
   ports.identity.mockResolvedValue({ account: ACCOUNT, date: new Date() });

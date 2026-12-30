@@ -5,7 +5,7 @@ import {
   PutObjectCommand,
   S3Client as SdkS3Client,
 } from "@aws-sdk/client-s3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Bucket, etagOf, s3Answer, s3Error } from "../../testing/__fixtures__/awslite-bucket.js";
 import {
   awsliteRequest,
@@ -294,23 +294,26 @@ describe("ListObjectVersions read whole: a write-once object has one version and
     expect((e as PageLimitError).reason).toBe("loop");
   });
 
-  it("a throttle on any page fails the whole listing", async () => {
+  it("reads a throttled page again, and a throttle that stays fails the whole listing", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
     const b = new Bucket(NAME);
     for (let n = 0; n < 3; n++) b.put(`runs/${n}.json`, "x");
     const inner = b.transport;
-    let calls = 0;
-    const s3 = s3Client({
-      region: REGION,
-      credentials: () => CREDS,
-      transport: (req) => {
-        calls += 1;
-        if (calls === 2) return Promise.resolve(s3Error(503, "SlowDown"));
-        return inner({ ...req, queryString: req.queryString.replace(/max-keys=\d+/, "max-keys=1") });
-      },
-    });
-    await expect(s3.listAllVersions(NAME, "runs/", { maxPages: 10, maxEntries: 100 })).rejects.toMatchObject({
-      kind: "throttled",
-    });
+    const listing = async (throttled: (call: number) => boolean) => {
+      let calls = 0;
+      const s3 = s3Client({
+        region: REGION,
+        credentials: () => CREDS,
+        transport: (req) => {
+          calls += 1;
+          if (throttled(calls)) return Promise.resolve(s3Error(503, "SlowDown"));
+          return inner({ ...req, queryString: req.queryString.replace(/max-keys=\d+/, "max-keys=1") });
+        },
+      });
+      return await s3.listAllVersions(NAME, "runs/", { maxPages: 10, maxEntries: 100 });
+    };
+    expect(await listing((call) => call === 2)).toHaveLength(3);
+    await expect(listing((call) => call >= 2)).rejects.toMatchObject({ kind: "throttled" });
   });
 
   it("refuses bounds that are not whole numbers above 0, and a key it would not send", async () => {

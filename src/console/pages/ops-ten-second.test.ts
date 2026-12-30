@@ -31,7 +31,7 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     expect(html).toContain("Verify license");
     expect(html).toContain("Deploy Defend stack");
     expect(html).toContain("Sign first standing order or plan");
-    expect(html).toContain("operator workstation");
+    expect(html).toContain("the computer that ran setup");
     expect(html).toContain("AWS administrator");
     expect(html).toContain("10–15 minutes");
     expect(html).toContain('<code class="mono">warden defend on</code>');
@@ -39,7 +39,7 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     expect(html).not.toContain("Install health for deployment recovery");
   });
 
-  it("Install Needs a person sorts Failing before Cannot tell and Look, and grades Defend with a status row", () => {
+  it("Install Needs a person sorts Failing before Not checked and Look, and grades Defend with a status row", () => {
     const html = needsPerson(
       null,
       false,
@@ -160,7 +160,7 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
 
   it("gives the specific Version check for absent runtime or release proof", () => {
     const state = signedFold();
-    const base = { state, signing: null, trust: null };
+    const base = { state, signing: null, trust: null, now_ms: Date.parse("2026-10-20T09:00:00Z") };
     const none = versionHtml({ ...base, running: null });
     expect(none).toContain("Check the image tag on the running scanner.");
     expect(none).not.toContain(".:");
@@ -175,6 +175,7 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     const state = signedFold();
     const config = {
       state,
+      now_ms: Date.parse("2026-10-20T09:00:00Z"),
       running: {
         version: "0.5.0",
         release_sha256: "a".repeat(64),
@@ -206,6 +207,16 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     const candidate = { ...newer, seq: 3, release_sha256: "d".repeat(64), channel: "candidate" as const };
     const stocked = { running: config.running, refused: [], releases: [adopted] };
     const html = versionHtml({ ...config, stocked });
+    const dated = (index_expires: string) =>
+      versionHtml({
+        ...config,
+        stocked: { ...stocked, index_expires, read_at_ms: Date.parse("2026-10-20T09:00:00Z") },
+      });
+    expect(html).not.toContain("data-index-end");
+    expect(dated("2027-03-25T21:49:56Z")).toContain("The signed release index ends on 25 Mar 2027, 21:49 UTC.");
+    expect(dated("2026-10-20T09:00:00Z")).toContain(
+      '<p class="warn" data-index-end>The signed release index ended on 20 Oct 2026, 09:00 UTC, so this install cannot move to another release.',
+    );
     for (const input of [
       config,
       { ...config, stocked: null },
@@ -314,9 +325,10 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     expect(scopeIdx).toBeGreaterThan(secIdx);
     expect(html).toContain('data-risk-tier="security"');
     expect(html).toContain("Security-critical");
-    expect(html).toContain("setting-change danger");
+    // Orange is a severity, so the badge is grey and "Change" is a normal button.
+    expect(html).not.toContain("setting-change danger");
     // Read-only by default: forms sit inside closed <details>
-    expect(html).toContain('<details class="param-change setting-change danger">');
+    expect(html).toContain('<details class="param-change setting-change">');
   });
 
   it("Settings supports section tabs (/settings?tab=watching|alerts|defend|people|licence|waits) keeping each view compact", async () => {
@@ -350,7 +362,9 @@ describe("ops ten-second hierarchy across Defend, Install, Health, Version, Para
     expect(alertsOnly).toContain('id="alerts"');
     expect(alertsOnly).not.toContain('id="watching"');
     expect(alertsOnly).not.toContain('id="people"');
-    expect(alertsOnly.length).toBeLessThan(full.length / 2);
+    // With no tab, Settings is an index of short lines and holds no form.
+    expect(full).toContain("data-settings-index");
+    expect(full).not.toContain("setting-rows");
 
     // Route integration check via harness
     const h = await consoleHarness();

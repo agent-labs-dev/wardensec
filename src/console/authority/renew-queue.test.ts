@@ -637,7 +637,7 @@ describe("sequential bulk renewal queue (verbatim landing)", () => {
     expect(resumedPending.status).toBe(200);
     expect(resumedPending.body).toContain("data-renew-continue");
     expect(resumedPending.body).toContain(
-      "3 already renewed on the ledger; continue with the remaining 4 expiring exceptions below.",
+      "3 already renewed in the signed record; continue with the remaining 4 expiring exceptions below.",
     );
     for (const seq of seqs.slice(0, 3)) {
       expect(resumedPending.body).not.toContain(`name="renew_seq" value="${seq}"`);
@@ -651,7 +651,7 @@ describe("sequential bulk renewal queue (verbatim landing)", () => {
     h.clock.now = new Date(L.t + 10_000);
     const resumedApplied = await h.get(ALICE, "/findings?state=suppressed");
     expect(resumedApplied.body).toContain(
-      "3 already renewed on the ledger; continue with the remaining 4 expiring exceptions below.",
+      "3 already renewed in the signed record; continue with the remaining 4 expiring exceptions below.",
     );
     for (const seq of seqs.slice(0, 3)) {
       expect(resumedApplied.body).not.toContain(`name="renew_seq" value="${seq}"`);
@@ -700,7 +700,7 @@ describe("sequential bulk renewal queue (verbatim landing)", () => {
     expect(after2.status).toBe(422);
     expect(after2.body).toContain("expires_too_long");
     expect(after2.body).toContain(`exception #${seqs[1]}`);
-    expect(after2.body).toContain("1 of 3 earlier renewals stay on the ledger");
+    expect(after2.body).toContain("1 of 3 earlier renewals stay in the signed record");
     expect(after2.body).toContain("remaining exceptions stay selectable on Findings");
     expect(extractSignerLinks(after2.body)).toHaveLength(0);
   });

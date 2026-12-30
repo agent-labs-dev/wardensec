@@ -4,10 +4,11 @@
 
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { PROOF_RECORD_NOTE } from "../../proof/wdp2/note.js";
-import type { AuthorityKind, KindClass } from "../kernel/body.js";
+import { type AuthorityKind, type KindClass, linkKindForClass } from "../kernel/body.js";
 import { canon } from "../kernel/canon.js";
 import type { LockRowId } from "../kernel/classes.js";
 import type { WarrantFacts } from "../kernel/describe.js";
+import { MANAGED_TEMPLATES } from "../kernel/describe-templates.js";
 import { TRUST_PATH_FILES } from "../kernel/kinds/release-adopt.js";
 import type { Json } from "../kernel/strictjson.js";
 
@@ -18,6 +19,13 @@ export const KEEPER_A = "k_01J9Q7AAAAAAAAAAAAAAAAAAAA";
 export const KEEPER_B = "k_01J9Q7BBBBBBBBBBBBBBBBBBBB";
 export const INSTALL_SHA256 = H("9");
 export const CREATED = "2026-10-03T12:00:00Z";
+
+/** The digest of a template this release ships. */
+export function templateSha(id: string): string {
+  const t = MANAGED_TEMPLATES.find((x) => x.id === id);
+  if (t === undefined) throw new Error(`no template ${id}`);
+  return t.sha256;
+}
 
 export function header(kind: AuthorityKind, floating = false): Record<string, Json> {
   return {
@@ -37,7 +45,13 @@ export function header(kind: AuthorityKind, floating = false): Record<string, Js
   };
 }
 
-export function bodyText(kind: AuthorityKind, own: Record<string, Json>, floating = false): string {
+// The link follows from the class: a body that signs its class (an `effect`) needs no word about it.
+const floats = (own: Record<string, Json>): boolean => {
+  const cls = (own.effect as { class?: KindClass } | undefined)?.class;
+  return cls !== undefined && cls !== "special" && linkKindForClass(cls) === "anchor";
+};
+
+export function bodyText(kind: AuthorityKind, own: Record<string, Json>, floating = floats(own)): string {
   return canon({ ...header(kind, floating), ...own });
 }
 
@@ -214,6 +228,13 @@ export function warrantCases(sha: (text: string) => string): WarrantCase[] {
     expires: "2026-11-02T12:00:00Z",
     effect: { class: "quiet.narrow", before_sha256: H("c"), after_sha256: H("d") },
   });
+  // Only a class more than one approver decides is ever approved, so the record approved is a wide suppression.
+  const wide = bodyText("suppress", {
+    target: { rule_id: "V-014b", fingerprint: H("1"), ahash: H("2"), max_severity: "high", finding_id: "f-7Hx2" },
+    reason: "Known batch job",
+    expires: "2026-11-02T12:00:00Z",
+    effect: QUIET_EFFECT,
+  });
   const accept = bodyText("keeper.accept", { ...ref(42, INVITE), credentials: [CLAIM_1, CLAIM_2] });
   const proofOrder = bodyText("proof.order", {
     note: PROOF_RECORD_NOTE,
@@ -299,7 +320,7 @@ export function warrantCases(sha: (text: string) => string): WarrantCase[] {
       "credential.freeze",
       bodyText("credential.freeze", { credential_id: "Y3JlZGVudGlhbC1vbmU", reason: "stolen" }, true),
       facts("standdown"),
-      "Freeze another approver's passkey for 72 hours; until then it can only take power away.",
+      "Freeze a passkey for 72 hours; until then it can only take power away.",
     ),
     c(
       "quorum.set",
@@ -560,12 +581,12 @@ export function warrantCases(sha: (text: string) => string): WarrantCase[] {
       "license.install",
       bodyText("license.install", { license: "WDL1.eyJ2IjoxfQ.c2lnbmF0dXJl" }, true),
       facts("restraint", { license_blocks: true }),
-      "Install a licence.",
+      "Install a license.",
     ),
     c(
       "approve",
       "approve",
-      bodyText("approve", ref(45, suppress)),
+      bodyText("approve", ref(45, wide)),
       facts("quiet", { quorum: 2, lock_row: "quiet" }),
       "Approve record 45.",
     ),
@@ -666,7 +687,7 @@ export function warrantCases(sha: (text: string) => string): WarrantCase[] {
       "defend.order",
       bodyText("defend.order", {
         subtype: "managed",
-        template: { id: "T3-escalation", version: 1, sha256: H("7"), release: "0.3.0-alpha.3" },
+        template: { id: "T3-escalation", version: 1, sha256: templateSha("T3-escalation"), release: "0.3.0-alpha.3" },
         scope: { accounts: ["123456789012"], regions: ["eu-central-1"] },
         exclude: { principals: ["arn:aws:iam::123456789012:role/ci-deploy"], paths: ["/deploy/"] },
         protect: ["AROAEXAMPLEPROTECT01"],
@@ -711,7 +732,7 @@ export function warrantCases(sha: (text: string) => string): WarrantCase[] {
         ],
       }),
       facts("loud"),
-      "Add a Pager email.",
+      "Set where the Watchdog sends alarms, notices and reports.",
     ),
     c(
       "witness.ack",

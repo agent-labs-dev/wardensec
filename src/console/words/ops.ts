@@ -23,7 +23,7 @@ export const HEALTH_SUMMARY_WORDS = Object.freeze({
 
 export const PIECES_SUMMARY_WORDS = Object.freeze({
   heading: "What Warden can do in your account",
-  lede: "Warden reads your AWS configuration and event logs, writes findings only to its own state bucket, leaves Defend off unless you deploy and sign for it, and sends telemetry nowhere outside your account.",
+  lede: "Read-only in your accounts. Findings stay in your state bucket, and Defend stays off until enabled and signed.",
   col_category: "Capability",
   col_scope: "What Warden does",
   reads_label: "What Warden reads",
@@ -61,7 +61,8 @@ export const VERSION_VERDICT_WORDS = Object.freeze({
     duration === undefined
       ? "Check the adoption delay when you review the upgrade."
       : `Root adoption delay: ${duration} after approval (any approver can cancel during the wait).`,
-  upgrade_rollback: "Rollback: cancel before the wait ends, or re-adopt the previous signed release.",
+  upgrade_rollback:
+    "Rollback: cancel before the wait ends. After it, return to the previous release if Available offers that here.",
   signing_fold: "Signing keys and trust details",
 });
 
@@ -76,7 +77,6 @@ export const PARAM_TIER_WORDS = Object.freeze({
 
 export const SETTINGS_TABS_WORDS = Object.freeze({
   aria_label: "Settings sections",
-  all: "All sections",
   watching: ACCOUNT_STATUS_WORDS.watching,
   alerts: "Alerts",
   defend: "Defend",
@@ -84,8 +84,4 @@ export const SETTINGS_TABS_WORDS = Object.freeze({
   licence: "License",
   waits: "Exceptions & Waits",
   agents: "Agents",
-  health_moved: "Live-event lag, read coverage, and cluster status moved to Install › Health.",
-  footprint_moved: "Running costs and optional feature recommendations live on Footprint.",
-  open_health: "Open Install › Health",
-  open_footprint: "Open Footprint",
 });

@@ -2,14 +2,18 @@
 import { sha256Hex } from "../../model/primitives.js";
 import type { TrailEvent } from "../event.js";
 import type { LaneWindow } from "../window.js";
-import { adminVerdict, trustVerdict } from "./lr-policy.js";
-import { hit, type LaneHit, type LaneRuleContext, succeeded, timeOf } from "./lr-shared.js";
+import { adminVerdict, type PolicyHolder, trustVerdict } from "./lr-policy.js";
+import { hit, IAM_NAME, type LaneHit, type LaneRuleContext, succeeded, timeOf } from "./lr-shared.js";
 
 const POLICY_ARN = /^arn:aws(?:-[a-z]+)*:iam::(?:aws|\d{12}):policy\/[\x21-\x7e]{1,1000}$/;
 const AWS_ADMIN =
   /^arn:aws(?:-[a-z]+)*:iam::aws:policy\/(?:AdministratorAccess|IAMFullAccess|PowerUserAccess|AdministratorAccess-Amplify|AdministratorAccess-AWSElasticBeanstalk)$/;
 const ATTACH: ReadonlySet<string> = new Set(["AttachUserPolicy", "AttachRolePolicy", "AttachGroupPolicy"]);
-const INLINE: ReadonlySet<string> = new Set(["PutUserPolicy", "PutRolePolicy", "PutGroupPolicy"]);
+const INLINE: ReadonlyMap<string, { readonly kind: "user" | "role" | "group"; readonly field: string }> = new Map([
+  ["PutUserPolicy", { kind: "user", field: "userName" }],
+  ["PutRolePolicy", { kind: "role", field: "roleName" }],
+  ["PutGroupPolicy", { kind: "group", field: "groupName" }],
+]);
 
 const VERSION_ID = /^v[1-9][0-9]{0,4}$/;
 
@@ -31,17 +35,21 @@ export function lr05(e: TrailEvent, w: LaneWindow, ctx: LaneRuleContext): readon
     if (active === "not_admin") return [];
     return [hit("LR-05", "high", e, active === "admin" ? "admin_customer_attached" : "unread_document")];
   }
-  if (INLINE.has(name)) {
-    const v = adminVerdict(rp?.structure("policyDocument"));
+  const inline = INLINE.get(name);
+  if (inline !== undefined) {
+    const on = rp?.shaped(IAM_NAME, inline.field) ?? null;
+    const holder: PolicyHolder | undefined =
+      on === null ? undefined : { kind: inline.kind, account: e.account, name: on };
+    const v = adminVerdict(rp?.structure("policyDocument"), holder);
     if (v === "admin") return [hit("LR-05", "high", e, "admin_inline")];
     return v === "unread" ? [hit("LR-05", "high", e, "unread_document")] : [];
   }
   if (name === "CreatePolicy" || name === "CreatePolicyVersion") {
-    const v = adminVerdict(rp?.structure("policyDocument"));
     const arn =
       name === "CreatePolicy"
         ? (e.responseElements?.shaped(POLICY_ARN, "policy", "arn") ?? null)
         : (rp?.shaped(POLICY_ARN, "policyArn") ?? null);
+    const v = adminVerdict(rp?.structure("policyDocument"), arn === null ? undefined : { kind: "policy", arn });
     const versionId =
       name === "CreatePolicy" ? "v1" : (e.responseElements?.shaped(VERSION_ID, "policyVersion", "versionId") ?? null);
     const isDefault =

@@ -11,10 +11,12 @@ import { DEMO_MODELS, demoUlid, distinctCheckWords } from "../src/console/__fixt
 import { unchip } from "../src/console/__fixtures__/names.js";
 import { listedRuleRow } from "../src/console/__fixtures__/rule-list.js";
 import { CASE_OPEN_S, FIRST_CALL_S, PLAN_READY_S } from "../src/console/__fixtures__/scenarios.js";
+import { everySection } from "../src/console/__fixtures__/settings-pages.js";
 import { NOW } from "../src/console/__fixtures__/signing.js";
 import { RAIL } from "../src/console/html.js";
 import { sentenceText } from "../src/console/model/cases.js";
 import { AGENTS_STATUS_WORDS, CHAT_STATE_WORDS, RECORD_WORDS } from "../src/console/model/live-state.js";
+import type { WardenState } from "../src/console/model/verdict.js";
 import { caseTitle } from "../src/console/pages/case.js";
 import { HEALTH_NOT_READ, healthChrome, validHealth } from "../src/console/pages/health.js";
 import { roleCall } from "../src/console/pages/settings/agents.js";
@@ -30,6 +32,7 @@ import { DEFEND_ACCESS_WORDS } from "../src/console/words/defend-access.js";
 import { DEFEND_CHOSEN_WORDS } from "../src/console/words/defend-setup.js";
 import { dumpViolations, plainViolations, remnantViolations, screenText } from "../src/console/words/plain.js";
 import { DEFEND_WORDS, LICENCE_WORDS, SETTINGS_PAGE } from "../src/console/words/settings.js";
+import { footWords } from "../src/console/words/verdict.js";
 import { parseInventory } from "../src/footprint/record.js";
 import { stateKeys, statePrefix } from "../src/model/manifest.js";
 import { postureFactsOf } from "../src/posture/facts.js";
@@ -65,6 +68,10 @@ async function get(c: LocalConsole, who: string, path: string): Promise<LocalRes
   const out = await c.serve({ method: "GET", url: path, headers: as(who), body: "" });
   return { ...out, body: String(out.body) };
 }
+
+/** Settings opens as an index now, so its section pages are read as one. */
+const settingsOf = (c: LocalConsole, who: string) =>
+  everySection({ get: (person: string, path: string) => get(c, person, path) }, who);
 
 /**
  * Install after the first signature, by the page that owns each part: health on Install itself, every reference
@@ -128,37 +135,43 @@ describe("the local console reads the board from the env it is given", { timeout
   });
 });
 
-// The chip beside Home's sentence: Under attack while the strip's case is live, else the calm chip's own words.
-function chipOf(html: string): string {
-  const attack = /<a class="pill health health-under-attack" data-rail-attack[^>]*>/.exec(html)?.[0];
-  if (attack !== undefined && !attack.includes(" hidden")) return "Under attack";
-  const calm = /<span class="rail-calm" data-rail-calm[^>]*>(.*?)<\/span><\/span>/s.exec(html)?.[1] ?? "";
-  return calm.replace(/<[^>]+>/g, "").trim();
+// The foot of the menu: an open attack on a line of its own, then Warden's own state.
+function footOf(html: string): { attack: string | null; state: string } {
+  const attack = /<a class="pill health health-under-attack" data-rail-attack([^>]*)>(.*?)<\/a>/.exec(html);
+  return {
+    attack: attack === null || attack[1]?.includes(" hidden") === true ? null : (attack[2] ?? ""),
+    state: screenText(/<a[^>]*data-rail-checks[^>]*>.*?<\/a>/s.exec(html)?.[0] ?? "").trim(),
+  };
 }
 
-describe("Home's sentence and the rail's chip (UX-HOME)", { timeout: 600_000 }, () => {
-  it.each([...LOCAL_SCENARIOS])("never disagree on Home in the %s scenario", async (scenario) => {
+describe("Home and the foot of the menu", { timeout: 600_000 }, () => {
+  it.each([...LOCAL_SCENARIOS])("say the same in the %s scenario", async (scenario) => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: scenario });
     const html = (await get(c, "alice", "/")).body;
-    const h1 = (/<main[^>]*>.*?<h1>(.*?)<\/h1>/s.exec(html)?.[1] ?? "").replace(/<[^>]+>/g, "").trim();
-    const chip = chipOf(html);
-    expect(chip, scenario).not.toBe("");
-    // Quiet on one side only when quiet on the other; before the first scan the chip is that wait's own pill.
-    expect(chip === "All quiet", `${scenario}: "${h1}" beside "${chip}"`).toBe(h1 === "All quiet.");
+    const title = screenText(/<main[^>]*>.*?<h1>(.*?)<\/h1>/s.exec(html)?.[1] ?? "").trim();
+    const foot = footOf(html);
+    const states = [...html.matchAll(/data-warden-state="([a-z-]+)"/g)].map((m) => m[1] as WardenState);
+    expect(states, scenario).toHaveLength(1);
+    const gaps = Number(/(\d+) gaps?$/.exec(foot.state)?.[1] ?? 0);
+    expect(foot.state, scenario).toBe(footWords(states[0] as WardenState, gaps));
+    // An attack stands in the title and in the menu, or in neither.
+    expect(foot.attack !== null, `${scenario}: "${title}" beside "${foot.attack}"`).toBe(
+      title.startsWith("Under attack"),
+    );
   });
 });
 
 describe("the local console", { timeout: 60_000 }, () => {
   it("shows every Settings section's rows with Change buttons, and /defend answers 200", async () => {
     const c = await localConsole({});
-    const settings = await get(c, "alice", "/settings");
+    const settings = await settingsOf(c, "alice");
     expect(settings.status).toBe(200);
     expect(settings.body).not.toContain("Cannot read the ledger");
     expect(settings.body).not.toContain(SETTINGS_PAGE.no_ledger);
     expect(settings.body).toContain('<details class="setting-change"');
     expect((await get(c, "alice", "/defend")).status).toBe(200);
-    expect((await get(c, "bob", "/settings")).body).toContain('<details class="setting-change"');
-    const viewer = await get(c, "viewer", "/settings");
+    expect((await settingsOf(c, "bob")).body).toContain('<details class="setting-change"');
+    const viewer = await settingsOf(c, "viewer");
     expect(viewer.status).toBe(200);
     expect(viewer.body).not.toContain('<details class="setting-change"');
   });
@@ -172,7 +185,7 @@ describe("the local console", { timeout: 60_000 }, () => {
 
   it("drafts a Change, signs it with the local signer, and the row shows who signed it", async () => {
     const c = await localConsole({});
-    const settings = await get(c, "alice", "/settings");
+    const settings = await settingsOf(c, "alice");
     // The demo's own signed settings (its sensitive buckets) already say who signed them; this change adds one more.
     const signedLines = (html: string) => html.match(/Signed by [^<]+ on /g)?.length ?? 0;
     const before = signedLines(settings.body);
@@ -192,7 +205,7 @@ describe("the local console", { timeout: 60_000 }, () => {
     const said = (/<main[\s\S]*?<\/main>/.exec(decided.body)?.[0] ?? "").replace(/<[^>]+>/g, " ");
     expect(decided.status, said.slice(0, 600)).toBe(200);
     expect(decided.body).toContain("The ledger writer wrote this decision at position");
-    const after = await get(c, "alice", "/settings");
+    const after = await settingsOf(c, "alice");
     expect(signedLines(after.body)).toBe(before + 1);
     // The viewer holds no key: the local signer refuses rather than sign as someone.
     expect((await post(c, "viewer", "/__local/warrant", { handoff: m?.[1] ?? "" })).status).toBe(403);
@@ -247,7 +260,7 @@ describe("the local console", { timeout: 60_000 }, () => {
   // fully visible on request; it still signs exactly the hand-off's bytes.
   it("describes the record in the kernel's words above the exact record", async () => {
     const c = await localConsole({});
-    const settings = await get(c, "alice", "/settings");
+    const settings = await settingsOf(c, "alice");
     const fields = { ...formFor(settings.body, "llm.enabled"), op: "set", v: "false", note: "Agents off." };
     const draft = await post(c, "alice", "/authority/policy.change/draft", fields);
     const m = /href="\/__local\/warrant#([A-Za-z0-9_-]+)"/.exec(draft.body);
@@ -282,7 +295,7 @@ describe("the local console's Defend demo agrees with itself", { timeout: 60_000
 
   it("verifies the demo deployment and shows the plans' kinds of action under its Defend licence", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" }, { wall: () => NOW.getTime() });
-    const settings = text((await get(c, "alice", "/settings")).body);
+    const settings = text((await settingsOf(c, "alice")).body);
     const defendSettings = settings.slice(
       settings.indexOf("Defend deployment"),
       settings.indexOf("Defend deployment") + 350,
@@ -303,7 +316,7 @@ describe("the local console's Defend demo agrees with itself", { timeout: 60_000
 
   it("keeps Defend off, and the licence Watch only, in the quiet scenario", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "quiet" });
-    const settings = text((await get(c, "alice", "/settings")).body);
+    const settings = text((await settingsOf(c, "alice")).body);
     // The quiet scenario reads an absent deployment and separately explains licence eligibility.
     expect(settings).toMatch(/Defend is not deployed.*Install service read CloudFormation at/);
     expect(settings).not.toContain(DEFEND_WORDS.off);
@@ -336,7 +349,7 @@ describe("the local console's demo licence", { timeout: 60_000 }, () => {
 
   it("shows the plan in Settings › Licence, and the kernel admits a louder and a quieter change", async () => {
     const c = await localConsole({});
-    const settings = await get(c, "alice", "/settings");
+    const settings = await settingsOf(c, "alice");
     const licence = /<section class="settings-section card" id="licence">([\s\S]*?)<\/section>/.exec(
       settings.body,
     )?.[1];
@@ -469,13 +482,13 @@ describe("the local console's rail walk", { timeout: 60_000 }, () => {
   });
 });
 
-// In the attack scenario Now shows the Proactive panel, Install and Defend carry
-// their cards. The way to a standing order is night watch on Settings › Defend, never from a case.
+// Install and Defend carry their cards, and Home keeps to the attack and to what to fix first.
+// The way to a standing order is night watch on Settings › Defend, never from a case.
 describe("the local console surfaces Footprint and Standing orders", { timeout: 60_000 }, () => {
-  it("shows the Proactive panel, both cards, and no case-started standing order", async () => {
+  it("shows both cards, the attack on Home, and no case-started standing order", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
     const now = (await get(c, "alice", "/")).body;
-    expect(now).toContain('data-sect="proactive"');
+    expect(now).toContain('data-sect="fix-first"');
     expect(now).not.toContain("Vulnerabilities: 3 to fix now");
     expect(screenText((await get(c, "alice", "/vulnerabilities")).body)).toContain("3 fix now");
     expect(await installPage(c, "alice", "/install/reference/footprint")).toContain("What Warden runs in your account");
@@ -584,12 +597,12 @@ describe("the local console's pages agree with each other", { timeout: 120_000 }
     }
   });
 
-  it("lists in Settings and in the Ledger, signed, the sensitive buckets Now counts", async () => {
+  it("lists in Settings and in the Ledger, signed, the sensitive buckets Install counts", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "quiet" });
-    const now = words(String((await get(c, "alice", "/")).body));
-    const of = Number(/object reads on \d+ of (\d+) sensitive buckets/i.exec(now)?.[1] ?? "0");
+    const install = words(String((await get(c, "alice", "/install")).body));
+    const of = Number(/object reads on \d+ of (\d+) sensitive buckets/i.exec(install)?.[1] ?? "0");
     expect(of).toBeGreaterThan(0);
-    const settings = words(String((await get(c, "alice", "/settings")).body));
+    const settings = words(String((await settingsOf(c, "alice")).body));
     const row = /Buckets that hold sensitive data (.*?) Signed by (\w+) on /.exec(settings);
     expect(row, "Settings names the buckets and who signed them").not.toBeNull();
     const listed = (row?.[1] ?? "").split(/, | and /).filter((b) => b.trim() !== "");
@@ -601,17 +614,13 @@ describe("the local console's pages agree with each other", { timeout: 120_000 }
 
   it("counts on Agents the routine alerts the newest run triaged", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "quiet" });
-    const now = words(String((await get(c, "alice", "/")).body));
     const agents = words(String((await get(c, "alice", "/agents")).body));
     const cleared = /Cleared (\d+) routine alerts/.exec(agents)?.[1];
     const newest = /triage: (\d+) items/.exec(agents)?.[1];
     expect(cleared).toBeDefined();
     expect(cleared).toBe(newest);
-    // The hunt's basis counts the accounts Now counts.
-    // The full scan's read, in the read model's words on the scope line.
-    const accounts = /Full scan [^.]* reads in (\d+) accounts/.exec(now)?.[1];
-    expect(accounts).toBeDefined();
-    expect(agents).toContain(`Checked ${accounts} accounts`);
+    // The hunt's basis counts the accounts of the estate, as Runs does.
+    expect(agents).toContain(`Checked ${DEMO_ESTATE_ACCOUNTS.length} accounts`);
   });
 
   // With Defend off nothing can be signed: Harden says to apply the fix yourself, so Needs you asks the same.
@@ -676,12 +685,13 @@ describe("the local console's rail health and case titles", { timeout: 60_000 },
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
     for (const path of ["/", "/cases", "/findings", "/install"]) {
       const page = (await get(c, "alice", path)).body;
-      expect(page, path).toContain(">Under attack</a>");
-      // The scan's age is said once, on the rail's summary line; a healthy fold adds no second status sentence.
-      expect(page, path).toMatch(/<span class="rail-scan" data-rail-scan>· full scan <span data-ago/);
+      expect(footOf(page), path).toEqual({ attack: "Active attack: 1 case", state: "Warden: working" });
+      // The scan's age is said once, on its own line in the menu's foot, and no second sentence tells a state.
+      expect(screenText(page).split("Last full scan 4 hours ago"), path).toHaveLength(2);
       expect(page, path).not.toContain('<span class="health-line">');
-      expect(page.match(/full scan <span data-ago/g), path).toHaveLength(1);
       expect(page, path).not.toContain("· scanned ");
+      // The attack holds events of the last minutes, so no page says there were none.
+      expect(page, path).not.toMatch(/No AWS events in the last hour|No live-event report in the last hour/);
       expect(page, path).not.toContain(HEALTH_NOT_READ);
     }
     const read = await c.harness.deps.health?.();
@@ -706,7 +716,7 @@ describe("the local console's rail health and case titles", { timeout: 60_000 },
     const page = (await get(c, "alice", `/c/${k.case_id}`)).body;
     expect(page).toContain(`<title>${escHtml(words)} · Warden AI</title>`);
     expect(unchip(page)).toContain(
-      `<span class="crumb"><a href="/cases">Cases</a><span class="sep">›</span><span data-case-crumb-name>${escHtml(words)}</span> <span class="muted mono">${k.case_id.slice(0, 8)}</span></span>`,
+      `<span class="crumb" title="Cases › ${escHtml(words)} ${k.case_id.slice(0, 8)}"><a href="/cases">Cases</a><span class="sep">›</span><span data-case-crumb-name>${escHtml(words)}</span> <span class="muted mono">${k.case_id.slice(0, 8)}</span></span>`,
     );
     const origin = k.actors.find((a) => a.role_in_case === "origin")?.kind ?? null;
     expect(unchip(page)).toContain(`<h1>${escHtml(NOW_ATTACK_WORDS.headline(origin, originKeyEnd(k.actors)))}</h1>`);
@@ -858,14 +868,14 @@ describe("the recorded attack scenario", { timeout: 180_000 }, () => {
     // W41: the attack's account is one the estate watches, with its alias; key ids end like real keys.
     const accounts = new Set((k?.actors ?? []).map((a) => a.account).filter((a) => a !== null));
     expect([...accounts]).toEqual(["123456789012"]);
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     expect(settings).toContain("prod-acct");
     for (const a of (k?.actors ?? []).filter((x) => x.kind === "access_key")) {
       expect(words([a.value]).slice(-5, -1)).not.toMatch(/EXAMPLE|SWARM|000/);
     }
   });
 
-  it("names one model per role that has one, the release's own, and shows hunt off while it runs rules-only (W07)", async () => {
+  it("names one model per role that has one, the release's own, and shows hunt off while it runs rules-only", async () => {
     const { c, snap } = await at();
     const agent = (await snap(0)).agent;
     expect(agent.why).toMatch(/hunt runs rules-only/);
@@ -909,7 +919,7 @@ describe("the recorded attack scenario", { timeout: 180_000 }, () => {
     expect(defend).toContain(`Promise: 95th percentile at most ${DETECT_TO_PLAN_PROMISE_S} s; met.`);
     expect(defend).not.toContain("over the promise");
     // What is left needs the person, so Home counts it and never says quiet.
-    expect(home).toMatch(/<h1>\d+ things? needs? you\.<\/h1>/);
+    expect(home).not.toMatch(/nothing needs you/i);
     expect(home).toContain(`${left} ${left === 1 ? "thing" : "things"} left for you`);
     // After containment the attacker's reach never grows: the second instance was refused, so the signing key stays
     // out of reach on every page.
@@ -979,7 +989,7 @@ describe("the recorded install is healthy", { timeout: 180_000 }, () => {
     // so the window says no plan ran and names the drills apart.
     expect(defend).toContain("No response plan recorded in the last 30 days. This card counts response plans only.");
     expect(defend).toMatch(/[0-9]+ test runs not counted\./);
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     expect(settings).not.toContain("What Defend holds now could not be read.");
   });
 });
@@ -987,15 +997,14 @@ describe("the recorded install is healthy", { timeout: 180_000 }, () => {
 // One estate: the board, Settings, Now and Runs count the same four accounts, every finding sits in
 // one of them, and the open count is one number everywhere.
 describe("the recording's one environment", { timeout: 180_000 }, () => {
-  it("counts the same four accounts on Settings, Now and Runs, each read by the last full scan", async () => {
+  it("counts the same four accounts on Settings and Runs, each read by the last full scan", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     // The full scan's read, in the read model's one sentence: the same accounts, regions and clusters on all three.
     const read = "of its reads in 4 accounts, 17 regions and 3 clusters";
     expect(settings).toContain(read);
     for (const a of DEMO_ESTATE_ACCOUNTS) expect(settings).toContain(`${a.alias} ${a.id}`);
     expect(settings).not.toMatch(/Not seen by the last full scan|read did not complete/);
-    expect(screenText((await get(c, "alice", "/")).body)).toContain(read);
     expect(screenText((await get(c, "alice", "/runs")).body)).toContain(read);
   });
 
@@ -1210,10 +1219,10 @@ describe("the admin pages agree with each other", { timeout: 180_000 }, () => {
   it("runs the release it adopted: nothing to adopt, and Bedrock's routed models are the allowed ones", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
     const install = screenText(await installPage(c, "alice", "/install/reference/version"));
-    expect(install).toContain("launcher matches the ledger");
+    expect(install).toContain("launcher matches the signed record");
     expect(install).not.toContain("Adopt this release");
     expect(install).not.toContain("not yet approved in the ledger");
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     for (const role of ["triage", "hunt"] as const) {
       expect(settings).toContain(DEMO_MODELS[role]);
       expect(agentModelChoices(role)).toContain(DEMO_MODELS[role]);
@@ -1222,7 +1231,7 @@ describe("the admin pages agree with each other", { timeout: 180_000 }, () => {
 
   it("names every control on Settings for a screen reader, and every id once", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "attack" });
-    const html = (await get(c, "alice", "/settings")).body.replace(/<script\b[\s\S]*?<\/script>/g, "");
+    const html = (await settingsOf(c, "alice")).body.replace(/<script\b[\s\S]*?<\/script>/g, "");
     const named = new Set([...html.matchAll(/<label[^>]*\bfor="([^"]+)"/g)].map((m) => m[1]));
     const labels = [...html.matchAll(/<label\b[^>]*>[\s\S]*?<\/label>/g)].map((l) => [
       l.index ?? 0,
@@ -1294,15 +1303,12 @@ describe("the admin pages agree with each other", { timeout: 180_000 }, () => {
 
 // Install's status line and the finding page, read as a buyer reads them in every demo story.
 describe("the local console's Install and finding pages say what Now says", { timeout: 120_000 }, () => {
-  it("names what Warden cannot see at the top of Install, as Now does, and never says nothing limits it", async () => {
+  it("names on Install what the last check could not see, and never says nothing limits it", async () => {
     for (const scenario of ["quiet", "suspected", "attack"]) {
       const c = await localConsole({ WARDEN_LOCAL_SCENARIO: scenario });
       const body = String((await get(c, "alice", "/install")).body);
-      const status = /<section[^>]*id="status"[^>]*>[\s\S]*?<\/section>/.exec(body)?.[0] ?? "";
-      const top = screenText(status);
-      expect(screenText(status.split("<details")[0] ?? ""), scenario).toContain(
-        "Warden cannot see: object reads on 2 of 3 sensitive buckets",
-      );
+      const top = screenText(body);
+      expect(top, scenario).toMatch(/(?:cannot|could not) see: object reads on 2 of 3 sensitive buckets/);
       expect(top, scenario).not.toContain("Nothing is limiting what Warden sees");
       expect(top, scenario).toContain("2 limits on what Warden sees: object reads on 2 of 3 sensitive buckets");
       expect(body, scenario).toContain('<a href="/#state">2 limits on what Warden sees</a>');
@@ -1398,23 +1404,20 @@ describe("the starting scenario", { timeout: 60_000 }, () => {
     const at = c.harness.clock.now.getTime();
     const since = new Date(at - 390_000).toISOString().slice(11, 16);
     const now = screenText((await get(c, "alice", "/")).body);
-    expect(now).toContain(
-      `Warden is starting: its first full scan has been running since ${since} UTC, for 6 min 30 s.`,
-    );
-    expect(now).toContain("Nothing is read in full yet");
-    expect(now).toContain("First scan running");
+    expect(now).toContain("Your first scan is running. Results come when it ends.");
+    expect(now).toContain(`Warden is starting. The first full scan began at ${since} UTC.`);
     const runs = screenText((await get(c, "alice", "/runs")).body);
     expect(runs).toContain("Running. What it finds and what it sends are written here when it ends.");
     expect(runs).not.toContain("Job");
     expect(runs).toContain("No change check has finished yet.");
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     expect(settings).toContain("Warden tried to fetch the advisory list once, at");
     expect(settings).toContain("With one approver, some changes wait before taking effect.");
     expect(settings).toContain("Nobody else reads the console.");
     expect(settings).toContain("License expires in 30 days");
     expect(screenText((await get(c, "alice", "/ledger")).body)).toContain("No record beyond your first signature.");
     expect(screenText((await get(c, "alice", "/findings")).body)).toContain(
-      "Warden's first full scan has been running",
+      `Your first scan is running. Findings appear when it ends. It started at ${since} UTC.`,
     );
     expect(screenText((await get(c, "alice", "/defend")).body)).toContain("Response plans signed today: 0 of 200.");
   });
@@ -1435,7 +1438,7 @@ describe("the starting scenario", { timeout: 60_000 }, () => {
       expect(page, path).not.toContain("Defend Off");
       expect(page, path).not.toContain("Defend is off");
     }
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     expect(settings).toContain(DEFEND_WORDS.not_yet);
     expect(settings).not.toContain(DEFEND_WORDS.off);
     // Now's starting band says nothing of Defend: neither on nor off.
@@ -1454,29 +1457,20 @@ describe("the starting scenario", { timeout: 60_000 }, () => {
   const NO_RECORD = RECORD_WORDS.no_scan;
   const NOT_QUIET = "That does not mean your accounts are quiet.";
   const noRecordOn = (path: string): string => (path === "/chat" ? CHAT_STATE_WORDS.no_record : NO_RECORD);
-  // The header's state beside the clock: the live-head element, which ends with the clock.
-  const head = (html: string) =>
-    screenText(/<span class="livehead[^"]*" data-livehead>[\s\S]*?<\/time><\/span>/.exec(html)?.[0] ?? "");
   const starting = (wall?: () => number) =>
     localConsole(
       { WARDEN_LOCAL_SCENARIO: "starting", WARDEN_LOCAL_STARTED_MIN: "6.5" },
       wall === undefined ? {} : { wall },
     );
 
-  it("says Starting in the header of every page that shows the header state, as Now does", async () => {
+  it("says at the foot of the menu, on every page, that Warden is starting", async () => {
     const c = await starting();
-    for (const path of ["/", "/posture", "/agents"]) {
-      const top = head((await get(c, "alice", path)).body);
-      expect(top, path).toContain("Starting");
-      expect(top, path).not.toContain(RECORD_WORDS.no_scan_word);
-    }
-    // Inverted: the cluster says no Job is active, so the run stopped: Risks and Agents say no full scan has finished.
+    for (const path of ["/", "/posture", "/agents"])
+      expect(footOf((await get(c, "alice", path)).body).state, path).toBe("Warden: starting");
+    // Inverted: the cluster says no Job is active, so the run stopped.
     c.harness.deps.kube = kubeStub(() => c.harness.clock.now);
-    for (const path of ["/posture", "/agents"]) {
-      const top = head((await get(c, "alice", path)).body);
-      expect(top, path).toContain(RECORD_WORDS.no_scan_word);
-      expect(top, path).not.toContain("Starting");
-    }
+    for (const path of ["/", "/posture", "/agents"])
+      expect(footOf((await get(c, "alice", path)).body).state, path).toBe("Warden: not watching");
   });
 
   it("says on Cases, Chat, Risks and Agents that the first scan is running and the page fills when it ends", async () => {
@@ -1535,16 +1529,12 @@ describe("the starting scenario", { timeout: 60_000 }, () => {
     expect(late).toContain('class="sub tile tile-look" data-tile-state="silent"');
   });
 
-  it("before the first full scan starts, says on the same pages that it has not started, with Now's header", async () => {
+  it("before the first full scan starts, says on the same pages that it has not started, and that Warden is starting", async () => {
     const c = await freshConsole({ defend: true });
     const said =
       "Warden's first full scan has not started yet. Nothing has been decided; this page fills in once it has run.";
-    const nowHead = head((await get(c, "alice", "/")).body);
-    for (const path of ["/posture", "/agents"]) {
-      const top = head((await get(c, "alice", path)).body);
-      expect(top, path).toBe(nowHead);
-      expect(top, path).not.toContain(RECORD_WORDS.no_scan_word);
-    }
+    for (const path of ["/", "/posture", "/agents"])
+      expect(footOf((await get(c, "alice", path)).body).state, path).toBe("Warden: starting");
     for (const path of ["/cases", "/chat", "/posture", "/agents"]) {
       const page = screenText((await get(c, "alice", path)).body);
       expect(page, path).toContain(said);
@@ -1566,8 +1556,8 @@ describe("the starting scenario", { timeout: 60_000 }, () => {
       started: new Date(at).toISOString(),
       trigger: "scheduled",
     });
-    for (const path of ["/posture", "/agents"])
-      expect(head((await get(c, "alice", path)).body)).toContain(RECORD_WORDS.no_scan_word);
+    for (const path of ["/", "/posture", "/agents"])
+      expect(footOf((await get(c, "alice", path)).body).state, path).toBe("Warden: not watching");
     for (const path of ["/cases", "/chat", "/posture", "/agents"]) {
       const page = screenText((await get(c, "alice", path)).body);
       expect(page, path).toContain(noRecordOn(path));
@@ -1596,21 +1586,23 @@ describe("the first-ended scenario", { timeout: 120_000 }, () => {
       new RegExp(`<a class="tile[^"]*"[^>]*><span class="tile-name">${name}</span>[\\s\\S]*?</a>`).exec(html)?.[0] ??
         "",
     );
-  const pill = (html: string) =>
-    screenText(/<a class="pill health[^"]*"[^>]*data-rail-status[^>]*>[\s\S]*?<\/a>/.exec(html)?.[0] ?? "");
+  // One check of the accounts did not finish in this demo. A check of Warden's own never changes that state.
+  const TWO_GAPS = "Warden: working, 2 gaps";
+  const pill = (html: string) => footOf(html).state;
 
   it("tells the scan that ended with its verdict on the rail, Now and Install, never as one Warden cannot judge", async () => {
     const c = await ended();
     const nowHtml = (await get(c, "alice", "/")).body;
-    expect(screenText(nowHtml)).toMatch(/Your (first|last) scan found/);
-    expect(pill(nowHtml)).not.toContain("Cannot tell");
+    expect(screenText(nowHtml)).toContain("Warden is working, with 2 gaps.");
+    expect(screenText(nowHtml)).toContain("See why and what to do");
+    expect(pill(nowHtml)).toBe(TWO_GAPS);
     const html = (await get(c, "alice", "/install")).body;
     const install = screenText(html);
     expect(install).not.toContain("Warden cannot tell yet whether it is watching");
     expect(install).not.toContain("No full scan has finished");
     expect(tile(html, "License")).toContain("OK");
     expect(tile(html, "Full run")).not.toContain("no data");
-    expect(pill(html)).not.toContain("Cannot tell");
+    expect(pill(html)).toBe(TWO_GAPS);
   });
 
   it("names the missing verdict of a scan that finished", async () => {
@@ -1620,10 +1612,10 @@ describe("the first-ended scenario", { timeout: 120_000 }, () => {
     expect(c.harness.bucket.objects.delete(stateKeys.telemetry(c.harness.state.scope, head.run_id))).toBe(true);
     const html = (await get(c, "alice", "/install")).body;
     const install = screenText(html);
-    expect(install).toContain(`Health verdict unavailable. The scan telemetry for run ${head.run_id}`);
+    expect(install).toContain(`Health result unavailable. The scan telemetry for run ${head.run_id}`);
     expect(install).toContain("is missing when the console checked at");
     expect(install).toContain("wardensec-verdict-read-failed");
-    expect(pill(html)).toContain("Needs attention");
+    expect(html).toMatch(/data-health-state="(?:unknown|alerts-reach-nobody)"/);
   });
 
   it("tells one Defend state on Now, Install and Defend once its verifier has reported", async () => {
@@ -1642,14 +1634,14 @@ describe("the first-ended scenario", { timeout: 120_000 }, () => {
       WARDEN_LOCAL_ENDED_SEC: "600",
     });
     const html = (await get(c, "alice", "/install")).body;
-    expect(pill(html)).not.toContain("Failing");
+    expect(pill(html)).toBe(TWO_GAPS);
     expect(tile(html, "Delivery")).not.toContain("Failing");
-    expect(screenText(html)).toContain("from before Defend's first self-check reported at");
+    expect(screenText(html)).toContain("from before Defend's first check at");
     expect(screenText((await get(c, "alice", "/defend")).body)).toContain("On. Defend's self-check reported this hour");
     // Inverted: with no report, the same reading is Defend's set-up.
     const set = await ended({ WARDEN_LOCAL_DEFEND_ALARM: "1", WARDEN_LOCAL_ENDED_SEC: "600" });
     const setHtml = (await get(set, "alice", "/install")).body;
-    expect(pill(setHtml)).not.toContain("Failing");
+    expect(pill(setHtml)).toBe(TWO_GAPS);
     expect(screenText(setHtml)).toContain("Defend is still being set up: when Warden read it at");
   });
 
@@ -1663,7 +1655,7 @@ describe("the first-ended scenario", { timeout: 120_000 }, () => {
     }
     const html = (await get(c, "alice", "/install")).body;
     expect(screenText(html)).toContain(
-      "Defend's verifier has reported; Warden's newest read found no healthy sweep yet. Each change check reads it again;",
+      "Defend's verifier has reported; Warden's newest read found no healthy check yet. Each change check reads it again;",
     );
     expect(tile(html, "Defend")).toContain("Not due yet");
     expect(screenText(html)).not.toMatch(/First: Defend/);
@@ -1695,7 +1687,7 @@ describe("the Agents page while the first full scan runs", { timeout: 60_000 }, 
   it("says of the agents what Settings says: allowed, and not yet known whether a model is granted", async () => {
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "starting", WARDEN_LOCAL_STARTED_MIN: "6.5" });
     const agents = screenText((await get(c, "alice", "/agents")).body);
-    const settings = screenText((await get(c, "alice", "/settings")).body);
+    const settings = screenText((await settingsOf(c, "alice")).body);
     const said = `${AGENTS_STATUS_WORDS.not_run_yet.head} ${AGENTS_STATUS_WORDS.not_run_yet.line}`;
     expect(settings).toContain(said);
     expect(agents).toContain(AGENTS_STATUS_WORDS.not_run_yet.head);
@@ -1718,13 +1710,13 @@ describe("the attack story whose case was suspected first", { timeout: 180_000 }
     }
     const now = screenText((await get(c, "alice", "/")).body);
     expect(now).toMatch(
-      /Attack in progress since \d\d:\d\d UTC, for [^(]+\(the case was opened \d\d:\d\d UTC as suspected\)/,
+      /Since \d\d:\d\d UTC, for [^(]+\(the case was opened \d\d:\d\d UTC as suspected\) Under attack:/,
     );
   });
 });
 
 describe("console UI polish: local fixtures", () => {
-  it("M1 (stale Home): a four-day-old record with stored state watching reads Not watching, Action needed and Health Cannot tell on the served Home", async () => {
+  it("a four-day-old record that says watching never reads as working on the served Home", async () => {
     const clock = { t: 0 };
     const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "quiet" }, { wall: () => NOW.getTime() + clock.t * 1000 });
     if (c.scenario === undefined) throw new Error("no scenario");
@@ -1741,11 +1733,9 @@ describe("console UI polish: local fixtures", () => {
     const live = c.harness.deps.live;
     c.harness.deps.live = { ...live, snapshot: async () => aged } as never;
     const home = await get(c, "alice", "/");
-    expect(home.body).toContain("Not watching");
-    expect(home.body).toContain("Action needed");
-    expect(home.body).not.toContain(">Working<");
-    expect(home.body).toContain("Health Cannot tell");
-    expect(home.body).not.toContain("Health OK");
+    expect(home.body).toContain('data-warden-state="unknown"');
+    expect(footOf(home.body).state).toBe("Warden: state unknown");
+    expect(home.body).not.toContain("Warden is working");
     c.harness.deps.live = live;
   });
 

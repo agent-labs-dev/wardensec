@@ -1,7 +1,7 @@
 // V-026: foundation-model access opened by a user with no model history, and the invocation log removed to hide the use
 // that follows (catalog aws CP-03; resource hijacking is T1496).
 import { IDENTITY, REGION, trailRecord } from "../estate.js";
-import type { Technique } from "../play.js";
+import { MATURE_DAYS, type Technique } from "../play.js";
 
 export const technique: Technique = {
   rule: "V-026",
@@ -34,9 +34,10 @@ export const technique: Technique = {
         );
       },
       expect: [
-        { rule: "V-026", title: "Foundation-model access opened by a principal with no model history" },
-        { rule: "V-026", title: "Model invocation logging or a guardrail removed" },
+        { rule: "V-026", title: "Foundation-model access opened by a principal with no model history", min: "high" },
+        { rule: "V-026", title: "Model invocation logging or a guardrail removed", min: "high" },
       ],
+      prior_days: MATURE_DAYS,
     },
   ],
 };

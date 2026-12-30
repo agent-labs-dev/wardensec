@@ -127,8 +127,8 @@ export const CONTRACT = {
   witness_codes: [],
   health: [],
   // the notary's two lines, through obsLine, holding the position, kind, class and refusal word, and on a refusal the
-  // fold's closed cause and each failed read's (or the record write's, with its position) name and code, never a key or
-  // message; and the console's warn line when the first signature is not drafted (refusal word, kernel word, field path, never a value) or its tag check was
+  // fold's closed cause and each failed read's (or the record write's, with its position) name and code, and on a landing
+  // whether the run history went unread, never a key or message; and the console's warn line when the first signature is not drafted (refusal word, kernel word, field path, never a value) or its tag check was
   // skipped; and the console's one warn line when a decide never reached the ledger writer, holding the host, the error class, the transport's failure word, the egress
   // proxy's status and the elapsed ms, and for an error that is not a transport error its class from a fixed list, a keyed
   // digest of the message of a class whose text is fixed, the name of its cause from a closed list, the AWS error's kind, status, code and request id, and a Warden error's code; never a

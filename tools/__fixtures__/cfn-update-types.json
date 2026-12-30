@@ -18,9 +18,13 @@
     "AWS::EC2::VPCEndpoint": {
       "SecurityGroupIds": "Mutable"
     },
+    "AWS::ECS::Service": {
+      "DeploymentConfiguration": "Mutable"
+    },
     "AWS::ECS::TaskDefinition": {
       "ContainerDefinitions": "Immutable",
-      "ExecutionRoleArn": "Immutable"
+      "ExecutionRoleArn": "Immutable",
+      "Memory": "Immutable"
     },
     "AWS::ElasticLoadBalancingV2::Listener": {
       "ListenerAttributes": "Mutable",
@@ -69,6 +73,9 @@
       "Tags": "Mutable",
       "DeletionProtectionEnabled": "Mutable"
     },
+    "AWS::Logs::MetricFilter": {
+      "FilterPattern": "Mutable"
+    },
     "AWS::S3::Bucket": {
       "BucketEncryption": "Mutable",
       "LifecycleConfiguration": "Mutable"
@@ -78,6 +85,9 @@
     },
     "AWS::SecretsManager::ResourcePolicy": {
       "ResourcePolicy": "Mutable"
+    },
+    "AWS::SNS::Subscription": {
+      "FilterPolicy": "Mutable"
     },
     "AWS::SNS::Topic": {
       "Tags": "Mutable"

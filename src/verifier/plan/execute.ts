@@ -19,7 +19,10 @@
 //   with that tranche's confirmation) or `already` (the hand's exact read shows the effect in place). None of these
 //   writes a cursor, so the undo ledger holds nothing to undo for them. `target_gone` counts as contained only when no
 //   paired step (one serving the same actor) failed. Transient errors are retried with jittered backoff within one
-//   60-second budget per step (retry.ts); the wait is recorded on the outcome as `throttle_ms`.
+//   60-second budget per step (retry.ts); the wait is recorded on the outcome as `throttle_ms`. A step left in flight
+//   has no outcome yet, so its wait goes on a `trail_throttled` entry (`params.throttle_ms`), which decides nothing and
+//   which recovery copies to the outcome. When the wait ended before the step had a session, that entry's call is the
+//   step's first and its session is `noSession`. A run that crashed mid-retry leaves none.
 // - **Attacker churn.** What a case actor changed after T0, or nobody can attribute yet, never stops a step:
 //   it runs, its outcome carries the churn codes (`churn`), and `attackerChurn` raises PLAN_ATTACKER_CHURN before the
 //   step's first write. A step settled by crash recovery carries no codes; the finding was raised before it started.
@@ -56,7 +59,7 @@ import {
   type PlanStepWhy,
   type PlanStop,
 } from "../parse.js";
-import { itemViews, type ReconcileContext, runItem } from "../reconcile.js";
+import { type CallDraft, itemViews, type ReconcileContext, runItem } from "../reconcile.js";
 import { type RevertContext, revertNow } from "../revert.js";
 import type { SweepContext, Step as SweepStep } from "../sweep.js";
 import { planHashOf } from "./challenge.js";
@@ -77,9 +80,10 @@ export const MAX_IN_FLIGHT = 4;
 /** "Undo this plan" is critical and waits the solo hold of AM 4.2 for a bulk revert: 30 minutes. */
 export const UNDO_PLAN_HOLD_S = 30 * 60;
 export interface PlanPorts extends PrecheckPorts {
-  /** The retry policy's sleep and jitter source (retry.ts); the clock is the context's `now`. */
+  /** The retry policy's sleep, jitter source and monotonic clock (retry.ts); the wall clock is the context's `now`. */
   sleep(ms: number): Promise<void>;
   random(): number;
+  monotonic?(): number;
   /** A stop beyond the ledger's own pause: tamper, and "paused" while Defend is paused (a keeper's pause, the recovery
    * pause, a signed removal in force) or not on; null to go on. */
   stop(): PlanStop | null;
@@ -214,6 +218,32 @@ export function throttleWaits(entries: readonly DefendEntry[], plan_hash: string
   return out;
 }
 
+/**
+ * The session of a call that never got one. An entry's call must carry a session, so this one says it is none: a zero
+ * key AWS never issues, already expired, in a mode that writes nothing. No intent carries it, so it vouches for no call.
+ */
+function noSession(plan_hash: string, account: string, now: number): Obj {
+  return {
+    role_arn: `arn:aws:iam::${account}:role/none`,
+    session_name: `wd-o-${plan_hash.slice(0, 32)}`,
+    source_identity: `wd-defend-${plan_hash.slice(0, 32)}`,
+    access_key_id: `ASIA${"0".repeat(16)}`,
+    mode: "observe",
+    expires: formatUtcSeconds(wholeSecond(now)),
+  };
+}
+
+/** The throttle wait a step's own run left when it ended in flight, milliseconds; 0 when it left none. */
+function waitLeft(entries: readonly DefendEntry[], plan_hash: string, n: number): number {
+  for (const e of entries) {
+    const call = e.call as Obj | undefined;
+    if (e.kind !== "trail_throttled" || e.act_hash !== plan_hash || call?.item !== n) continue;
+    const ms = (call.params as Obj).throttle_ms;
+    if (typeof ms === "number") return ms;
+  }
+  return 0;
+}
+
 // ---- Execution.
 
 class Run {
@@ -295,7 +325,11 @@ class Run {
   #settled(n: number, view: ReturnType<typeof itemViews>[number] | undefined): PlanStepOutcome | null {
     if (view?.readBack) return view.verified ? "applied" : "not_confirmed";
     if (view?.failed) return "failed";
-    return this.#ctx.ledger.state.active.has(`${plan12(this.#x.plan_hash)}.${n}`) ? null : "not_confirmed";
+    // Its undo was given up on: what is left in place is a person's, and the plan does not wait for it.
+    if (view?.cleanupFailed) return "not_confirmed";
+    const live = this.#ctx.ledger.state.active.has(`${plan12(this.#x.plan_hash)}.${n}`);
+    if (!live && view?.fwd.size === 0) return "not_started"; // ended before its first call
+    return live ? null : "not_confirmed";
   }
 
   /** Recovery: writes the outcome of every started step reconciliation has brought to rest. */
@@ -311,7 +345,9 @@ class Run {
       const s = this.#settled(n, views.get(n));
       if (s === null) continue;
       const code = s === "failed" ? views.get(n)?.error : null;
-      if (!(await this.#outcome(n, s, undefined, code))) return;
+      const undone = planUndoAccepted(this.#log, this.#x.plan_hash) ? "undo_approved" : null;
+      const why = s === "not_started" ? (undone ?? this.#stop() ?? "not_allowed") : undefined;
+      if (!(await this.#outcome(n, s, why, code, waitLeft(this.#log, this.#x.plan_hash, n)))) return;
     }
   }
 
@@ -377,7 +413,8 @@ class Run {
           return;
         }
         if (!this.#ctx.mayStartEffect()) return; // the gate shut: the rest wait for the next sweep
-        const retry = new StepRetry({ now: this.#ctx.now, sleep: this.#sleep, random: this.#random });
+        const monotonic = () => this.#ctx.ports.monotonic?.() ?? 0;
+        const retry = new StepRetry({ now: this.#ctx.now, monotonic, sleep: this.#sleep, random: this.#random });
         const hands = retryingHands(this.#ctx.hands, retry, createdRecently(step, this.#ctx.now()));
         const check: Precheck = await precheck({
           plan_hash: this.#x.plan_hash,
@@ -438,7 +475,7 @@ class Run {
   readonly #random = (): number => this.#ctx.ports.random();
 
   async #start(step: Step, hands: PlanContext["hands"], retry: StepRetry): Promise<boolean> {
-    const at = this.#ctx.now();
+    const at = retry.startBox();
     const cursor = await this.#ctx.ledger.append({
       kind: "plan_cursor",
       act_hash: this.#x.plan_hash,
@@ -465,10 +502,22 @@ class Run {
     const view = itemViews([cursor.entry], new Set([key]))[0];
     const done = (async (): Promise<void> => {
       if (view === undefined) return;
-      const r = await runItem({ ...this.#ctx, hands }, view).catch(() => "stop" as const);
-      if (r !== "go") return; // in flight: reconciliation continues it, recovery settles it
-      const s = this.#settled(step.n, view);
-      if (s !== null) await this.#outcome(step.n, s, undefined, s === "failed" ? view.error : null, retry.waited_ms);
+      // The step's clock is its box's: a wall clock set back opens no session and writes no intent after the box.
+      const r = await runItem({ ...this.#ctx, hands, now: () => retry.boxNow() }, view).catch(() => "stop" as const);
+      const s = r === "go" ? this.#settled(step.n, view) : null;
+      const why = s === "not_started" ? (this.#stop() ?? "not_allowed") : undefined;
+      if (s !== null) await this.#outcome(step.n, s, why, s === "failed" ? view.error : null, retry.waited_ms);
+      // In flight: reconciliation continues it, and recovery settles it with the wait left here.
+      else if (retry.waited_ms > 0) {
+        const params = { throttle_ms: Math.round(retry.waited_ms) };
+        const first = view.forward[0] as CallDraft;
+        const call = view.last ?? { ...first, session: noSession(this.#x.plan_hash, first.account, this.#ctx.now()) };
+        await this.#append({
+          kind: "trail_throttled",
+          act_hash: this.#x.plan_hash,
+          call: { ...call, params },
+        });
+      }
     })().finally(() => this.#flying.delete(step.n));
     this.#flying.set(step.n, { target: step.binding.target_identity, done });
     return true;

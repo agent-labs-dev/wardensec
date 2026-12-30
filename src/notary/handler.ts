@@ -17,13 +17,14 @@ import { foundingTranscript } from "../authority/kernel/founding-transcript.js";
 //      above the head.
 //   4. Admit (admit.ts): the fold over the listing plus this record must accept it at that position. Else the caller
 //      gets the fold's word and nothing is written; that includes a record refused only for license.
-//   5. PutObject with If-None-Match: *. On a lost race it refolds: a floating record is retried once, an exact one
-//      gets 409.
+//   5. Check the time left to sign_by again, then PutObject with If-None-Match: *. On a lost race it refolds: a
+//      floating record is retried once, an exact one gets 409.
 //
 // Every outcome is one `authority.record.landed` or `authority.record.refused` line through obsLine, holding the
-// position, the kind, the class, the refusal word and its closed cause and failed reads, and one count, `NotaryWritten` or `NotaryRefused`, as an
-// embedded metric with no dimension (dashboards and the one presence alarm read them, nothing else). Storage
-// failures answer `unavailable` and are not counted as refusals: the alarm says someone is feeding the notary junk.
+// position, the kind, the class, the refusal word and its closed cause and failed reads, and one count, `NotaryWritten`
+// or `NotaryRefused`, as an embedded metric with no dimension (dashboards and the one presence alarm read them, nothing
+// else). A record that landed while the run history could not be read says so (`run_facts: "unread"`): no first week was
+// proven, so it waits its normal time. Storage failures answer `unavailable` and are not counted as refusals: the alarm says someone is feeding the notary junk.
 //
 // The notary is a gate, not an authority: every reader folds for itself. It imports no package.
 
@@ -36,9 +37,11 @@ import {
   type KindClass,
   MAX_SEQ,
   readBody,
+  WINDOW_BEFORE_CREATED_MS,
 } from "../authority/kernel/body.js";
-import type { Now } from "../authority/kernel/clock.js";
+import { type Now, parseUtcSeconds } from "../authority/kernel/clock.js";
 import type { FoldDegradedCause, FoldState, FoldTrust } from "../authority/kernel/fold.js";
+import { vetoCounts } from "../authority/kernel/locks.js";
 import { readErrorCode } from "../authority/kernel/read.js";
 import {
   type AuthorityRecord,
@@ -64,11 +67,12 @@ import { INSTALL_ID_SHAPE } from "../install/hub-names.js";
 import { type EmfMethod, emfLine } from "../obs/emf.js";
 import { logId } from "../obs/fields.js";
 import { type ObsLine, obsLine, writeLine } from "../obs/line.js";
+import { readStockedFacts } from "../release/text.js";
 import { admit, type NotaryRefusal } from "./admit.js";
 import { DOOR_KINDS, doorAddress, doorBytes, doorKey } from "./door-address.js";
 import { drainMailbox } from "./drain.js";
 import { OPENING_KINDS, openingBytes, proveSeal } from "./opening.js";
-import { occupiedPositions, place, storedBytes } from "./place.js";
+import { MIN_SIGN_BY_LEFT_MS, occupiedPositions, place, storedBytes } from "./place.js";
 import { type PublicationState, publicationReference, readPublicationState } from "./publication-state.js";
 import {
   awsStore,
@@ -76,6 +80,7 @@ import {
   foldInputOf,
   type LedgerRead,
   type NotaryStore,
+  type PutOutcome,
   type ReadMiss,
   type StoreConfig,
 } from "./store.js";
@@ -139,8 +144,11 @@ export interface RefusalWhy {
   readonly seq?: number;
 }
 
-/** What one landing comes to, with the class the fold gave a landed record and why a refusal came (log only). */
-export type Outcome = (Landed & { readonly cls: KindClass | null }) | (Refused & { readonly why?: RefusalWhy });
+/** What one landing comes to, with what only the log line says: the class the fold gave a landed record and whether the
+ *  run history went unread, or why a refusal came. */
+export type Outcome =
+  | (Landed & { readonly cls: KindClass | null; readonly run_facts?: "unread" })
+  | (Refused & { readonly why?: RefusalWhy });
 
 /** An envelope that passed step 1, with its body header. */
 export interface Checked {
@@ -168,8 +176,19 @@ function refusal(reason: NotaryRefusal): Refused {
   return { status: STATUS[reason] ?? 422, outcome: "refused", reason };
 }
 
-// Step 1: everything that can be refused without reading storage.
-export function precheck(raw: string, config: NotaryConfig): Checked | NotaryRefusal {
+/** How far ahead of the notary's clock a submitted record may be dated; the signer page refuses past the same. */
+export const MAX_AHEAD_MS = 60_000;
+
+// Whether a write begun at `nowMs` still lands inside the record's signing window.
+function timeLeft(header: BodyHeader, nowMs: number): boolean {
+  const signBy = parseUtcSeconds(header.sign_by);
+  return signBy !== null && signBy - nowMs >= MIN_SIGN_BY_LEFT_MS;
+}
+
+// Step 1: everything that can be refused without reading storage. A record dated ahead of the notary's clock is
+// refused here, before any fold: a genuine signature held back and handed in after a later one would otherwise read as
+// a copy of the key.
+export function precheck(raw: string, config: NotaryConfig, nowMs: number): Checked | NotaryRefusal {
   if (typeof raw !== "string") return "bad_request";
   if (raw.length > MAX_GENESIS_RECORD_BYTES) return "too_large";
   const bytes = Buffer.from(raw, "utf8");
@@ -182,6 +201,9 @@ export function precheck(raw: string, config: NotaryConfig): Checked | NotaryRef
   if (h.instance_id !== config.instance_id) return "foreign_instance";
   if (h.hub_account_id !== config.hub_account_id) return "foreign_account";
   if (h.generation !== config.generation) return "wrong_generation";
+  const created = parseUtcSeconds(h.created);
+  if (created === null || created > nowMs + MAX_AHEAD_MS) return "outside_window";
+  if (!timeLeft(h, nowMs)) return "outside_window";
   // Stored with the widest position it could take, it must still fit its kind's cap.
   if (storedBytes(env.record, MAX_SEQ).length > sizeCapFor(h.kind)) return "too_large";
   return {
@@ -249,21 +271,72 @@ function facts(c: NotaryConfig, trust: FoldTrust): FoldFacts {
   return { bucket: c.bucket, generation: c.generation, sts_account_id: c.hub_account_id, trust };
 }
 
-function newlyDistrusted(before: FoldState, after: FoldState): boolean {
-  const liveBefore = new Set<string>();
+// Whether the trial distrusts a live key on evidence worth keeping. A record may be dated up to WINDOW_BEFORE_CREATED_MS
+// after the moment it was made, so one dated within that of the key's last use may only be an honest signature handed in
+// out of order: it is refused and nothing is written. A copy of the key used later than that is recorded.
+function provesClone(before: FoldState, after: FoldState, created: number): boolean {
+  const marks = new Map<string, number>();
   for (const k of before.roster.keepers) {
-    for (const c of k.credentials) if (c.state === "live") liveBefore.add(c.credential_id);
+    for (const c of k.credentials) if (c.state === "live") marks.set(c.credential_id, c.mark.last_counter_at);
   }
-  for (const k of after.roster.keepers) {
-    for (const c of k.credentials) {
-      if (c.state === "distrusted" && liveBefore.has(c.credential_id)) return true;
-    }
-  }
-  return false;
+  return after.roster.keepers.some((k) =>
+    k.credentials.some((c) => {
+      const mark = c.state === "distrusted" ? marks.get(c.credential_id) : undefined;
+      return mark !== undefined && created - mark > WINDOW_BEFORE_CREATED_MS;
+    }),
+  );
 }
 
-/** Steps 2 to 5 for one checked envelope. Logs and counts nothing: the caller does. */
-export async function land(deps: NotaryDeps, checked: Checked, confirmation?: string): Promise<Outcome> {
+// A cancel the fold would accept and never count (vetoCounts): signed by the approver a removal removes, or with a
+// passkey the record revokes. It is refused at the door, so nobody is told a change was canceled that still happens.
+function vetoIsVain(state: FoldState, checked: Checked): boolean {
+  if (checked.header.kind !== "veto") return false;
+  const veto = readBody(checked.record.body_c14n);
+  if (!veto.ok || typeof veto.body.ref_body_c14n !== "string") return false;
+  const target = readBody(veto.body.ref_body_c14n);
+  if (!target.ok) return false;
+  const waiting = state.decisions.find((d) => d.body_sha256 === sha256Hex(veto.body.ref_body_c14n as string));
+  const signer = checked.record.sig?.credential_id;
+  if (waiting === undefined || signer === undefined) return false;
+  const revoked = target.header.kind === "credential.revoke" ? target.body.credential_id : undefined;
+  return !vetoCounts({
+    kind: waiting.kind,
+    cls: waiting.cls,
+    signer_keeper: checked.header.actor,
+    signer_credential: signer,
+    subject: waiting.subject,
+    revokes: typeof revoked === "string" ? [revoked] : [],
+  });
+}
+
+// Whether an adoption's version is the one its release.txt names. The hash decides what runs, but the version is what a
+// person reads, so an older genuine release under a newer name is refused. A release this bucket does not hold is left
+// to the fold, which makes it wait the longest.
+async function adoptsItsVersion(deps: NotaryDeps, checked: Checked): Promise<boolean> {
+  if (checked.header.kind !== "release.adopt" || deps.releaseObjects === undefined) return true;
+  const read = readBody(checked.record.body_c14n);
+  if (!read.ok) return true;
+  const { version, release_sha256 } = read.body;
+  if (typeof version !== "string" || typeof release_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(release_sha256))
+    return true;
+  const key = `sha256/${release_sha256}`;
+  const bytes = deps.releaseCache?.get(key) ?? (await deps.releaseObjects.get(key));
+  if (bytes === null) return true;
+  const text = readStockedFacts(bytes, release_sha256);
+  if (!text.ok) throw new Error("the release text is unreadable");
+  return text.facts.release.replace(/^v/, "") === version.replace(/^v/, "");
+}
+
+/**
+ * Steps 2 to 5 for one checked envelope. Logs and counts nothing: the caller does. `direct` is a submission, whose
+ * signer is waiting for the answer; a mailbox record was already folded by every reader and is only copied.
+ */
+export async function land(
+  deps: NotaryDeps,
+  checked: Checked,
+  confirmation?: string,
+  direct = false,
+): Promise<Outcome> {
   if (checked.header.kind === "regenesis") return refusal("not_accepted");
   const transcript = checked.header.kind === "genesis" ? foundingTranscript(checked.record) : null;
   if (
@@ -273,6 +346,9 @@ export async function land(deps: NotaryDeps, checked: Checked, confirmation?: st
   )
     return refusal("bad_request");
   const exact = checked.header.link !== null && "prev" in checked.header.link;
+  // The step 1 check is old by the time a write begins: the reads and the fold came between. A mailbox record is judged
+  // by the time the mailbox dated it, so its copy may land later.
+  const inTime = (): boolean => !direct || timeLeft(checked.header, deps.now());
   for (let attempt = 0; attempt < 2; attempt++) {
     const folded = await readAndFold(deps);
     if ("unread" in folded)
@@ -282,6 +358,17 @@ export async function land(deps: NotaryDeps, checked: Checked, confirmation?: st
         ...(folded.evidence ? { evidence: folded.evidence } : {}),
       };
     const { read, state, now, facts: f } = folded;
+    if (direct) {
+      if (vetoIsVain(state, checked)) return refusal("not_vetoable");
+      try {
+        if (!(await adoptsItsVersion(deps, checked))) return refusal("bad_body");
+      } catch (e) {
+        return {
+          ...refusal("unavailable"),
+          why: { misses: [{ read: "release_facts", code: readErrorCode(e) }] },
+        };
+      }
+    }
     const at = place(state.head, occupiedPositions(read.hub ?? []), checked.header.link);
     if (!at.ok) return refusal(at.reason);
     const stored = storedBytes(checked.record, at.seq);
@@ -292,14 +379,14 @@ export async function land(deps: NotaryDeps, checked: Checked, confirmation?: st
       // When a cryptographically-verified signature proves a hardware/device-bound key was cloned, persist the
       // refused evidence record write-once at its position so every reader's fold distrusts the credential and raises
       // KEEPER_KEY_CLONED. Only triggered when a live credential newly transitions to distrusted, so repeat
-      // submissions cannot write additional objects.
+      // submissions cannot write additional objects, and never inside the skew window (provesClone).
       if (
         (verdict.reason === "key_cloned" || verdict.reason === "bad_cosig") &&
-        newlyDistrusted(state, verdict.state)
+        provesClone(state, verdict.state, parseUtcSeconds(checked.header.created) ?? 0)
       ) {
-        let written: "written" | "taken";
+        let written: PutOutcome;
         try {
-          written = await deps.store.put(recordKey(at.seq), stored);
+          written = await deps.store.put(recordKey(at.seq), stored, inTime);
         } catch (e) {
           const code = readErrorCode(e);
           return {
@@ -308,15 +395,16 @@ export async function land(deps: NotaryDeps, checked: Checked, confirmation?: st
             why: { misses: [{ read: "store_put", code }], seq: at.seq },
           };
         }
+        if (written === "late") return refusal("outside_window");
         if (written === "taken") continue;
         return refusal(verdict.reason);
       }
       if (verdict.reason !== "degraded") return refusal(verdict.reason);
       return { ...refusal("degraded"), why: { cause: verdict.cause, misses: read.misses ?? [] } };
     }
-    let outcome: "written" | "taken";
+    let outcome: PutOutcome;
     try {
-      outcome = await deps.store.put(recordKey(at.seq), stored);
+      outcome = await deps.store.put(recordKey(at.seq), stored, inTime);
     } catch (e) {
       const code = readErrorCode(e);
       return {
@@ -332,8 +420,10 @@ export async function land(deps: NotaryDeps, checked: Checked, confirmation?: st
         seq: at.seq,
         record_hash: verdict.record_hash,
         cls: classOf(verdict.state, checked.record, checked.header.kind),
+        ...(read.run_facts === null ? { run_facts: "unread" as const } : {}),
       };
     }
+    if (outcome === "late") return refusal("outside_window");
     // Someone else took the key: refold. An exact record must be re-signed against the new head.
     if (exact) return refusal("re_sign");
   }
@@ -357,7 +447,12 @@ function whyFields(why: RefusalWhy | undefined) {
 /** Logs and counts one outcome. Only codes, positions and closed words are written. */
 export function record(deps: Pick<NotaryDeps, "log" | "metric">, kind: AuthorityKind | null, answer: Outcome): void {
   if (answer.outcome === "landed") {
-    deps.log.info("authority.record.landed", { seq: answer.seq, kind, class: answer.cls });
+    deps.log.info("authority.record.landed", {
+      seq: answer.seq,
+      kind,
+      class: answer.cls,
+      ...(answer.run_facts === undefined ? {} : { run_facts: answer.run_facts }),
+    });
     deps.metric(NOTARY_WRITTEN, 1);
     return;
   }
@@ -407,14 +502,14 @@ async function storeDoor(deps: NotaryDeps, checked: Checked, bytes: Uint8Array):
 }
 
 async function submit(deps: NotaryDeps, raw: unknown, door?: unknown, confirmation?: string): Promise<NotaryAnswer> {
-  const checked = typeof raw === "string" ? precheck(raw, deps.config) : "bad_request";
+  const checked = typeof raw === "string" ? precheck(raw, deps.config, deps.now()) : "bad_request";
   const address = doorOf(door, checked);
   if (typeof checked === "string" || address === "bad") {
     const answer = refusal(typeof checked === "string" ? checked : "bad_request");
     record(deps, typeof checked === "string" ? null : checked.header.kind, answer);
     return answer;
   }
-  const answer = await land(deps, checked, confirmation);
+  const answer = await land(deps, checked, confirmation, true);
   record(deps, checked.header.kind, answer);
   if (answer.outcome === "landed") {
     if (address !== null) await storeDoor(deps, checked, address);

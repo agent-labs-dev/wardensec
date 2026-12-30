@@ -269,7 +269,7 @@ describe("the dry run button and its act (browser)", () => {
     expect(real.outcome).toBe("held");
     expect(judge(body, [a], r, [confirmOf(a, created + MIN)]).outcome).toBe("passed");
     // Its e-mail says TEST RUN and never ACTED, and names no box end.
-    const mail = pagerMail({ kind: "accepted", body_c14n: canon(body) }, { console_origin: "https://c.example.com" });
+    const mail = pagerMail({ kind: "accepted", body_c14n: canon(body) }, {});
     expect(mail.text.split("\n")[0]).toBe("TEST RUN");
     expect(mail.subject).toBe(`Warden TEST RUN ${act12(hash)}`);
     expect(mail.text).not.toContain("ACTED");
@@ -321,7 +321,7 @@ describe("the terminal dry run (second_path: terminal)", () => {
     // The verifier: a passkey alone waits; a terminal signature by the second keeper passes the drill.
     expect(judge(body, [a], r).outcome).toBe("pending_quorum");
     expect(judge(body, [a, t], r).outcome).toBe("passed");
-    const mail = pagerMail({ kind: "accepted", body_c14n: canon(body) }, { console_origin: "https://c.example.com" });
+    const mail = pagerMail({ kind: "accepted", body_c14n: canon(body) }, {});
     expect(mail.text.split("\n")[0]).toBe("TEST RUN");
   });
 });

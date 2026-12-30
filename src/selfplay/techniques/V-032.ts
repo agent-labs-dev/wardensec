@@ -27,7 +27,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-032", title: "Command run on hosts through SSM" }],
+      expect: [{ rule: "V-032", title: "Command run on hosts through SSM", min: "high" }],
     },
   ],
 };

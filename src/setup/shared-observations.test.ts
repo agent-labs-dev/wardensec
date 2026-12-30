@@ -17,7 +17,12 @@ import {
   type SharedTarget,
 } from "./shared-baseline.js";
 import { DelegationReadError, observeShared, sharedTargets, UnexpectedAnswer } from "./shared-observations.js";
-import { ClusterAccessUnavailable, changedBaselineStop, sharedReadStop } from "./shared-read-stop.js";
+import {
+  answersDelegationStop,
+  ClusterAccessUnavailable,
+  changedBaselineStop,
+  sharedReadStop,
+} from "./shared-read-stop.js";
 import { sharedRestoration } from "./shared-restoration.js";
 
 const zone = "wardensec.example.com";
@@ -125,6 +130,24 @@ describe("an external delegation read", () => {
     expect(canonicalJson(baseline.settings[0]?.before ?? null)).toBe(
       canonicalJson(["a", "b"].map((n) => ({ data: `ns-${n}.example.com`, name: zone, ttl: 172800, type: "NS" }))),
     );
+  });
+
+  it("refuses a zone answer that is not a DNS name before asking about it", async () => {
+    for (const bad of [`${zone}.`, `${zone}..`, `.${zone}`, "wardensec..example.com", "."]) {
+      const dns = delegationDns("referral");
+      expect(await answersDelegationStop(bad, dns.env), bad).toEqual([
+        "zone: expected a DNS name like wardensec.example.com. Nothing was written.",
+      ]);
+      expect(dns.asked, bad).toEqual([]);
+    }
+    for (const good of [zone, "Wardensec.Example.com"]) {
+      const dns = delegationDns("referral");
+      expect(await answersDelegationStop(good, dns.env), good).toBeNull();
+      expect(
+        dns.asked.some((q) => q.name === zone && !q.recursive),
+        good,
+      ).toBe(true);
+    }
   });
 
   it("says port 53 when removal cannot read the parent's name servers", async () => {

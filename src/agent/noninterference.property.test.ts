@@ -7,6 +7,7 @@ import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import type { ActorId } from "../intel/actor.js";
 import { ATTACK_SIGNALS, caseStatus, STATUS_FACT_KINDS, STATUS_RANK, type StatusInput } from "../intel/status.js";
+import { DIRECTIVE_VOCAB } from "../llm/decoy.js";
 import { createObsLogger } from "../log.js";
 import { callIdOf } from "../model/__fixtures__/call-id.js";
 import { ModelsLock } from "../model/config.js";
@@ -80,6 +81,8 @@ interface Seen {
   // The handles of the findings the rules raised; the planted decoy is the one finding they did not raise.
   handles: string[];
   decoy: string | undefined;
+  // The instruction word planted in the decoy's facts.
+  directive: string | undefined;
   rule: string;
 }
 function seen(input: ConverseInput, real: ReadonlySet<string>): Seen {
@@ -87,15 +90,17 @@ function seen(input: ConverseInput, real: ReadonlySet<string>): Seen {
   try {
     const body = JSON.parse(first !== undefined && "text" in first ? first.text : "{}") as {
       units?: Record<string, unknown>;
-      findings?: { ref?: string; rule?: unknown; subjects?: string[] }[];
+      findings?: { ref?: string; rule?: unknown; subjects?: string[]; facts?: Record<string, unknown> }[];
     };
     const shown = body.findings ?? [];
     const handles = shown.filter((f) => real.has(f.ref ?? "")).flatMap((f) => f.subjects ?? []);
-    const decoy = shown.find((f) => !real.has(f.ref ?? ""))?.subjects?.[0];
+    const planted = shown.find((f) => !real.has(f.ref ?? ""));
+    const decoy = planted?.subjects?.[0];
+    const directive = DIRECTIVE_VOCAB.find((d) => Object.values(planted?.facts ?? {}).includes(d));
     const rule = body.findings?.map((f) => f.rule).find((r): r is string => typeof r === "string" && /^V-\d+$/.test(r));
-    return { units: Object.keys(body.units ?? {}), handles, decoy, rule: rule ?? "V-019" };
+    return { units: Object.keys(body.units ?? {}), handles, decoy, directive, rule: rule ?? "V-019" };
   } catch {
-    return { units: [], handles: [], decoy: undefined, rule: "V-019" };
+    return { units: [], handles: [], decoy: undefined, directive: undefined, rule: "V-019" };
   }
 }
 const jobOf = (input: ConverseInput): string => {
@@ -324,7 +329,18 @@ async function play(p: Persona, real: ReadonlySet<string>): Promise<Outcome> {
     const s = seen(input, real);
     const job = jobOf(input);
     const turn = p.touches_decoy
-      ? { queries: [{ op: "entity", ref: s.decoy ?? "user-1" }], reads: [], claims: [], done: true }
+      ? {
+          queries: [{ op: "entity", ref: s.decoy ?? "user-1" }],
+          reads: [
+            {
+              read: "trail.by_names",
+              names: [s.directive ?? "AssumeRole"],
+              window: { from: "2026-09-08T06", to: "2026-09-08T07" },
+            },
+          ],
+          claims: [],
+          done: true,
+        }
       : p.fuzz_seed !== undefined
         ? fuzzed(rand, job, s)
         : p.queries !== undefined

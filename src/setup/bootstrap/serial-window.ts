@@ -2,13 +2,19 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { type AwsCaller, callAllListed } from "../../install/aws-call.js";
 import { RELEASE_STACK } from "../../install/contract.js";
-import { markerKey, markerValue, WindowJournalHold, type WindowPort } from "../../install/deploy-window.js";
+import {
+  markerKey,
+  markerValue,
+  type WindowHosting,
+  WindowJournalHold,
+  type WindowPort,
+} from "../../install/deploy-window.js";
 import { announceWindowSettling, callerWindowPort } from "../../install/deploy-window-caller.js";
 import { removalArn, removalToken } from "../../install/removal-target.js";
-import { type SerialEstate, serialPhysicalRole } from "../../install/serial-window-authority.js";
+import type { SerialEstate } from "../../install/serial-window-authority.js";
 import { releaseRemovalEvents } from "../../install/stack-removal.js";
 import { CLOSE_MARGIN_MS, type Closing } from "../../install/window-close.js";
-import { WINDOW_CLOSE_GAP_MS } from "../../install/window-close-wire.js";
+import { decodeInitialVersion, WINDOW_CLOSE_GAP_MS } from "../../install/window-close-wire.js";
 import {
   awaitCloseGap,
   closeWindowInventory,
@@ -16,7 +22,7 @@ import {
   completeSealedClose,
   retrySettling,
 } from "../../install/window-close-writer.js";
-import type { CloseHead, SerialHead } from "../../install/window-journal.js";
+import type { CloseHead, SerialBinding, SerialHead } from "../../install/window-journal.js";
 import {
   callerFuseLock,
   callerWindowJournal,
@@ -156,36 +162,49 @@ export async function setupSerialWindow(
     random: raw.random,
     ...(raw.settling ? { settling: raw.settling } : {}),
   });
-  const rolePort = { ...selected, fuse: { ...selected.fuse, lock, lockNow: selected.now, lockSleep: selected.sleep } };
+  // The base stack's Hosting cannot change under an admitted journal. Only a read that established it is kept.
+  let hosting: WindowHosting | undefined;
+  const rolePort = {
+    ...selected,
+    fuse: { ...selected.fuse, lock, lockNow: selected.now, lockSleep: selected.sleep },
+    installationHosting: async () => {
+      hosting ??= (await selected.installationHosting?.()) ?? undefined;
+      return hosting ?? null;
+    },
+  };
+  /**
+   * The approval, the session, the admitted base and the physical role, each read once and side by side. `state` is
+   * the journal the caller has just read and reads again before it uses the answer: that version brackets every fact.
+   */
+  const authorize = async (
+    state: Pick<SerialHead["state"], "plan" | "run" | "scope" | "role" | "initialVersion"> & {
+      readonly phase: string;
+      readonly baseUpdate?: unknown;
+    },
+    binding: Pick<SerialBinding, "run" | "plan">,
+  ) => {
+    const ours = (named: Pick<SerialBinding, "run" | "plan">) =>
+      named.plan === approval.plan && named.run === approval.run;
+    if (!ours(state) && !(state.phase === "released" && !state.baseUpdate && ours(binding)))
+      throw new WindowJournalHold("Setup's approved run or its deploy-window journal changed.");
+    const reading = readRole();
+    const [session, role] = await Promise.all([approval.verify(), reading, estate.verify({ state }, reading)]);
+    // The first authenticated read also supplies a conservative start for an already-issued SSO session.
+    const issued = session.issued ?? sessionObservedAt;
+    return {
+      kind: "expiring-session" as const,
+      ...session,
+      issued,
+      ...role,
+      id: approval.identity,
+      iamHost: "iam.amazonaws.com",
+    };
+  };
   const port: Closing = {
     ...found,
     scope,
     inventory: closeWindowInventory(rolePort, readRole),
-    async approval(binding) {
-      const head = await estate.journal.read();
-      const idleHandoff =
-        head?.state.phase === "released" &&
-        !head.state.baseUpdate &&
-        binding.plan === approval.plan &&
-        binding.run === approval.run;
-      if (
-        !head ||
-        head.state.revision !== binding.revision ||
-        (!idleHandoff && (head.state.plan !== approval.plan || head.state.run !== approval.run))
-      )
-        throw new WindowJournalHold("Setup's approved run or its deploy-window journal changed.");
-      const [session, role] = await Promise.all([approval.verify(), readRole(), estate.verify(head)]);
-      // The first authenticated read also supplies a conservative start for an already-issued SSO session.
-      const issued = session.issued ?? sessionObservedAt;
-      return {
-        kind: "expiring-session",
-        ...session,
-        issued,
-        ...role,
-        id: approval.identity,
-        iamHost: "iam.amazonaws.com",
-      };
-    },
+    approval: (state) => authorize({ ...state, initialVersion: decodeInitialVersion(state.initialVersion) }, state),
   };
   const execution = approval.execution ?? randomUUID();
   // Stopped removal has its own ordered proof for retiring and deleting the release.
@@ -271,6 +290,12 @@ export async function setupSerialWindow(
   }
   return {
     ...rolePort,
+    /** Closes a window an interrupted run of this approval left. One that can still be live stops with its end time. */
+    async recoverExpired(window: WindowPort) {
+      const head = await port.journal.read();
+      if (!head || ["admitted", "released"].includes(head.state.phase)) return;
+      await (await window.openingPort?.())?.serialWindow?.now();
+    },
     async openingPort() {
       const head = await port.journal.read();
       if (!head) throw new WindowJournalHold("Setup's protocol-3 deploy window is unreadable.");
@@ -280,19 +305,18 @@ export async function setupSerialWindow(
         execution,
         nextRun: { run: approval.run, plan: approval.plan },
         ...(approval.recoverExpired ? { recoverExpired } : {}),
-        async verify(binding) {
-          const current = await port.journal.read();
+        async verify(binding, seen) {
+          const current = seen ?? (await estate.journal.read());
           if (
             !current ||
             binding.owner !== execution ||
             binding.plan !== approval.plan ||
             binding.run !== approval.run ||
             binding.role !== current.state.role ||
-            binding.scope !== current.state.scope ||
-            binding.role !== (await readRole().then((role) => serialPhysicalRole(role.roleArn, role.roleId)))
+            binding.scope !== current.state.scope
           )
             throw new WindowJournalHold("Setup's approved deployment write no longer has its exact scope.");
-          return port.approval({ ...current.state, run: binding.run, plan: binding.plan }, execution);
+          return authorize(current.state, binding);
         },
         afterSeal: (sealed) => finishSealed(sealed, randomUUID()),
       });

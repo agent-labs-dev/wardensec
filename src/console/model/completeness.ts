@@ -24,6 +24,8 @@ import { accountNames, receiptReadsOf, scanName, scanReadOf, scanReadSentence } 
 type Board = DashboardInput;
 
 export interface CompletenessGap {
+  /** What was left unread: reads that did not complete, the list of accounts, cluster objects, and so on. */
+  readonly of: "reads" | "accounts" | "clusters" | "scopes" | "checks" | "scan";
   /** One sentence, plain words. A cluster's name is quoted as estate text. */
   readonly what: string;
   /** Where the person sees it in full, or acts on it. */
@@ -136,15 +138,15 @@ function compute(board: Board, reads: CompletenessReads): Completeness {
   const runHref = `/runs/${encodeURIComponent(board.run.run_id)}`;
   const failed: CompletenessGap[] = read.gaps.map((g) => {
     const where = g.cluster === null ? g.where : `${g.where}, cluster ‹${g.cluster}›`;
-    return { what: W.readGap(g.what, where, g.why), href: runHref };
+    return { of: "reads", what: W.readGap(g.what, where, g.why), href: runHref };
   });
   const gaps: CompletenessGap[] = [];
   const orgUnread = own.some((f) => f.title === ORG_TITLE);
-  if (orgUnread) gaps.push({ what: W.orgList, href: "/settings#w-accounts" });
+  if (orgUnread) gaps.push({ of: "accounts", what: W.orgList, href: "/settings#w-accounts" });
   const crd = own.filter((f) => CRD_TITLES.has(f.title));
   if (crd.length > 0) {
     const clusters = [...new Set(crd.map((f) => projectScope(f).cluster).filter((cluster) => cluster !== null))].sort();
-    gaps.push({ what: W.crdGroups(clusters), href: "/settings#w-clusters" });
+    gaps.push({ of: "clusters", what: W.crdGroups(clusters), href: "/settings#w-clusters" });
   }
   // A scope AWS does not offer: the service's regional host has no address while the region's others resolved.
   const offered = new Map<string, Set<string>>();
@@ -169,16 +171,20 @@ function compute(board: Board, reads: CompletenessReads): Completeness {
     const missing = Math.max(0, short - unexplained);
     unexplained = Math.max(0, unexplained - short);
     if (missing > 0 && row.assume_role_denied === undefined && read.gaps.length === 0) {
-      gaps.push({ what: W.scopes(missing, name(row.account) ?? row.account), href: "/settings#w-accounts" });
+      gaps.push({
+        of: "scopes",
+        what: W.scopes(missing, name(row.account) ?? row.account),
+        href: "/settings#w-accounts",
+      });
     }
   }
   // A check a rule could not run, for a read it needs that was not made: named once, with the rules it belongs to.
   const notRun = checksNotRun(reads.rules);
   if (notRun.rules.length > 0)
-    gaps.push({ what: W.checksNotRun(notRun.checks, notRun.rules), href: "/rules?unread=1" });
+    gaps.push({ of: "checks", what: W.checksNotRun(notRun.checks, notRun.rules), href: "/rules?unread=1" });
   // A read that came back empty where data was expected is Warden's own check on itself (CONTROL_FAILED), said apart.
   if (gaps.length === 0 && failed.length === 0 && (board.run.state === "PARTIAL" || board.run.state === "FAILED"))
-    gaps.push({ what: W.stopped, href: runHref });
+    gaps.push({ of: "scan", what: W.stopped, href: runHref });
   const whole = gaps.length === 0 && failed.length === 0;
   const earlier = (reads.accountReads?.rows ?? [])
     .flatMap((r) => (r.last_full === null ? [] : [r.last_full.finished]))

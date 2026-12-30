@@ -55,10 +55,12 @@ export const CHAT_JS = String.raw`(function () {
   etas(doc);
 
   // ---- asking ------------------------------------------------------------------------------------------------------
-  var failWords = function (status) {
+  var failWords = function (status, again) {
     if (status === 400) return 'This panel\'s form has expired. Reload the page and ask again.';
     if (status === 403) return 'The console did not accept this question from this page. Reload the page and ask again.';
     if (status === 413) return 'That was too long for the console. Ask it in fewer words.';
+    // An ended session answers 401, or redirects to a sign-in page that fetch cannot read: then every question fails.
+    if (status === 401 || again) return 'The console did not answer. Reload the page to sign in again. Nothing was drafted.';
     return 'The console did not answer. Nothing was drafted; ask again in a moment.';
   };
 
@@ -72,6 +74,7 @@ export const CHAT_JS = String.raw`(function () {
     var submit = form.querySelector('button[type=submit]');
     var dock = root.getAttribute('data-chat') === 'dock';
     var busy = false;
+    var fails = 0;
     var chips = [].slice.call(root.querySelectorAll('[data-ask]'));
     var setBusy = function (on) {
       busy = on;
@@ -129,8 +132,9 @@ export const CHAT_JS = String.raw`(function () {
       })
         .then(function (r) {
           var type = (r.headers && r.headers.get('content-type')) || '';
-          if (type.indexOf('application/json') === 0) return r.json();
-          return { ok: false, words: failWords(r.status) };
+          if (type.indexOf('application/json') === 0) { fails = 0; return r.json(); }
+          fails += 1;
+          return { ok: false, words: failWords(r.status, fails > 1) };
         })
         .then(function (j) {
           if (j && typeof j.next === 'string') token.value = j.next;
@@ -149,9 +153,10 @@ export const CHAT_JS = String.raw`(function () {
           status.textContent = j && typeof j.words === 'string' ? j.words : failWords(0);
         })
         .catch(function () {
+          fails += 1;
           status.classList.remove('chat-working');
           pending.classList.add('chat-error');
-          status.textContent = failWords(0);
+          status.textContent = failWords(0, fails > 1);
         })
         .then(function () {
           setBusy(false);
@@ -167,14 +172,18 @@ export const CHAT_JS = String.raw`(function () {
   [].slice.call(roots).forEach(wire);
 
   // ---- plans, live ---------------------------------------------------------------------------------------------------
+  var ask = doc.wardenAsk || function (url, init, read) { return fetch(url, init).then(read); };
   var refetching = {};
+  var waits = {};
   var refetch = function (block, caseId, stage) {
     if (!CASE_ID.test(caseId) || (stage !== 'contain' && stage !== 'secure')) return;
     var key = caseId + '/' + stage;
-    if (refetching[key]) return;
+    // With no validator the next poll gets a whole answer, so a plan that did not arrive is asked for again.
+    var wait = own(waits, key) ? waits[key] : { at: 0, ms: 2500 };
+    if (refetching[key] || Date.now() < wait.at) { etag = null; return; }
     refetching[key] = true;
-    fetch('/chat/plan/' + caseId + '/' + stage, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } })
-      .then(function (r) { return r.ok ? r.text() : null; })
+    var done = false;
+    ask('/chat/plan/' + caseId + '/' + stage, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } }, function (r) { return r.ok ? r.text() : null; })
       .then(function (t) {
         if (t === null || !block.parentNode) return;
         var nodes = adopt(t);
@@ -189,9 +198,16 @@ export const CHAT_JS = String.raw`(function () {
         setTimeout(function () { if (note.parentNode) note.parentNode.removeChild(note); }, 6000);
         fresh.classList.add('fresh');
         block.parentNode.replaceChild(fresh, block);
+        done = true;
       })
       .catch(function () {})
-      .then(function () { refetching[key] = false; });
+      .then(function () {
+        refetching[key] = false;
+        if (done) { delete waits[key]; return; }
+        // It failed, or the new draft is not written yet: ask again, less and less often.
+        waits[key] = { at: Date.now() + wait.ms, ms: Math.min(30000, wait.ms * 2) };
+        etag = null;
+      });
   };
 
   var paint = function (block, p) {
@@ -249,6 +265,7 @@ export const CHAT_JS = String.raw`(function () {
       var r = c && c.response ? c.response : null;
       var current = r ? (stage === 'secure' ? r.secure_plan_id : r.plan_id) : null;
       if (typeof current === 'string' && current !== id) { refetch(block, caseId, stage); return; }
+      delete waits[caseId + '/' + stage];
       if (own(plans, id)) paint(block, plans[id]);
     });
   };

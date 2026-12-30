@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { classicElbClient } from "../../awslite/svc/elb-classic.js";
+import { elbV2Client } from "../../awslite/svc/elbv2.js";
+import { indexDeclared } from "../../diff/evidence.js";
+import { declaredKinds } from "../../model/evidence.js";
 import { CollectorReceipt, type EvidenceRecord } from "../../model/index.js";
 import { keyedHasher, seededRng } from "../../normalise/__fixtures__/ctx.js";
 import { normaliseEvidence } from "../../normalise/evidence.js";
@@ -8,7 +12,9 @@ import { baseInput, plannedReceipts } from "../../rules/__fixtures__/estate.js";
 import { signingKeyRecord } from "../../rules/__fixtures__/privilege.js";
 import { RuleCtxInput } from "../../rules/ctx.js";
 import { runDetection } from "../../rules/index.js";
+import { elbReadsFrom } from "../../run/lite-reads.js";
 import { ScopeJoin } from "../../run/pages.js";
+import { Fake, serviceOptions, xmlAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import { ACCOUNT, accessDenied, HOME_REGION, makeCtx } from "./__fixtures__/context.js";
 import { collectElb, ELB_APIS, type ElbReads } from "./elb.js";
 import type { RawPage } from "./types.js";
@@ -33,6 +39,8 @@ interface World {
   listeners?: Record<string, unknown>;
   groups?: unknown[][];
   health?: Record<string, unknown>;
+  // Pages of classic load balancers, or the error the read answers; absent, the reads carry no classic read.
+  classic?: unknown[][] | Error;
   calls: string[];
 }
 
@@ -43,7 +51,21 @@ function reads(w: World): ElbReads {
   };
   let b = 0;
   let g = 0;
+  let c = 0;
+  const { classic } = w;
   return {
+    ...(classic === undefined
+      ? {}
+      : {
+          describeClassicLoadBalancers: (marker?: string) => {
+            if (classic instanceof Error) return answer("classic", classic);
+            const i = c++;
+            return answer(`classic:${marker ?? ""}`, {
+              LoadBalancerDescriptions: classic[i] ?? [],
+              NextMarker: i + 1 < classic.length ? `c${i + 1}` : undefined,
+            });
+          },
+        }),
     describeLoadBalancers: (marker) => {
       const pages = w.balancers ?? [[]];
       const i = b++;
@@ -246,6 +268,72 @@ describe("elb collector", () => {
       expected_actions_denied: [ELB_APIS.balancers],
     });
     expect(t.pages).toEqual([]);
+  });
+
+  it("declares the classic load balancers it does not read, by name hash and count", async () => {
+    const classic = [
+      [{ LoadBalancerName: "legacy-web", DNSName: HOSTILE, Scheme: "internet-facing" }],
+      [{ LoadBalancerName: "legacy-api" }],
+    ];
+    const t = makeCtx({ region: R });
+    const w = estate({ classic });
+    const r = await collectElb({ ...t.ctx, keyed: KEYED }, { clients: { elb: () => reads(w) } }, t.sink);
+    expect(w.calls.filter((c) => c.startsWith("classic"))).toEqual(["classic:", "classic:c1"]);
+    expect(CollectorReceipt.safeParse(r.receipt).success).toBe(true);
+    expect(r.receipt.status).toBe("OK");
+    expect(r.receipt.declared).toEqual([
+      expect.objectContaining({
+        code: "ClassicLoadBalancerUnread",
+        subject: "classic_load_balancers",
+        counted: 2,
+        total: 2,
+        members: ["legacy-api", "legacy-web"].map((n) => KEYED(`${ACCOUNT}/${R}/classic/${n}`)),
+      }),
+    ]);
+    // The balancers it does read are unchanged, and no classic name leaves.
+    expect(rowsOf(t.pages)).toHaveLength(2);
+    expect(JSON.stringify([t.pages, r.receipt])).not.toContain("legacy-");
+  });
+
+  it("a declared classic load balancer leaves the region's load balancers unread for an absence claim, and holds none that vanish", async () => {
+    const t = makeCtx({ region: R });
+    const w = estate({ classic: [[{ LoadBalancerName: "legacy-web" }]] });
+    const r = await collectElb({ ...t.ctx, keyed: KEYED }, { clients: { elb: () => reads(w) } }, t.sink);
+    expect(declaredKinds("elb", "classic_load_balancers")).toEqual(["elb.load_balancer"]);
+    const held = [...indexDeclared([r.receipt]).values()].map((k) => k.get("elb.load_balancer"));
+    expect(held).toHaveLength(1);
+    expect(held[0]).not.toBe("all");
+    expect((held[0] as Set<string>).has(KEYED(WEB))).toBe(false);
+  });
+
+  it("declares nothing where no classic load balancer stands", async () => {
+    const { r } = await run(estate({ classic: [[]] }));
+    expect(r.receipt.status).toBe("OK");
+    expect(r.receipt.declared).toBeUndefined();
+  });
+
+  it("is PARTIAL when the classic listing is refused, and keeps the balancers it read", async () => {
+    const { r, pages } = await run(estate({ classic: accessDenied() }));
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "AccessDenied" });
+    expect(rowsOf(pages)).toHaveLength(2);
+  });
+
+  it("the run's reads ask the classic API for them, page by page", async () => {
+    const versions: (string | null)[] = [];
+    const fake = new Fake((req) => {
+      const form = new URLSearchParams(Buffer.from(req.body ?? "").toString("utf8"));
+      versions.push(form.get("Version"));
+      return xmlAnswer(
+        `<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBalancerDescriptions><member><LoadBalancerName>legacy-web</LoadBalancerName></member></LoadBalancerDescriptions><NextMarker>more</NextMarker></DescribeLoadBalancersResult></DescribeLoadBalancersResponse>`,
+      );
+    });
+    const o = serviceOptions(fake.transport, { region: R });
+    const adapter = elbReadsFrom(elbV2Client(o), () => Promise.resolve(), undefined, classicElbClient(o));
+    expect(await adapter.describeClassicLoadBalancers?.()).toEqual({
+      LoadBalancerDescriptions: [{ LoadBalancerName: "legacy-web" }],
+      NextMarker: "more",
+    });
+    expect(versions).toEqual(["2012-06-01"]);
   });
 
   it("an empty region is an OK receipt with no records", async () => {
@@ -489,5 +577,43 @@ it("reports an unrecognized key spec as unknown without asserting it is classica
       algorithm: "unknown",
       remedy: expect.stringContaining("Check"),
     }),
+  ]);
+});
+
+it("carries each listener that leads to a load balancer behind the front, and the port it sends to", async () => {
+  const tls = `${LISTENER.replace("/app/web/", "/net/edge/")}`;
+  const admin = `${tls.slice(0, -1)}c`;
+  const group = (hex: string) => `${WEB_GROUP.slice(0, -1)}${hex}`;
+  const w = estate({
+    balancers: [[balancer({ LoadBalancerArn: INTERNAL, Type: "network" })]],
+    listeners: {
+      [INTERNAL]: {
+        Listeners: [
+          { ListenerArn: tls, LoadBalancerArn: INTERNAL, Port: 443, Protocol: "TCP", TargetGroupArn: group("a") },
+          { ListenerArn: admin, LoadBalancerArn: INTERNAL, Port: 8443, Protocol: "TCP", TargetGroupArn: group("b") },
+        ],
+      },
+    },
+    groups: [
+      [
+        { TargetGroupArn: group("a"), TargetType: "alb", LoadBalancerArns: [INTERNAL], Protocol: "TCP" },
+        { TargetGroupArn: group("b"), TargetType: "instance", LoadBalancerArns: [INTERNAL], Protocol: "TCP" },
+      ],
+    ],
+    health: {
+      [group("a")]: {
+        TargetHealthDescriptions: [{ Target: { Id: WEB, Port: 8080 }, TargetHealth: { State: "healthy" } }],
+      },
+      [group("b")]: {
+        TargetHealthDescriptions: [{ Target: { Id: INSTANCE, Port: 9000 }, TargetHealth: { State: "healthy" } }],
+      },
+    },
+  });
+  const { pages } = await run(w);
+  const [record] = evidenceOf(pages);
+  expect(record?.material.balancerTargets_h).toEqual([KEYED(WEB)]);
+  // Only the listener that forwards to the group holding it, and the port of that target.
+  expect(record?.volatile.balancerTargetPaths).toEqual([
+    { balancer_h: KEYED(WEB), port: 8080, listener_h: KEYED(tls) },
   ]);
 });

@@ -1,5 +1,8 @@
 # CloudFormation change-row captures
 
+Who this is for: fixture provenance for maintainers changing the setup change-row captures. It is not needed to
+install or operate Warden; see [operations](operations.md) and [development](development.md) instead.
+
 These pages were captured from CloudFormation `DescribeChangeSet`. The request used the change-set ARN as `ChangeSetName`. It omitted `StackName` and `IncludePropertyValues`. The checksums below identify the original response bytes.
 
 Only the following values are substituted in the product fixtures.

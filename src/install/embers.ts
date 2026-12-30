@@ -18,7 +18,7 @@ export const EMBER_ACTIONS = [
   ["iam", "CreateRole"],
   ["secretsmanager", "CreateSecret"],
   ["secretsmanager", "PutSecretValue"],
-  // Metadata only, never the value: whether the embers secret already records a set (see createEmbers).
+  // Metadata only, never the value: what the embers secret holds (see registryState).
   ["secretsmanager", "DescribeSecret"],
 ] as const satisfies readonly AwsActionPair[];
 
@@ -148,6 +148,7 @@ const Written = z.looseObject({ ARN: z.string().optional() });
 export const INITIAL_EMBERS_DESCRIPTION = "Decoy identifiers initialized by Warden with an empty list.";
 const Described = z.looseObject({
   Description: z.string().optional(),
+  DeletedDate: z.unknown().optional(),
   VersionIdsToStages: z.record(z.string(), z.array(z.string())).optional(),
 });
 
@@ -211,6 +212,69 @@ export async function sampleNames(aws: AwsCaller): Promise<Samples> {
   return { users, roles, secrets };
 }
 
+// ---- the registry's state ----
+
+/**
+ * What the install's embers secret holds, told from its version metadata alone: its resource policy lets only the
+ * scanner read the value.
+ */
+export type RegistryState =
+  /** The hub's own empty value. */
+  | { readonly is: "initial"; readonly version: string }
+  /** Its current version has the ID the printed command sets (resetRegistryCommand). */
+  | { readonly is: "reset"; readonly version: string }
+  /** A set, or a write that is not the printed command's. */
+  | { readonly is: "recorded"; readonly version: string }
+  /** Its deletion is scheduled, whatever its versions say: it cannot be written, and it may be the last record of a set. */
+  | { readonly is: "deleting" }
+  | { readonly is: "unread" };
+
+const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/**
+ * The version ID the reset command sets when it writes over `current`. A current version with this ID shows that a write
+ * used that command's token. It says nothing about the value written, which Warden does not read.
+ */
+export const resetToken = (path: string, current: string): string => digest(`embers-empty:${path}:${current}`);
+
+/** The version ID the next set takes, the same for every client that reads this state, so only one can record. */
+const setToken = (path: string, state: { readonly is: "initial" | "reset"; readonly version: string }): string =>
+  digest(state.is === "initial" ? `embers:${path}` : `embers:${path}:${state.version}`);
+
+/** The part of a DescribeSecret answer the state is told from. */
+export interface RegistryMetadata {
+  readonly Description?: string | undefined;
+  /** Set once the secret is scheduled for deletion. */
+  readonly DeletedDate?: unknown;
+  readonly VersionIdsToStages?: Readonly<Record<string, readonly string[]>> | undefined;
+}
+
+export function registryState(path: string, described: RegistryMetadata): RegistryState {
+  if (described.DeletedDate != null) return { is: "deleting" };
+  const versions = Object.entries(described.VersionIdsToStages ?? {});
+  const at = (stage: string) => versions.filter(([, stages]) => stages.includes(stage));
+  const [current, second] = at("AWSCURRENT");
+  if (current === undefined || second !== undefined) return { is: "unread" };
+  const [version, stages] = current;
+  if (
+    versions.length === 1 &&
+    stages.length === 1 &&
+    described.Description === INITIAL_EMBERS_DESCRIPTION &&
+    version !== digest(`embers:${path}`)
+  )
+    return { is: "initial", version };
+  if (at("AWSPREVIOUS").some(([previous]) => version === resetToken(path, previous))) return { is: "reset", version };
+  return { is: "recorded", version };
+}
+
+/** The administrator's command that cancels the registry's scheduled deletion. Its versions stay as they were. */
+export const restoreRegistryCommand = (region: string, path: string): string =>
+  `aws secretsmanager restore-secret --region ${region} --secret-id ${path}`;
+
+/** The administrator's command that empties the registry over the version read. Repeating it changes nothing. */
+export const resetRegistryCommand = (region: string, path: string, current: string): string =>
+  `aws secretsmanager put-secret-value --region ${region} --secret-id ${path} --secret-string '{"v":1,"embers":[]}' --client-request-token ${resetToken(path, current)}`;
+
 // ---- creation ----
 
 export interface CreateEmbersInput {
@@ -235,7 +299,34 @@ export interface TypeCount {
   readonly n: number;
 }
 
+/** What a creation will make, from reads only: the names stay sealed, since they would mark the decoys. */
+export interface EmberPlan {
+  readonly ok: true;
+  readonly path: string;
+  readonly account: string;
+  readonly kinds: readonly CreatableKind[];
+  /** Kinds asked for that this account has too few names of its own to copy. */
+  readonly skipped: readonly CreatableKind[];
+  readonly names: Sealed<ReadonlyMap<CreatableKind, string>>;
+}
+
+/**
+ * The embers secret already records a set, is scheduled for deletion, or could not be read: nothing is created, since
+ * a second set would overwrite the first's only record and leave its embers in the account with no identifier anywhere.
+ */
+type RegistryRefusal =
+  | { readonly ok: false; readonly reason: "already_recorded"; readonly version: string }
+  | { readonly ok: false; readonly reason: "registry_deleting" }
+  | { readonly ok: false; readonly reason: "secret_unreadable"; readonly code?: string };
+
+export type PlanRefusal =
+  | RegistryRefusal
+  | { readonly ok: false; readonly reason: "bad_input" }
+  | { readonly ok: false; readonly reason: "sampling_failed"; readonly code: string }
+  | { readonly ok: false; readonly reason: "too_few_samples"; readonly skipped: readonly CreatableKind[] };
+
 export type CreateEmbersResult =
+  | RegistryRefusal
   | {
       readonly ok: true;
       readonly count: number;
@@ -244,20 +335,10 @@ export type CreateEmbersResult =
     }
   | {
       readonly ok: false;
-      readonly reason: "bad_input" | "too_few_samples" | "sampling_failed" | "create_failed";
-      readonly kind?: CreatableKind;
-      readonly code?: string;
+      readonly reason: "create_failed";
+      readonly code: string;
       /** An IAM user created whose access key then failed: in no record, handed over sealed to delete. */
       readonly unrecorded_users?: Sealed<readonly string[]>;
-    }
-  | {
-      /**
-       * The embers secret already records a set, or could not be read: nothing is created, since a second set would
-       * overwrite the first's only record and leave its embers in the account with no identifier anywhere.
-       */
-      readonly ok: false;
-      readonly reason: "already_recorded" | "secret_unreadable";
-      readonly code?: string;
     }
   | {
       /** Some embers were made and recorded, then a creation failed: the Secret holds those made. */
@@ -300,43 +381,37 @@ export function embersDocument(made: readonly SecretEmber[]): string {
   return JSON.stringify({ v: 1, embers: made.map((e) => ({ kind: e.kind, id: e.id })) });
 }
 
+async function readRegistry(aws: AwsCaller, path: string): Promise<RegistryRefusal | { ok: true; token: string }> {
+  try {
+    const state = registryState(
+      path,
+      await aws.call("secretsmanager", "DescribeSecret", { SecretId: path }, Described),
+    );
+    if (state.is === "unread") return { ok: false, reason: "secret_unreadable" };
+    if (state.is === "deleting") return { ok: false, reason: "registry_deleting" };
+    if (state.is === "recorded") return { ok: false, reason: "already_recorded", version: state.version };
+    return { ok: true, token: setToken(path, state) };
+  } catch (e) {
+    return { ok: false, reason: "secret_unreadable", code: codeOf(e) };
+  }
+}
+
 /**
- * Samples the account's names, creates one ember per kind asked, and writes the identifiers to the install's embers
- * secret. Refuses before any write when a kind's names cannot be composed. Never a tag, a boundary, a policy, a stack.
+ * Reads the registry and the account's names, and chooses a name for each kind asked. A kind whose names cannot be
+ * composed is skipped; the plan is refused only when none is left. Writes nothing.
  */
-export async function createEmbers(aws: AwsCaller, input: CreateEmbersInput): Promise<CreateEmbersResult> {
+export async function planEmbers(aws: AwsCaller, input: CreateEmbersInput): Promise<EmberPlan | PlanRefusal> {
   let path: string;
   try {
     path = secretsManagerPath(input.installId);
   } catch {
     return { ok: false, reason: "bad_input" };
   }
-  const kinds = [...new Set(input.kinds)];
-  if (!/^[0-9]{12}$/.test(input.account) || kinds.length === 0) return { ok: false, reason: "bad_input" };
-  if (kinds.some((k) => !(CREATABLE_KINDS as readonly string[]).includes(k))) return { ok: false, reason: "bad_input" };
-
-  // One set per install: a set already recorded is never overwritten, since its embers would stay in the account with
-  // no identifier anywhere. The hub seeds one empty version; the set gets a fixed version ID so a concurrent
-  // write with different identifiers cannot overwrite it. The command reads only staging metadata.
-  const versionId = createHash("sha256").update(`embers:${path}`).digest("hex");
-  try {
-    const d = await aws.call("secretsmanager", "DescribeSecret", { SecretId: path }, Described);
-    const versions = d.VersionIdsToStages ?? {};
-    const stages = Object.values(versions);
-    if (
-      Object.hasOwn(versions, versionId) ||
-      stages.length > 1 ||
-      (d.Description !== INITIAL_EMBERS_DESCRIPTION && stages.some((labels) => labels.includes("AWSCURRENT")))
-    ) {
-      return { ok: false, reason: "already_recorded" };
-    }
-    const [initial] = stages;
-    if (initial?.length !== 1 || initial[0] !== "AWSCURRENT") {
-      return { ok: false, reason: "secret_unreadable" };
-    }
-  } catch (e) {
-    return { ok: false, reason: "secret_unreadable", code: codeOf(e) };
-  }
+  const asked = [...new Set(input.kinds)];
+  if (!/^[0-9]{12}$/.test(input.account) || asked.length === 0) return { ok: false, reason: "bad_input" };
+  if (asked.some((k) => !(CREATABLE_KINDS as readonly string[]).includes(k))) return { ok: false, reason: "bad_input" };
+  const registry = await readRegistry(aws, path);
+  if (!registry.ok) return registry;
 
   let samples: Samples;
   try {
@@ -345,27 +420,42 @@ export async function createEmbers(aws: AwsCaller, input: CreateEmbersInput): Pr
     return { ok: false, reason: "sampling_failed", code: codeOf(e) };
   }
   const iamTaken = new Set([...samples.users, ...samples.roles]);
-  // Every name first: a kind the estate cannot name stops the act before anything exists.
   const names = new Map<CreatableKind, string>();
-  for (const kind of kinds) {
+  for (const kind of asked) {
     const name =
       kind === "access_key"
         ? composeName(samples.users, iamTaken, input.random, IAM_NAME)
         : kind === "role"
           ? composeName(samples.roles, iamTaken, input.random, IAM_NAME)
           : composeName(samples.secrets, new Set(samples.secrets), input.random, SECRET_NAME);
-    if (name === null) return { ok: false, reason: "too_few_samples", kind };
+    if (name === null) continue;
     names.set(kind, name);
     if (kind !== "secret") iamTaken.add(name);
   }
+  const skipped = asked.filter((k) => !names.has(k));
+  if (names.size === 0) return { ok: false, reason: "too_few_samples", skipped };
+  const kinds = [...names.keys()];
+  return { ok: true, path, account: input.account, kinds, skipped, names: new Sealed(names) };
+}
+
+/**
+ * Creates the planned embers and writes their identifiers to the install's embers secret. The registry is read again
+ * first: a person may have taken any time to confirm the plan. Never a tag, a boundary, a policy, a stack.
+ */
+export async function createEmbers(
+  aws: AwsCaller,
+  plan: EmberPlan,
+  random: CreateEmbersInput["random"],
+): Promise<CreateEmbersResult> {
+  const registry = await readRegistry(aws, plan.path);
+  if (!registry.ok) return registry;
 
   const made: SecretEmber[] = [];
   // A user whose access key failed: an IAM user Warden made that no ember id names.
   const orphans: string[] = [];
   const bait: { -readonly [K in keyof Bait]: Bait[K] } = {};
   let failed: string | undefined;
-  for (const kind of kinds) {
-    const name = names.get(kind) ?? "";
+  for (const [kind, name] of plan.names.reveal()) {
     try {
       if (kind === "access_key") {
         const user = await aws.call("iam", "CreateUser", { UserName: name }, CreatedUser);
@@ -386,7 +476,7 @@ export async function createEmbers(aws: AwsCaller, input: CreateEmbersInput): Pr
         const trust = {
           Version: "2012-10-17",
           Statement: [
-            { Effect: "Allow", Principal: { AWS: `arn:aws:iam::${input.account}:root` }, Action: "sts:AssumeRole" },
+            { Effect: "Allow", Principal: { AWS: `arn:aws:iam::${plan.account}:root` }, Action: "sts:AssumeRole" },
           ],
         };
         const role = await aws.call(
@@ -399,8 +489,8 @@ export async function createEmbers(aws: AwsCaller, input: CreateEmbersInput): Pr
         bait.role = { arn: role.Role.Arn };
       } else {
         const value = JSON.stringify({
-          username: randomText(input.random, 10),
-          password: randomText(input.random, 32),
+          username: randomText(random, 10),
+          password: randomText(random, 32),
         });
         const secret = await aws.call(
           "secretsmanager",
@@ -423,7 +513,7 @@ export async function createEmbers(aws: AwsCaller, input: CreateEmbersInput): Pr
     await aws.call(
       "secretsmanager",
       "PutSecretValue",
-      { SecretId: path, SecretString: embersDocument(made), ClientRequestToken: versionId },
+      { SecretId: plan.path, SecretString: embersDocument(made), ClientRequestToken: registry.token },
       Written,
     );
   } catch (e) {

@@ -264,8 +264,20 @@
     "test-static",
     "test-wall-time"
   ],
+  "pull_request refs/pull/1/merge synchronize console": [
+    "changes",
+    "console-layout",
+    "envtest-newest",
+    "envtest-oldest",
+    "gate",
+    "runner-checks",
+    "test-part",
+    "test-stage",
+    "test-static"
+  ],
   "pull_request refs/pull/1/merge synchronize selection-fallback": [
     "changes",
+    "console-layout",
     "envtest-newest",
     "envtest-oldest",
     "gate",

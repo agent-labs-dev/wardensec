@@ -4,7 +4,14 @@ import { localConsole } from "../../../tools/console-local.js";
 import { PLAN_READY_S } from "../__fixtures__/scenarios.js";
 import { NOW } from "../__fixtures__/signing.js";
 import { CONSOLE_CSS_PATH, CONSOLE_STYLESHEET } from "../html.js";
-import { DEMO_BANNER_COMPACT_MAX_PX, DEMO_BANNER_CSS, DEMO_BANNER_WORDS, decoratePage } from "./banner.js";
+import {
+  DEMO_BANNER_COMPACT_MAX_PX,
+  DEMO_BANNER_CSS,
+  DEMO_BANNER_WORDS,
+  DEMO_PREVIEW_WORDS,
+  decoratePage,
+  visibleText,
+} from "./banner.js";
 import { demoRuntimeJs } from "./runtime.js";
 import { demoTourJs } from "./tour.js";
 
@@ -13,18 +20,15 @@ import { demoTourJs } from "./tour.js";
 // the row itself or under the Demo menu.
 
 describe("the demo banner's compact menu breakpoint", () => {
-  it("keeps the visible explanation in a full-width strip without changing other preview notices", () => {
-    const rule = /\.demo-preview\[data-demo-explain\]\{([^}]+)\}/.exec(DEMO_BANNER_CSS)?.[1];
-    expect(rule?.split(";")).toEqual(
-      expect.arrayContaining([
-        "max-width:none",
-        "margin:0",
-        "border-width:0 0 1px",
-        "border-radius:0",
-        "padding:4px 16px",
-        "font-size:13px",
-      ]),
+  it("says once that the page is recorded, in one line that opens to the rest, with no strip under the bar", () => {
+    const page = decoratePage('<html lang="en"><head></head><body><main>Findings</main></body></html>', "/findings");
+    expect(page.match(/class="demo-preview"/g)).toHaveLength(1);
+    expect(page).toMatch(
+      /<main><details class="demo-preview" data-demo-preview><summary>Recorded example\. [^<]+<\/summary>/,
     );
+    expect(visibleText(page)).toContain(DEMO_PREVIEW_WORDS);
+    // What the strip said is the bar's own line on a wide screen and the open Demo menu's first line on a narrow one.
+    expect(page.split(DEMO_BANNER_WORDS.safety)).toHaveLength(3);
   });
 
   it("folds the links under the Demo menu up to the width the full row needs, and never cuts a link's own width", () => {
@@ -87,7 +91,9 @@ interface Box {
   width: number;
 }
 interface BarRead {
-  explanation: Box;
+  height: number;
+  info: Box & { oneLine: boolean };
+  clocks: number;
   innerWidth: number;
   rootScroll: number;
   barScroll: number;
@@ -105,16 +111,23 @@ const READ_BAR = `(() => {
   const bar = document.querySelector('.demo-banner');
   const links = bar.querySelector('.demo-links');
   const menu = bar.querySelector('.demo-menu');
+  const compact = getComputedStyle(menu).display !== 'none';
+  const info = bar.querySelector('.demo-info');
+  // What the demo covers is said in the bar when it is wide and in the Demo menu when it is not.
+  const elsewhere = compact ? '.demo-scope' : '.demo-scope-menu';
   const controls = [...bar.querySelectorAll('a, button')]
-    .filter((el) => !el.classList.contains('demo-menu'))
+    .filter((el) => !el.classList.contains('demo-menu') && !el.closest(elsewhere))
     .map((el) => ({ name: (el.textContent || '').trim(), box: box(el) }));
   return {
-    explanation: box(document.querySelector('[data-demo-explain]')),
+    height: bar.getBoundingClientRect().height,
+    info: { ...box(info), oneLine: info.getBoundingClientRect().height < 24 },
+    clocks: [...document.querySelectorAll('.demo-banner .demo-clock, .pagehead .livehead .clock')]
+      .filter((el) => el.getBoundingClientRect().width > 0).length,
     innerWidth: window.innerWidth,
     rootScroll: document.documentElement.scrollWidth,
     barScroll: bar.scrollWidth,
     barClient: bar.clientWidth,
-    compact: getComputedStyle(menu).display !== 'none',
+    compact,
     menu: box(menu),
     linksScroll: links.scrollWidth,
     linksClient: links.clientWidth,
@@ -206,6 +219,50 @@ describe.skipIf(PW === null)("the demo banner in Chromium at every width", () =>
     { width: 1440, height: 900, dpr: 1, why: "a desktop" },
   ];
 
+  // The width of the console's phone layout (css.ts): each target of the bar is a thumb high up to there.
+  it.each([
+    [320, 640],
+    [360, 640],
+    [390, 844],
+    [641, 900],
+    [700, 900],
+    [720, 900],
+  ])(
+    "makes the scope link, Tour and the menu 44 px high at %i px, in a bar no taller than its words need",
+    async (width, height) => {
+      const { ctx, p } = await open(width, height, 1, false);
+      try {
+        // A narrow bar says what the demo covers in its menu, so the scope link stands there.
+        await p.evaluate("document.querySelector('.demo-menu').click()");
+        const read = await p.evaluate<{
+          bar: number;
+          words: number;
+          targets: { name: string; height: number; hit: number }[];
+        }>(`(() => {
+        const bar = document.querySelector('.demo-banner');
+        const targets = ['.demo-scope-menu a', '.demo-tour-dock', '.demo-menu'].map((name) => {
+          const el = bar.querySelector(name);
+          const r = el.getBoundingClientRect();
+          // What a tap in its middle column reaches, row by row.
+          let hit = 0;
+          for (let y = Math.max(0, r.top) + 0.5; y < r.bottom; y += 1) {
+            if (document.elementFromPoint(r.left + r.width / 2, y) === el) hit += 1;
+          }
+          return { name, height: r.height, hit };
+        });
+        return { bar: bar.getBoundingClientRect().height, words: bar.querySelector('.demo-info').getBoundingClientRect().height, targets };
+      })()`);
+        for (const t of read.targets) {
+          expect(t.height, t.name).toBeGreaterThanOrEqual(44);
+          expect(t.hit, t.name).toBeGreaterThanOrEqual(43);
+        }
+        expect(read.bar).toBeLessThanOrEqual(Math.max(44, read.words) + 1);
+      } finally {
+        await ctx.close();
+      }
+    },
+  );
+
   it("keeps Replay, the call to action and every link inside the screen and reachable by Tab, at every width, with and without the website's own link", async () => {
     const cta = DEMO_BANNER_WORDS.cta;
     const replay = DEMO_BANNER_WORDS.replay;
@@ -216,12 +273,17 @@ describe.skipIf(PW === null)("the demo banner in Chromium at every width", () =>
         try {
           const before = await p.evaluate<BarRead>(READ_BAR);
           // Nothing of the bar runs past the screen, whatever the page's own overflow rule would hide.
-          expect(before.explanation.left, label).toBe(0);
-          expect(before.explanation.width, label).toBe(before.innerWidth);
+          expect(before.info.right, label).toBeLessThanOrEqual(before.innerWidth);
+          // The time in the recording is drawn once at most, never again in the page's own header.
+          expect(before.clocks, label).toBeLessThanOrEqual(1);
           expect(before.rootScroll, label).toBeLessThanOrEqual(before.innerWidth);
           expect(before.barScroll, label).toBeLessThanOrEqual(before.barClient);
           expect(before.compact, label).toBe(vp.width <= DEMO_BANNER_COMPACT_MAX_PX);
           if (before.compact) {
+            // One row that a phone gives up 44px to, with its label on one line.
+            expect(before.height, label).toBeGreaterThanOrEqual(40);
+            expect(before.height, label).toBeLessThanOrEqual(44);
+            expect(before.info.oneLine, label).toBe(true);
             expect(before.menu.width, label).toBeGreaterThan(0);
             expect(before.menu.left, label).toBeGreaterThanOrEqual(0);
             expect(before.menu.right, label).toBeLessThanOrEqual(before.innerWidth);
@@ -232,7 +294,9 @@ describe.skipIf(PW === null)("the demo banner in Chromium at every width", () =>
           const shown = await p.evaluate<BarRead>(READ_BAR);
           expect(shown.linksScroll, label).toBeLessThanOrEqual(shown.linksClient + 1);
           const names = shown.controls.map((c) => c.name);
-          expect(names, label).toEqual(expect.arrayContaining([replay, cta, DEMO_BANNER_WORDS.site]));
+          expect(names, label).toEqual(
+            expect.arrayContaining([replay, cta, DEMO_BANNER_WORDS.site, DEMO_BANNER_WORDS.scope]),
+          );
           for (const c of shown.controls) {
             expect(c.box.width, `${label}: ${c.name}`).toBeGreaterThan(0);
             expect(c.box.left, `${label}: ${c.name}`).toBeGreaterThanOrEqual(0);

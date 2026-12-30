@@ -47,7 +47,7 @@ export const COMPLETENESS_WORDS = Object.freeze({
       ? reads
         ? read
         : `${read.replace(/\.$/, "")}, and nothing else it planned was left unread.`
-      : `${read} ${reads ? "Also not" : "Not"} read: coverage is incomplete · Check the source records in Runs.`,
+      : `${read} ${n(extra, reads ? "other item" : "item", reads ? "other items" : "items")} ${extra === 1 ? "was" : "were"} left unread: check the scan in Runs.`,
   /** A scope with nothing to read: AWS does not offer the service there. Not a gap. */
   notOffered: (services: readonly string[], regions: readonly string[]): string =>
     `${list(services.map(serviceWords))} ${services.length === 1 ? "is" : "are"} not offered by AWS in ${list(regions)}, so there was nothing to read there.`,
@@ -59,7 +59,7 @@ export const COMPLETENESS_WORDS = Object.freeze({
       : `Some groups of cluster objects in ${list(clusters.map((c) => `‹${c}›`))}.`,
   readGap: (what: string, where: string, why: string): string => `${what} in ${where}: ${why}.`,
   scopes: (missing: number, account: string): string =>
-    `${n(missing, "planned scope", "planned scopes")} in account ${account}.`,
+    `${n(missing, "planned service check", "planned service checks")} in account ${account}.`,
   stopped: "Part of the scan stopped before it finished.",
   checksNotRun: (checks: number, rules: readonly string[]): string =>
     `${n(checks, "check", "checks")} of ${n(rules.length, "rule", "rules")} (${list(rules)}), because a read ${checks === 1 ? "it needs" : "they need"} is off or was not made.`,

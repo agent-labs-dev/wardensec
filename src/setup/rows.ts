@@ -85,6 +85,7 @@ export interface SetupRowDeps {
   chartRelease?: RowDeps["chartRelease"];
   // Where Warden runs and, on Fargate, setup's read of ECS (R9, R11 and R13 read ECS instead of Kubernetes).
   hosting?: RowDeps["hosting"];
+  putBack?: RowDeps["putBack"];
   ecs?: RowDeps["ecs"];
   // R11's read of the live images policy through the install service. Absent, R11 never reads A11 done.
   imagesPolicy?: RowDeps["imagesPolicy"];
@@ -264,7 +265,7 @@ export function setupRowRunner(deps: SetupRowDeps): SetupRows {
           ...(aliasAws
             ? {
                 watcherZones: (zone: string) =>
-                  globalWatcherZones(aliasAws, deps.region, zone, undefined, deps.auditRegionOptOut),
+                  globalWatcherZones(aliasAws, deps.region, zone, undefined, deps.auditRegionOptOut, deps.putBack),
                 verifyConsoleAlias: (ctx: InstallContext) =>
                   verifyConsoleAlias(
                     aliasAws,
@@ -274,6 +275,7 @@ export function setupRowRunner(deps: SetupRowDeps): SetupRows {
                     undefined,
                     undefined,
                     deps.beforeDnsPoll,
+                    deps.putBack,
                   ),
               }
             : {}),
@@ -284,6 +286,7 @@ export function setupRowRunner(deps: SetupRowDeps): SetupRows {
           ...(deps.workloads === undefined ? {} : { workloads: deps.workloads }),
           ...(deps.chartRelease === undefined ? {} : { chartRelease: deps.chartRelease }),
           ...(deps.hosting === undefined ? {} : { hosting: deps.hosting }),
+          ...(deps.putBack === undefined ? {} : { putBack: deps.putBack }),
           ...(deps.ecs === undefined ? {} : { ecs: deps.ecs }),
           ...(deps.imagesPolicy === undefined ? {} : { imagesPolicy: deps.imagesPolicy }),
           ...(deps.genesis === undefined ? {} : { genesis: deps.genesis }),

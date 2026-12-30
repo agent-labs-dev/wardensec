@@ -26,15 +26,15 @@ import { SEVERITIES } from "./findings-query.js";
 import { basisOf, isPassThrough } from "./model/provenance.js";
 import { scanCountsOf } from "./model/scan-counts.js";
 import { manifestStub, NOW } from "./pages/__fixtures__/console.js";
-import { severityExplanation } from "./pages/finding.js";
+import { renderFinding, severityExplanation } from "./pages/finding.js";
 import { isOpen, renderFindings } from "./pages/findings.js";
 import { boardGroups } from "./pages/now.js";
 import { renderOverview } from "./pages/overview.js";
 import { postureFactsBand, scanRiskCard } from "./pages/posture.js";
-import { basisLine } from "./pages/provenance-html.js";
 import { renderRulePage } from "./pages/rule.js";
 import { buildRuleBook, renderRulesPage, rulePartition } from "./pages/rules.js";
-import { BASIS_WORDS, PROVENANCE_WORDS } from "./words/provenance.js";
+import { PROVENANCE_WORDS } from "./words/provenance.js";
+import { alertType } from "./words/row.js";
 import { BOOK_WORDS, RULE_UNAVAILABLE_WORDS } from "./words/rules.js";
 import { sourceWords } from "./words/unread.js";
 
@@ -52,7 +52,6 @@ const text = (html: string) =>
     .replace(/<[^>]*>/g, " ")
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, " ");
-const WITHHELD = "Value withheld by the secret check";
 const GD = PASS_THROUGH[0] as (typeof PASS_THROUGH)[number];
 
 describe("the recorded estate", () => {
@@ -99,19 +98,19 @@ describe("provider pass-through alerts are counted apart from Warden's own findi
   });
 
   it("folds the provider's alerts to one row per provider type on Findings, and one row per rule By rule", () => {
-    const grouped = renderFindings(board, q("")).body;
-    const titles = [...grouped.matchAll(/data-title="([^"]*)"/g)].map((m) => m[1] as string);
-    const passed = titles.filter((t) => t.startsWith(GD.title));
-    const types = passed.map((t) => / · (.+) \(/.exec(t)?.[1]);
+    const typesOn = (html: string) =>
+      [...html.matchAll(/data-check="([^"]*)"/g)].flatMap(
+        ([, title = ""]) => alertType({ rule_id: GD.rule, title }) ?? [],
+      );
+    const types = typesOn(renderFindings(board, q("")).body);
     expect(new Set(types).size).toBe(types.length);
     expect(types.length).toBeLessThanOrEqual(PROVIDER_TYPES.length);
     // The provider rule's own list: one row per provider type, each folding its records.
-    const passedOnly = renderFindings(board, q(`rule=${GD.rule}`)).body;
-    const typeRows = [...passedOnly.matchAll(/data-title="([^"]*)"/g)].map((m) => / · (.+) \(/.exec(m[1] ?? "")?.[1]);
+    const typeRows = typesOn(renderFindings(board, q(`rule=${GD.rule}`)).body);
     expect(typeRows).toHaveLength(PROVIDER_TYPES.length);
     expect(new Set(typeRows)).toEqual(new Set(PROVIDER_TYPES));
     const byRule = renderFindings(board, q("view=rule")).body;
-    const ruleRows = [...byRule.matchAll(/data-title="([^"]*)"/g)].length;
+    const ruleRows = [...byRule.matchAll(/data-check="([^"]*)"/g)].length;
     const groups = [...byRule.matchAll(/data-group="(r-[^"]+)"/g)].map((m) => m[1]);
     expect(new Set(groups).size).toBe(groups.length);
     expect(ruleRows).toBe(groups.length);
@@ -267,7 +266,7 @@ describe("every grade and rank names the inputs that fired", () => {
     // Every other card names its grade, and none claims a factor its findings do not record.
     for (const [i, p] of ranking.posture.entries()) {
       const words = card(p.finding_ids[0] as string);
-      expect(words.toLowerCase(), p.story_id).toContain(`severity ${p.severity.word}`);
+      expect(words.toLowerCase(), p.story_id).toContain(` ${p.severity.word} · `);
       expect(words, p.story_id).not.toContain("ranks here");
       if (i < 3) continue;
       expect(words, p.story_id).not.toMatch(/internet exposure|access from outside|active attack case/);
@@ -294,18 +293,23 @@ describe("every grade and rank names the inputs that fired", () => {
     expect(kinds).toEqual(new Set(["confirmed", "provider", "inferred"]));
   });
 
-  it("tags every finding Confirmed, Provider claim or Inferred with its reason, on the row and the finding's header", () => {
+  it("says on a finding's page and on its row what is not Warden's own, and nothing about what is", () => {
     for (const basis of ["confirmed", "provider", "inferred"] as const) {
-      const f = rows.find((x) => basisOf(x) === basis);
-      if (f === undefined) throw new Error(`no ${basis} row`);
-      expect(text(basisLine(f))).toBe(
-        ` ${PROVENANCE_WORDS.how_sure}: ${BASIS_WORDS[basis].label}. ${BASIS_WORDS[basis].why} `,
-      );
+      const finding = rows.find((x) => basisOf(x) === basis);
+      if (finding === undefined) throw new Error(`no ${basis} row`);
+      const { body } = renderFinding({ board, finding, runs: [], role: "viewer", intent: null, now: NOW });
+      const top = text(/<div class="row-promise">([\s\S]*?)<\/div>/.exec(body)?.[1] ?? "");
+      expect(top.includes(`From ${GD.provider}, not confirmed by Warden`), basis).toBe(basis === "provider");
+      expect(body, basis).not.toMatch(/How sure|Provider claim|Inferred/);
     }
     const all = renderFindings(board, q("view=all")).body;
-    expect(all.match(/data-basis="provider" title=/g)?.length).toBeGreaterThan(0);
-    for (const row of all.match(/<a href="\/f\/[^"]+" class="row[^>]*>/g) ?? [])
-      expect(row).toMatch(/data-basis="(?:confirmed|provider|inferred)"/);
+    const drawn = [...all.matchAll(/<a href="\/f\/[^"]+" class="row[^>]*data-basis="([a-z]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const [, basis, row = ""] of drawn) {
+      expect(["confirmed", "provider", "inferred"]).toContain(basis);
+      expect(text(row).includes(`From ${GD.provider}, not confirmed by Warden`)).toBe(basis === "provider");
+      expect(text(row)).not.toMatch(/Confirmed|Provider claim|Inferred/);
+    }
   });
 });
 
@@ -338,7 +342,7 @@ describe("every rule that cannot run names its missing input and next step", () 
     run_id: RUN,
     vulnKnowledgeMissing: true,
     rules: RULES,
-    engine: { needs: [], skipped, errors: [], evaluated: [] },
+    engine: { needs: [], skipped, unobserved: [], errors: [], evaluated: [] },
     findings: [],
     ms: new Map(),
   });
@@ -478,16 +482,27 @@ describe("every rule that cannot run names its missing input and next step", () 
 describe("the secret check withholds secrets, never identifiers", () => {
   const all = [renderFindings(board, q("view=all")).body, renderFindings(board, q("view=all&page=2")).body].join("");
 
-  it("shows every AWS identifier in its Resource cell, on every row of the estate", () => {
-    const cells = [...all.matchAll(/<span class="c-res" role="gridcell">([\s\S]*?)<\/span><span class="c-age"/g)];
-    expect(cells.length).toBe(rows.length);
-    for (const [cell] of cells) expect(cell).not.toContain(WITHHELD);
-    for (const id of IDENTIFIERS) expect(all, id.name).toContain(`‹${id.shown}`);
-    for (const f of provider) expect(all).toContain((f.resources[0]?.name ?? "").split("/").at(-1) as string);
+  it("names every AWS identifier in its row's sentence, with both ends of a long one", () => {
+    const heads = [...all.matchAll(/<span class="story-head">([\s\S]*?)<\/span><\/span><\/span><span class="c-res/g)];
+    expect(heads.length).toBe(rows.length);
+    const said = heads.map(([head]) => head.replace(/<[^>]+>/g, ""));
+    for (const head of said) expect(head).not.toMatch(/withheld/i);
+    for (const { name, shown } of IDENTIFIERS) {
+      const known = name.endsWith(shown) || name.includes(`/${shown}/`) ? shown : name;
+      const row = said.find((head) => head.startsWith(`‹${known.slice(0, 22)}`));
+      expect(row, name).toContain(`${known.slice(-22)}›: `);
+    }
+    // An alert's own id is a code: it is in the link that opens it in AWS, and in no sentence.
+    for (const f of provider) {
+      const id = (f.resources[0]?.name ?? "").split("/").at(-1) as string;
+      expect(all, f.fid).toContain(`search=id%3D${id}"`);
+      expect(said.join("\n")).not.toContain(id);
+    }
   });
 
-  it("still withholds the planted secret, with one small badge", () => {
+  it("still withholds the planted secret, and says so once in words", () => {
     expect(all).not.toContain(PLANTED_SECRET);
-    expect(all.match(/data-withheld="secret"/g)).toHaveLength(1);
+    expect(all).not.toContain("data-withheld");
+    expect(all.match(/title="The name looks like a secret, so Warden hides it\."/g)).toHaveLength(1);
   });
 });

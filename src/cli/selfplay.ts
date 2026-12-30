@@ -1,9 +1,11 @@
 import { ExitCode } from "../model/exit.js";
-import { ownStdout } from "../obs/stdio-guard.js";
+import { ownStderr, ownStdout } from "../obs/stdio-guard.js";
+import { shortCommand } from "../release/command.js";
 import { BAKED_MAP, readMapFile } from "../selfplay/baked-map.js";
 import { compareWithMap, type Measured, parseTechniqueMap } from "../selfplay/map.js";
 import { play } from "../selfplay/score.js";
-import type { CommandHandler } from "./types.js";
+import { writeCommandFailure } from "./stop-format.js";
+import type { CommandHandler, CommandResult } from "./types.js";
 
 export { BAKED_MAP, MAP_MAX_BYTES, readMapFile } from "../selfplay/baked-map.js";
 
@@ -37,24 +39,26 @@ export async function replayCorpus(): Promise<Replayed> {
   };
 }
 
-export const NOT_READ_LINE = "Self-play verify: the technique map could not be read. Nothing was replayed.";
-export const NOT_A_MAP_LINE = "Self-play verify: the file is not a technique map. Nothing was replayed.";
+export const NOT_READ_LINE = "The technique map could not be read. Nothing was replayed.";
+export const NOT_A_MAP_LINE = "The file is not a technique map. Nothing was replayed.";
 
 export function selfplayCommandWith(deps: SelfplayCliDeps): CommandHandler {
   return async (ctx) => {
     const out = ctx.stdout ?? ownStdout;
+    const stop = (cause: string): CommandResult => ({
+      kind: "exit",
+      code: writeCommandFailure(
+        ctx.stderr ?? ownStderr,
+        { code: "COMMAND_FAILED", cause, next: shortCommand("help", "selfplay") },
+        ExitCode.FAILED,
+      ),
+    });
     const command = ctx.command;
     if (command.name !== "selfplay") throw new Error(`selfplay handler given ${command.name}`);
     const text = deps.readMap(command.map ?? BAKED_MAP);
-    if (text === null) {
-      out(`${NOT_READ_LINE}\n`);
-      return { kind: "exit", code: ExitCode.FAILED };
-    }
+    if (text === null) return stop(NOT_READ_LINE);
     const map = parseTechniqueMap(text);
-    if (map === null) {
-      out(`${NOT_A_MAP_LINE}\n`);
-      return { kind: "exit", code: ExitCode.FAILED };
-    }
+    if (map === null) return stop(NOT_A_MAP_LINE);
     const replayed = await deps.replay();
     const disagreements = compareWithMap(map, replayed, replayed.techniques);
     const scored = map.techniques.filter((r) => r.variants > 0).length;

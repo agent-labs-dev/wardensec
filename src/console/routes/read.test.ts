@@ -12,6 +12,7 @@ import type { EvidenceRecord, Finding } from "../../model/index.js";
 import type { SnapshotManifest } from "../../model/manifest.js";
 import { keyedHasher } from "../../normalise/__fixtures__/ctx.js";
 import { ahashFor } from "../../normalise/canonical.js";
+import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import { materialAhashOf } from "../../policy/bind.js";
 import { DASH_RUN_ID, dashboardInput, dashFid, dashRunId, HOSTILE_NAMES } from "../../render/__fixtures__/dashboard.js";
 import { escHtml } from "../../render/dashboard.js";
@@ -24,10 +25,13 @@ import { V002 } from "../../rules/core/V-002.js";
 import { buildRuleCtx, RuleCtxInput } from "../../rules/ctx.js";
 import { runEngine } from "../../rules/engine.js";
 import type { PostRecord, Snapshot, StateStore } from "../../state/s3.js";
+import { unchip } from "../__fixtures__/names.js";
 import { stubToken, stubVerifier } from "../__fixtures__/signing.js";
 import { AUTHORITY_DRAFT_FORM } from "../authority/draft.js";
 import { CONSOLE_CSS_PATH, firstPaintHead } from "../html.js";
 import { IntentSigner } from "../intent.js";
+import { sentenceHtml } from "../model/cases.js";
+import type { WardenState } from "../model/verdict.js";
 import {
   CLASS_FACTS,
   DEPLOYER,
@@ -44,9 +48,13 @@ import {
   SECRET_REASON,
   VIEWER,
 } from "../pages/__fixtures__/console.js";
+import { boardAccounts } from "../pages/findings.js";
 import { handleConsoleRequest, type RawRequest } from "../server.js";
 import type { ConsoleStore } from "../store.js";
-import type { ConsoleDeps, KubeReads } from "../types.js";
+import { themeHead } from "../theme.js";
+import type { ConsoleDeps, ConsoleHealthRead, KubeReads } from "../types.js";
+import { findingSays } from "../words/row.js";
+import { dayClockWords, footWords, STATE_LINES, type StateLine } from "../words/verdict.js";
 import { NOW_ROUTES } from "./now.js";
 import { footerOf, forgetRunReads, READ_ROUTES } from "./read.js";
 
@@ -72,6 +80,7 @@ interface World {
   // A failed read of the ledger head, as a throttled bucket would answer it.
   failDecisionHead: boolean;
   kube: KubeReads | undefined;
+  health?: ConsoleHealthRead;
   ecsSchedule?: ConsoleDeps["ecsSchedule"];
   // "Run a scan now" (src/console/runstate.ts): the request the console wrote, the gate's verdict and the run's start
   // marker, each read separately so a card can be built from whichever of them exist.
@@ -205,6 +214,7 @@ function depsOf(w: World): ConsoleDeps {
     newDecisionId: () => decisionId(99),
     newEnrolmentId: () => "E-01J9Q7ZZZZZZZZZZZZZZZZZZZZ",
     ...(w.kube === undefined ? {} : { kube: w.kube }),
+    ...(w.health === undefined ? {} : { health: () => Promise.resolve(w.health ?? null) }),
     ...(w.ecsSchedule === undefined ? {} : { ecsSchedule: w.ecsSchedule }),
   };
 }
@@ -268,9 +278,10 @@ describe("the read screens through the console's console endpoint", () => {
         // the one inline style is the first-paint rule, under this response's nonce.
         expect(out.body).toContain(firstPaintHead(nonce));
         expect(out.body.replace(firstPaintHead(nonce), "")).not.toContain("<style");
-        expect(out.body.match(/<script/g)?.length, url).toBe(1);
+        expect(out.body.match(/<script/g)?.length, url).toBe(2);
+        expect(out.body).toContain(themeHead(nonce));
         expect(out.body).toContain(`<script nonce="${nonce}">`);
-        // One status block (W01): the rail says when the next full scan is due, by day; the last one is the health line's.
+        // One status block: the rail says when the next full scan is due, by day; the last one is the health line's.
         expect(out.body).not.toContain('data-live="last_run"');
         expect(out.body).toContain('Next full scan <b data-live="next_run">06:00 UTC tomorrow (in 20 h)</b>');
         expect(out.body).toContain('data-live="running">No run in progress</span>');
@@ -318,7 +329,7 @@ describe("the read screens through the console's console endpoint", () => {
     };
     expect(await status(world())).toEqual({
       view: {
-        last_run: "10 Sep 2026, 06:04 UTC (partly read)",
+        last_run: "10 Sep 2026, 06:04 UTC (not all read)",
         next_run: "06:00 UTC tomorrow (in 20 h)",
         running: "No run in progress",
       },
@@ -348,9 +359,9 @@ describe("the read screens through the console's console endpoint", () => {
       }),
     );
     expect(failing.view).toEqual({
-      last_run: "10 Sep 2026, 06:04 UTC (partly read)",
+      last_run: "10 Sep 2026, 06:04 UTC (not all read)",
       next_run:
-        "unknown (the CronJob schedule could not be read). The request failed without a specific reason. Retry after checking the console log.",
+        "unknown (the scan schedule could not be read). The request failed without a specific reason. Retry after checking the console log.",
       running: "Run status unknown",
     });
     // every unknown names the read it could not make, and the third span is a sentence rather than empty.
@@ -375,8 +386,8 @@ describe("the read screens through the console's console endpoint", () => {
     const rail = await get(w, "/overview");
     const feed = await get(w, "/api/status");
     const state = (JSON.parse(feed.body) as { view: { last_run: string } }).view.last_run;
-    expect(state).toMatch(/\(partly read\)$/);
-    expect(rail.body).toMatch(/class="tick tick-partial" aria-label="[^"]+: partly read"/);
+    expect(state).toMatch(/\(not all read\)$/);
+    expect(rail.body).toMatch(/class="tick tick-partial" aria-label="[^"]+: not all read"/);
   });
 
   it("reject paths that are not a finding or run id, and say when a well-formed one is unknown", async () => {
@@ -396,9 +407,9 @@ describe("the read screens through the console's console endpoint", () => {
     expect((await get(w, `/${dashFid(2)}`, OP_A, "POST")).status).toBe(405);
     const unknown = await get(w, "/f/zzzzzzzzzz");
     expect(unknown.status).toBe(404);
-    // "the board the last run wrote", not "the current board": the fixture board is two days old, and the same card
+    // "the latest scan results", not "the current findings": the fixture board is two days old, and the same card
     // carries the freshness banner that says so.
-    expect(unknown.body).toContain("is not on the board the last run wrote");
+    expect(unknown.body).toContain("is not in the latest scan results");
     expect(unknown.body).toContain(BANNER);
     const noRun = await get(w, `/runs/${"0".repeat(26)}`);
     expect(noRun.status).toBe(404);
@@ -422,7 +433,7 @@ describe("the read screens through the console's console endpoint", () => {
     expect(fresh.status).toBe(404);
     expect(fresh.body).toContain("No run has written a board");
     expect(fresh.body).toContain(dashFid(2));
-    expect(fresh.body).not.toContain("is not on the board the last run wrote");
+    expect(fresh.body).not.toContain("is not in the latest scan results");
     expect(fresh.body).not.toContain("It may have been fixed before that run");
     // And it says what it does know about when a board is coming, in the schedule's own words.
     expect(fresh.body).toContain("The next scheduled scan starts at 13 Sep 2026, 06:00 UTC.");
@@ -466,12 +477,14 @@ describe("the read screens through the console's console endpoint", () => {
   });
 
   // The header names the finding a reader opened; its handle is a support detail, never the breadcrumb.
-  it("head a finding's page with its title, not its handle", async () => {
+  it("head a finding's page with its sentence, not its handle", async () => {
     const w = world();
     const f = w.board?.findings.find((x) => x.fid === dashFid(2));
     if (f === undefined) throw new Error("world has the finding");
     const out = await get(w, `/${dashFid(2)}`);
-    expect(out.body).toContain(`<a href="/findings">Findings</a><span class="sep">›</span>${escHtml(f.title)}</span>`);
+    const says = sentenceHtml(findingSays(f, boardAccounts(w.board as DashboardInput).length));
+    expect(out.body).toContain(`<a href="/findings">Findings</a><span class="sep">›</span>${says}</span>`);
+    expect(out.body).toContain(`<h1>${says}</h1>`);
     expect(out.body).not.toContain(`<span class="sep">›</span>${dashFid(2)}`);
   });
 
@@ -776,9 +789,10 @@ describe("the read screens through the console's console endpoint", () => {
     const brief = page.body.match(/id="agent-prompt" tabindex="0">([\s\S]*?)<\/pre>/)?.[1];
     expect(page.body).toContain("<code>guardduty:GetFindings</code>");
     expect(page.body).toContain("<h2>GuardDuty record</h2>");
-    expect(page.body).toMatch(/<dt>Where<\/dt><dd>[^<]*Value withheld by the secret check\./);
+    expect(page.body).toMatch(/<dt>Where<\/dt><dd>[^<]*a cluster with a hidden name</);
     const list = await get(w, "/findings");
-    expect(list.body).toMatch(/class="c-where" role="gridcell">[^<]*Value withheld by the secret check\./);
+    expect(list.body).toMatch(/<span class="c-where" hidden>[^<]*a cluster with a hidden name</);
+    expect(list.body).not.toMatch(/withheld/i);
     expect(list.body).not.toContain(credential);
     expect(page.body).toContain("<code>Severity</code> 8.7");
     expect(brief).toContain("- Severity = 8.7");
@@ -814,7 +828,7 @@ describe("the read screens through the console's console endpoint", () => {
     }
   });
 
-  it("projects the GuardDuty type in the repeated findings group heading", async () => {
+  it("names every alert whose GuardDuty type looks like a secret, and prints no part of the type", async () => {
     const credential = ["sk", "fixture_example_1234"].join("_");
     const base = dashboardInput();
     const rows = base.findings.slice(0, 2).map((f) => ({ ...f, rule_id: "V-019", state: "NEW" as const }));
@@ -833,11 +847,13 @@ describe("the read screens through the console's console endpoint", () => {
       },
     }));
     const out = await get(world({ board: { ...base, findings: rows }, savedFindings }), "/findings?rule=V-019");
-    expect(out.body).toContain(
-      'data-withheld="secret" title="The secret check withheld a credential-shaped value in the provider&#39;s finding type.">withheld</span> · 2 records',
-    );
-    expect(out.body).not.toContain("Value withheld by the secret check. ·");
-    expect(out.body).toContain("<summary>2 records</summary>");
+    expect(out.body).toContain("1 more alert of this type</summary>");
+    for (const row of rows) {
+      const link = out.body.match(new RegExp(`<a href="/${row.fid}"[\\s\\S]*?</a>`))?.[0] ?? "";
+      expect(unchip(link), row.fid).toContain(`‹${escHtml(row.resources[0]?.name ?? "")}›`);
+      expect(link, row.fid).toContain(": GuardDuty says that something is wrong here.");
+    }
+    expect(out.body).not.toMatch(/withheld/i);
     expect(out.body).not.toContain(credential);
   });
 
@@ -907,7 +923,7 @@ describe("the read screens through the console's console endpoint", () => {
     const home = await get(w, "/");
     expect(home.status).toBe(200);
     expect(home.body).toContain(
-      'data-live="next_run">unknown (the CronJob schedule could not be read). The request failed without a specific reason. Retry after checking the console log.</b>',
+      'data-live="next_run">unknown (the scan schedule could not be read). The request failed without a specific reason. Retry after checking the console log.</b>',
     );
     expect(home.body).toContain('data-live="running">Run status unknown</span>');
     const none = world({ board: null });
@@ -923,8 +939,10 @@ describe("the read screens through the console's console endpoint", () => {
 const BANNER = 'class="banner warn"';
 // The finding page is aged with the rest: it is the one screen that renders the Decide form, so an operator acts there
 // on what the board saw. A past run, a decision and the config in git do not claim to be now.
-const AGED = ["/", "/findings", `/${dashFid(1)}`];
+const AGED = ["/findings", `/${dashFid(1)}`];
 const UNAGED = ["/runs", `/runs/${DASH_RUN_ID}`, "/decisions/config", "/decisions"];
+// Home says it too, in the one line of Warden's state. The health record is what says that a scan is late or failed.
+const HOME = "/";
 
 function boardFinished(finished: string): DashboardInput {
   const raw = dashboardInput();
@@ -932,6 +950,38 @@ function boardFinished(finished: string): DashboardInput {
 }
 
 const CURRENT = boardFinished("2026-09-12T06:04:10Z");
+
+/** The health record that goes with a board: how old its full scan is, and the one check that fails on it, if any. */
+function healthFor(board: DashboardInput, fails?: "cadence.full" | "run.state"): ConsoleHealthRead {
+  const full = healthVerdict("full");
+  const age = (NOW.getTime() - Date.parse(board.run.finished)) / 1000;
+  return {
+    full: {
+      ...full,
+      as_of: NOW.toISOString(),
+      checks: full.checks.map((c) => ({
+        ...c,
+        ...(c.id === "cadence.full" ? { value: age } : {}),
+        ...(c.id === fails ? { status: "fail" as const } : {}),
+      })),
+      ...(fails === undefined
+        ? {}
+        : { verdict: "failing", driver: "scanner", headline: "failing", slots: { check: fails, n: 1 } }),
+    },
+    integrity: healthVerdict("integrity"),
+    reads: { ok: 900, wanted: 900, unwatched: 0 },
+    defend_on: false,
+  };
+}
+
+/** Home says the state in its first lines, above the list of what to fix, and the menu says the same in one word. */
+function homeSays(body: string, state: WardenState, line?: StateLine) {
+  const at = body.indexOf(`data-warden-state="${state}"`);
+  expect(at, state).toBeGreaterThan(-1);
+  expect(at, state).toBeLessThan(body.indexOf('id="fix-first"'));
+  expect(body).toMatch(new RegExp(`data-rail-checks[^>]*>${footWords(state, 1)}<`));
+  if (line !== undefined) expect(body).toContain(`<b>${escHtml(line.lead)}</b> ${sentenceHtml(line.rest)}`);
+}
 
 describe("the console's own freshness", () => {
   beforeEach(() => forgetRunReads());
@@ -947,10 +997,14 @@ describe("the console's own freshness", () => {
       // Above whatever the screen leads with: an <h1> where it has one, and the list itself on the findings screen,
       // which carries a breadcrumb in the page header instead.
       const h1 = out.body.search(/<h1[\s>]/);
-      const leads = url === "/" ? out.body.indexOf('id="proactive"') : h1 > -1 ? h1 : out.body.indexOf('class="list"');
+      const leads = h1 > -1 ? h1 : out.body.indexOf('class="list"');
       expect(leads, url).toBeGreaterThan(-1);
       expect(out.body.indexOf(BANNER), url).toBeLessThan(leads);
     }
+    const board = DashboardInput.parse(dashboardInput());
+    const late = await get(world({ board, health: healthFor(board, "cadence.full") }), HOME);
+    homeSays(late.body, "not-watching", STATE_LINES.scan_late(dayClockWords(board.run.finished, NOW.getTime()), false));
+    expect(late.body).toContain("The last one ended 10 September, 06:04 UTC.");
     // A past run, a decision and the config in git do not claim to be now, so they are not aged.
     for (const url of UNAGED) expect((await get(w, url)).body, url).not.toContain(BANNER);
   });
@@ -962,6 +1016,9 @@ describe("the console's own freshness", () => {
       expect(out.body, url).not.toContain(BANNER);
       expect(out.body, url).toContain('data-live="next_run">06:00 UTC tomorrow (in 20 h)</b>');
     }
+    const home = await get(world({ board: CURRENT, health: healthFor(CURRENT) }), HOME);
+    homeSays(home.body, "gaps");
+    expect(home.body).toContain('data-live="next_run">06:00 UTC tomorrow (in 20 h)</b>');
   });
 
   it("names a suspended schedule as suspended rather than leaving it gray in the status bar", async () => {
@@ -977,6 +1034,8 @@ describe("the console's own freshness", () => {
       expect(out.body, url).toContain("The scan schedule is suspended, so no new full scan will start.");
       expect(out.body, url).toContain('data-live="next_run">suspended</b>');
     }
+    // Home has no banner: there the menu says it, and the state turns red once the next scan is late.
+    expect((await get(suspended, HOME)).body).toContain('data-live="next_run">suspended</b>');
   });
 
   it("says the schedule is unknown, never that it is current, when the console cannot read it", async () => {
@@ -984,7 +1043,7 @@ describe("the console's own freshness", () => {
       [undefined, "unknown (no Kubernetes reader)"],
       [
         fakeKube({ cronJob: () => Promise.reject(new Error("Forbidden")) }),
-        "unknown (the CronJob schedule could not be read). The request failed without a specific reason. Retry after checking the console log.",
+        "unknown (the scan schedule could not be read). The request failed without a specific reason. Retry after checking the console log.",
       ],
       [fakeKube({ cronJob: () => Promise.resolve(null) }), "unknown (no wardensec CronJob)"],
       [fakeKube({ cronJob: () => Promise.resolve(ODD) }), "unknown (the schedule was not understood)"],
@@ -994,6 +1053,8 @@ describe("the console's own freshness", () => {
       expect(out.body, words).toContain(`data-live="next_run">${words}</b>`);
       // Unknown is not a warning to a reader — it is a row on /setup — but it is never rendered as healthy either.
       expect(out.body, words).not.toContain(BANNER);
+      homeSays(out.body, "gaps");
+      expect((await get(w, "/findings")).body, words).not.toContain(BANNER);
       expect(out.body, words).not.toContain('data-live="running"></span>');
     }
   });
@@ -1004,8 +1065,10 @@ describe("the console's own freshness", () => {
       ...raw,
       run: { ...raw.run, finished: "2026-09-12T06:04:10Z", state: "FAILED" },
     });
-    const out = await get(world({ board: failed }), "/");
+    const out = await get(world({ board: failed }), "/findings");
     expect(out.body).toContain("The last full scan failed, so what is below is only what it saw before it stopped.");
+    const home = await get(world({ board: failed, health: healthFor(failed, "run.state") }), HOME);
+    homeSays(home.body, "not-watching", STATE_LINES.scan_failed("today, 06:04 UTC", false));
 
     const both = DashboardInput.parse({ ...raw, run: { ...raw.run, state: "FAILED" } });
     const aged = await get(world({ board: both }), "/findings");
@@ -1016,25 +1079,25 @@ describe("the console's own freshness", () => {
   it("points a console with no board yet at the setup it may still be running", async () => {
     const out = await get(world({ board: null }), "/");
     expect(out.status).toBe(200);
-    // Now says it in one hero: the state, the sentence, the facts with the next scan, and Install as the one action.
-    expect(out.body).toContain("Waiting for the first scan");
+    // Now says it in one hero: the state, the sentence, the facts with the next scan, and Runs as the one action.
+    expect(out.body).toContain("Waiting for your first scan.");
     expect(out.body).toContain(
       "No scan has run on this install yet · The next scheduled scan starts at 13 Sep 2026, 06:00 UTC",
     );
-    expect(out.body).toContain('<a class="button primary" href="/install">Open System</a>');
-    expect(out.body).not.toContain("Warden has not finished a scan that writes a board yet.");
+    expect(out.body).toContain('<a class="button primary" href="/runs">Open Runs</a>');
+    expect(out.body).not.toContain("No full scan results yet.");
     // The Overview page still tells the same story in its own card.
     const overview = await get(world({ board: null }), "/overview");
     expect(overview.body).toContain('<a href="/overview" aria-current="page">Overview</a>');
     expect(overview.body).not.toContain('<a href="/" aria-current="page">Home');
-    expect(overview.body).toContain("Warden has not finished a scan that writes a board yet.");
+    expect(overview.body).toContain("No full scan results yet.");
     expect(overview.body).toContain('continue on <a href="/install">Install</a>');
     expect(overview.body).toContain("The next scheduled scan starts at 13 Sep 2026, 06:00 UTC.");
 
     // And admits it cannot say when, rather than leaving the sentence off — naming which of the four no-time states
     // it is in, because a suspended CronJob is one the reader can un-suspend and a failed read is not.
     const blind = await get(world({ board: null, kube: undefined }), "/");
-    expect(blind.body).toContain('<a class="button primary" href="/install">Open System</a>');
+    expect(blind.body).toContain('<a class="button primary" href="/runs">Open Runs</a>');
     expect(blind.body).toContain("This console has no Kubernetes reader, so it cannot say when the next scan starts");
 
     const parked = await get(
@@ -1188,7 +1251,7 @@ describe("the Runs page's request card", () => {
   });
 });
 
-describe("the next full scan in the rail's words (W01)", () => {
+describe("the next full scan in the rail's words", () => {
   it("says today, tomorrow, or the date beyond that", async () => {
     const { nextScanWords } = await import("./read.js");
     const now = Date.parse("2026-09-12T10:00:00Z");
@@ -1207,7 +1270,8 @@ describe("the next full scan in the rail's words (W01)", () => {
     expect(JSON.parse(statusActive.body).view.next_run).toBe("06:00 UTC tomorrow (in 20 h)");
     const active = await get(activeWorld, "/");
     expect(active.status).toBe(200);
-    expect(active.body).not.toContain("The scan schedule is suspended");
+    expect(active.body).toContain('data-live="next_run">06:00 UTC tomorrow (in 20 h)</b>');
+    expect((await get(activeWorld, "/findings")).body).not.toContain("The scan schedule is suspended");
     const pausedWorld = world({
       kube: undefined,
       ecsSchedule: () => Promise.resolve({ schedule: "rate(5 minutes)", suspend: true }),
@@ -1216,7 +1280,8 @@ describe("the next full scan in the rail's words (W01)", () => {
     expect(JSON.parse(statusPaused.body).view.next_run).toBe("suspended");
     const paused = await get(pausedWorld, "/");
     expect(paused.status).toBe(200);
-    expect(paused.body).toContain("The scan schedule is suspended");
+    expect(paused.body).toContain('data-live="next_run">suspended</b>');
+    expect((await get(pausedWorld, "/findings")).body).toContain("The scan schedule is suspended");
   });
 
   it.each(["absent", "unread"] as const)("uses the ledger schedule when the ECS schedule is %s", async (how) => {
@@ -1252,6 +1317,9 @@ describe("Warden's own self codes are Install's, not the estate's findings", () 
     body.match(/(\d+) open · \d+ critical · \d+ new[\s\S]*?data-full-scan>(\d+) findings/)?.slice(1) ?? null;
   const unNonced = (body: string) => body.replace(/nonce="[^"]*"/g, "");
 
+  // The menu says the one state of Warden on every page. Overview only leads to the checks behind it.
+  const foot = (body: string) => body.match(/data-rail-checks[^>]*>([^<]*)/)?.[1];
+
   it("keeps Findings and its badge unchanged while the rail reports the extra failing check", async () => {
     const own = await get(world({ board: withOwn() }), "/findings");
     const estate = await get(world(), "/findings");
@@ -1259,9 +1327,11 @@ describe("Warden's own self codes are Install's, not the estate's findings", () 
     expect(own.body).not.toContain("Dead-man alarm has no confirmed subscription");
     expect(counts(own.body)).not.toBeNull();
     expect(counts(own.body)).toEqual(counts(estate.body));
-    const status = /<details class="rail-state">[\s\S]*?<\/details>/;
-    expect(own.body.match(status)?.[0]).toContain("Self checks · 3 open · 1 Failing · 2 Look");
-    expect(estate.body.match(status)?.[0]).toContain("Self checks · 2 open · 1 Cannot tell · 1 Look");
+    expect(foot(own.body)).toBe(footWords("alerts-reach-nobody"));
+    expect(foot(estate.body)).toBe(footWords("gaps", 1));
+    const checks = async (w: World) =>
+      (await get(w, "/overview")).body.match(/<p class="own-checks">.*?<\/p>/s)?.[0] ?? "";
+    for (const w of [world({ board: withOwn() }), world()]) expect(await checks(w)).toContain('href="/install#needs"');
     const results = (body: string) => unNonced(body.split('class="findings-controls"')[1] ?? "");
     expect(results(own.body)).not.toBe("");
     expect(results(own.body)).toBe(results(estate.body));
@@ -1270,11 +1340,13 @@ describe("Warden's own self codes are Install's, not the estate's findings", () 
   it("keeps Warden's own checks out of Home's risks and uses them to report alert delivery", async () => {
     const own = await get(world({ board: withOwn() }), "/");
     const estate = await get(world(), "/");
-    const risks = (body: string) => body.match(/<section[^>]+id="proactive">.*?<\/section>/)?.[0];
+    const risks = (body: string) => body.match(/<section[^>]+id="fix-first">.*?<p class="all-findings".*?<\/p>/s)?.[0];
     expect(risks(own.body)).toBeDefined();
     expect(risks(own.body)).toEqual(risks(estate.body));
-    expect(own.body).toContain('data-delivery="unconfirmed"');
-    expect(estate.body).toContain('data-delivery="unread"');
+    expect(own.body).toContain('data-warden-state="alerts-reach-nobody"');
+    expect(own.body).toContain(STATE_LINES.alerts().lead);
+    expect(estate.body).toContain('data-warden-state="gaps"');
+    expect(estate.body).not.toContain(STATE_LINES.alerts().lead);
   });
 
   it("its own page still opens", async () => {

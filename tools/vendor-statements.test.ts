@@ -7,7 +7,15 @@ import { VENDOR_CONTACT } from "../src/install/vendor-contact.js";
 import { ED25519, KEY_CLASSES, parsePublicKeyLine, SK_ED25519 } from "../src/release/sshsig.js";
 import { COURIER_KEY_INFO } from "../src/witness/courier/webhook.js";
 import { isPublicSnapshot } from "./open-core-paths.js";
-import { renderSiteFacts, sitePath, type VendorDecision } from "./site-facts.js";
+import {
+  collectStrings,
+  PLACEHOLDER_TOKEN,
+  placeholderProblems,
+  RAW_PLACEHOLDER,
+  SITE_FACTS,
+  sitePath,
+  type VendorDecision,
+} from "./site-facts.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
@@ -31,9 +39,6 @@ const EXPECTED_STATEMENT_IDS = [
   "publisher",
   "website_licensing",
 ] as const;
-
-const PLACEHOLDER_TOKEN = /\{([a-z][a-z0-9_]*)\}/g;
-const RAW_PLACEHOLDER = /\b(?:TBD|TODO|FIXME|XXX)\b|\(to confirm\)/i;
 
 interface StatementEntry {
   status: string;
@@ -73,17 +78,6 @@ interface VendorSiteFacts {
   };
   pending_owner_keys: string[];
   decisions: Record<string, VendorDecision>;
-}
-
-function collectStrings(value: unknown, out: string[] = []): string[] {
-  if (typeof value === "string") {
-    out.push(value);
-  } else if (Array.isArray(value)) {
-    for (const item of value) collectStrings(item, out);
-  } else if (value !== null && typeof value === "object") {
-    for (const v of Object.values(value)) collectStrings(v, out);
-  }
-  return out;
 }
 
 describe("vendor disclosure manifest (data/vendor-statements.json)", () => {
@@ -148,6 +142,7 @@ describe("vendor disclosure manifest (data/vendor-statements.json)", () => {
 });
 
 function contactAddresses(text: string): string[] {
+  if (!text.includes("@")) return [];
   return [
     ...new Set(
       [
@@ -346,9 +341,9 @@ describe("product security policy and repository disclosures", () => {
 
 describe("site-facts vendor export and placeholder guard", () => {
   it("exports truthful outside-review, post-quantum, security contact, and open-core facts via tools/site-facts.ts", () => {
-    const rendered = renderSiteFacts() as Record<string, unknown>;
-    const vendor = rendered["vendor.json"] as VendorSiteFacts | undefined;
+    const vendor = JSON.parse(JSON.stringify(SITE_FACTS["vendor.json"]())) as VendorSiteFacts | undefined;
     expect(vendor, "tools/site-facts.ts must export vendor.json").toBeDefined();
+    expect(placeholderProblems("vendor.json", vendor)).toEqual([]);
     expect(existsSync(sitePath("vendor.json")), "data/site/vendor.json must exist").toBe(true);
 
     const committed = JSON.parse(readFileSync(sitePath("vendor.json"), "utf8")) as VendorSiteFacts;
@@ -390,12 +385,11 @@ describe("site-facts vendor export and placeholder guard", () => {
       expect(content, `${rel}: unresolved template token`).not.toMatch(PLACEHOLDER_TOKEN);
     }
 
-    const rendered = renderSiteFacts();
-    for (const [name, facts] of Object.entries(rendered)) {
-      for (const value of collectStrings(facts)) {
-        expect(value, `data/site/${name}: raw placeholder`).not.toMatch(RAW_PLACEHOLDER);
-        expect(value, `data/site/${name}: unresolved template token`).not.toMatch(PLACEHOLDER_TOKEN);
-      }
+    // tools/site-facts.test.ts scans the rendered facts and holds each committed file to them.
+    const committed = globSync("*.json", { cwd: sitePath("") });
+    expect(committed).toEqual(expect.arrayContaining(Object.keys(SITE_FACTS)));
+    for (const name of committed) {
+      expect(placeholderProblems(name, JSON.parse(readFileSync(sitePath(name), "utf8")))).toEqual([]);
     }
   });
 });

@@ -36,6 +36,12 @@ function costArithmetic(l: CostLine): string {
   return `<dd class="sum">${prose(ESTATE.costArithmetic(l.unitCents, l.count, l.unit))}</dd>`;
 }
 
+// What stands behind a block's conclusion, one click away: nothing is dropped, and nothing is in the way.
+function fold(label: string, parts: readonly string[]): string {
+  const body = parts.join("");
+  return body === "" ? "" : `<details><summary>${escapeHtml(label)}</summary>${body}</details>`;
+}
+
 function renderClusters(view: EstateView): string {
   const c = view.clusters;
   const watched = c.clusters.filter((x) => !x.home).length;
@@ -53,36 +59,39 @@ function renderClusters(view: EstateView): string {
   const parts =
     c.regionsRead.length === 0 ? [] : [p(ESTATE.clustersCount(c.clusters.length, c.regionsRead.join(", "))), rows];
   if (c.regionsRead.length > 0 && c.homeName !== "" && !c.homeFound)
-    parts.push(p(ESTATE.clustersHomeMissing(view.clusters.homeName, c.regionsRead[0] ?? ""), "meta"));
-  if (watched > 0) parts.push(p(ESTATE.clustersInsideChecks(watched, CHECKS_NEEDING_AN_INSIDE_READER), "meta"));
-  if (c.regionsRead.length > 0) parts.push(p(ESTATE.clustersCoverage(c.regionsRead, c.accountRead), "meta"));
-  if (c.otherAccounts !== null) parts.push(p(ESTATE.clustersOtherAccounts(c.otherAccounts), "meta"));
-  if (c.failures.length > 0) parts.push(p(ESTATE.couldNotRead(c.failures), "meta"));
-  return block("estate-clusters", ESTATE.clustersHeading, parts.join(""));
+    parts.push(p(ESTATE.clustersHomeMissing(view.clusters.homeName, c.regionsRead[0] ?? "")));
+  // A read that failed is said in the open: a shorter list must never pass for a complete one.
+  if (c.failures.length > 0) parts.push(p(ESTATE.couldNotRead(c.failures)));
+  const behind: string[] = [];
+  if (watched > 0) behind.push(p(ESTATE.clustersInsideChecks(watched, CHECKS_NEEDING_AN_INSIDE_READER), "meta"));
+  if (c.regionsRead.length > 0) behind.push(p(ESTATE.clustersCoverage(c.regionsRead, c.accountRead), "meta"));
+  if (c.otherAccounts !== null) behind.push(p(ESTATE.clustersOtherAccounts(c.otherAccounts), "meta"));
+  return block("estate-clusters", ESTATE.clustersHeading, parts.join("") + fold(ESTATE.clustersFold, behind));
 }
 
 function renderCost(view: EstateView): string {
-  const rows = view.cost.lines
+  const figures = view.cost.lines
     .map((l) => {
       const tag = l.monthlyCents === null ? "" : l.measured ? ESTATE.costMeasured : ESTATE.costFromTemplates;
-      return [
-        `<dt>${name(l.label)}</dt>`,
-        `<dd class="figure">${costFigure(l)}${tag === "" ? "" : ` <span class="tag">${escapeHtml(tag)}</span>`}</dd>`,
-        costArithmetic(l),
-        `<dd class="why">${prose(l.note)}</dd>`,
-      ].join("");
+      return `<dt>${name(l.label)}</dt><dd class="figure">${costFigure(l)}${tag === "" ? "" : ` <span class="tag">${escapeHtml(tag)}</span>`}</dd>`;
     })
     .join("");
+  const notes = view.cost.lines
+    .map((l) => `<dt>${name(l.label)}</dt>${costArithmetic(l)}<dd class="why">${prose(l.note)}</dd>`)
+    .join("");
   const parts = [
-    `<dl class="cost">${rows}</dl>`,
+    `<dl class="cost">${figures}</dl>`,
     p(ESTATE.costTotal(view.cost.totalCents), "total"),
-    p(ESTATE.costOmitted(view.cost.withoutFigure), "meta"),
+    p(ESTATE.costOmitted(view.cost.withoutFigure)),
+  ];
+  if (view.cost.failures.length > 0) parts.push(p(ESTATE.costUnreadable(view.cost.failures)));
+  const behind = [
+    `<dl>${notes}</dl>`,
     p(PRICES.source, "meta"),
     p(view.cost.endpoints.note, "meta"),
     p(ESTATE.costPlan, "meta"),
   ];
-  if (view.cost.failures.length > 0) parts.push(p(ESTATE.costUnreadable(view.cost.failures), "meta"));
-  return block("estate-cost", ESTATE.costHeading, parts.join(""));
+  return block("estate-cost", ESTATE.costHeading, parts.join("") + fold(ESTATE.costFold, behind));
 }
 
 function renderAuthority(view: EstateView): string {
@@ -95,15 +104,20 @@ function renderAuthority(view: EstateView): string {
     .map((a) => {
       const verdict =
         a.yours === null ? ESTATE.authorityUnknown : a.yours ? ESTATE.authorityYours : ESTATE.authorityNotYours;
-      const titles = a.rows.map((id) => ROWS[id].title);
-      return [
-        `<dt>${name(a.who)}</dt>`,
-        `<dd>${prose(a.forWhat)} — ${prose(verdict)}</dd>`,
-        `<dd class="why">${prose(a.note)} ${prose(ESTATE.authorityFor(titles))}.</dd>`,
-      ].join("");
+      return `<dt>${name(a.who)}</dt><dd>${prose(a.forWhat)} · ${prose(verdict)}</dd>`;
     })
     .join("");
-  return block("estate-authority", ESTATE.authorityHeading, `${p(ESTATE.authorityCount(counts))}<dl>${rows}</dl>`);
+  const why = view.authority
+    .map((a) => {
+      const titles = a.rows.map((id) => ROWS[id].title);
+      return `<dt>${name(a.who)}</dt><dd class="why">${prose(a.note)} ${prose(ESTATE.authorityFor(titles))}.</dd>`;
+    })
+    .join("");
+  return block(
+    "estate-authority",
+    ESTATE.authorityHeading,
+    `${p(ESTATE.authorityCount(counts))}<dl>${rows}</dl>${fold(ESTATE.authorityFold, [`<dl>${why}</dl>`])}`,
+  );
 }
 
 function renderResidue(view: EstateView): string {
@@ -130,9 +144,9 @@ function renderResidue(view: EstateView): string {
     }
     parts.push(p(ESTATE.residueWardenWillNot, "total"));
   }
-  parts.push(p(ESTATE.residueLooked(r.looked), "meta"), `<pre>${prose(r.listCommand)}</pre>`);
-  if (r.failures.length > 0) parts.push(p(ESTATE.couldNotRead(r.failures), "meta"));
-  return block("estate-residue", ESTATE.residueHeading, parts.join(""));
+  if (r.failures.length > 0) parts.push(p(ESTATE.couldNotRead(r.failures)));
+  const behind = [p(ESTATE.residueLooked(r.looked), "meta"), `<pre>${prose(r.listCommand)}</pre>`];
+  return block("estate-residue", ESTATE.residueHeading, parts.join("") + fold(ESTATE.residueFold, behind));
 }
 
 // Item 3 of this screen's job: say, where the person who is stuck can read it, exactly what the first sign-in trusts,
@@ -141,15 +155,14 @@ function renderSignIn(view: EstateView): string {
   return block(
     "estate-sign-in",
     ESTATE.signInHeading,
-    [
-      p(ESTATE.signInWhere(view.account)),
+    `${p(ESTATE.signInWhere(view.account))}${fold(ESTATE.signInFold, [
       p(ESTATE.signInTrusts),
       `<ul><li>${prose(ESTATE.signInRefusedOutput)}</li><li>${prose(
         ESTATE.signInRefusedEmail,
       )}</li><li>${prose(ESTATE.signInRefusedParameter)}</li></ul>`,
       p(ESTATE.signInWatched(view.edgeStackName)),
-      p(ESTATE.signInFallback(view.edgeStackName), "meta"),
-    ].join(""),
+      p(ESTATE.signInFallback(view.edgeStackName)),
+    ])}`,
   );
 }
 

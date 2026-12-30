@@ -19,6 +19,7 @@ import {
   paramAnchor,
   paramRows,
   previousRefusal,
+  settingsHold,
   stackPresent,
 } from "../authority/params-form.js";
 import { inlineCopyCell } from "../components.js";
@@ -28,7 +29,7 @@ import { terminalGroup } from "../terminal-command.js";
 import type { RequestContext } from "../types.js";
 import { LEDGER_WORDS } from "../words/ledger.js";
 import { PARAM_TIER_WORDS } from "../words/ops.js";
-import { paramLabel, switchCommands, PARAMS_WORDS as W } from "../words/params.js";
+import { PARAMS_FORM_WORDS, paramLabel, switchCommands, PARAMS_WORDS as W } from "../words/params.js";
 import { dateTimeWords, isoDateTimeWords } from "../words/when.js";
 import { hidden } from "./keepers.js";
 import type { JournalEntry } from "./settings/state.js";
@@ -47,6 +48,8 @@ export interface ParamsView {
   readonly release: string | null;
   /** The draft form's intent for a keeper; null for a viewer. */
   readonly intent: string | null;
+  /** Why this console may sign no setting now. The rows stay, without a form. */
+  readonly hold?: ReturnType<typeof settingsHold>;
   readonly journal?: readonly JournalEntry[] | null | undefined;
   readonly applied?: ReadonlySet<string>;
   readonly hosting?: "ecs" | undefined;
@@ -103,6 +106,7 @@ export async function paramsView(ctx: RequestContext, state: FoldState | null): 
   return {
     ...rows,
     intent,
+    hold: state === null ? null : settingsHold(ctx.deps.authority, state),
     flowLogs: posture?.flow_logs?.live ?? undefined,
     journal,
     applied: new Set(journal?.filter((r) => r.outcome === "applied").map((r) => r.record_sha256)),
@@ -135,10 +139,14 @@ function digestHtml(r: ParamRow, digest: string): string {
   return `${copy}<noscript> <code>${escHtml(digest)}</code></noscript>`;
 }
 
-function valueHtml(r: ParamRow, state: FoldState, made: boolean): string {
+function valueHtml(r: ParamRow, state: FoldState, made: boolean, running: string | undefined): string {
   const p = r.signed;
   if (!made && (p === null || p.by === null)) return escHtml(W.not_installed);
-  if (p === null) return escHtml(W.none_signed);
+  // No signed change: the running value where the console read it and the value may be shown, else that it is not shown.
+  if (p === null)
+    return running === undefined || !comparable(r)
+      ? escHtml(W.none_signed)
+      : `${running === "" ? escHtml(W.empty) : `<code>${breakable(running)}</code>`} <span class="muted">${escHtml(W.running_now)}</span>`;
   const value =
     p.shown !== null && /^[a-f0-9]{64}$/.test(p.shown)
       ? digestHtml(r, p.shown)
@@ -236,7 +244,7 @@ function formHtml(r: ParamRow, intent: string, refused: boolean, inFold: boolean
     "install.params",
     `${hidden("intent", intent)}${hidden(PARAMS_FORM_FIELD, "1")}${hidden("stack", r.stack)}${hidden("name", r.name)}${hidden("before", before)}${refused && r.signed?.by ? hidden("refused_record", r.signed.by) : ""}<label for="${id}-value">${escHtml(W.value_label)}</label>${field}${location}<label for="${id}-note">${escHtml(W.why_label)}</label><input type="text" id="${id}-note" name="note" maxlength="200" required><button type="submit">${escHtml(W.review)}</button>`,
   );
-  const cls = isSecurity ? "param-change setting-change danger" : "param-change";
+  const cls = isSecurity ? "param-change setting-change" : "param-change";
   return inFold
     ? `${confirmNote}${form}`
     : `<details class="${cls}"><summary class="button">${escHtml(W.change)}</summary>${confirmNote}${form}</details>`;
@@ -291,6 +299,17 @@ function comparable(r: ParamRow): boolean {
   );
 }
 
+/** Whether the running stack holds something other than the value signed last. */
+function differs(r: ParamRow, v: ParamsView): boolean {
+  const held = v.live?.get(`${r.stack}.${r.name}`);
+  return (
+    held !== undefined &&
+    r.signed !== null &&
+    comparable(r) &&
+    createHash("sha256").update(held, "utf8").digest("hex") !== r.signed.value_sha256
+  );
+}
+
 function rowHtml(
   r: ParamRow,
   v: ParamsView,
@@ -332,23 +351,19 @@ function rowHtml(
       ? `<p class="warn">${escHtml(LEDGER_WORDS.parameter_refusal(refusal.refusal))}</p>`
       : "";
   const heldLive = v.live?.get(`${r.stack}.${r.name}`);
-  const liveDiffers =
-    heldLive !== undefined &&
-    r.signed !== null &&
-    comparable(r) &&
-    createHash("sha256").update(heldLive, "utf8").digest("hex") !== r.signed.value_sha256;
+  const liveDiffers = differs(r, v);
   const readTime = v.liveReadAt === undefined ? null : isoDateTimeWords(v.liveReadAt);
   const liveDiffHtml = liveDiffers
-    ? `<p class="warn" data-param-live-diff>${escHtml(W.diff_row(r.signed?.shown ?? short(r.signed?.value_sha256 ?? ""), heldLive, readTime))}</p>`
+    ? `<p class="warn" data-param-live-diff>${escHtml(W.diff_row(r.signed?.shown ?? short(r.signed?.value_sha256 ?? ""), heldLive ?? "", readTime))}</p>`
     : "";
   const tier = paramRiskTier(r);
   const isSecurity = tier === "security";
-  const badge = isSecurity ? ` <span class="pill warn">${escHtml(PARAM_TIER_WORDS.security_badge)}</span>` : "";
+  const badge = isSecurity ? ` <span class="pill">${escHtml(PARAM_TIER_WORDS.security_badge)}</span>` : "";
   const change =
     made && r.control === "change" && !pending
-      ? reason + controlHtml(r, v.intent, !!refusal, inFold, isSecurity)
+      ? reason + (v.hold ? escHtml(W.held) : controlHtml(r, v.intent, !!refusal, inFold, isSecurity))
       : reason;
-  return `<tr id="${paramAnchor(r.stack, r.name)}" data-param="${escHtml(`${r.stack}.${r.name}`)}" data-control="${r.control}" data-risk-tier="${tier}"${liveDiffers ? ' data-param-drift="true"' : ""}><th scope="row">${escHtml(paramLabel(r.name))} <code class="muted">${escHtml(r.name)}</code></th><td data-label="${escHtml(W.heads[1])}"><code>${escHtml(r.stack)}</code>${badge}</td><td data-label="${escHtml(W.heads[2])}">${valueHtml(r, state, made)}${liveDiffHtml}${flow}${reconNote(r)}${meaning}${groupLink}${alone}${controls ? "" : reason}</td>${controls ? `<td data-label="${escHtml(W.heads[3])}">${change}</td>` : ""}</tr>`;
+  return `<tr id="${paramAnchor(r.stack, r.name)}" data-param="${escHtml(`${r.stack}.${r.name}`)}" data-control="${r.control}" data-risk-tier="${tier}"${liveDiffers ? ' data-param-drift="true"' : ""}><th scope="row">${escHtml(paramLabel(r.name))} <code class="muted">${escHtml(r.name)}</code></th><td data-label="${escHtml(W.heads[1])}"><code>${escHtml(r.stack)}</code>${badge}</td><td data-label="${escHtml(W.heads[2])}">${valueHtml(r, state, made, heldLive)}${liveDiffHtml}${flow}${reconNote(r)}${meaning}${groupLink}${alone}${controls ? "" : reason}</td>${controls ? `<td data-label="${escHtml(W.heads[3])}">${change}</td>` : ""}</tr>`;
 }
 
 function tableHtml(body: string, controls: boolean): string {
@@ -480,7 +495,14 @@ export function paramsHtml(v: ParamsView, compact = false): string {
     });
     return rows.length === 0 ? "" : tableHtml(rows.join(""), controls);
   };
-  const body = table((row) => !compact || row.signed?.by != null);
+  // What nobody can change from this page is folded; it opens itself when one of its values is not the signed one.
+  const readOnly = (row: ParamRow): boolean => !compact && row.control !== "change" && row.control !== "admin";
+  const fixedRows = made.filter(readOnly);
+  const body = table((row) => (compact ? row.signed?.by != null : !readOnly(row)));
+  const fixedFold =
+    fixedRows.length === 0
+      ? ""
+      : `<details class="fold" data-param-read-only${fixedRows.some((row) => differs(row, v)) ? " open" : ""}><summary>${escHtml(W.read_only(fixedRows.length))}</summary>${table(readOnly, true)}</details>`;
   const rest = compact ? made.filter((row) => row.signed?.by == null) : [];
   const allLink =
     rest.length === 0
@@ -494,13 +516,14 @@ export function paramsHtml(v: ParamsView, compact = false): string {
   const unread =
     warning === null
       ? ""
-      : `<p class="warn">${escHtml(warning)}${warning === W.inventory_unread ? " <code>inventory_unread</code>" : ""}</p>`;
+      : `<p class="warn"${warning === W.inventory_unread ? ' data-code="inventory_unread"' : ""}>${escHtml(warning)}</p>`;
   const verdict = liveVerdict(v, state, made, all.length);
+  const held = v.hold ? `<p class="warn" data-params-held>${escHtml(PARAMS_FORM_WORDS[v.hold])}</p>` : "";
   const windowNotice = installWindowNeedsClose(v.installWindow) ? installWindowNoticeHtml(v.installWindow) : "";
   const intro = compact
     ? `<p>${body === "" ? W.no_changes : W.changed}</p>`
     : `${lede}${discloseSentences(`${W.grouped} ${W.as_installed_note} ${W.genesis}`, "How parameter changes work", { className: "muted" })}`;
-  return `${unread}${windowNotice}${verdict}${signedHighlights(made)}${intro}${body}${allLink}${apart}`;
+  return `${held}${unread}${windowNotice}${verdict}${signedHighlights(made)}${intro}${body}${allLink}${fixedFold}${apart}`;
 }
 
 interface ParamDriftItem {

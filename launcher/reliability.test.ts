@@ -75,7 +75,7 @@ for (const shell of shells) {
         timeout: 10000,
       });
       expect(r.status, r.stderr).toBe(0);
-      expect(r.stdout).toMatch(/^warden launcher \d+\n$/);
+      expect(r.stdout).toMatch(/^(?:warden launcher \d+|Warden .*launcher \d+\))\n$/);
       expectClean(w);
       const retry = run(w, shell, trust);
       expect(retry.status, retry.stderr).toBe(0);

@@ -41,16 +41,31 @@ it("refuses a controller with two Pod Identity associations as ambiguous, before
   expect(calls).toEqual(["ListPodIdentityAssociations"]);
 });
 
-// The live walk's approval: eksctl and CloudFormation generate role names with mixed case and digits, the journal sweep
-// rewrites them as high-entropy tokens, and the approval must still bind the exact identity on the next go.
-it("binds the exact controller identity through the real journal sweep, whatever the sweep does to the role ARNs", () => {
+// The journal sweep keeps the role names eksctl and CloudFormation generate, and masks a name that holds a random
+// segment. The approval must bind the exact identity on the next go in both cases.
+it.each([
+  {
+    names: "generated names, kept",
+    masked: false,
+    irsa: "eksctl-prod-addon-iamserviceaccount-kube-sys-Role1-Ab3dEf9GhJ2k",
+    role: "prod-LoadBalancerControllerRole-X7kP2mQ9rT4v",
+    target: "wardensec-base-ScannerPodRole-7HqLm2XvB9cT",
+  },
+  {
+    names: "names with a random segment, masked",
+    masked: true,
+    irsa: "prod-irsa-Zq8vK2pL9xR4tY7uW1eA3sD6fG0hJ5kM",
+    role: "prod-controller-Hn5cT8bV1mX4zL7qJ0gF3dS6aP9wK2rY",
+    target: "wardensec-scanner-Wd7kR3yN9pT2vB6xM1cQ8hF5jL0sG4zE",
+  },
+])("binds the exact controller identity through the real journal sweep: $names", ({ masked, irsa, role, target }) => {
   const identity = {
     ...account,
     clusterArn: "arn:aws:eks:eu-central-1:111122223333:cluster/prod",
-    irsa: "arn:aws:iam::111122223333:role/eksctl-prod-addon-iamserviceaccount-kube-sys-Role1-Ab3dEf9GhJ2k",
+    irsa: `arn:aws:iam::111122223333:role/${irsa}`,
     podIdentity: {
-      roleArn: "arn:aws:iam::111122223333:role/prod-LoadBalancerControllerRole-X7kP2mQ9rT4v",
-      targetRoleArn: "arn:aws:iam::222222222222:role/wardensec-base-ScannerPodRole-7HqLm2XvB9cT",
+      roleArn: `arn:aws:iam::111122223333:role/${role}`,
+      targetRoleArn: `arn:aws:iam::222222222222:role/${target}`,
     },
   };
   const opened = openJournal(makeTempDir("controller-identity"), {
@@ -69,10 +84,16 @@ it("binds the exact controller identity through the real journal sweep, whatever
     new Date("2026-12-04T12:17:00Z"),
   );
   const written = (label: string) => line.evidence?.find((entry) => entry.label === label)?.value;
-  // The readable copies are swept as any evidence is: none of them is exact any more.
-  expect(written("controller role")).toBe("arn:aws:iam::111122223333:role/[REDACTED:high_entropy]");
-  expect(written("controller sources")).not.toContain(identity.irsa);
-  expect(written("controller association")).not.toContain(identity.podIdentity.roleArn);
+  // The readable copies are swept as any evidence is.
+  const swept = (arn: string) => (masked ? arn.replace(/[^/]+$/, "[REDACTED:high_entropy]") : arn);
+  const { podIdentity, ...source } = identity;
+  expect(written("controller role")).toBe(swept(identity.irsa));
+  expect(written("controller sources")).toBe(
+    JSON.stringify({ ...source, irsa: swept(identity.irsa), podIdentity: null }),
+  );
+  expect(written("controller association")).toBe(
+    JSON.stringify({ roleArn: swept(podIdentity.roleArn), targetRoleArn: swept(podIdentity.targetRoleArn) }),
+  );
   // The digest is exact, and it is all the gate reads.
   const digest = controllerIdentityDigest(identity);
   expect(written(CONTROLLER_IDENTITY_SHA256)).toBe(digest);

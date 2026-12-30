@@ -1,8 +1,8 @@
 {
   "source": "Offline full scans use the per-scope CloudTrail lookup count from src/obs/__fixtures__/telemetry.golden.json. Tick rows come from the refresh plan and lane reader for the four-account busy-hour fixture. A live recording is still pending.",
   "rows": [
-    { "profile": "full", "scope": "111111111111:us-east-1", "calls": { "cloudtrail:LookupEvents": 190 } },
-    { "profile": "full", "scope": "222222222222:eu-west-1", "calls": { "cloudtrail:LookupEvents": 190 } },
+    { "profile": "full", "scope": "111111111111:us-east-1", "calls": { "cloudtrail:LookupEvents": 193 } },
+    { "profile": "full", "scope": "222222222222:eu-west-1", "calls": { "cloudtrail:LookupEvents": 193 } },
     { "profile": "tick", "scope": "111111111111:hub", "calls": { "s3:ListBucket": 2, "s3:GetObject": 12 } },
     {
       "profile": "tick",

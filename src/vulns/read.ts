@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 import { type StateScope, stateKeys } from "../model/manifest.js";
-import { IsoDateTime, Sha256Hex } from "../model/primitives.js";
+import { IsoDateTime, type RunId, Sha256Hex } from "../model/primitives.js";
 import { KnowledgeState } from "../run/vuln-chain.js";
 import type { StateStore } from "../state/s3.js";
 import { PACKAGE_REPORTERS, PACKAGE_SOURCES, PLATFORM_IDENTITY_CLASSES } from "./inventory.js";
@@ -70,6 +70,58 @@ export function readOpenMatches(store: Store, scope: StateScope) {
 /** The feed's guard, chain and held state (stateKeys.knowledgeState): what the last full run's knowledge stood on. */
 export function readFeedState(store: Store, scope: StateScope) {
   return readOne(store, KnowledgeState, stateKeys.knowledgeState(scope));
+}
+
+/** The knowledge a 5-minute check matched a run's inventory on: always an accepted list, named by its digest. */
+export type FirstKnowledge = KnowledgeState & {
+  chain: NonNullable<KnowledgeState["chain"]>;
+  held: NonNullable<KnowledgeState["held"]>;
+};
+
+/** A full run's first match (stateKeys.firstMatchView), made by a 5-minute check because the run could match nothing. */
+export interface FirstMatch {
+  view: VulnViewDoc;
+  knowledge: FirstKnowledge;
+}
+
+/** One that says when its list was issued: the page dates a first match by it, and shows none without it. */
+export type DatedKnowledge = FirstKnowledge & { chain: { lastIssued: string } };
+
+export const isDated = (k: FirstKnowledge): k is DatedKnowledge => k.chain.lastIssued != null;
+
+const UNREADABLE = { read: false, reason: "unreadable" } as const;
+
+export async function readFirstKnowledge(store: Store, scope: StateScope, runId: RunId): Promise<Read<FirstKnowledge>> {
+  const k = await readOne(store, KnowledgeState, stateKeys.firstMatchKnowledge(scope, runId));
+  if (!k.read) return k;
+  const value = firstKnowledgeOf(k.value);
+  return value === null ? UNREADABLE : { read: true, value };
+}
+
+/** Null for a state that names no accepted list: no 5-minute check writes one. */
+export function firstKnowledgeOf(k: KnowledgeState): FirstKnowledge | null {
+  const { chain, held } = k;
+  return chain === null || held === null || chain.last.seq !== held.feedSeq ? null : { ...k, chain, held };
+}
+
+/** The view of the very list `knowledge` names, for the same run. One that is not there is a broken pair, not "none". */
+export async function readFirstView(
+  store: Store,
+  scope: StateScope,
+  runId: RunId,
+  knowledge: FirstKnowledge,
+): Promise<Read<VulnViewDoc>> {
+  const view = await readOne(store, VulnViewDoc, stateKeys.firstMatchView(scope, runId, knowledge.chain.last.sha256));
+  return view.read && view.value.run_id === runId ? view : UNREADABLE;
+}
+
+/** The first match of a run: the pair its knowledge names, whatever a later write that stopped half way left there. */
+export async function readFirstMatch(store: Store, scope: StateScope, runId: RunId): Promise<Read<FirstMatch>> {
+  const knowledge = await readFirstKnowledge(store, scope, runId);
+  if (!knowledge.read) return knowledge;
+  const view = await readFirstView(store, scope, runId, knowledge.value);
+  if (!view.read) return view;
+  return { read: true, value: { view: view.value, knowledge: knowledge.value } };
 }
 
 // the inventory a run matched (stateKeys.vulnsInventory), written once beside its manifest: what the tick re-matches

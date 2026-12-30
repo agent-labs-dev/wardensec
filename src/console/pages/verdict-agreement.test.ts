@@ -3,14 +3,18 @@ import { describe, expect, it } from "vitest";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { cycleId, ReceiptTally, receiptKey, serialiseReceipt } from "../../lane/receipt.js";
 import { stateKeys } from "../../model/manifest.js";
+import { OWN_HEALTH_RULE } from "../../model/own-finding.js";
+import { ulid } from "../../model/ulid.js";
 import { healthVerdict } from "../../obs/__fixtures__/telemetry.js";
 import { alarmNameOf } from "../../obs/plane.js";
 import { dashboardInput } from "../../render/__fixtures__/dashboard.js";
+import type { DashboardInput } from "../../render/dashboard-types.js";
+import { ADVISORIES_STALE_CAUSES, selfCodeSpec } from "../../rules/selfcodes/index.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, consoleHarness, NOW } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { readInstallWindow } from "../model/install-window.js";
-import { verdictOf } from "../model/verdict.js";
+import { verdictOf, WARDEN_STATES, type WardenState } from "../model/verdict.js";
 import { readConsoleVerdict, readOperatingState } from "../model/verdict-read.js";
 import { consoleReaders } from "../readers.js";
 import { ConsoleStore } from "../store.js";
@@ -119,6 +123,7 @@ async function buildConsole(opts: ScenarioOpts = {}) {
   const baseBoard = dashboardInput();
   const cleanBoard = {
     ...baseBoard,
+    run: { ...baseBoard.run, state: "COMPLETE" as const },
     findings: [],
     accounts: [{ id: "111122223333", alias: "hub" }],
     coverage: { ...baseBoard.coverage, receipts: [] },
@@ -211,144 +216,777 @@ async function buildConsole(opts: ScenarioOpts = {}) {
   return h;
 }
 
-function extractVerdict(html: string): { kind: string | null; label: string | null; strip: string | null } {
-  const kind = /data-verdict="([^"]+)"/.exec(html)?.[1] ?? null;
-  const label = /data-verdict-label="([^"]+)"/.exec(html)?.[1] ?? null;
-  const strip = /data-verdict-strip>([\s\S]*?)<\/(?:p|div)>/.exec(html)?.[1] ?? null;
-  return { kind, label, strip };
+/** Every place where a page says Warden's state: its own line or box, the foot of the menu and the mark behind both. */
+function stateOf(html: string) {
+  const one = (pattern: RegExp) => html.match(pattern)?.[1] ?? null;
+  return {
+    home: one(/data-warden-state="([^"]+)"/),
+    health: one(/data-health-state="([^"]+)"/),
+    box: one(/data-warden-alert="([^"]+)"/),
+    state: one(/data-shell-state="([^"]+)"/),
+    kind: one(/data-shell-verdict="([^"]+)"/),
+    foot: one(/data-rail-checks[^>]*>([^<]+)</),
+    // The state behind the foot stands in the page more than once on Health. It is always the same one.
+    states: new Set([...html.matchAll(/data-shell-state="([^"]+)"/g)].map((m) => m[1])).size,
+  };
 }
 
-describe("verdict agreement across Home, Install, Health, Defend, Cases and /live.json", () => {
-  const states = [
-    {
-      name: "healthy (all Regions, closed window, Watch-only)",
-      opts: { firstScanDone: true, defendLicensed: false, totalRegions: 1, forwardingRegions: 1, openWindow: false },
-      expectedKind: "working",
-      expectedLabel: "Working",
-      expectedGap: null,
-    },
-    {
-      name: "1 of 16 Regions forwarding",
-      opts: { firstScanDone: true, defendLicensed: false, totalRegions: 16, forwardingRegions: 1, openWindow: false },
-      expectedKind: "working_with_gaps",
-      expectedLabel: "Working with gaps",
-      expectedGap: "Live forwarding covers 1 of 16 watched Regions",
-    },
-    {
-      name: "incomplete live-event lane",
-      opts: { firstScanDone: true, defendLicensed: false, incompleteLane: true, openWindow: false },
-      expectedKind: "working_with_gaps",
-      expectedLabel: "Working with gaps",
-      expectedGap: "Gaps in live events can delay alerts",
-    },
-    {
-      name: "Defend licensed but not deployed",
-      opts: { firstScanDone: true, defendLicensed: true, defendActive: false, openWindow: false },
-      expectedKind: "working_with_gaps",
-      expectedLabel: "Working with gaps",
-      expectedGap: "Defend is licensed but not deployed",
-    },
-    {
-      name: "expired install window with marker yes",
-      opts: { firstScanDone: true, defendLicensed: false, openWindow: true },
-      expectedKind: "action_needed",
-      expectedLabel: "Action needed",
-      expectedGap: "Unsigned setup access expired",
-    },
-    {
-      name: "fresh empty before first scan",
-      opts: { firstScanDone: false, defendLicensed: false, openWindow: false },
-      expectedKind: "not_yet_watching",
-      expectedLabel: "Not yet watching",
-      expectedGap: null,
-    },
-  ] as const;
+const HEALTH_PAGES = ["/install", "/install/reference/health"] as const;
+const OTHER_PAGES = ["/needs", "/findings", "/cases", "/defend", "/runs", "/settings"] as const;
 
-  for (const s of states) {
-    it(`renders identical verdict across Home, Install, Health, Defend and /live.json: ${s.name}`, async () => {
-      const h = await buildConsole(s.opts);
-      const targets = ["/", "/install", "/install/reference/health", "/defend"] as const;
-      const results = await Promise.all(targets.map(async (p) => ({ path: p, res: await h.get(ALICE, p) })));
-      for (const { path, res } of results) {
-        expect(res.status, path).toBe(200);
-        const v = extractVerdict(res.body);
-        expect(v.kind, `${path} kind`).toBe(s.expectedKind);
-        expect(v.label, `${path} label`).toBe(s.expectedLabel);
-        if (s.expectedKind === "working_with_gaps") {
-          const pill = res.body.match(/class="pill health health-[a-z]+" href="[^"]*">([^<]+)/)?.[1];
-          expect(pill, path).toBe(s.expectedLabel);
-          expect(res.body, path).toContain(
-            'class="pill health health-look" href="/install#health">Working with gaps</a>',
-          );
-          if (path.startsWith("/install")) expect(res.body, path).toContain("verdict-band verdict-attention");
-          expect(res.body, path).not.toContain("install checks pass");
-          if (path === "/") expect(res.body).toContain(`>Health ${s.expectedLabel}</a>`);
-        }
-        if (s.expectedGap !== null) {
-          expect(res.body, `${path} gap sentence`).toContain(s.expectedGap);
-        }
-      }
-      const liveRes = await h.get(ALICE, "/live.json");
-      expect(liveRes.status).toBe(200);
-      const live = JSON.parse(liveRes.body) as { verdict?: { kind: string; label: string } };
-      expect(live.verdict?.kind).toBe(s.expectedKind);
-      expect(live.verdict?.label).toBe(s.expectedLabel);
-
-      if (s.name === "incomplete live-event lane") {
-        const casesRes = await h.get(ALICE, "/cases");
-        expect(casesRes.status).toBe(200);
-        expect(casesRes.body).toContain("Quiet Cases may be incomplete.");
-        expect(casesRes.body).toContain("Gaps in live events");
-      }
-      const homeRes = results[0]?.res;
-      expect(homeRes?.body).not.toContain("Is anything attacking us now?");
+/** Reads the state from every kind of page and from /live.json, and holds them to one answer. */
+async function agreed(h: Awaited<ReturnType<typeof buildConsole>>, why = "") {
+  const home = stateOf((await h.get(ALICE, "/")).body);
+  const state = home.state;
+  expect(state, `/ ${why}`).not.toBeNull();
+  expect(home, `/ ${why}`).toMatchObject({ home: state, box: null, states: 1 });
+  for (const path of [...HEALTH_PAGES, ...OTHER_PAGES]) {
+    // Defend's page needs the signed record.
+    if (path === "/defend" && h.deps.authority === undefined) continue;
+    const { body, status } = await h.get(ALICE, path);
+    expect(status, `${path} ${why}`).toBe(200);
+    const said = stateOf(body);
+    const health = (HEALTH_PAGES as readonly string[]).includes(path);
+    // The box stands on every page but Home and Health, and only while the state is red.
+    expect(said, `${path} ${why}`).toEqual({
+      home: null,
+      health: health ? state : null,
+      box: !health && home.kind === "action_needed" ? state : null,
+      state,
+      kind: home.kind,
+      foot: home.foot,
+      states: 1,
     });
   }
+  const live = JSON.parse((await h.get(ALICE, "/live.json")).body);
+  expect(live.verdict, `/live.json ${why}`).toMatchObject({ kind: home.kind, label: home.foot });
+  return { state, foot: home.foot, kind: home.kind, live };
+}
+
+const own = (over: Partial<DashboardInput["findings"][number]>): DashboardInput["findings"][number] => {
+  const [sample] = dashboardInput().findings;
+  if (sample === undefined) throw new Error("the fixture holds no finding");
+  return { ...sample, parked: undefined, ...over };
+};
+
+describe("one state on Home, in the menu, on Health, on the other pages and in /live.json", () => {
+  type Console = Awaited<ReturnType<typeof buildConsole>>;
+  const withFindings = async (h: Console, findings: DashboardInput["findings"]) => {
+    const board = await h.deps.store.dashboard();
+    if (board === null) throw new Error("board required");
+    h.deps.store.dashboard = async () => ({ ...board, findings });
+  };
+  const CASES: readonly [
+    name: string,
+    state: WardenState,
+    foot: string,
+    opts: ScenarioOpts,
+    change?: (h: Console) => void | Promise<void>,
+  ][] = [
+    ["all is well", "working", "Warden: working", {}],
+    ["Defend is licensed and not deployed", "working", "Warden: working", { defendLicensed: true }],
+    [
+      "15 of 16 Regions are silent",
+      "gaps",
+      "Warden: working, 1 gap",
+      { totalRegions: 16, forwardingRegions: 1 },
+      (h) => {
+        h.deps.regionalAudit = async () => [];
+      },
+    ],
+    [
+      "one check could not be made",
+      "gaps",
+      "Warden: working, 1 gap",
+      {},
+      (h) => withFindings(h, [own({ state: "UNOBSERVED", cause: "failure" })]),
+    ],
+    ["the first scan has not ended", "starting", "Warden: starting", { firstScanDone: false }],
+    [
+      "somebody uses Warden's own access while the first scan runs",
+      "check-install",
+      "Warden: check the install",
+      { firstScanDone: false },
+      (h) => {
+        const at = NOW.toISOString();
+        h.deps.installAlarms = async () => ({
+          at,
+          alarms: [{ name: "wardensec-unexpected-write", state: "ALARM", since: at, pages: true, condition: null }],
+        });
+      },
+    ],
+    ["setup access is open past its time", "check-install", "Warden: check the install", { openWindow: true }],
+    [
+      "a critical problem with Warden itself is new",
+      "check-install",
+      "Warden: check the install",
+      {},
+      (h) =>
+        withFindings(h, [
+          own({
+            rule_id: OWN_HEALTH_RULE,
+            title: "Trail forwarder changed outside its template",
+            severity: "critical",
+            state: "NEW",
+          }),
+        ]),
+    ],
+    [
+      "the first scan itself found a critical problem with Warden",
+      "check-install",
+      "Warden: check the install",
+      {},
+      (h) =>
+        withFindings(h, [
+          own({
+            rule_id: OWN_HEALTH_RULE,
+            title: selfCodeSpec("SELF_DRIFT").title,
+            severity: "critical",
+            state: "BASELINE",
+          }),
+        ]),
+    ],
+    [
+      "the first scan found parts of a Defend that is off",
+      "working",
+      "Warden: working",
+      {},
+      (h) =>
+        withFindings(h, [
+          own({
+            rule_id: OWN_HEALTH_RULE,
+            title: selfCodeSpec("DEFEND_RESIDUE").title,
+            severity: "critical",
+            state: "BASELINE",
+          }),
+        ]),
+    ],
+    [
+      "no address is confirmed",
+      "alerts-reach-nobody",
+      "Warden: alerts reach nobody",
+      {},
+      (h) => {
+        h.deps.installTopics = async () => ({
+          at: NOW.toISOString(),
+          pager: { confirmed: 0, pending: 1 },
+          notice: { confirmed: 1, pending: 0 },
+        });
+      },
+    ],
+    [
+      "the reader has stopped",
+      "not-watching",
+      "Warden: not watching",
+      {},
+      (h) => {
+        const end = NOW.getTime() - 40 * 60_000;
+        const receipt = serialiseReceipt(new ReceiptTally(cycleId(end - 30_000, "0000abba"), end - 30_000).finish(end));
+        h.deps.laneHealth = async () => ({ now_ms: NOW.getTime(), latency: [], receipts: [receipt] });
+      },
+    ],
+    [
+      "the last full scan failed and left no record of its own",
+      "not-watching",
+      "Warden: not watching",
+      {},
+      async (h) => {
+        const last = Date.parse((await h.deps.store.dashboard())?.run.finished ?? "");
+        const run = {
+          run_id: ulid(last + 60_000),
+          started: true,
+          manifest: false,
+          post: false,
+          failed: true as const,
+        };
+        h.deps.store.state.listRunsSince = async () => ({ runs: [run], truncated: false });
+      },
+    ],
+    [
+      "the records cannot be read",
+      "unknown",
+      "Warden: state unknown",
+      {},
+      (h) => {
+        h.deps.store.dashboard = () => Promise.reject(Object.assign(new Error("denied"), { name: "AccessDenied" }));
+      },
+    ],
+  ];
+
+  it.each(CASES)("%s: %s", async (name, state, foot, opts, change) => {
+    const h = await buildConsole({ defendLicensed: false, ...opts });
+    await change?.(h);
+    expect(await agreed(h, name)).toMatchObject({ state, foot });
+  });
+
+  const TAMPER = {
+    at: NOW.toISOString(),
+    alarms: [
+      { name: "wardensec-unexpected-write", state: "ALARM", since: NOW.toISOString(), pages: true, condition: null },
+    ],
+  } as const;
+
+  it("puts a hidden, empty red box on every page but Home and Health, for an alarm that starts later", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    const boxes = async (path: string) =>
+      (await h.get(ALICE, path)).body.match(/<div class="warden-alert"[^>]*>/g) ?? [];
+    for (const path of ["/", ...HEALTH_PAGES]) expect(await boxes(path), path).toEqual([]);
+    for (const path of OTHER_PAGES) {
+      const [box, ...more] = await boxes(path);
+      expect(box, path).toMatch(/ data-warden-alert="" .*hidden>$|data-warden-alert="" hidden>$/);
+      expect(more, path).toEqual([]);
+    }
+  });
+
+  it("gives the polling page the words and the link of the red box", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    h.deps.installAlarms = async () => structuredClone(TAMPER) as never;
+    const { verdict } = JSON.parse((await h.get(ALICE, "/live.json")).body);
+    expect(verdict).toMatchObject({
+      kind: "action_needed",
+      state: "check-install",
+      act: { href: "/runbooks/SELF-revoke", label: "See what to do" },
+    });
+    expect(`${verdict.lead} ${verdict.rest}`).toBe(verdict.summary);
+    expect((await h.get(ALICE, "/findings")).body).toContain(`<b>${verdict.lead}</b>`);
+  });
+
+  it.each([
+    ["is missing", "none", (h: Console) => Object.assign(h.deps, { live: undefined })],
+    [
+      "was never written",
+      "none",
+      (h: Console) =>
+        Object.assign(h.deps, { live: { version: async () => "v1", snapshot: () => Promise.resolve(null) } }),
+    ],
+    [
+      "cannot be read",
+      "unread",
+      (h: Console) =>
+        Object.assign(h.deps, {
+          live: { version: () => Promise.reject(new Error("down")), snapshot: async () => null },
+        }),
+    ],
+    [
+      "is broken",
+      "unread",
+      (h: Console) =>
+        Object.assign(h.deps, { live: { version: async () => "v1", snapshot: async () => ({ v: 1 }) as never } }),
+    ],
+  ] as const)("still tells an open page about tampering when the live record %s", async (_, reason, breakIt) => {
+    const h = await buildConsole({ defendLicensed: false });
+    breakIt(h);
+    const calm = JSON.parse((await h.get(ALICE, "/live.json")).body);
+    expect(calm).toMatchObject({ live: false, reason, verdict: { label: expect.stringMatching(/^Warden: /) } });
+    expect(calm.verdict.kind).not.toBe("action_needed");
+    h.deps.installAlarms = async () => structuredClone(TAMPER) as never;
+    const { live, verdict } = JSON.parse((await h.get(ALICE, "/live.json")).body);
+    expect(live).toBe(false);
+    expect(verdict).toMatchObject({ kind: "action_needed", label: "Warden: check the install" });
+  });
+
+  it("answers with a state that is not known, and never with an error, when a read of the state throws", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    const fold = await h.deps.authority?.fold();
+    // Only the state reads the standing orders.
+    const faulty = {
+      ...fold,
+      status: "folded",
+      degraded: null,
+      defend: fold?.defend ?? null,
+      get defend_orders(): never {
+        throw new Error("a fault nobody expected");
+      },
+    };
+    Object.assign(h.deps.authority ?? {}, { fold: async () => faulty });
+    for (const path of ["/", "/findings", ...HEALTH_PAGES]) {
+      const { status, body } = await h.get(ALICE, path);
+      expect(status, path).toBe(200);
+      expect(stateOf(body), path).toMatchObject({ state: "unknown", foot: "Warden: state unknown" });
+    }
+    const { status, body } = await h.get(ALICE, "/live.json");
+    expect(status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ live: false, verdict: { label: "Warden: state unknown" } });
+  });
+
+  const WHOLE = "Everything it should read was read";
+  const changeBoard = async (h: Console, change: (b: DashboardInput) => DashboardInput) => {
+    const board = await h.deps.store.dashboard();
+    if (board === null) throw new Error("board required");
+    const next = change(board);
+    h.deps.store.dashboard = async () => next;
+  };
+  const receipt = (collector: string, over: object = {}) =>
+    ({ collector, account: "111122223333", region: "us-east-1", status: "OK", ...over }) as never;
+  const withReceipts = (b: DashboardInput, ...receipts: never[]): DashboardInput => ({
+    ...b,
+    coverage: { ...b.coverage, receipts },
+  });
+  const ownRow = (title: string) =>
+    own({ rule_id: OWN_HEALTH_RULE, title, state: "BASELINE", severity: "info", resources: [] });
+
+  it.each([
+    [
+      "the list of accounts of the organization",
+      "accounts",
+      (b: DashboardInput) => ({
+        ...withReceipts(b, receipt("iam")),
+        findings: [ownRow(selfCodeSpec("ORG_DELEGATION_MISSING").title)],
+      }),
+    ],
+    [
+      "what came after the point where the scan stopped",
+      "scan",
+      (b: DashboardInput) => ({ ...withReceipts(b, receipt("iam")), run: { ...b.run, state: "PARTIAL" as const } }),
+    ],
+    [
+      "the part of a cluster's audit log above its limit",
+      "reads",
+      (b: DashboardInput) =>
+        withReceipts(b, receipt("iam"), receipt("eks-audit", { status: "PARTIAL", reason: "HighVolumeSkipped" })),
+    ],
+  ] as const)("never says that everything was read when the last scan left out %s", async (_, key, change) => {
+    const h = await buildConsole({ defendLicensed: false });
+    await changeBoard(h, (b) => withReceipts(b, receipt("iam")));
+    // The claim stands on a whole scan, so its absence below means something.
+    expect((await h.get(ALICE, "/")).body).toContain(WHOLE);
+    await changeBoard(h, change);
+    const { state, foot, live } = await agreed(h, key);
+    expect({ state, foot }).toEqual({ state: "gaps", foot: "Warden: working, 1 gap" });
+    expect(live.coverage.whole).toBe(false);
+    for (const path of ["/", "/overview", ...HEALTH_PAGES, ...OTHER_PAGES, "/live.json"])
+      expect((await h.get(ALICE, path)).body, path).not.toContain(WHOLE);
+    const ctx = { deps: h.deps, now: h.clock.now, operator: ALICE } as unknown as Parameters<
+      typeof readOperatingState
+    >[0];
+    expect((await readOperatingState(ctx, {}, () => [])).verdict.gaps.map((g) => g.key)).toEqual([key]);
+  });
+
+  it("counts a read once when a check already says that it failed", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    await changeBoard(h, (b) => ({
+      ...withReceipts(b, receipt("iam"), receipt("s3", { status: "FAILED", reason: "AccessDenied" })),
+      run: { ...b.run, state: "PARTIAL" },
+      findings: [own({ rule_id: "V-015", title: "Public bucket", state: "UNOBSERVED", cause: "failure" })],
+    }));
+    expect(await agreed(h)).toMatchObject({ state: "gaps", foot: "Warden: working, 1 gap" });
+  });
+
+  it("reads the coverage of the accounts and the checks from the same records as the pages", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    await changeBoard(h, (b) => withReceipts(b, receipt("iam")));
+    const board = (await h.deps.store.dashboard()) as DashboardInput;
+    const { run } = board;
+    Object.assign(h.deps.store.state, {
+      getLedgerHead: async () => ({ ...run, profile: "full" }),
+      getDashboardAccountReads: async () => ({
+        v: 2,
+        generation: 1,
+        scope_hash: "a".repeat(64),
+        total_accounts: 1,
+        rows: [
+          {
+            account: "111122223333",
+            planned: 9,
+            completed: 7,
+            global: true,
+            regions: ["us-east-1"],
+            result: "partial",
+            last_full: null,
+          },
+        ],
+      }),
+    });
+    const { foot, live } = await agreed(h);
+    expect({ foot, whole: live.coverage.whole }).toEqual({ foot: "Warden: working, 1 gap", whole: false });
+    expect((await h.get(ALICE, "/")).body).not.toContain(WHOLE);
+  });
+
+  it("does not say that everything was read while a record of the coverage cannot be read", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    await changeBoard(h, (b) => withReceipts(b, receipt("iam")));
+    h.deps.store.state.getRuleSummary = () => Promise.reject(new Error("unreachable"));
+    const { body } = await h.get(ALICE, "/");
+    expect(stateOf(body).state).toBe("working");
+    expect(body).not.toContain(WHOLE);
+    expect(body).toContain('aria-label="Read failures"');
+  });
+
+  describe("change checks since the full scan", () => {
+    const at = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+    const FAULT = own({ rule_id: "V-015", title: "Public bucket", severity: "critical", state: "NEW" });
+    const page = async (h: Console, path: string) => {
+      const { status, body } = await h.get(ALICE, path);
+      expect(status, path).toBe(200);
+      const text = body.slice(Math.max(0, body.indexOf("<main")));
+      return { title: /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(text)?.[1] ?? "", text };
+    };
+    const key = async (h: Console) => JSON.parse((await h.get(ALICE, "/api/now")).body).key as string;
+    /** A whole full scan with nothing open, and one change check after it that found a critical problem. */
+    async function checked() {
+      const h = await buildConsole({ defendLicensed: false });
+      await changeBoard(h, (b) => ({
+        ...withReceipts(b, receipt("iam")),
+        run: { ...b.run, started: at(60), finished: at(50) },
+      }));
+      const full = (await h.deps.store.dashboard()) as DashboardInput;
+      const run = { ...full.run, run_id: ulid(NOW.getTime() - 600_000), started: at(10), finished: at(9) };
+      const board = { ...full, run, findings: [FAULT] };
+      const last = full.history.runs.at(-1) as (typeof full.history.runs)[number];
+      const runs = [{ ...last, run_id: run.run_id, started: run.started, state: "COMPLETE" }];
+      const history = { schema_version: 1 as const, runs };
+      h.deps.store.hourly = async () => ({ history, board });
+      h.deps.store.earlierChangeBoards = async () => ({ boards: [], incomplete: false });
+      const recording = h.deps.live as NonNullable<typeof h.deps.live>;
+      h.deps.live = {
+        ...recording,
+        snapshot: async () => ({ ...((await recording.snapshot()) as object), label: null }) as never,
+      };
+      return { h, history, board, recording };
+    }
+
+    it("shows the critical problem of one, and says that all was read only while each could be read", async () => {
+      const { h, board, history } = await checked();
+      for (const path of ["/", "/now/live"]) {
+        const { title, text } = await page(h, path);
+        expect(title, path).toBe("1 critical problem is open.");
+        expect(text, path).toContain(WHOLE);
+        expect(text, path).not.toContain("data-changes-unread");
+      }
+      h.deps.store.hourly = async () => ({ history, board: { ...board, findings: [] } });
+      expect((await page(h, "/")).title).toBe("No problems found.");
+    });
+
+    it.each([
+      ["the newest one is not readable", { board: "unreadable" }],
+      ["an earlier one is missing", { incomplete: true }],
+      ["the earlier ones fail to read", { incomplete: "throws" }],
+      ["their history fails to read", { history: "throws" }],
+    ] as const)("never says that nothing is wrong when %s", async (_, fault: Record<string, unknown>) => {
+      const { h, history: read, board } = await checked();
+      const before = await key(h);
+      const history = { ...read, runs: read.runs.map((r) => ({ ...r, run_id: ulid(NOW.getTime() - 300_000) })) };
+      const refused = () => Promise.reject(new Error("unreachable"));
+      const newest = fault.board === "unreadable" ? "unreadable" : { ...board, findings: [] };
+      h.deps.store.hourly = fault.history === "throws" ? refused : async () => ({ history, board: newest as never });
+      h.deps.store.earlierChangeBoards =
+        fault.incomplete === "throws" ? refused : async () => ({ boards: [], incomplete: fault.incomplete === true });
+      for (const path of ["/", "/now/live"]) {
+        const { title, text } = await page(h, path);
+        expect(title, path).toBe("No critical problems in what Warden could read.");
+        expect(text, path).not.toContain(WHOLE);
+        expect(text.match(/data-changes-unread/g), path).toHaveLength(1);
+        expect(text, path).toContain("A newer problem may be missing here.");
+      }
+      // An open page asks for its parts again only when this key moves.
+      expect(await key(h)).not.toBe(before);
+    });
+
+    it("counts the older checks that a recording leaves out as read, and never a read that failed", async () => {
+      const { h, recording, history, board } = await checked();
+      h.deps.live = recording;
+      h.deps.store.hourly = async () => ({ history, board: { ...board, findings: [] } });
+      h.deps.store.earlierChangeBoards = async () => ({ boards: [], incomplete: true });
+      const whole = await page(h, "/");
+      expect(whole.title).toBe("No problems found.");
+      expect(whole.text).toContain(WHOLE);
+      h.deps.store.earlierChangeBoards = () => Promise.reject(new Error("unreachable"));
+      const failed = await page(h, "/");
+      expect(failed.title).toBe("No critical problems in what Warden could read.");
+      expect(failed.text).toContain("data-changes-unread");
+    });
+
+    it("speaks for the page's own read when an earlier page read the same checks in full", async () => {
+      const { h } = await checked();
+      expect((await page(h, "/")).text).toContain(WHOLE);
+      h.deps.store.earlierChangeBoards = async () => ({ boards: [], incomplete: true });
+      const { text } = await page(h, "/now/live");
+      expect(text).not.toContain(WHOLE);
+      expect(text).toContain("data-changes-unread");
+    });
+
+    it.each([
+      ["fails to read", () => Promise.reject(new Error("unreachable"))],
+      ["is gone", () => Promise.resolve(null)],
+    ])(
+      "moves the key of an open page when the board of an earlier one %s, and again when it is back",
+      async (_, fault) => {
+        const { h, history, board } = await checked();
+        const [newest] = history.runs;
+        const early = { ...board.run, run_id: ulid(NOW.getTime() - 480_000), started: at(8), finished: at(7) };
+        const late = { ...board.run, run_id: ulid(NOW.getTime() - 240_000), started: at(4), finished: at(3) };
+        const runs = [early, late].map((run) => ({ ...newest, run_id: run.run_id, started: run.started }));
+        h.deps.store.hourly = async () => ({
+          history: { ...history, runs } as never,
+          board: { ...board, run: late, findings: [] },
+        });
+        // The store's own reading of the earlier boards, over a bucket that can fail.
+        h.deps.store.earlierChangeBoards = ConsoleStore.prototype.earlierChangeBoards;
+        const whole = async () => ({ ...board, run: early, findings: [] });
+        let read: () => Promise<unknown> = whole;
+        const { withProfile } = h.state;
+        h.state.withProfile = (profile) =>
+          Object.assign(withProfile.call(h.state, profile), { getDashboardRunInput: () => read() });
+        const poll = async () => {
+          h.clock.now = new Date(h.clock.now.getTime() + 15_000);
+          const pages = [await page(h, "/"), await page(h, "/now/live")];
+          return { key: await key(h), unread: pages.map(({ text }) => text.includes("data-changes-unread")), pages };
+        };
+        const before = await poll();
+        expect(before.unread).toEqual([false, false]);
+        for (const { title } of before.pages) expect(title).toBe("No problems found.");
+        read = fault;
+        const failed = await poll();
+        expect(failed.unread).toEqual([true, true]);
+        for (const { title, text } of failed.pages) {
+          expect(title).toBe("No critical problems in what Warden could read.");
+          expect(text).not.toContain(WHOLE);
+        }
+        expect(failed.key).not.toBe(before.key);
+        read = whole;
+        const back = await poll();
+        expect(back.unread).toEqual([false, false]);
+        expect(back.key).toBe(before.key);
+      },
+    );
+
+    it("does not count a change check that a later full scan answers for", async () => {
+      const { h, history } = await checked();
+      await changeBoard(h, (b) => ({ ...b, run: { ...b.run, started: at(8), finished: at(5) } }));
+      h.deps.store.hourly = async () => ({ history, board: "unreadable" });
+      const { title, text } = await page(h, "/");
+      expect(title).toBe("No problems found.");
+      expect(text).toContain(WHOLE);
+    });
+  });
+
+  describe("a run list that could not be read in full", () => {
+    const PAGE = "The run list is incomplete. Page 2 could not be read (read failed).";
+    const CUT = "The recent run list could not be read in full.";
+    /** What both routes of Home say of the run list, and the key an open page compares. */
+    const told = async (h: Console) => {
+      const said: (string | undefined)[] = [];
+      const keys: (string | undefined)[] = [];
+      for (const path of ["/", "/now/live"]) {
+        const { body } = await h.get(ALICE, path);
+        said.push(/data-listing-unread[^>]*>([^<]*)/.exec(body)?.[1]);
+        keys.push(/data-now="([^"]*)"/.exec(body)?.[1]);
+      }
+      const { key } = JSON.parse((await h.get(ALICE, "/api/now")).body);
+      expect(keys).toEqual([key, key]);
+      return { said, key };
+    };
+
+    const pageFails = async () => ({ runs: [], failure: { page: 2, reason: "read failed" as const } });
+
+    it("moves the key of an open page when one page of it fails, and again when it is back", async () => {
+      const h = await buildConsole({ defendLicensed: false });
+      const { state } = h.deps.store;
+      const { listRunsPartial } = state;
+      const whole = await told(h);
+      expect(whole.said).toEqual([undefined, undefined]);
+      state.listRunsPartial = pageFails;
+      const failed = await told(h);
+      expect(failed.said).toEqual([PAGE, PAGE]);
+      expect(failed.key).not.toBe(whole.key);
+      state.listRunsPartial = listRunsPartial;
+      expect(await told(h)).toEqual(whole);
+    });
+
+    it("names the page that failed when the recent runs are cut short as well", async () => {
+      const h = await buildConsole({ defendLicensed: false });
+      const { state } = h.deps.store;
+      state.listRunsSince = async () => ({ runs: [], truncated: true });
+      const cut = await told(h);
+      for (const words of cut.said) expect(words).toContain(CUT);
+      state.listRunsPartial = pageFails;
+      const both = await told(h);
+      expect(both.said).toEqual([PAGE, PAGE]);
+      expect(both.key).not.toBe(cut.key);
+    });
+  });
+
+  describe("an age in the health record that leads to no real time", () => {
+    const corrupt = (h: Console, value: number) => {
+      const full = healthVerdict("full");
+      const checks = full.checks.map((c) => (c.id === "cadence.log" ? { ...c, value } : c));
+      h.deps.health = async () => ({
+        full: { ...full, checks },
+        integrity: healthVerdict("integrity"),
+        reads: { ok: 900, wanted: 900, unwatched: 0 },
+        defend_on: false,
+      });
+    };
+    const noRecord = { version: async () => "v1", snapshot: () => Promise.resolve(null) };
+
+    it.each([
+      ["readable", 1e13],
+      ["missing", 1e13],
+      ["readable", 1e11],
+    ] as const)("keeps the alarm about tampering on every page, with a %s live record (%d s)", async (live, value) => {
+      const h = await buildConsole({ defendLicensed: false });
+      corrupt(h, value);
+      if (live === "missing") Object.assign(h.deps, { live: noRecord });
+      h.deps.installAlarms = async () => structuredClone(TAMPER) as never;
+      expect(await agreed(h, live)).toMatchObject({ state: "check-install", foot: "Warden: check the install" });
+    });
+
+    it.each(["readable", "missing"])("is not read, and never an error, with a %s live record", async (live) => {
+      const h = await buildConsole({ defendLicensed: false });
+      corrupt(h, 1e13);
+      if (live === "missing") Object.assign(h.deps, { live: noRecord });
+      expect(await agreed(h, live)).toMatchObject({ state: "unknown" });
+    });
+  });
+
+  describe("software that the first scan left for the check after the first signature", () => {
+    const FIRST = ADVISORIES_STALE_CAUSES.first_signature.title;
+    const waiting = { kind: "unmatched", reason: "matching_now", scan_ms: null, next_scan_ms: null } as const;
+    const afterFirst = async (read: () => Promise<unknown>, ...titles: string[]) => {
+      const h = await buildConsole({ defendLicensed: false });
+      await changeBoard(h, (b) => ({ ...b, findings: [FIRST, ...titles].map(ownRow) }));
+      Object.assign(h.deps, { vulnsState: read });
+      const page = (await h.get(ALICE, "/install")).body.split('id="is-warden-running"')[0] ?? "";
+      return { ...(await agreed(h)), page };
+    };
+
+    it("is no gap once that check compared it", async () => {
+      const { state, page } = await afterFirst(async () => ({ kind: "model", model: {} }));
+      expect(state).toBe("working");
+      expect(page).not.toContain("known flaws");
+    });
+
+    it("says that the comparison runs while it runs", async () => {
+      const { state, page } = await afterFirst(async () => waiting);
+      expect(state).toBe("gaps");
+      expect(page).toContain("Your software is being compared with known flaws now.");
+      expect(page).toContain('href="/vulnerabilities"');
+    });
+
+    it.each([
+      ["cannot be read", async () => ({ kind: "unread", part: "results", since_ms: 0 })],
+      ["cannot be verified", () => Promise.reject(new Error("scan record mismatch"))],
+      ["was not made for another reason", async () => ({ ...waiting, reason: "no_list" })],
+    ] as const)("keeps the warning when that comparison %s", async (_, read) => {
+      const { state, page } = await afterFirst(read);
+      expect(state).toBe("gaps");
+      expect(page).toContain("Your software has not been compared with known flaws yet");
+    });
+
+    it("keeps every other warning about the list of known flaws", async () => {
+      for (const cause of ["unchecked", "not_fetched"] as const) {
+        const { title } = ADVISORIES_STALE_CAUSES[cause];
+        expect((await afterFirst(async () => ({ kind: "model", model: {} }), title)).state, title).toBe("gaps");
+      }
+    });
+  });
+
+  it("covers every state", () => {
+    expect(new Set(CASES.map(([, state]) => state))).toEqual(new Set(WARDEN_STATES));
+  });
+
+  it("opens Health on the state, what was not checked, four lines with a time, and one closed fold", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    await withFindings(h, [
+      own({ state: "UNOBSERVED", cause: "failure" }),
+      own({ rule_id: "V-010", title: "Another check", state: "UNOBSERVED", cause: "policy" }),
+    ]);
+    for (const path of HEALTH_PAGES) {
+      const { body } = await h.get(ALICE, path);
+      const at = [
+        "data-health-state=",
+        'id="not-checked"',
+        "<li data-gap",
+        "<li data-choice",
+        'id="is-warden-running"',
+        '<details class="fold support" id="support">',
+      ].map((mark) => body.indexOf(mark));
+      expect(Math.min(...at), path).toBeGreaterThan(-1);
+      expect(
+        [...at].sort((a, b) => a - b),
+        path,
+      ).toEqual(at);
+      const lines = [...body.matchAll(/<li data-part="([a-z]+)"[\s\S]*?<\/li>/g)];
+      expect(
+        lines.map((m) => m[1]),
+        path,
+      ).toEqual(["live", "scan", "alerts", "record"]);
+      for (const [line] of lines) expect(line, path).toMatch(/\d\d:\d\d UTC| ago/);
+    }
+  });
+
+  it("holds the last known state for a quarter of an hour when a read fails, with its time, and then says it is unknown", async () => {
+    const h = await buildConsole({ defendLicensed: false });
+    expect((await agreed(h)).state).toBe("working");
+    const read = h.deps.store.dashboard;
+    h.deps.store.dashboard = () => Promise.reject(new Error("unreachable"));
+    const held = await h.get(ALICE, "/");
+    expect(stateOf(held.body).state).toBe("working");
+    expect(held.body).toContain("Last read at 10:00 UTC.");
+    expect(held.body).not.toContain("No problems found");
+    h.clock.now = new Date(NOW.getTime() + 16 * 60_000);
+    h.deps.laneHealth = async () => null;
+    expect(stateOf((await h.get(ALICE, "/")).body).state).toBe("unknown");
+    h.clock.now = new Date(NOW);
+    h.deps.store.dashboard = read;
+  });
+
+  it("never holds a calm state while Warden's own alarms cannot be read, and keeps a red one", async () => {
+    const alarms = (state: "ALARM" | "OK") => ({
+      at: NOW.toISOString(),
+      alarms: [
+        { name: "wardensec-unexpected-write", state, since: NOW.toISOString(), pages: true, condition: null } as const,
+        // Tells of Warden's own silence, so without it there is a gap.
+        { name: alarmNameOf("deadman_full"), state: "OK", since: null, pages: true, condition: null } as const,
+      ],
+    });
+    const h = await buildConsole({ defendLicensed: false });
+    h.deps.installAlarms = async () => alarms("OK");
+    expect((await agreed(h)).state).toBe("working");
+    h.deps.installAlarms = async () => ({ at: NOW.toISOString(), alarms: null });
+    expect((await agreed(h, "alarms unread")).state).toBe("unknown");
+    h.deps.installAlarms = async () => alarms("ALARM");
+    expect((await agreed(h, "alarm")).state).toBe("check-install");
+    h.deps.installAlarms = async () => ({ at: NOW.toISOString(), alarms: null });
+    expect((await agreed(h, "alarms unread after red")).state).toBe("check-install");
+  });
 });
 
-it.each(["before", "denied", "window", "parameters"])(
-  "keeps failed board reads and independent checks visible together (%s)",
-  async (mode) => {
-    const h = await buildConsole({
-      firstScanDone: mode !== "before",
-      defendLicensed: false,
-      openWindow: mode === "window",
-    });
-    if (mode === "before") delete h.deps.authority;
-    if (mode === "parameters") h.deps.hubParameterStack = () => Promise.reject(new Error("denied"));
-    h.deps.store.state.listRuns = async () => [];
-    const read = h.deps.store.dashboard;
-    let calls = 0;
-    h.deps.store.dashboard = () => {
-      calls++;
-      return Promise.reject(
-        Object.assign(new Error("read failed"), {
-          name: mode === "before" ? "ThrottlingException" : "AccessDenied",
-        }),
-      );
-    };
-    for (const path of ["/", "/needs", "/install", "/install/reference/health", "/overview", "/rules"]) {
-      calls = 0;
-      const { body, status } = await h.get(ALICE, path);
-      expect(status, path).toBe(200);
-      expect(body, path).toContain('data-verdict-label="Action needed"');
-      expect(body, path).toContain(">Failing</a>");
-      expect(body, path).toContain(
-        mode === "window"
-          ? "2 open · 2 Failing"
-          : mode === "parameters"
-            ? "3 open · 1 Failing · 2 Cannot tell"
-            : "1 open · 1 Failing",
-      );
-      expect(body, path).not.toContain("No problems in the recorded health checks");
-      if (path.startsWith("/install")) expect(body, path).toContain("verdict-band verdict-failing");
-      if (path === "/" || path === "/needs") expect(body, path).toContain('data-key="health"');
-      expect(calls, path).toBe(1);
-    }
-    h.deps.store.dashboard = read;
-    expect((await h.get(ALICE, "/")).body).not.toContain("A required store read failed");
-  },
-);
+it.each([
+  ["before", "unknown"],
+  ["denied", "unknown"],
+  ["window", "check-install"],
+  ["parameters", "unknown"],
+] as const)("never reads a failed board read as good news (%s: %s)", async (mode, state) => {
+  const h = await buildConsole({
+    firstScanDone: mode !== "before",
+    defendLicensed: false,
+    openWindow: mode === "window",
+  });
+  if (mode === "before") delete h.deps.authority;
+  if (mode === "parameters") h.deps.hubParameterStack = () => Promise.reject(new Error("denied"));
+  h.deps.store.state.listRuns = async () => [];
+  const read = h.deps.store.dashboard;
+  let calls = 0;
+  h.deps.store.dashboard = () => {
+    calls++;
+    return Promise.reject(
+      Object.assign(new Error("read failed"), {
+        name: mode === "before" ? "ThrottlingException" : "AccessDenied",
+      }),
+    );
+  };
+  for (const path of ["/", "/needs", "/install", "/install/reference/health", "/overview", "/rules"]) {
+    calls = 0;
+    const { body, status } = await h.get(ALICE, path);
+    expect(status, path).toBe(200);
+    expect(stateOf(body).state, path).toBe(state);
+    expect(body, path).not.toMatch(/No problems (?:found|in the recorded health checks)|No critical problems/);
+    expect(calls, path).toBe(1);
+  }
+  h.deps.store.dashboard = read;
+  expect((await h.get(ALICE, "/")).body).not.toMatch(/board read failed|could not read Warden/);
+});
 
 it.each(["DEGRADED", "FAILED", "FAILED_POST", "absent"] as const)(
   "remembers the first scan despite a %s board",
@@ -357,21 +995,20 @@ it.each(["DEGRADED", "FAILED", "FAILED_POST", "absent"] as const)(
     const board = await h.deps.store.dashboard();
     if (!board) throw new Error("missing board");
     h.deps.store.dashboard = async () => (state === "absent" ? null : { ...board, run: { ...board.run, state } });
-    for (const path of ["/", "/install", "/needs", "/rules", "/overview", "/cases"]) {
-      const { body } = await h.get(ALICE, path);
-      expect(body, path).not.toMatch(/First scan pending|data-verdict-label="Not yet watching"/);
-    }
+    const before = (await agreed(h, state)).state;
+    // A scan that failed did not read everything, whatever its receipts say.
+    expect(before).toBe(state === "absent" ? "unknown" : state === "FAILED" ? "gaps" : "working");
+    // An alarm about a late scan is no fact: a scan that is late or failed is one, and the health record says so.
     h.deps.installAlarms = async () => ({
       at: NOW.toISOString(),
       alarms: [{ name: alarmNameOf("deadman_full"), state: "ALARM", pages: true, condition: null, since: null }],
     });
-    expect(JSON.parse((await h.get(ALICE, "/live.json")).body).verdict.kind).toBe("action_needed");
-    expect((await h.get(ALICE, "/")).body).toContain("A Warden health alarm is active.");
+    expect((await agreed(h, `${state} with an alarm`)).state).toBe(before);
   },
 );
 
-it.each(["deadman_log", "deadman_anchor", "self_critical_new"] as const)(
-  "before a first scan only the full alarm waits alongside %s",
+it.each(["deadman_log", "deadman_anchor"] as const)(
+  "keeps an alarm of setup off Home and names it on Health (%s)",
   async (token) => {
     const h = await buildConsole({ firstScanDone: false, defendLicensed: false });
     delete h.deps.authority;
@@ -388,23 +1025,13 @@ it.each(["deadman_log", "deadman_anchor", "self_critical_new"] as const)(
         since: null,
       })),
     });
-    for (const path of ["/", "/install", "/install/reference/health", "/needs"]) {
+    expect((await agreed(h, token)).state).toBe("starting");
+    for (const path of ["/", "/needs"]) expect((await h.get(ALICE, path)).body, path).not.toContain(name);
+    for (const path of HEALTH_PAGES) {
       const { body } = await h.get(ALICE, path);
-      expect(body, path).toContain('data-verdict-label="Action needed"');
-      expect(body, path).toContain("1 open · 1 Failing");
-      const strip = body.match(/class="shell-verdict-strip"[^>]*>[\s\S]*?<\/div>/g) ?? [];
-      expect(strip, path).toHaveLength(1);
-      expect(strip[0], path).not.toContain(name);
-      if (path === "/") {
-        expect(body).toContain("A Warden health alarm is active. Monitoring may be degraded.");
-        expect(body).toContain('href="/install#health-detail">Check Install Health</a>');
-      }
-      if (path.startsWith("/install")) {
-        expect(body).toContain(`${name} in ALARM`);
-        expect(body).not.toContain("wardensec-deadman in ALARM");
-      }
+      expect(body, path).toContain(`${name} in ALARM`);
+      expect(body, path).not.toContain("wardensec-deadman in ALARM");
     }
-    expect(JSON.parse((await h.get(ALICE, "/live.json")).body).verdict.kind).toBe("action_needed");
   },
 );
 
@@ -435,17 +1062,18 @@ it.each(["recovered", "alarm", "missing alarm", "stale alarm", "future alarm", "
                 condition: null,
                 since: null,
               },
+              // The alarm that tells of Warden's own silence is there and has an address, as on every install.
+              { name: alarmNameOf("deadman_full"), state: "OK", pages: true, condition: null, since: null },
             ],
     });
     const stalled = mode !== "recovered";
-    for (const path of ["/", "/install"]) {
-      const { body } = await h.get(ALICE, path);
-      expect(body.includes("Live events: <b>Stalled</b>"), path).toBe(stalled);
-      if (path === "/install") expect(body.includes('data-code="LANE_STALLED"')).toBe(stalled);
-    }
-    const live = JSON.parse((await h.get(ALICE, "/live.json")).body);
+    const { body } = await h.get(ALICE, "/install");
+    expect(body.includes('data-code="LANE_STALLED"')).toBe(stalled);
+    // The reader finished a cycle seconds ago, so it works, whatever an older record or an alarm says about it. A list
+    // of alarms that did not load may hold one that asks for a person.
+    const { state, live } = await agreed(h, mode);
+    expect(state).toBe(mode === "missing alarm" ? "unknown" : "working");
     expect(live.lane.state).toBe(stalled ? "stalled" : "ok");
-    expect(live.verdict.kind === "action_needed").toBe(stalled);
   },
 );
 
@@ -551,7 +1179,10 @@ it.each([
     expect(current?.full.slots).toMatchObject({ check: "run.state", n: 1 });
     expect(current?.full.checks.find((c) => c.id === "self.critical")?.status).toBe("pass");
   }
-  expect((await readConsoleVerdict(ctx)).kind).toBe(stalled || other ? "action_needed" : "working");
+  const verdict = await readConsoleVerdict(ctx);
+  expect(verdict.state).toBe(
+    mode === "another check failed" ? "not-watching" : mode === "unread" || mode === "denied" ? "unknown" : "working",
+  );
 });
 
 it.each(["drained", "fault", "backlog", "active alarm", "no traffic"] as const)(
@@ -615,12 +1246,8 @@ it("uses the recorded stall for live status when the reader has no remaining cyc
   expect(live.verdict.kind).toBe("action_needed");
 });
 
-it("never treats a failed board read or run listing as evidence to suppress an alarm", async () => {
+it("never reads a failed board read or run listing as a first scan that has not ended", async () => {
   const h = await buildConsole({ defendLicensed: false, firstScanDone: false });
-  h.deps.installAlarms = async () => ({
-    at: NOW.toISOString(),
-    alarms: [{ name: alarmNameOf("deadman_full"), state: "ALARM", pages: true, condition: null, since: null }],
-  });
   h.deps.store.state.listRuns = async () => [];
   const failed = () => Promise.reject(new Error("denied"));
   h.deps.store.dashboard = failed;
@@ -629,8 +1256,7 @@ it("never treats a failed board read or run listing as evidence to suppress an a
       h.deps.store.dashboard = async () => null;
       h.deps.store.state.listRuns = failed;
     }
-    expect((await h.get(ALICE, "/")).body, mode).toContain("A Warden health alarm is active.");
-    expect(JSON.parse((await h.get(ALICE, "/live.json")).body).verdict.kind, mode).toBe("action_needed");
+    expect((await agreed(h, mode)).state, mode).toBe("unknown");
   }
 });
 
@@ -657,7 +1283,6 @@ it.each([14, 15, 16, 30, 61, 62, 119, 200])(
 );
 
 const statusPages = ["/", "/needs", "/overview", "/rules", "/cases", "/runs", "/install", "/install/reference/health"];
-const boardFailure = "A required store read failed";
 it.each([
   "skipped",
   "two findings",
@@ -711,10 +1336,8 @@ it.each([
       for (const path of statusPages) {
         const { status, body } = await h.get(ALICE, path);
         expect(status, path).toBe(200);
-        expect(body, path).toContain("health-watching");
         expect(body, path).not.toContain("board record skipped");
-        if (["/", "/install", "/install/reference/health"].includes(path))
-          expect(extractVerdict(body).kind, path).toBe("working");
+        expect(stateOf(body).state, path).toBe("working");
       }
       expect(JSON.parse((await h.get(ALICE, "/live.json")).body).verdict.kind).toBe("working");
       return;
@@ -725,7 +1348,7 @@ it.each([
     const rows = await h.get(ALICE, "/findings/rows");
     expect(rows.status).toBe(503);
     expect(rows.body).toContain(
-      "Scan board read failed. The console role lacks permission. Ask an administrator to check its read permissions.",
+      "Scan results read failed. The console role lacks permission. Ask an administrator to check its read permissions.",
     );
   }
   if (mode === "health") h.deps.health = fail;
@@ -745,76 +1368,42 @@ it.each([
       pager: { confirmed: 0, pending: 1 },
       notice: { confirmed: 1, pending: 0 },
     });
-  const label = mode === "board" ? "Action needed" : mode === "pager" ? "Look" : "Cannot tell";
-  const kind = mode === "board" ? "action_needed" : "working_with_gaps";
   if (mode === "gate" || mode === "parameters") {
     const installWindow = await readInstallWindow({ deps: h.deps, now: NOW });
     expect(installWindow.kind).toBe("read_failed");
-    expect(verdictOf({ nowMs: NOW.getTime(), firstScanDone: true, installWindow }).kind).toBe(kind);
+    expect(verdictOf({ nowMs: NOW.getTime(), firstScanDone: true, installWindow }).state).toBe("unknown");
   }
+  const { state } = await agreed(h, mode);
+  expect(state).toBe(skipped ? "working" : mode === "pager" ? "alerts-reach-nobody" : "unknown");
   for (const path of statusPages) {
     const { status, body } = await h.get(ALICE, path);
     expect(status, path).toBe(200);
-    expect(extractVerdict(body).label, path).toBe(label);
-    expect(body.match(/class="pill health health-[a-z]+" href="[^"]*">([^<]+)/)?.[1], path).toBe(
-      mode === "board" ? "Failing" : label,
-    );
-    if (skipped) {
-      expect(body, path).toContain("Self checks · 1 open · 1 Cannot tell");
-      expect(body, path).not.toContain(boardFailure);
-      if (path.startsWith("/install"))
-        expect(body, path).toContain(skipped === 2 ? "2 board records skipped" : "1 board record skipped");
-    }
-    if (mode === "board" && ["/", "/needs", "/install"].includes(path)) expect(body, path).toContain(boardFailure);
+    expect(stateOf(body).state, path).toBe(state);
+    // A record that this page could not use is no gap of Warden's, but then not everything was read either.
+    if (skipped) expect(body, path).not.toContain("Everything it should read was read");
+    if (skipped && path.startsWith("/install"))
+      expect(body, path).toContain(skipped === 2 ? "2 board records skipped" : "1 board record skipped");
+    if (mode === "board" && ["/", "/needs", "/install"].includes(path)) expect(body, path).toContain("read failed");
   }
-  const live = JSON.parse((await h.get(ALICE, "/live.json")).body);
-  expect(live.verdict).toMatchObject({ kind, label });
-  if (mode === "board") expect(live.verdict.summary).toContain(boardFailure);
 });
 
 it.each(["deadman_full", "deadman_log", "deadman_anchor", "defend_deadman"] as const)(
-  "excludes only the settling alarm after the first scan for %s",
+  "lets an alarm change the state only when it is one of the three (%s)",
   async (alarm) => {
     const h = await buildConsole({ defendLicensed: false });
-    const read = await h.deps.health?.();
-    if (!read) throw new Error("missing scan");
     const at = NOW.toISOString();
-    const setup = alarm === "defend_deadman";
-    h.deps.health = async () => ({
-      ...read,
-      paging: [
-        {
-          alarm,
-          read_at: at,
-          since: at,
-          starting: !setup,
-          ...(setup
-            ? { defend_setup: { kind: "deploying" as const, due: new Date(NOW.getTime() + 3600_000).toISOString() } }
-            : {}),
-        },
-      ],
-    });
-    const names = [...new Set([alarmNameOf("deadman_full"), alarmNameOf(alarm)])];
     for (const other of [false, true]) {
       h.deps.installAlarms = async () => ({
         at,
-        alarms: [...names, ...(other ? [alarmNameOf("self_critical_new")] : [])].map((name) => ({
+        alarms: [alarmNameOf("deadman_full"), alarmNameOf(alarm), alarmNameOf("self_critical_new")].map((name) => ({
           name,
           pages: true,
           condition: null,
           since: at,
-          state: name === alarmNameOf(alarm) || name === alarmNameOf("self_critical_new") ? "ALARM" : "OK",
+          state: name === alarmNameOf(alarm) || (other && name === alarmNameOf("self_critical_new")) ? "ALARM" : "OK",
         })),
       });
-      for (const path of ["/", "/install", "/install/reference/health"]) {
-        const { body } = await h.get(ALICE, path);
-        expect(extractVerdict(body).label, path).toBe(other ? "Action needed" : "Working");
-        expect(body, path).not.toContain(`Warden self-health alarm firing (${alarmNameOf(alarm)}`);
-        expect(body.includes("1 open · 1 Failing"), path).toBe(other);
-      }
-      expect(JSON.parse((await h.get(ALICE, "/live.json")).body).verdict.kind).toBe(
-        other ? "action_needed" : "working",
-      );
+      expect((await agreed(h, `${alarm} ${other}`)).state).toBe(other ? "check-install" : "working");
     }
   },
 );
@@ -852,16 +1441,11 @@ it.each([
   });
   const ended = good ? isoSeconds(now - good * 60_000) : null;
   expect((await readers.laneLastCycle())?.ended ?? null).toBe(ended);
-  for (const path of ["/", "/install", "/needs", "/install/reference/health"]) {
-    const { body } = await h.get(ALICE, path);
-    expect(body, path).toContain(good ? "2 open · 1 Failing · 1 Cannot tell" : "1 open · 1 Cannot tell");
-    if (path.startsWith("/install")) expect(body, path).toContain("1 reader receipt refused");
-    if (path !== "/needs")
-      expect(body, path).toContain(good ? "Live events: <b>Stalled" : "Live events: <b>Incomplete");
-  }
-  const live = JSON.parse((await h.get(ALICE, "/live.json")).body);
+  // A record that was refused is no proof that the reader works. Alone it is no proof that it stopped either.
+  const { state, live } = await agreed(h, `${bad} ${good}`);
+  expect(state).toBe(good ? "not-watching" : "unknown");
+  for (const path of HEALTH_PAGES) expect((await h.get(ALICE, path)).body, path).toContain("1 reader receipt refused");
   expect(live.lane).toMatchObject({ last_cycle_at: ended, state: good ? "stalled" : "incomplete", incomplete: true });
-  expect(live.verdict.kind).toBe(good ? "action_needed" : "working_with_gaps");
 });
 
 it("reports the exact newest valid historical hour ahead of an older neighbor", async () => {
@@ -889,22 +1473,22 @@ it("reports the exact newest valid historical hour ahead of an older neighbor", 
 });
 
 it.each([false, true])(
-  "keeps a failed required store read in the live verdict before and after first scan (finished %s)",
+  "says in /live.json that the state is unknown when a record cannot be read (first scan finished: %s)",
   async (finished) => {
     const h = await buildConsole({ firstScanDone: finished, defendLicensed: false });
     h.deps.store.dashboard = () => Promise.reject(new Error("unreachable"));
     const result = await h.get(ALICE, "/live.json");
     expect(result.status).toBe(200);
     expect(JSON.parse(result.body).verdict).toMatchObject({
-      kind: "action_needed",
-      label: "Action needed",
-      summary: expect.stringContaining("A required store read failed"),
+      kind: "working_with_gaps",
+      label: "Warden: state unknown",
+      summary: expect.stringContaining("Warden cannot tell if it is working."),
     });
   },
 );
 
 it.each(["starting", "setup", "reported", "plain", "prior report"] as const)(
-  "expires %s evidence and matches the current firing episode",
+  "keeps the state while a late check rings, and lets the excuse for it on Health expire (%s)",
   async (mode) => {
     const h = await buildConsole({ defendLicensed: false });
     const read = await h.deps.health?.();
@@ -947,22 +1531,10 @@ it.each(["starting", "setup", "reported", "plain", "prior report"] as const)(
       const active = mode === "plain" || remaining <= 0 || changed;
       for (const path of ["/", "/install", "/install/reference/health"]) {
         const { body } = await h.get(ALICE, path);
-        expect(extractVerdict(body).label, `${path} ${remaining} ${changed}`).toBe(
-          active ? "Action needed" : "Working",
-        );
-        expect(body.includes("A Warden health alarm is active."), path).toBe(active);
-        if (active) {
-          expect(body).not.toContain("it clears once CloudWatch counts that report");
-          if (path === "/") {
-            expect(body).not.toContain("it clears once CloudWatch counts that scan");
-            expect(body).not.toContain("Defend is still being set up");
-          }
-        }
+        expect(stateOf(body).state, `${path} ${remaining} ${changed}`).toBe("working");
+        if (path === "/") expect(body).not.toContain(name);
+        if (active) expect(body, path).not.toMatch(/it clears once CloudWatch counts that (?:report|scan)/);
       }
-      const live = JSON.parse((await h.get(ALICE, "/live.json")).body);
-      expect(live.verdict.kind).toBe(active ? "action_needed" : "working");
-      if (active) expect(live.verdict.summary).toContain(name);
-      if (active) expect((await h.get(ALICE, "/needs")).body).toContain("A Warden health alarm is active.");
     }
   },
 );

@@ -103,7 +103,8 @@ export const KEEPER_TASK_TEMPLATES: Readonly<Record<KeeperTaskCode, (t: string |
   unshare_db_snapshot: (t) => `Remove the outside share of ${t ?? "the database snapshot the case names"}.`,
   remove_ingress_rule: (t) =>
     `Remove the security group rule that opened an admin port${t === null ? "" : ` to ${t}`}.`,
-  isolate_pod_yourself: (t) => `Isolate ${t ?? "the pod"} yourself; Warden does not isolate pods in this release.`,
+  isolate_pod_yourself: (t) =>
+    `Isolate ${t ?? "the pod"} yourself; Warden could not confirm that a network policy would isolate it.`,
   protected_identity: (t) => `Defend will leave ${t ?? "this identity"} alone to preserve protected access.`,
 });
 

@@ -102,6 +102,44 @@ describe("one intake run", () => {
     expect(parseIndex(obj?.text as string)?.events.map((e) => e.event_id)).toEqual([id(1), id(2)]);
   });
 
+  it("limits receiving to 25 seconds and leaves time for writes and deletions", async () => {
+    const s = setup();
+    let now = T0;
+    let lastReceive = 0;
+    const queue = {
+      receive() {
+        lastReceive = now;
+        now += 5000;
+        return Promise.resolve([{ receiptHandle: `h${now}`, body: body(now - T0) }]);
+      },
+      delete: s.queue.delete.bind(s.queue),
+    };
+    const r = await runIntake({ ...s.ports, queue }, s.memo, () => now);
+    expect(lastReceive).toBe(T0 + 20_000);
+    expect(r).toMatchObject({ received: 5, drained: false, indexed: 5, deleted: 5 });
+  });
+
+  it("starts no deletion or lane comparison once 50 seconds have passed, so SQS delivers the messages again", async () => {
+    const s = setup();
+    let now = T0;
+    let batches = 0;
+    s.store.failPut = () => {
+      now = T0 + 50_001;
+      return false;
+    };
+    s.queue.push(body(1), body(2));
+    const sqs = {
+      deleteMessageBatch: () => {
+        batches++;
+        return Promise.resolve({ deleted: [], failed: [] });
+      },
+    } as unknown as SqsClient;
+    const queue = { receive: s.queue.receive.bind(s.queue), delete: sqsIntakeQueue(sqs, "https://q").delete };
+    const r = await runIntake({ ...s.ports, queue }, s.memo, () => now);
+    expect(r).toMatchObject({ outcome: "delete_failed", indexed: 2, deleted: 0, delete_failed: 2, check: "skipped" });
+    expect(batches).toBe(0);
+  });
+
   it("keeps the messages when the index write fails, so they are delivered again (persist before delete)", async () => {
     const s = setup();
     s.store.failPut = (k) => k.startsWith(INDEX_ROOT);
@@ -211,6 +249,34 @@ describe("one intake run", () => {
     expect([r.check, r.suppressed, s.pager.sent.length]).toEqual(["ok", 0, 0]);
   });
 
+  it("drops the data events a queue held before the upgrade, and never calls the lane suppressed for them", async () => {
+    const s = setup();
+    await writeCursor(s.store, null, T0 - 60_000);
+    const data = (n: number, eventCategory: string) =>
+      JSON.stringify(
+        envelope(
+          { source: "aws.s3" },
+          {
+            eventID: id(n),
+            eventTime: new Date(T0 - 5_000).toISOString(),
+            eventName: "PutObject",
+            eventSource: "s3.amazonaws.com",
+            eventCategory,
+          },
+        ),
+      );
+    s.queue.push(data(1, "Data"), data(2, "NetworkActivity"), body(3));
+    const first = await runIntake(s.ports, s.memo, () => T0);
+    expect([first.received, first.indexed, first.deleted]).toEqual([3, 1, 3]);
+    expect(first.rejected).toEqual({ event_category: 2 });
+    // The drain kept the management event and dropped the other two.
+    s.lane.putEvents(T0 + 40_000, [body(3)]);
+    const r = await runIntake(s.ports, s.memo, () => T0 + LANE_HORIZON_MS + 60_000);
+    expect([r.check, r.suppressed]).toEqual(["ok", 0]);
+    expect(s.pager.sent).toEqual([]);
+    expect([...s.store.objects.keys()].some((k) => k.startsWith("defend/intake/suppressed/"))).toBe(false);
+  });
+
   it("vouches for nothing and keeps its cursor when the lane cannot be read, or the page cannot be sent", async () => {
     const s = setup();
     await writeCursor(s.store, null, T0 - 60_000);
@@ -289,6 +355,32 @@ describe("the intake's AWS adapters", () => {
     expect(await q.receive(25)).toEqual([{ receiptHandle: "r", body: "b" }]);
     expect(await q.delete(Array.from({ length: 12 }, (_, i) => `h${i}`))).toBe(2);
     expect(calls).toEqual(["receive https://q 10 0", "delete 10", "delete 2"]);
+  });
+
+  it("deletes up to four batches concurrently and leaves late batches for redelivery", async () => {
+    const pending: (() => void)[] = [];
+    let remaining = 20_000;
+    const sqs = {
+      deleteMessageBatch(_url: string, entries: readonly { id: string }[]) {
+        return new Promise((resolve, reject) => {
+          const batch = pending.length;
+          pending.push(() => {
+            if (batch === 0) reject(new Error("AWS unavailable"));
+            else resolve({ deleted: entries.slice(1).map(({ id }) => id), failed: [{ id: entries[0]?.id }] });
+          });
+        });
+      },
+    } as unknown as SqsClient;
+    const queue = sqsIntakeQueue(sqs, "https://q");
+    const result = queue.delete(
+      Array.from({ length: 55 }, (_, i) => `h${i}`),
+      () => remaining >= 10_000,
+    );
+    expect(pending).toHaveLength(4);
+    remaining = 9_999;
+    for (const finish of pending) finish();
+    expect(await result).toBe(28);
+    expect(pending).toHaveLength(4);
   });
 
   it("round trips large index and witness objects without raising the default for other reads", async () => {

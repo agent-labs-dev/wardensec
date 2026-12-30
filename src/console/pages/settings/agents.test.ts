@@ -7,6 +7,7 @@ import { type CheckAnswer, REASON_WORDS } from "../../../checks/catalogue.js";
 import { NO_MODEL_GRANTED_WORDS } from "../../../model/agents-result.js";
 import { escHtml } from "../../../render/html-escape.js";
 import { keeperId, Ledger, newKey } from "../../../testing/authority-ledger.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import { parseCheckAnswer } from "../../checks.js";
@@ -296,7 +297,7 @@ describe("the routes", () => {
   it("draws the Agents section on Settings, and runs the Bedrock check once on an approver's ask", async () => {
     const calls: string[] = [];
     const h = await harness(calls, answer());
-    const page = await h.get(ALICE, "/settings");
+    const page = await everySection(h, ALICE);
     expect(page.status).toBe(200);
     expect(page.body).toContain('id="s-agents"');
     expect(page.body).toContain(AGENTS_WORDS.not_checked);

@@ -353,6 +353,8 @@ export interface RowDeps {
   targetOus?: readonly string[];
   // "ecs": Warden runs on Fargate, and R9, R11 and R13 read ECS instead of Kubernetes. Absent, Kubernetes.
   hosting?: "ecs";
+  // Setup only: whether the last change it sent to this stack (by ARN) is one AWS put back, so the stack stands as before.
+  putBack?: (stackId: string) => boolean;
   // Setup's read of ECS. On Fargate without one (the hosted page has none) the three rows say they did not read it.
   ecs?: EcsReadiness;
 }

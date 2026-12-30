@@ -7,12 +7,24 @@ import {
   StopQueryCommand,
 } from "@aws-sdk/client-cloudwatch-logs";
 import { mockClient } from "aws-sdk-client-mock";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENT_FAMILIES, EventFamilyCoverage } from "../../model/event.js";
 import type { KeyedHash } from "../../model/primitives.js";
 import { CollectorReceipt } from "../../model/receipt.js";
-import { ACCOUNT, accessDenied, makeCtx, offlineClients } from "./__fixtures__/context.js";
+import {
+  ACCOUNT,
+  abortingOnSleep,
+  abortingOnWait,
+  accessDenied,
+  hungCall,
+  makeCtx,
+  neverAnswers,
+  offlineClients,
+  onTimers,
+  throttled,
+} from "./__fixtures__/context.js";
 import { collectTrailStream, type TrailStreamOptions } from "./index.js";
+import { STREAM_POLL_MS, STREAM_QUERY_WALL_MS } from "./trail-stream.js";
 import {
   EXCEPT_RECORDS_QUERY,
   KEY_RECORDS_QUERY,
@@ -135,6 +147,151 @@ describe("trail-stream reader", () => {
     ids = 0;
   });
   afterEach(() => logs.reset());
+
+  it("stops the running query when the run is aborted", async () => {
+    const started = install({ records: {} });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    ctx.signal = abortingOnSleep(ctx.clock);
+    await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+    expect(started).toHaveLength(1);
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+  });
+
+  it("stops the query at the abort while a poll is still out, and drops what the poll answers later", async () => {
+    const started = install({ records: {} });
+    const poll = hungCall();
+    logs.on(GetQueryResultsCommand).callsFake(poll.send);
+    const { ctx, sink } = makeCtx({ region: REGION });
+    ctx.signal = poll.signal;
+    const r = await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "BudgetExhausted" });
+    expect(started).toHaveLength(1);
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+    expect(await poll.fail()).toEqual([]);
+  });
+
+  it("stops the query when the run ends during a poll's backoff or its wait for a token, and on a refused poll", async () => {
+    // The first wait is the poll's own, the second the backoff after a throttle, the third the drained bucket's.
+    for (const [fail, nth] of [
+      [throttled, 2],
+      [throttled, 3],
+      [accessDenied, undefined],
+    ] as const) {
+      logs.reset();
+      const started = install({ records: {} });
+      logs.on(GetQueryResultsCommand).callsFake(() => {
+        throw fail();
+      });
+      const { ctx, sink, clock } = makeCtx({ region: REGION });
+      if (nth !== undefined) ctx.signal = abortingOnWait(clock, nth);
+      const r = await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+      expect(r.receipt.status).not.toBe("OK");
+      expect(started).toHaveLength(1);
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+    }
+  });
+
+  it("a query it could not stop is named in the receipt, with the action it was refused", async () => {
+    install({ records: {}, stall: UNION_RECORDS_QUERY });
+    logs.on(StopQueryCommand).rejects(accessDenied());
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "AccessDenied" });
+    expect(r.receipt.expected_actions_denied).toEqual(["logs:StopQuery"]);
+    expect(r.receipt.errors.map((e) => e.api)).toContain("logs:StopQuery");
+  });
+
+  it("spends the budget on what a running poll reported when the last answer leaves the count out", async () => {
+    const started = install({ records: {} });
+    const seen = new Set<string | undefined>();
+    logs.on(GetQueryResultsCommand).callsFake(({ queryId }: GetQueryResultsCommandInput) => {
+      if (seen.has(queryId)) return { status: "Complete", results: ON_TIME };
+      seen.add(queryId);
+      return { status: "Running", statistics: { bytesScanned: 1_000_000 } };
+    });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const over = opts({ scan_budget_bytes: 1_000_000 });
+    const r = await collectTrailStream(ctx, { clients: offlineClients() }, sink, over);
+    expect(started.map((q) => q.queryString)).toEqual([LAG_QUERY]);
+    expect(r.bytes_scanned).toBe(1_000_000);
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "ByteBudget" });
+  });
+
+  it("names a stop CloudWatch did not confirm", async () => {
+    const reading = async (success: boolean) => {
+      logs.reset();
+      install({ records: {}, stall: UNION_RECORDS_QUERY });
+      logs.on(StopQueryCommand).resolves({ success });
+      const { ctx, sink } = makeCtx({ region: REGION });
+      return (await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts())).receipt;
+    };
+    const unconfirmed = { api: "logs:StopQuery", code: "StopUnconfirmed", count: 1 };
+    expect((await reading(true)).errors).not.toContainEqual(unconfirmed);
+    expect((await reading(false)).errors).toContainEqual(unconfirmed);
+  });
+
+  it("sends no poll past the query's wall, a throttled one's retry included", async () => {
+    install({ records: {} });
+    const { ctx, clock, sink } = makeCtx({ region: REGION });
+    const wall = clock.now() + STREAM_QUERY_WALL_MS;
+    const polls: number[] = [];
+    logs.on(GetQueryResultsCommand).callsFake((input: GetQueryResultsCommandInput) => {
+      if (input.queryId !== "q-1") return { status: "Complete", results: [] };
+      polls.push(clock.now());
+      if (polls.length === 1) clock.advance(STREAM_QUERY_WALL_MS - 2 * STREAM_POLL_MS - 1);
+      if (polls.length === 2) throw throttled();
+      return { status: "Running" };
+    });
+    await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+    expect(polls).toHaveLength(2);
+    expect(Math.max(...polls)).toBeLessThan(wall);
+    expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+  });
+
+  it.each([
+    ["query's wall", STREAM_QUERY_WALL_MS, undefined, "Timeout", "QueryWall"],
+    ["step's deadline", 5_000, 5_000, "BudgetExhausted", "StepDeadline"],
+  ])("stops the query at the %s while a poll is still out", async (_name, ends, step, reason, code) => {
+    vi.useFakeTimers();
+    try {
+      install({ records: {} });
+      // Only the first query's poll hangs: a query that reached its own wall leaves the rest of the read to run.
+      logs
+        .on(GetQueryResultsCommand)
+        .callsFake((input: GetQueryResultsCommandInput) =>
+          input.queryId === "q-1" ? neverAnswers() : { status: "Complete", results: [] },
+        );
+      const { ctx, sink } = makeCtx({ region: REGION });
+      onTimers(ctx);
+      if (step !== undefined) ctx.budget.deadline_ms = Date.now() + step;
+      const read = collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+      await vi.advanceTimersByTimeAsync(ends - 1);
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(logs.commandCalls(StopQueryCommand)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await read).receipt).toMatchObject({
+        status: "PARTIAL",
+        reason,
+        errors: [{ api: "logs:GetQueryResults", code, count: 1 }],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names the poll's own action when the poll is refused, not the start that succeeded", async () => {
+    install({ records: {} });
+    logs.on(GetQueryResultsCommand).rejects(accessDenied());
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectTrailStream(ctx, { clients: offlineClients() }, sink, opts());
+    expect(r.receipt).toMatchObject({
+      status: "FAILED",
+      reason: "AccessDenied",
+      expected_actions_denied: ["logs:GetQueryResults"],
+    });
+  });
 
   it("sends an explicit linked group by ARN without also selecting a local name", async () => {
     const started = install({ records: {} });

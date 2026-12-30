@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type RollOutput, rollAggregates } from "../../diff/aggregates.js";
 import { KEY_ID } from "../../model/__fixtures__/samples.js";
+import { type KeyedHash, sha256Hex } from "../../model/index.js";
 import { regionalInput as baseInput, event, KEY_H2, NOW, PRINCIPAL_H, receipt } from "../__fixtures__/estate.js";
 import {
   ALICE_H,
@@ -16,6 +17,8 @@ import {
 } from "../__fixtures__/V-017a.js";
 import { buildRuleCtx, RuleCtxInput } from "../ctx.js";
 import { DENIED_MEMBERSHIP_UNREAD, TITLES, V017A } from "./V-017a.js";
+
+const keyedOf = (s: string): KeyedHash => sha256Hex(s).slice(0, 32);
 
 function run(input: ReturnType<typeof baseInput>) {
   return V017A.evaluate(buildRuleCtx(RuleCtxInput.parse(input)));
@@ -152,5 +155,65 @@ describe("V-017a on refusals from an account whose membership is unread", () => 
     const outside = run(baseInput({ events: denied(false, 0) })).filter((f) => f.facts.code === "DENIED_OUT_OF_ORG");
     expect(outside[0]?.title).toBe(TITLES.DENIED_OUT_OF_ORG);
     expect(outside[0]?.severity.floor).toBe(unread[0]?.severity.floor);
+  });
+});
+
+describe("V-017a colleagues on one network", () => {
+  const PEOPLE = ["ana", "ben", "cho", "dee", "eli"].map((n) => keyedOf(`arn:user/${n}`));
+  // Five people, four reads each, from one network the estate does not list.
+  const reads = (over: Parameters<typeof event>[0] = {}) =>
+    PEOPLE.flatMap((principal_h, p) =>
+      Array.from({ length: 4 }, (_, i) =>
+        event({
+          principal_h,
+          type: "AssumedRole",
+          name: "DescribeInstances",
+          source: "ec2.amazonaws.com",
+          read_only: true,
+          ip_class: "unknown",
+          net_h: NEW_NET,
+          ip_h: keyedOf(`ip/${p}`),
+          time: new Date(Date.parse(NOW) - (60 - p * 4 - i) * 60_000).toISOString(),
+          ...over,
+        }),
+      ),
+    );
+  const sso = (events: ReturnType<typeof reads>) =>
+    events.map((e) => ({ ...e, principal: { ...e.principal, sso: true as const } }));
+  // Everyone seen on the network on the last `days` of ten warm days.
+  const known = (days = 10) => {
+    const history = warmAggregates(10);
+    const dates = Object.keys(history.daily).sort().slice(-days);
+    for (const day of dates.map((d) => history.daily[d] as (typeof history.daily)[string]))
+      for (const p of PEOPLE) {
+        day.principal_event[`${p}|DescribeInstances`] = 4;
+        day.principal_net[`${p}|${NEW_NET}`] = 4;
+      }
+    return history;
+  };
+  const fleet = (events: ReturnType<typeof reads>, aggregates = warmAggregates(10)) =>
+    run(baseInput({ events, aggregates })).find((f) => f.facts.code === "SHARED_NETWORK_FLEET");
+
+  it("steps down for signed-in readers, and again where each worked from that network before", () => {
+    expect(fleet(sso(reads()))?.severity.floor).toBe("high");
+    expect(fleet(sso(reads()), known())?.severity.floor).toBe("medium");
+    expect(fleet(reads({ mfa: true }))?.severity.floor).toBe("high");
+    // Less than a week there is not a habit: the fleet's own first days would supply it.
+    expect(fleet(sso(reads()), known(1))?.severity.floor).toBe("high");
+    expect(fleet(sso(reads()), known(6))?.severity.floor).toBe("high");
+    expect(fleet(sso(reads()), known(7))?.severity.floor).toBe("medium");
+    expect(fleet(sso(reads()))?.coverage_note).toContain("network.org_egress_cidrs");
+  });
+
+  it("stays CRITICAL with one write, one caller without a sign-in from a new network, or a listed address", () => {
+    const first = <T>(xs: T[], change: (x: T) => T) => xs.map((x, i) => (i === 0 ? change(x) : x));
+    expect(fleet(reads())?.severity.floor).toBe("critical");
+    const wrote = first(sso(reads()), (e) => ({ ...e, read_only: false }));
+    expect(fleet(wrote, known())?.severity.floor).toBe("critical");
+    // Another organization's own Identity Center proves nothing about its people here.
+    expect(fleet(sso(reads({ in_org: false })), known())?.severity.floor).toBe("critical");
+    const mixed = [...reads().slice(0, 1), ...sso(reads()).slice(1)];
+    expect(fleet(mixed)?.severity.floor).toBe("critical");
+    expect(fleet(sso(reads({ ip_class: "tor_exit" })), known())?.severity.floor).toBe("critical");
   });
 });

@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { REGION_REPAIR_COMMAND, REGIONAL_AUDIT_CAUSES, regionRebuildAction } from "../../install/regional-audit.js";
 import { cycleId, isoSeconds, ReceiptTally, serialiseReceipt } from "../../lane/receipt.js";
+import { regionClusterScopeHash } from "../../run/scope-policy.js";
+import { regionalCoveragePart } from "../pages/coverage.js";
 import { commandWords, OPERATOR_SESSION } from "../terminal-command.js";
-import { auditScopeHtml, auditStatusHtml } from "../words/live-audit.js";
+import { auditScopeHtml, auditStatusHtml, caseEventInPlace } from "../words/live-audit.js";
+import { readFailures } from "../words/read-failures.js";
 import { liveAudit, readLiveAudit, ruleAudit } from "./live-audit.js";
 
 const NOW = Date.parse("2026-11-27T09:00:00Z");
@@ -152,6 +155,106 @@ describe("live input receipts", () => {
     const html = auditScopeHtml(liveAudit(null, NOW, scope));
     expect(html).toContain(`eu-west-1 · ${ACCOUNT} · Opted out of forwarding`);
     expect(html).toContain(`eu-west-2 · ${ACCOUNT} · No forwarder`);
+  });
+
+  it("never calls a silent member-account Region forwarded or covered, and trusts only an event that arrived", () => {
+    const MEMBER = "999999999999";
+    const scope = {
+      ...SCOPE,
+      policy: {
+        ...SCOPE.policy,
+        "scope.accounts": { mode: "only", accounts: [MEMBER] },
+        "scope.regions": { mode: "only", regions: [HOME, "eu-west-1", "ap-southeast-2"] },
+      },
+    } as unknown as FoldState;
+    const receipts = [cycle([{ region: "ap-southeast-2", source: "ec2.amazonaws.com", account: MEMBER }])];
+    const audit = liveAudit({ now_ms: NOW, latency: [], receipts }, NOW, scope);
+    const of = (region: string, account = MEMBER) =>
+      audit.regionalSummary.entries.find((row) => row.region === region && row.account === account);
+    expect(of("ap-southeast-2")).toMatchObject({ state: "receiving", blindGap: null });
+    expect(of("eu-west-1")).toMatchObject({ state: "not_deployed", notDeployedKind: "unverified" });
+    // The stack always reaches these two, so one idle account does not take the whole Region out of the count.
+    for (const region of [HOME, GLOBAL]) expect(of(region), region).toMatchObject({ state: "deployed_quiet" });
+    for (const region of ["eu-west-1", HOME, GLOBAL]) {
+      const row = of(region);
+      expect(row?.blindGap, region).toContain(MEMBER);
+      expect(row?.label, region).not.toContain("Forwarder on");
+      expect(row?.blindGap, region).toContain(region);
+    }
+    // The administrator chooses only the other Regions; `warden refresh` reaches no member account.
+    // Install and Settings print this list, so the instruction is asserted there.
+    expect(auditScopeHtml(audit)).toMatch(
+      new RegExp(`eu-west-1 · ${MEMBER} · No forwarder proven\\. [^<]*MemberRegions and FailedMemberStacks`),
+    );
+    // An idle hour proves nothing either way: no page may call the Region blind, or offer a command for it.
+    for (const region of ["eu-west-1", HOME, GLOBAL]) expect(of(region)?.action, region).toBeNull();
+    expect(regionalCoveragePart(audit.regionalSummary)).not.toMatch(/eu-west-1<\/td><td>[^<]*<\/td><td>Covered/);
+    // The hub account's own home Region keeps its proof: the reader runs there.
+    expect(of(HOME, ACCOUNT)).toMatchObject({ state: "deployed_quiet", blindGap: null });
+    // An unread reader stays unread, never missing.
+    const unread = liveAudit({ now_ms: NOW, latency: [], receipts: [], laneUnread: true }, NOW, scope);
+    expect(
+      unread.regionalSummary.entries.filter((row) => row.account === MEMBER).every((row) => row.state === "unread"),
+    ).toBe(true);
+    // A receipt that could not be read may hold the events: unread, not missing.
+    const partial = liveAudit({ now_ms: NOW, latency: [], receipts, receiptsIncomplete: true }, NOW, scope);
+    const refused = liveAudit({ now_ms: NOW, latency: [], receipts: [...receipts, "{}"] }, NOW, scope);
+    expect(refused.refused).toBe(1);
+    for (const read of [partial, refused]) {
+      const states = read.regionalSummary.entries
+        .filter((row) => row.account === MEMBER)
+        .map((row) => [row.region, row.state]);
+      expect(Object.fromEntries(states)).toEqual({
+        "ap-southeast-2": "receiving",
+        "eu-west-1": "unread",
+        [HOME]: "deployed_quiet",
+        [GLOBAL]: "deployed_quiet",
+      });
+    }
+    expect(regionalCoveragePart(partial.regionalSummary)).toMatch(/eu-west-1<\/td><td>Input receipts could not all/);
+  });
+
+  it.each(["000000000000", "999999999999"])("keeps the hub's repair command beside a silent member %s", (member) => {
+    const region = "eu-west-1";
+    const scope = {
+      ...SCOPE,
+      policy: {
+        ...SCOPE.policy,
+        "scope.accounts": { mode: "only", accounts: [member] },
+        "scope.regions": { mode: "only", regions: [HOME, region] },
+      },
+    } as unknown as FoldState;
+    const regional = [
+      {
+        region,
+        state: "failed",
+        cause: REGIONAL_AUDIT_CAUSES.rulesMissing,
+        stack_id: "arn:stack",
+        at: isoSeconds(NOW),
+      },
+    ] as never;
+    const html = auditScopeHtml(liveAudit({ now_ms: NOW, latency: [], receipts: [], regional }, NOW, scope));
+    expect(html).toContain(commandWords(regionRebuildAction(region), "warden refresh", OPERATOR_SESSION));
+  });
+
+  it("gives the reason while the watched Region list is not confirmed", () => {
+    const every = { ...SCOPE, install: { hub_account_id: ACCOUNT, generation: 1 }, policy: {} } as unknown as FoldState;
+    const row = (account: string) => ({ account, regions: [HOME] });
+    const plan = (o: object) => ({ generation: 1, total_accounts: 1, rows: [row(ACCOUNT)], ...o }) as never;
+    const scope_hash = regionClusterScopeHash(undefined, undefined);
+    const said = (fold: FoldState | null, planned: never) =>
+      auditScopeHtml(liveAudit(null, NOW, fold, null, planned)).match(/<p>(The watched Region list [^<]*)<\/p>/)?.[1];
+    expect(said(every, plan({ scope_hash }))).toBeUndefined();
+    expect(said(every, plan({ scope_hash: "0".repeat(64) }))).toContain("did not use the scope that is signed now");
+    expect(said(every, null as never)).toContain("no list of Regions from a finished full scan");
+    expect(said(every, plan({ scope_hash, total_accounts: 1201 }))).toBe(
+      "The watched Region list is not complete: the last full scan planned 1,201 accounts, and this page has the Regions of 1.",
+    );
+    const unsigned = { status: "awaiting_genesis", degraded: null } as unknown as FoldState;
+    expect(said(unsigned, null as never)).toContain("no scope is signed");
+    // A ledger that could not be read is a fault: this sentence alone sends the reader to look.
+    for (const fold of [null, { ...every, degraded: { reason: "read" } } as unknown as FoldState])
+      expect(said(fold, plan({ scope_hash }))).toBe(readFailures.scope("incomplete"));
   });
 
   it("distinguishes deployed quiet forwarders from receiving and missing ones", () => {
@@ -371,6 +474,26 @@ it.each([true, false])("separates refused receipts from readiness with current c
   expect(auditStatusHtml(a)).toContain("1 reader receipt refused");
   expect(auditStatusHtml(a)).not.toContain(". ·");
   expect(auditStatusHtml(a).includes("no usable current cycle")).toBe(!present);
+});
+
+it("never says there were no events beside a case that holds one from the last hour", () => {
+  const quiet = observed([cycle([])]);
+  const silent = "No AWS events in the last hour";
+  const line = `<p class="cases-live"><span>${auditStatusHtml(quiet)}</span></p>`;
+  expect(line).toContain(silent);
+  // A second ahead of the page's clock is an event that just happened; an older one is outside the window.
+  for (const age of [-1_000, 0, 5_000, 59 * 60_000]) {
+    const at = isoSeconds(NOW - age);
+    expect(caseEventInPlace(line, at, NOW), String(age)).toContain(`Last AWS event <time datetime="${at}"`);
+    expect(caseEventInPlace(line, at, NOW), String(age)).not.toContain(silent);
+    expect(caseEventInPlace(auditScopeHtml(quiet), at, NOW), String(age)).toContain(
+      `Last AWS event <time datetime="${at}"`,
+    );
+    expect(caseEventInPlace(auditScopeHtml(quiet), at, NOW), String(age)).not.toContain(silent);
+  }
+  for (const at of [null, isoSeconds(NOW - 61 * 60_000)]) {
+    expect(caseEventInPlace(line, at, NOW)).toBe(line);
+  }
 });
 
 it("keeps the home reader and forwarding stack causes with their own recovery", async () => {

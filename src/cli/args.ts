@@ -2,9 +2,13 @@ import { UsageError } from "../model/errors.js";
 import { RuleId } from "../model/finding.js";
 import { AccountId, ClusterName, Eid, FindingId, Gid, Region, RunId, SuppressionId, Tid } from "../model/primitives.js";
 import { AUTHORITY_OPTION_NAMES, DEPLOYED_OPTION_NAMES, FOOTPRINT_COMMAND_VIEWS } from "./catalogue.js";
+import { HELP_TOPICS } from "./help.js";
 import { SETUP_ENTRY, wrongEntryPointMessage } from "./mode.js";
 import {
+  CONSOLE_PAGE_OF,
   DEFEND_OFF_GUIDANCE,
+  EXPECTED_WORDS,
+  LAUNCHER_ONLY_WORDS,
   LOCAL_READ_WORDS,
   POST_QUANTUM_WORDS,
   PUBLICATION_WORDS,
@@ -32,7 +36,8 @@ export type Command =
       defend?: true;
     }
   | { name: "defend"; action: "undo"; act12: string }
-  | { name: "show"; id: string }
+  // `--json`: the record as one object, in place of the lines for a person.
+  | { name: "show"; id: string; json?: true }
   | AuthorityCommand
   | LicenseCommand
   | { name: "assurance" }
@@ -47,14 +52,23 @@ export type Command =
   | { name: "egress" }
   // `selfplay --verify [--map <file>]`, the offline re-proof of the signed technique map.
   | { name: "selfplay"; verify: true; map?: string }
-  | { name: "help"; topic?: "setup" }
+  // One of `HELP_TOPICS`, or `setup`, `try` or `version`. Absent, the full usage.
+  | { name: "help"; topic?: string }
   | { name: "version" };
 
 export type CommandName = Exclude<Command["name"], "help" | "version">;
 
 /** `warden authority <verb>`. `from` is an export file to fold instead of AWS. */
 export type AuthorityCommand =
-  | { name: "authority"; action: "verify"; from?: string }
+  | {
+      name: "authority";
+      action: "verify";
+      from?: string;
+      // Values the person received separately: the install's fingerprint (six words joined by hyphens, or its SHA-256)
+      // and a position in the ledger.
+      expect_fingerprint?: string;
+      expect_head?: { seq: number; hash: string };
+    }
   | { name: "authority"; action: "show"; from?: string; at_ms?: number }
   | { name: "authority"; action: "export"; out?: string }
   | { name: "authority"; action: "share"; from?: string; out: string }
@@ -89,12 +103,92 @@ function expectSeal(raw: string | undefined): { count: number; words: string[] }
   return { count, words: m[2].toLowerCase().split(/ +/) };
 }
 
+function expectFingerprint(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const value = raw.toLowerCase();
+  if (!/^(?:[0-9a-f]{64}|[a-z]+(?:-[a-z]+){5})$/.test(value)) throw new UsageError(EXPECTED_WORDS.fingerprintShape);
+  return value;
+}
+
+function expectHead(raw: string | undefined): { seq: number; hash: string } | undefined {
+  if (raw === undefined) return undefined;
+  const m = /^(0|[1-9][0-9]{0,11}):([0-9a-f]{64})$/.exec(raw.toLowerCase());
+  if (m?.[2] === undefined) throw new UsageError(EXPECTED_WORDS.headShape);
+  return { seq: Number(m[1]), hash: m[2] };
+}
+
+// A value a verdict is compared with (`verify --share` takes a digest): a later one never replaces it.
+const GIVEN_ONCE: ReadonlySet<string> = new Set(["expect-fingerprint", "expect-head", "expect-seal", "share"]);
+
 interface Parsed {
   positional: string[];
   flags: Map<string, string | true>;
 }
 
-function takeFlags(rest: readonly string[], allowed: readonly string[]): Parsed {
+// What the platform starts. Their help is the full usage, and a mistyped word is never taken for one of them.
+const WORKERS: readonly string[] = ["run", "console", "lane", "preview", "egress"] satisfies CommandName[];
+
+const isHelpFlag = (arg: string): boolean => arg === "--help" || arg === "-h";
+
+/** Edits between two words, two swapped neighbours being one edit: the count the launcher makes. */
+function editDistance(a: string, b: string): number {
+  const rows: number[][] = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+  const at = (i: number, j: number): number => rows[i]?.[j] ?? 0;
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    rows.push(row);
+    for (let j = 1; j <= b.length; j++) {
+      const change = at(i - 1, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1);
+      const swapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1];
+      row.push(Math.min(at(i - 1, j) + 1, at(i, j - 1) + 1, change, swapped ? at(i - 2, j - 2) + 1 : change));
+    }
+  }
+  return at(a.length, b.length);
+}
+
+/** The refusal for a word that is no command here: where it lives, or the closest command there is. */
+export function unknownCommand(word: string): UsageError {
+  if (Object.hasOwn(CONSOLE_PAGE_OF, word))
+    return new UsageError(CONSOLE_PAGE_OF[word as keyof typeof CONSOLE_PAGE_OF]);
+  if (Object.hasOwn(LAUNCHER_ONLY_WORDS, word))
+    return new UsageError(LAUNCHER_ONLY_WORDS[word as keyof typeof LAUNCHER_ONLY_WORDS]);
+  // Only a plain word is said back to a terminal.
+  if (!/^[A-Za-z][A-Za-z -]{0,39}$/.test(word)) return new UsageError("Unknown command.");
+  let best = word.length < 4 ? 2 : 3;
+  let near: string | undefined;
+  for (const name of [
+    ...HELP_TOPICS,
+    "try",
+    "setup",
+    "help",
+    "version",
+    ...Object.keys(LAUNCHER_ONLY_WORDS),
+    ...Object.keys(CONSOLE_PAGE_OF),
+  ]) {
+    const distance = editDistance(word, name);
+    // A word is never offered as the correction of itself.
+    if (distance > 0 && distance < best) {
+      best = distance;
+      near = name;
+    }
+  }
+  return new UsageError(`Unknown command "${word}".${near === undefined ? "" : ` Did you mean "${near}"?`}`);
+}
+
+function parseHelp(topic: string | undefined): Command {
+  if (topic === undefined || topic === "--all" || topic === "help" || isHelpFlag(topic)) return { name: "help" };
+  if (["setup", "try", "version"].includes(topic) || HELP_TOPICS.includes(topic)) return { name: "help", topic };
+  if (WORKERS.includes(topic)) throw new UsageError(`The ${topic} command is in the full help only.`);
+  throw unknownCommand(topic);
+}
+
+function unknownOption(key: string, allowed: readonly string[]): UsageError {
+  const takes = allowed.length === 0 ? "no options" : allowed.map((name) => `--${name}`).join(", ");
+  const said = /^[a-z][a-z-]{0,30}$/.test(key) ? ` --${key}` : "";
+  return new UsageError(`Unknown option${said}. This command takes ${takes}.`);
+}
+
+function takeFlags(rest: readonly string[], allowed: readonly string[], named = allowed): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
   for (let i = 0; i < rest.length; i++) {
@@ -105,7 +199,8 @@ function takeFlags(rest: readonly string[], allowed: readonly string[]): Parsed 
     }
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (!allowed.includes(key)) throw new UsageError(`unknown option --${key}`);
+    if (!allowed.includes(key)) throw unknownOption(key, named);
+    if (GIVEN_ONCE.has(key) && flags.has(key)) throw new UsageError(EXPECTED_WORDS.repeated(key));
     if (eq !== -1) {
       flags.set(key, arg.slice(eq + 1));
     } else if (i + 1 < rest.length && !(rest[i + 1] ?? "").startsWith("--")) {
@@ -144,7 +239,12 @@ function pathFlag(flags: Map<string, string | true>, key: string): string | unde
 }
 
 function parseAuthority(rest: readonly string[]): AuthorityCommand {
-  const { positional, flags } = takeFlags(rest, DEPLOYED_OPTION_NAMES.authority);
+  const verb = rest.find((arg) => Object.hasOwn(AUTHORITY_OPTION_NAMES, arg));
+  // A refusal names what the help names: this verb's options, or every verb's.
+  const named = Object.entries(AUTHORITY_OPTION_NAMES).flatMap(([name, options]) =>
+    verb === undefined || name === verb ? options : [],
+  );
+  const { positional, flags } = takeFlags(rest, DEPLOYED_OPTION_NAMES.authority, [...new Set(named)]);
   const [action, ...args] = positional;
   const allow = (verb: keyof typeof AUTHORITY_OPTION_NAMES): void => {
     const allowed: readonly string[] = AUTHORITY_OPTION_NAMES[verb];
@@ -180,7 +280,15 @@ function parseAuthority(rest: readonly string[]): AuthorityCommand {
     case "verify": {
       allow(action);
       if (args.length > 0) throw new UsageError("authority verify takes no positional arguments");
-      return from === undefined ? { name: "authority", action } : { name: "authority", action, from };
+      const fingerprint = expectFingerprint(stringFlag(flags, "expect-fingerprint"));
+      const head = expectHead(stringFlag(flags, "expect-head"));
+      return {
+        name: "authority",
+        action,
+        ...(from === undefined ? {} : { from }),
+        ...(fingerprint === undefined ? {} : { expect_fingerprint: fingerprint }),
+        ...(head === undefined ? {} : { expect_head: head }),
+      };
     }
     case "show": {
       allow(action);
@@ -251,6 +359,10 @@ function parseLicense(rest: readonly string[]): LicenseCommand {
 
 export function parseArgv(argv: readonly string[]): Command {
   const [head, ...rest] = argv;
+  if (head !== undefined && rest.some(isHelpFlag)) {
+    if (HELP_TOPICS.includes(head)) return { name: "help", topic: head };
+    if (WORKERS.includes(head)) return { name: "help" };
+  }
   switch (head) {
     case undefined:
     case "run": {
@@ -318,11 +430,17 @@ export function parseArgv(argv: readonly string[]): Command {
         : { name: "verify", ledger: true, expect_seal: seal };
     }
     case "show": {
-      const { positional } = takeFlags(rest, []);
+      // `--json` takes no value, so the word after it is the id.
+      const json = rest.includes("--json");
+      const { positional, flags } = takeFlags(
+        rest.filter((arg) => arg !== "--json"),
+        DEPLOYED_OPTION_NAMES.show,
+      );
+      if (flags.size > 0) throw new UsageError("--json takes no value");
       const id = positional[0];
       if (id === undefined || positional.length !== 1) throw new UsageError("show needs exactly one id");
       if (!ShowId.some((s) => s.safeParse(id).success)) throw new UsageError(`show: ${id} is not a known id shape`);
-      return { name: "show", id };
+      return json ? { name: "show", id, json } : { name: "show", id };
     }
     case "authority":
       return parseAuthority(rest);
@@ -399,17 +517,18 @@ export function parseArgv(argv: readonly string[]): Command {
       return { name: "selfplay", verify: true, ...(map === undefined ? {} : { map }) };
     }
     case "help":
-      return rest[0] === "setup" ? { name: "help", topic: "setup" } : { name: "help" };
+      return parseHelp(rest[0]);
     case "--help":
     case "-h":
       return { name: "help" };
     case "--version":
     case "version":
+      if (rest.length > 0) throw new UsageError("version takes no arguments");
       return { name: "version" };
     // No `case "setup"` — the word reaches the default branch like any other unknown command and leaves with
     // ExitCode.USAGE (setup).
     default:
       if (head === "setup") throw new UsageError(`unknown command setup\n\n${wrongEntryPointMessage()}`);
-      throw new UsageError(`unknown command ${head}`);
+      throw unknownCommand(head);
   }
 }

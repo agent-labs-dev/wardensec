@@ -5,6 +5,7 @@ import { type BootstrapCloseRefusal, readBootstrapCloseRefusal } from "../applie
 import { readDefendAllocations } from "../applier/defend-stage.js";
 import { readStartingState, startingStateSha256 } from "../applier/starting-state.js";
 import { type CommitmentPrints, commitmentPrints, degradedWords } from "../authority/commitment-prints.js";
+import { carryForward, signedBodiesIn, standingDefend } from "../authority/defend-standing.js";
 import { canon } from "../authority/kernel/canon.js";
 import { formatUtcSeconds } from "../authority/kernel/clock.js";
 import { type FoldInput, type FoldState, fold } from "../authority/kernel/fold.js";
@@ -14,7 +15,7 @@ import {
   readGenesisDeployment,
 } from "../authority/kernel/genesis-deployment.js";
 import { DEFEND_ENABLE_FIELDS, readDefendChoice } from "../authority/kernel/genesiscarry.js";
-import { initialDefendProtected } from "../authority/kernel/kinds/defend.js";
+import { initialDefendProtected, signedDeployAssumers } from "../authority/kernel/kinds/defend.js";
 import { DEFEND_DEPLOYMENT_WINDOW_MS } from "../authority/kernel/kinds/defend-deployment.js";
 import {
   type StackKey as ParamStack,
@@ -65,7 +66,12 @@ import {
   STACK_NAMES,
 } from "../install/contract.js";
 import type { DefendPlanRequest } from "../install/defend-plan-request.js";
-import { readDefendPlanRequest, retainedPlanAnchor, retainedPlanKey } from "../install/defend-plan-request.js";
+import {
+  readDefendPlanRequest,
+  retainedPlanAnchor,
+  retainedPlanBytes,
+  retainedPlanKey,
+} from "../install/defend-plan-request.js";
 import type { WindowReport } from "../install/deploy-window.js";
 import {
   applierStackScope,
@@ -117,6 +123,7 @@ import { deployRoleArnOf } from "../install/serial-window-authority.js";
 import { globalReconTarget, signedHubRecon } from "../install/stack-policy-deployment.js";
 import { releaseLines, type StackKey, type ValueEnv } from "../install/values.js";
 import { lambdaRemainingTime } from "../install/window-close-authority.js";
+import { WINDOW_CLOSE_GAP_MS } from "../install/window-close-wire.js";
 import { closeActiveJournal } from "../install/window-close-writer.js";
 import { windowJournal } from "../install/window-journal.js";
 import { EKS_READER_PLAN_MAX_BYTES, readEksReaderProofs } from "../model/eks-reader-fields.js";
@@ -134,6 +141,7 @@ import { BUILT_IN_ROOT_SHA256 } from "../release/root-pin.js";
 import type { VerifiedRelease } from "../release/verify.js";
 import { readEcsSnapshot } from "../runtime/ecs-snapshot.js";
 import { ECS_WORKLOADS } from "../runtime/ecs-workload-render.js";
+import { CLOCK_SKEW_LIMIT_MS } from "../time/trusted.js";
 import { FENCE_POLICY_PATH } from "../verifier/actions/fence.js";
 import {
   chartFilesOf,
@@ -213,7 +221,7 @@ import {
   planParams,
   templateFile,
 } from "./apply/params.js";
-import { bindingAdoption, countable, judgeRollback } from "./apply/rollback.js";
+import { bindingAdoption, judgeRollback } from "./apply/rollback.js";
 import { type SweepStack, sweepExpiry } from "./apply/sweep.js";
 import { bootstrapCloseObservationKey, bootstrapCloseSentence } from "./bootstrap-close-observation.js";
 import { readOnlyCloudFormation, stackEvidenceTransport } from "./cloudformation-read-only.js";
@@ -245,6 +253,8 @@ import {
   defendWriterProtection,
   MEMBER_DEFEND_STACK_NAME,
   PAGER_TOPIC,
+  protectedListFull,
+  protectionForReenable,
 } from "./derived/defend.js";
 import { GATE_DRIFT_PARAMS } from "./derived/index.js";
 import { type DoorDeps, pagerConfirmed } from "./door.js";
@@ -272,7 +282,15 @@ import {
 } from "./edge-transfer.js";
 import { changedEdgeParams, EDGE_FILE, EDGE_PHASE_PARAMS, replacementShape } from "./edge-transition-cfn.js";
 import { type EffectiveParam, type EffectiveState, ownClusterArn, paramSha256 } from "./effective.js";
-import { type AdoptionStepDeps, adoptionPager, adoptionStep, consoleRolloutOf, starting } from "./health-rollback.js";
+import { logRollbackNotContinued, logSignInUnread } from "./failure.js";
+import {
+  type AdoptionStepDeps,
+  adoptionPager,
+  adoptionStep,
+  consoleRolloutOf,
+  type Deliverable,
+  starting,
+} from "./health-rollback.js";
 import type { JournalRecord } from "./journal.js";
 import { readJournalAdoption } from "./journal.js";
 import { publishJournalRows } from "./journal-publication.js";
@@ -280,10 +298,12 @@ import {
   applierDeploymentDetail,
   deploymentRecordKey,
   deploymentStatusFor,
+  effectiveReleasePlans,
   keeperChannelDeployment,
   keeperDefendStages,
   keeperDeploymentRequests,
   keeperMemberDeployment,
+  keeperReleaseApprovals,
   keeperReleaseDeployment,
   refusedParameterIntents,
   type SignedDefendStage,
@@ -292,7 +312,13 @@ import { bucketUnionRecords, type HandsInvoke, headKubeApply } from "./kube/appl
 import { HANDS_NAMESPACE, kubePlanKey, rolloutRole } from "./kube/hands.js";
 import { findUndeclared, IMAGES_POLICY } from "./kube/plan.js";
 import { ROLLOUT_COMPONENTS, type RolloutProof } from "./kube/rollout.js";
-import { type GateStore, HANDS_INVOKE_DEADLINE_MS, takeBootstrapLease, takeWriterLease } from "./lease.js";
+import {
+  type GateStore,
+  HANDS_INVOKE_DEADLINE_MS,
+  takeBootstrapLease,
+  takeWriterLease,
+  waitForWriter,
+} from "./lease.js";
 import { ledgerFolder } from "./ledger-fold.js";
 import type { GateConfig, GateDeps, StackPlanAsk } from "./main.js";
 import {
@@ -318,6 +344,7 @@ import {
   type MemberDefendRead,
   observeMemberInstance,
   type ReconcileDeps,
+  RUN_BUDGET_MS,
   readEffective,
   reconcile,
   SETTLED_STATUSES,
@@ -351,6 +378,7 @@ import {
   settleRegionalAudit as settleRegionalAuditStacks,
   writeAuditReceipt as writeRegionalAuditReceipt,
 } from "./regional-audit-reconcile.js";
+import { releaseBaseline, type SignedBaseline } from "./release-baseline.js";
 import {
   checkStocked,
   type LoadResult,
@@ -359,6 +387,8 @@ import {
   releaseBundle,
   verifyStocked,
 } from "./release-load.js";
+import { effectiveAdoptions, leftBehind, returnHold } from "./release-return.js";
+import { claimRollbackRequest, continueRefusedAdoption, requireContinued } from "./rollback-requests.js";
 import { exportKeyPort, settleExportKey } from "./sbom-key.js";
 import { observeInstallStacks } from "./stack-observation.js";
 import { outputIssue, outputStackClient, preparedDefendStack, StackOutputError } from "./stack-outputs.js";
@@ -435,6 +465,9 @@ export interface FoldDegradedReport extends CommitmentPrints {
 export const BELL_STACKS: readonly GateStack[] = Object.freeze(["hub", "edge", "address", "org", "gate"]);
 
 const TRANSITION_STACKS = [...BELL_STACKS, "hubGlobal"] as const;
+
+const STAGED_UNFINISHED =
+  "The signed Defend change is not in place yet. The next scheduled check continues it under the same approval.";
 
 /** The applier's busy answer, whatever detail it carries: a held window says why (src/applier/handler.ts). */
 export function applierBusy(reply: string | null): boolean {
@@ -667,9 +700,14 @@ async function outputOf(cfn: CloudFormationClient, stack: GateStack, key: string
 
 // ---- releases -----------------------------------------------------------------------------------------------------
 
-interface Loaded {
+/** What a release's signatures alone prove. It is enough to read history and what runs, never to plan or deliver. */
+interface SignedRelease {
   readonly release: VerifiedRelease;
   readonly facts: ReleaseFacts;
+}
+
+/** A release the newest index also allows: listed, not revoked or withdrawn, and not below its minimum. */
+interface Loaded extends SignedRelease {
   readonly index_minimum: number;
   readonly params: ParamsManifest | null;
   readonly neverReplace: ReadonlyMap<string, readonly string[]>;
@@ -729,6 +767,10 @@ const GATE_ZIP_FILE = "wardensec-gate.zip";
 // The hourly sweep can start alongside every fourth reconcile. Leave time for expiry work and the final report.
 const SWEEP_WRITER_WAIT_MS = 100_000;
 const SWEEP_SPARE_MS = 60_000;
+// What is left of the head's 900 s once a full run is set aside.
+const BELL_WRITER_WAIT_MS = 9 * 60_000;
+/** The sealed window's gap, and the journal clock's uncertainty over it. */
+const SEALED_WAIT_MS = WINDOW_CLOSE_GAP_MS + 5_000;
 /** Where the global watchers' stack lives (src/model/primitives.ts GLOBAL_REGION; that module is not in the zip). */
 const GLOBAL_REGION = "us-east-1";
 const RECON_GLOBAL_PARAM = "ReconHubRegion";
@@ -816,14 +858,12 @@ export function headPorts(
       return throttleAnswer;
     }
   };
-  const cfnAt = (r: string) => {
-    const client = cloudFormationClient({ ...opts, region: r });
-    return readOnlyCloudFormation(client, async (stack) => {
-      const result = await invokeApplier({ op: "continue-rollback", stack, region: r });
-      if (result !== '{"ok":true}')
-        throw new AwsError("cloudformation", "ContinueUpdateRollback", "client", 403, "MutationRequiresApplier", null);
-    });
+  /** Only the applier can continue a failed rollback. The install service asks it and has no right to do it alone. */
+  const askApplierToContinue = async (stack: string, r: string) => {
+    requireContinued(await invokeApplier({ op: "continue-rollback", stack, region: r }));
   };
+  const cfnAt = (r: string) =>
+    readOnlyCloudFormation(cloudFormationClient({ ...opts, region: r }), (stack) => askApplierToContinue(stack, r));
   const cfn = cfnAt(region);
   const iam = iamClient({ ...opts, transport: windowIamTransport(opts.transport) });
   const sm = secretsManagerClient(opts);
@@ -1212,7 +1252,7 @@ export function headPorts(
             const stage = following ?? first;
             return stage?.status === "applied" &&
               stage.approvalSha256 === plan &&
-              stage.deployment.release_sha256 === state.trust.adopted?.release_sha256 &&
+              !stage.historical &&
               now() < stage.deployment.expires_ms
               ? stage.deployment.stage
               : null;
@@ -1324,7 +1364,8 @@ export function headPorts(
     if (intent.target.kind !== "stack" || intent.target.name !== STACK_NAMES.edge) return null;
     const input = reads.get(state);
     if (input === undefined) return null;
-    const at = now();
+    // The fold takes whole seconds only.
+    const at = Math.floor(now() / 1000) * 1000;
     const approval = deploymentApproval(
       input,
       { early: at, late: at },
@@ -1356,6 +1397,14 @@ export function headPorts(
     return syncSignIn(plan, { sha: request.approval_sha256, hash: signed.before_sha256 });
   }
 
+  const signInUnread = (op: "deploy" | "reconcile") => (error: unknown) => {
+    logSignInUnread(op, error);
+    return {
+      code: "GATE_PARAM_NOT_READ",
+      detail: "The approved sign-in configuration could not be read.",
+    } as const;
+  };
+
   /** One read of the ledger, folded as the adopted release folds it (ledger-fold.ts). */
   // Each answer's own input, so concurrent folds never pair one read's prints with another's state.
   const reads = new WeakMap<FoldState, FoldInput>();
@@ -1372,6 +1421,59 @@ export function headPorts(
   const writers = new WeakMap<FoldState, Awaited<ReturnType<typeof signedRecordWriterParams>>>();
   const independentDeployments = new WeakMap<FoldState, ReadonlySet<string>>();
   const currentRefusals = new WeakMap<FoldState, JournalRecord[]>();
+  type ReleaseApproval = ReturnType<typeof keeperReleaseApprovals>[number];
+  const finishedAdoptions = new WeakMap<FoldState, string>();
+  const signedReleaseDeployment = (state: FoldState, input: FoldInput) =>
+    keeperReleaseDeployment(state, input, finishedAdoptions.get(state) ?? null);
+  /** The earlier approvals of the plan that `current` carries out now, the newest first. */
+  const earlierAdoptions = (state: FoldState, current: string): readonly string[] => {
+    const input = reads.get(state);
+    const approvals = input === undefined ? [] : keeperReleaseApprovals(state, input);
+    const at = approvals.findIndex(({ approvalSha256 }) => approvalSha256 === current);
+    return at < 0 ? [] : approvals.slice(at + 1).map(({ approvalSha256 }) => approvalSha256);
+  };
+  const adoptionFinished = new Map<string, Promise<boolean>>();
+  let finishedDuring: unknown;
+  /** Whether this approval alone holds the applier's receipt for every operation of its plan. */
+  async function readAdoptionFinished({ approvalSha256, releaseSha256, commitment }: ReleaseApproval) {
+    const review = await loadDeploymentReview(bucket.release, releaseSha256, commitment).catch(() => null);
+    if (review === null) return false;
+    for (const intent of review.intents)
+      if ((await readDeploymentEvidence(approvalSha256, intent)).evidence === null) return false;
+    return true;
+  }
+  /** The first approval that finished the adopted release's plan. One approval needs no read. */
+  async function readFinishedAdoption(state: FoldState, input: FoldInput): Promise<string | null> {
+    const approvals = keeperReleaseApprovals(state, input);
+    if (approvals.length < 2) return null;
+    if (context() !== finishedDuring) adoptionFinished.clear();
+    finishedDuring = context();
+    for (const approval of [...approvals].reverse()) {
+      const { approvalSha256 } = approval;
+      const read = adoptionFinished.get(approvalSha256) ?? readAdoptionFinished(approval);
+      adoptionFinished.set(approvalSha256, read);
+      if (await read) return approvalSha256;
+    }
+    return null;
+  }
+  /** Whether the applier closed this operation without an update. */
+  const closedUnapplied = (read: Awaited<ReturnType<typeof readDeploymentEvidence>>) =>
+    "negative" in read || ("legacy" in read && read.legacy);
+  /**
+   * What happened to one operation of the adopted release's plan. When the plan was signed again before it finished, the
+   * receipt of an earlier approval still counts, and an update sent under one must settle before anything else is sent.
+   */
+  async function readReleaseEvidence(state: FoldState, approval: string, intent: DeploymentIntent) {
+    const own = await readDeploymentEvidence(approval, intent);
+    if (own.evidence !== null) return own;
+    for (const earlier of earlierAdoptions(state, approval)) {
+      const read = await readDeploymentEvidence(earlier, intent);
+      if (read.evidence !== null) return read;
+      if (!closedUnapplied(read) && !read.submissionOpen)
+        return { status: "pending", evidence: null, submissionOpen: false } as const;
+    }
+    return own;
+  }
   async function failureFromEvidence(
     state: FoldState | null,
     approval: string,
@@ -1514,6 +1616,8 @@ export function headPorts(
     result.refusals.push(...refusedChannels);
     writers.set(result.state, result);
     reads.set(result.state, input);
+    const finished = await readFinishedAdoption(result.state, input);
+    if (finished !== null) finishedAdoptions.set(result.state, finished);
     return result.state;
   }
   /** A degraded fold's cause and commitment prints: reported, and said in the refusal's words. */
@@ -1544,7 +1648,19 @@ export function headPorts(
       return p;
     };
     const loaded = new Map<string, Loaded>();
+    /** Why a release is not in `loaded`, as the newest attempt found it. */
+    const refused = new Map<string, Exclude<Deliverable, { ok: true }>>();
     const full = async (sha: string, index_chain: readonly string[] = []): Promise<Loaded | GateIssue> => {
+      try {
+        const r = await allowed(sha, index_chain);
+        if ("code" in r) refused.set(sha, { ok: false, unread: false, why: r.detail });
+        return r;
+      } catch (e) {
+        refused.set(sha, { ok: false, unread: true });
+        throw e;
+      }
+    };
+    const allowed = async (sha: string, index_chain: readonly string[]): Promise<Loaded | GateIssue> => {
       const held = loaded.get(sha);
       if (held !== undefined) return held;
       const r = await load(sha, index_chain);
@@ -1563,7 +1679,28 @@ export function headPorts(
       loaded.set(sha, out);
       return out;
     };
-    return { full, loaded };
+    // Kept apart from `loaded`, which is what may be planned and delivered.
+    const past = new Map<string, SignedRelease>();
+    /**
+     * A release that was adopted before or runs now. One the newest index refuses (revoked, withdrawn, below the
+     * minimum) is read by its signatures alone: history cannot change, so it must never stop the move off that release.
+     */
+    const history = async (sha: string): Promise<SignedRelease | GateIssue> => {
+      const now = await full(sha).catch(() => null);
+      if (now !== null && !("code" in now)) return now;
+      const held = past.get(sha);
+      if (held !== undefined) return held;
+      const r = await verifyStocked(bucket.release, sha, builtInRoot, hooks.allowTestRoots === true);
+      if (!r.ok) return { code: r.code, detail: r.detail };
+      const out: SignedRelease = { release: r.release, facts: releaseFacts(r.release) };
+      past.set(sha, out);
+      return out;
+    };
+    const known = (sha: string): SignedRelease | undefined => loaded.get(sha) ?? past.get(sha);
+    const all = (): ReadonlyMap<string, SignedRelease> => new Map<string, SignedRelease>([...past, ...loaded]);
+    const deliverable = (sha: string): Deliverable =>
+      loaded.has(sha) ? { ok: true } : (refused.get(sha) ?? { ok: false, unread: true });
+    return { full, loaded, history, known, all, deliverable };
   }
 
   /** The release the ledger's binding adoption names, as the gate's fold holds it; null when there is none. */
@@ -1649,7 +1786,9 @@ export function headPorts(
       { profile: signingProfileArn(at, profileName), config: signingConfig },
       targets,
     );
-    const access = await deploymentAccess((await reader()).iam, path, outputScope);
+    const access = await deploymentAccess((await reader()).iam, path, outputScope, {
+      budgetMs: Math.min(8 * 60_000, timeLeftMs() - 60_000),
+    });
     const alarm_targets = [
       ...new Set(
         [hub.params.PagerEndpoint ?? "", ...(hub.params.AlertTopicSubscriptions ?? "").split(",")].filter(
@@ -1831,9 +1970,54 @@ export function headPorts(
     return (await readDeploymentEvidence(approval, intent)).status;
   }
 
+  /**
+   * An update can fail and leave its own rollback unfinished. CloudFormation then takes no new update of that stack.
+   * The applier continues such a rollback only with its own record of the update and of the state before it, and a
+   * refusal changes nothing.
+   */
+  async function continueFailedRollback({ target, region: at }: DeploymentIntent): Promise<void> {
+    if (target.kind !== "stack") return;
+    const live = await describedStack(cfnIn(at), target.name, false);
+    if (live?.stackStatus !== "UPDATE_ROLLBACK_FAILED") return;
+    if (!(await claimRollbackRequest(bucket.gate, live.stackId, now()))) return;
+    await askApplierToContinue(target.name, at);
+  }
+
+  /** A refused or failed request must not stop the pass. The log names the stack that still waits. */
+  const continueOrLog = (intent: DeploymentIntent) =>
+    continueFailedRollback(intent).catch((error: unknown) =>
+      logRollbackNotContinued({ stack: intent.target.name, region: intent.region }, error),
+    );
+
+  const appliedStatus = (status: string) => status === "applied" || status === "already-current";
   async function readAppliedReply(approval: string, intent: DeploymentIntent): Promise<boolean> {
-    const result = await deploymentOutcome(approval, intent);
-    return result === "applied" || result === "already-current";
+    return appliedStatus(await deploymentOutcome(approval, intent));
+  }
+  async function readReleaseApplied(state: FoldState, approval: string, intent: DeploymentIntent): Promise<boolean> {
+    return appliedStatus((await readReleaseEvidence(state, approval, intent)).status);
+  }
+
+  const baselines = new WeakMap<FoldState, Map<GateStack, Promise<SignedBaseline>>>();
+  function signedBaseline(state: FoldState, stack: GateStack): Promise<SignedBaseline> {
+    const held = baselines.get(state) ?? new Map<GateStack, Promise<SignedBaseline>>();
+    baselines.set(state, held);
+    const input = reads.get(state);
+    const read =
+      held.get(stack) ??
+      releaseBaseline(state, stack, input === undefined ? [] : effectiveReleasePlans(state, input), {
+        async intents({ releaseSha256, commitment }) {
+          if (commitment === null) return null;
+          return (await loadDeploymentReview(bucket.release, releaseSha256, commitment))?.intents ?? null;
+        },
+        async outcome(approval, intent) {
+          const seen = await readDeploymentEvidence(approval, intent);
+          if (seen.evidence !== null) return "applied";
+          const unsent = seen.submissionOpen === true && !("claimed" in seen && seen.claimed);
+          return unsent || closedUnapplied(seen) ? "not-applied" : "sent";
+        },
+      });
+    held.set(stack, read);
+    return read;
   }
 
   async function signedReleaseStacksSettled(
@@ -1843,7 +2027,7 @@ export function headPorts(
   ): Promise<boolean> {
     const input = reads.get(state);
     if (input === undefined) return false;
-    const approval = keeperReleaseDeployment(state, input);
+    const approval = signedReleaseDeployment(state, input);
     if (approval === null || approval.releaseSha256 !== sha) return true;
     const review = await loadDeploymentReview(bucket.release, sha, approval.commitment).catch(() => null);
     if (review === null) return false;
@@ -1853,7 +2037,8 @@ export function headPorts(
       if (stage === "edge" && !transfer?.includes(intent)) continue;
       // ECS runtime has its own delivery phase and running-task proof.
       if (stage !== "all" && onEcs && intent.target.name === STACK_NAMES.runtime) continue;
-      if (!(await readAppliedReply(approval.approvalSha256, intent)) || !(await targetSettled(intent))) return false;
+      if (!(await readReleaseApplied(state, approval.approvalSha256, intent)) || !(await targetSettled(intent)))
+        return false;
     }
     return true;
   }
@@ -1891,7 +2076,12 @@ export function headPorts(
     return { first, following };
   }
 
-  async function defendPlan(pins: DefendPlanRequest, publish = false): Promise<GateResponse> {
+  /** `identities` is a run's own IAM reading: given one, the draft is published for the console with it. */
+  async function defendPlan(
+    pins: DefendPlanRequest,
+    identities: ReadonlyMap<string, string> | null = null,
+  ): Promise<GateResponse> {
+    const publish = identities !== null;
     let archives = pins;
     const stop = (detail: string) => refused("defend.plan", "GATE_PARAM_NOT_READ", detail);
     const answer = (state: "expired" | "complete" | "archives" | "inconclusive"): GateResponse => ({
@@ -1940,7 +2130,14 @@ export function headPorts(
     ): GateResponse => ({ ok: true, op: "defend.plan", plan: { state: "waiting", stage, ...at } });
     if (first) {
       const preparation = await pendingDefendStage(first, following === undefined);
-      if (preparation !== null) {
+      // The first approval of a kept network can leave the stack as it was. Its outcome names that state, and the second
+      // approval then moves the stack away from it. The applier acts on the second approval only with the receipt of the
+      // first, so the outcome of the second one decides here.
+      const superseded =
+        preparation?.reason === "unread" &&
+        following?.status === "applied" &&
+        first.deployment.retained_stack_id !== undefined;
+      if (preparation !== null && !superseded) {
         if (preparation.reason === "unread") return answer("inconclusive");
         return preparation.reason === "not-applied" ? answer("inconclusive") : waiting("prepare", preparation);
       }
@@ -2031,7 +2228,9 @@ export function headPorts(
       );
       const reviewed = readDeploymentReview(object.body, adopted.release_sha256);
       if (!reviewed || reviewed.commitment !== first.deployment.retained_member_review) return answer("inconclusive");
-      archives = { ...archives, members: canon(reviewed.intents.filter((i) => i.parameters.DefendEnabled === "yes")) };
+      // A review that turns no member on adds nothing here. A member in scope since then still asks for its own review.
+      const enabling = reviewed.intents.filter((i) => i.parameters.DefendEnabled === "yes");
+      if (enabling.length > 0) archives = { ...archives, members: canon(enabling) };
     }
     if (first && (!archives.verifier || !archives.writer)) return answer("archives");
     const foundingAccess = folded.genesis?.defend_deployment;
@@ -2041,7 +2240,10 @@ export function headPorts(
         return stop("The signed Defend access reading changed. Run warden defend readback before continuing.");
     }
     const allocating = first === undefined;
-    const carried = folded.genesis?.defend;
+    const standing = first === undefined ? await standingDefend(folded, signedBodiesIn(input)) : null;
+    if (standing === "unread")
+      return stop("The Defend settings signed before Defend was turned off could not be read.");
+    const carried = standing === null ? folded.genesis?.defend : carryForward(standing);
     const visible = first
       ? Object.fromEntries(DEFEND_ENABLE_FIELDS.map((field) => [field, first.fields[field]]))
       : {
@@ -2062,6 +2264,9 @@ export function headPorts(
         };
     const authorized = readDefendChoice(visible as AuthorityJson);
     if (!authorized) return stop("The Defend choices could not be read.");
+    // The console drafts from its own form, where identities can be taken off the list; a terminal draft cannot.
+    const full = allocating && !publish ? protectedListFull(authorized, scope.account) : null;
+    if (full !== null) return stop(full);
     const allocations = allocating ? null : readDefendAllocations(live ?? undefined, scope);
     if (!allocating && allocations === null) return stop("The allocated Defend values could not be read.");
     const facts = defendFacts(folded, release);
@@ -2091,20 +2296,35 @@ export function headPorts(
       ...memberScope(authorized.scope.accounts, folded.policy["scope.accounts"] ?? POLICY_DEFAULTS["scope.accounts"]),
     ].sort();
     const protectedIds = initialDefendProtected(authorized.settings.other);
-    const writerProtection =
-      allocations === null
-        ? { BlockSets: "no", ProtectedPrincipals: "" }
-        : defendWriterProtection(
-            {
-              breakglass: authorized.settings.breakglass,
-              protected: protectedIds,
-              settings: authorized.settings.other,
-            },
-            await principals().catch(() => null),
-            `arn:aws:iam::${scope.account}:role/Wardensec-Installer`,
-            inScope.some((account) => account !== scope.account),
+    // A preparation deploys no writer, but whoever signs it chooses the list, so what it leaves out is told there too.
+    const reviewed =
+      allocations === null && folded.defend.off_by === null
+        ? null
+        : protectionForReenable(
+            defendWriterProtection(
+              {
+                breakglass: authorized.settings.breakglass,
+                protected: protectedIds,
+                settings: authorized.settings.other,
+              },
+              identities ?? (await principals().catch(() => null)),
+              `arn:aws:iam::${scope.account}:role/Wardensec-Installer`,
+              inScope.some((account) => account !== scope.account),
+            ),
+            folded.defend.off_by !== null,
           );
-    if ("refusal" in writerProtection) return stop(writerProtection.detail);
+    const refusal = reviewed !== null && "refusal" in reviewed ? reviewed : null;
+    // A published preparation is still written: Settings needs it to show the list and let an approver shorten it.
+    if (refusal !== null && (allocations !== null || !publish))
+      return stop(
+        refusal.oversized === true && allocating
+          ? `${refusal.detail} Take identities off the list under Settings, Defend, Turn on.`
+          : refusal.detail,
+      );
+    const protection = reviewed === null || "refusal" in reviewed ? null : reviewed;
+    const omitted = protection?.omitted ?? [];
+    const writerProtection =
+      allocations !== null && protection !== null ? protection.values : { BlockSets: "no", ProtectedPrincipals: "" };
     if (allocations !== null) {
       const accounts = inScope.filter((account) => account !== scope.account);
       if (accounts.length > 0 && archives.members === undefined) {
@@ -2193,8 +2413,12 @@ export function headPorts(
       : null;
     if (confirmation !== null && typeof confirmation !== "string")
       return refused("defend.plan", confirmation.code, confirmation.detail);
+    // Defend acts only while the release name of its functions is the adopted release. An upgrade leaves a prepared
+    // network on the earlier name, so the activation brings the new one.
+    const named = !allocating && live?.parameters.some(({ key }) => key === "Release");
     const staging = {
       ...(confirmation === null ? {} : { ConfirmKeyArn: confirmation }),
+      ...(named ? { Release: release.release.text.release } : {}),
       DeploymentStage: allocating ? "prepare" : "active",
       DefendAccounts: inScope.join(","),
       VerifierSignedKey: archives.verifier && !allocating ? `code/${archives.verifier.digest}` : "",
@@ -2285,13 +2509,29 @@ export function headPorts(
       },
     });
     const anchor = retainedPlanAnchor(folded);
-    if (publish && anchor && (first?.deployment.retained_stack_id || (allocating && live))) {
-      await bucket.gate.putIfAbsent(retainedPlanKey(anchor, adopted.release_sha256, now()), Buffer.from(fields));
+    if (identities !== null && anchor && (first?.deployment.retained_stack_id || (allocating && live))) {
+      const { breakglass, other } = authorized.settings;
+      const signed = new Set([
+        ...[...breakglass, ...(signedDeployAssumers({ settings: other }) ?? [])].map((row) => row.unique_id),
+        ...protectedIds,
+      ]);
+      const installer = `arn:aws:iam::${scope.account}:role/Wardensec-Installer`;
+      const held = [...identities].filter(([id, arn]) => signed.has(id) || signed.has(arn) || arn === installer);
+      await bucket.gate.putIfAbsent(
+        retainedPlanKey(anchor, adopted.release_sha256, now()),
+        retainedPlanBytes(fields, new Map(held)),
+      );
     }
     return {
       ok: true,
       op: "defend.plan",
-      plan: { state: "draft", fields, review: reviewText, ...(unsentExpiry ? { unsent_expiry: true as const } : {}) },
+      plan: {
+        state: "draft",
+        fields,
+        review: reviewText,
+        ...(unsentExpiry ? { unsent_expiry: true as const } : {}),
+        ...(omitted.length === 0 ? {} : { omitted_protections: omitted }),
+      },
     };
   }
 
@@ -2395,8 +2635,8 @@ export function headPorts(
     const defendSource = defendDecisionSha(state);
     if (defendSource !== null && (await refusedRecord(bucket.gate, defendSource)))
       writers.get(state)?.held.set("hub.DefendEnabled", "fixed");
-    const releaseRecord = state.install_records.adoptions
-      .filter((a) => a.lane === "effective" && a.release_sha256 === adoptedSha)
+    const releaseRecord = effectiveAdoptions(state)
+      .filter((a) => a.release_sha256 === adoptedSha)
       .at(-1)?.body_sha256;
     const releaseRefusal = releaseRecord ? await refusedRecord(bucket.gate, releaseRecord) : null;
     if (await unreadRefusal(state, releaseRefusal))
@@ -2424,10 +2664,9 @@ export function headPorts(
     }
     const adopted = await rel.full(adoptedSha, index_chain);
     if ("code" in adopted) return adopted;
-    // Every effective adoption the binding walk judges, loaded and verified by the gate itself.
-    for (const a of state.install_records.adoptions) {
-      if (a.lane === "effective" && countable(a)) await rel.full(a.release_sha256).catch(() => null);
-    }
+    // Every effective adoption the binding walk judges, verified by the gate itself. The adopted one passed the index
+    // above; an earlier one needs only its signatures.
+    for (const a of effectiveAdoptions(state)) await rel.history(a.release_sha256).catch(() => null);
     // a Defend stack's values are the gate's own reads at plan time, never carried or typed.
     let confirmKeyArn: string | undefined;
     let defendCfg: Awaited<ReturnType<typeof defendDerive>> | null;
@@ -2459,8 +2698,8 @@ export function headPorts(
       operatorStackPlan === "hubGlobal" || watchGlobal ? GLOBAL_REGION : (defendPlan?.region ?? region);
     const planCfn = cfnIn(planRegion);
     const planPort = planCfn === cfn ? port : cfnPort(planCfn);
-    const vouched = (sha: string) => rel.loaded.has(sha);
-    const factsOf = (sha: string) => rel.loaded.get(sha)?.facts ?? null;
+    const vouched = (sha: string) => rel.known(sha) !== undefined;
+    const factsOf = (sha: string) => rel.known(sha)?.facts ?? null;
     const lineOf = (file: string) => adopted.release.text.files.find((f) => f.name === file);
     const canonOf = (file: string) => adopted.release.text.canon.find((c) => c.name === file);
     // By CloudFormation stack name: a defend-cluster plan names its cluster's own stack. `release` runs first in every
@@ -2468,6 +2707,7 @@ export function headPorts(
     const plannedLive = new Map<string, Record<string, string> | null>();
     let gatePins: Readonly<Record<string, string>> = {};
     let current = "";
+    let signedParams = state.install_records.params;
     const liveFor = async (name: string) => {
       if (!plannedLive.has(name) || name === STACK_NAMES.runtime)
         plannedLive.set(name, (await stackRead(planCfn, name))?.params ?? null);
@@ -2600,6 +2840,23 @@ export function headPorts(
           const issue = await earlierIssue(sha, earlier);
           if (issue) return { ok: false, ...issue };
         }
+        let baseline: SignedBaseline;
+        try {
+          baseline = await signedBaseline(state, r.stack);
+        } catch {
+          return {
+            ok: false,
+            code: "GATE_PARAM_NOT_READ",
+            detail: "The signed values of the adopted release could not be read for this stack.",
+          };
+        }
+        if (baseline.settling !== null)
+          return {
+            ok: false,
+            code: "GATE_EXECUTE_PENDING",
+            detail: "Waiting to verify the adopted release's update of this stack.",
+          };
+        signedParams = baseline.params;
         const file = templateFile(r.stack);
         if (r.stack === "hubGlobal" && watchGlobal) {
           try {
@@ -2702,7 +2959,7 @@ export function headPorts(
         }
         if (operatorStackPlan && Object.hasOwn(STACK_TEMPLATES, r.stack)) {
           const stack = r.stack as ParamStack;
-          const signed = signedState(state.install_records.params, stack, state.genesis?.commitment ?? null);
+          const signed = signedState(signedParams, stack, state.genesis?.commitment ?? null);
           for (const [key, value] of Object.entries(r.keeper_params)) {
             if (
               actual?.[key] === value ||
@@ -2794,7 +3051,7 @@ export function headPorts(
           });
         }
         const defaults = defaultsOf(template);
-        const carried = signedState(state.install_records.params, stack, state.genesis?.commitment ?? null);
+        const carried = signedState(signedParams, stack, state.genesis?.commitment ?? null);
         const override = signedOverride ?? derivedSigned.get(stack) ?? {};
         // A parameter a deriver owns is never restored to the snapshot by a plan that is not the bell's: its signed
         // value is its derivation (`override`), or, where the effective state derives none, a live value that is not
@@ -3780,9 +4037,7 @@ export function headPorts(
       const current = await bootstrapCloseObservation().catch(() => undefined);
       closeObservationUnread = current === undefined;
       const prior = readBootstrapCloseRefusal(current?.body ?? null);
-      const approval =
-        state.decisions.filter(({ kind, status }) => kind === "release.adopt" && status === "applied").at(-1)
-          ?.body_sha256 ?? state.genesis?.commitment;
+      const approval = effectiveAdoptions(state).at(-1)?.body_sha256 ?? state.genesis?.commitment;
       const attemptClose = () => invokeApplier({ op: "close-bootstrap" });
       const raw =
         current === undefined
@@ -3896,7 +4151,7 @@ export function headPorts(
     const { current, previous } = runtimeReadbackReleases(adoptedSha, rollout);
     const readback = await runtimeReadbackIssues(
       rel.loaded.has(current) ? current : adoptedSha,
-      previous ? rel.loaded.get(previous)?.release : undefined,
+      previous ? rel.known(previous)?.release : undefined,
     );
     return {
       ok: true,
@@ -4351,6 +4606,9 @@ export function headPorts(
     const live = await stackRead(cfn, STACK_NAMES.runtime);
     return live?.params.InstallId === config.installId && live.params.Workload === "on" ? live : null;
   };
+  // CloudFormation leaves a stack in UPDATE_ROLLBACK_COMPLETE after it has put the earlier version back. The stack is
+  // settled and accepts a new update. The callers still prove which release, image, tasks and services run.
+  const runtimeSettled = (status: string) => stackPhase(status) === "ready" || status === "UPDATE_ROLLBACK_COMPLETE";
 
   async function ecsHealthAt(
     release: VerifiedRelease,
@@ -4362,7 +4620,7 @@ export function headPorts(
       const live = await installedRuntime();
       const image = release.text.image;
       if (!usesInstallImage(release.text)) return mismatch("release format", "present", "absent");
-      if (!live || stackPhase(live.status) !== "ready") return unread(read);
+      if (!live || !runtimeSettled(live.status)) return unread(read);
       const size = footprintSizeOf(live.params.FootprintSize);
       if (size === null) return unread(read);
       for (const [key, expected] of [
@@ -4551,7 +4809,7 @@ export function headPorts(
   // Effective approvals include refused and rolled-back deliveries. Only a completed
   // delivery or the founding release is a candidate for the live predecessor checks.
   async function previousRelease(state: FoldState, record: string | null) {
-    const history = state.install_records.adoptions.filter((a) => a.lane === "effective" && countable(a));
+    const history = effectiveAdoptions(state);
     const position = history.findIndex((a) => a.body_sha256 === record);
     for (let i = position - 1; i >= 0; --i) {
       const prior = history[i];
@@ -4562,7 +4820,7 @@ export function headPorts(
     return undefined;
   }
 
-  async function hubStaged(target: Loaded, prior: Loaded): Promise<boolean> {
+  async function hubStaged(target: SignedRelease, prior: SignedRelease): Promise<boolean> {
     const file = templateFile("hub");
     if (target.facts.files.get(file) === prior.facts.files.get(file)) return true;
     const expected = target.release.text.canon.find((line) => line.name === file);
@@ -4627,7 +4885,7 @@ export function headPorts(
     if (intent && previous && intent.predecessor !== previous) throw new Error("EdgeTransferConflict");
     const priorSha = intent?.predecessor ?? previous;
     if (!priorSha || priorSha === target.release.release_sha256) return intent ? "pending" : "complete";
-    const prior = await rel.full(priorSha);
+    const prior = await rel.history(priorSha);
     if ("code" in prior || !targetFile || !targetCanon) throw new Error("EdgeReleaseUnread");
     const oldFile = prior.release.text.files.find((f) => f.name === EDGE_FILE);
     const oldCanon = prior.release.text.canon.find((f) => f.name === EDGE_FILE);
@@ -4653,7 +4911,7 @@ export function headPorts(
       throw new Error("EdgeReleaseUnread");
     if (!intent && replacementShape(oldBody, parameters) === replacementShape(newBody, parameters)) return "complete";
     const input = reads.get(state);
-    const signed = input === undefined ? null : keeperReleaseDeployment(state, input);
+    const signed = input === undefined ? null : signedReleaseDeployment(state, input);
     const approved =
       signed && signed.releaseSha256 === target.release.release_sha256
         ? await loadDeploymentReview(bucket.release, signed.releaseSha256, signed.commitment)
@@ -4740,10 +4998,11 @@ export function headPorts(
         const intent = phases[index];
         if (!intent) throw new Error("EdgeSignedPhaseMissing");
         const prior = phases[index - 1];
-        if (prior && !(await readAppliedReply(signed.approvalSha256, prior))) throw new Error("EdgeDeploymentPending");
+        if (prior && !(await readReleaseApplied(state, signed.approvalSha256, prior)))
+          throw new Error("EdgeDeploymentPending");
         const remaining = timeLeftMs() - 5000;
         if (remaining <= 0) throw new Error("EdgeDeploymentPending");
-        const observed = await readDeploymentEvidence(signed.approvalSha256, intent);
+        const observed = await readReleaseEvidence(state, signed.approvalSha256, intent);
         if (observed.evidence) return;
         if (!observed.submissionOpen) throw new Error("EdgeDeploymentPending");
         const response = await invokeApplier({
@@ -4773,17 +5032,21 @@ export function headPorts(
   }
 
   async function adoptDeps(state: FoldState, rel: ReturnType<typeof releases>): Promise<AdoptionStepDeps> {
-    for (const a of state.install_records.adoptions) {
-      if (a.lane === "effective" && countable(a)) await rel.full(a.release_sha256).catch(() => null);
-    }
+    for (const a of effectiveAdoptions(state)) await rel.history(a.release_sha256).catch(() => null);
     const adoptedSha = adoptedOf(state);
     const binding = adoptedSha === null ? undefined : rel.loaded.get(adoptedSha);
+    const factsOf = (sha: string) => rel.known(sha)?.facts ?? null;
+    // The release this step would deliver is held to the index as well; the ones before it, to their signatures.
+    const walk = bindingAdoption(effectiveAdoptions(state), (sha) => rel.known(sha) !== undefined, factsOf);
+    const bound = walk.ok ? walk.binding?.adoption.release_sha256 : undefined;
+    const vouched = (sha: string) =>
+      sha === bound || sha === adoptedSha ? rel.loaded.has(sha) : rel.known(sha) !== undefined;
     const hasDigestEvidence = (sha: string) => {
-      const l = rel.loaded.get(sha);
+      const l = rel.known(sha);
       return l !== undefined && usesInstallImage(l.release.text);
     };
-    const proves = new Map<Loaded, Promise<AdoptionProof>>();
-    const gateAt = (l: Loaded) => {
+    const proves = new Map<SignedRelease, Promise<AdoptionProof>>();
+    const gateAt = (l: SignedRelease) => {
       const known = proves.get(l) ?? gateAtRelease(l.release);
       proves.set(l, known);
       return known;
@@ -4791,14 +5054,14 @@ export function headPorts(
     const stagedTemplates = new Set([templateFile("address"), templateFile("org"), templateFile("hubGlobal")]);
     const stagedGate = async (target: Loaded, previous?: string): Promise<AdoptionProof> => {
       const result = await gateAt(target);
-      const prior = previous && previous !== target.release.release_sha256 ? rel.loaded.get(previous) : undefined;
+      const prior = previous && previous !== target.release.release_sha256 ? rel.known(previous) : undefined;
       if (result.kind === "proven" && prior && !(await hubStaged(target, prior))) return unread("hub stack");
       if (result.kind !== "mismatch" || result.read !== "gate stack" || !prior) return result;
       // The bell can precede setup's stack transition. Verify the predecessor before waiting for staging.
       const installed = await gateAt(prior);
       return installed.kind === "proven" ? unread("gate stack") : installed.kind === "unread" ? installed : result;
     };
-    const sameStacks = (a: Loaded, b: Loaded, retainGate: boolean) =>
+    const sameStacks = (a: SignedRelease, b: SignedRelease, retainGate: boolean) =>
       differingStackTemplates(a.facts, b.facts, retainGate).length === 0;
     const chartFailure = (proof: AdoptionProof) => ({
       ok: false as const,
@@ -4835,7 +5098,7 @@ export function headPorts(
       });
       if (!r.ok) return r;
       const objects = delivery === "setup" ? r.render.objects.map(rolloutRole) : r.render.objects;
-      if (previous === undefined || previous === sha || !rel.loaded.has(previous)) {
+      if (previous === undefined || previous === sha || !rel.known(previous)) {
         return { ok: true, render: { ...r.render, objects } };
       }
       return {
@@ -4870,8 +5133,8 @@ export function headPorts(
         const rendered = await render(sha, delivery);
         if (!rendered.ok) return rendered.proof ?? unread("installed gate");
         const hash = await storeRender(bucket.gate, rendered.render);
-        const record = state.install_records.adoptions
-          .filter((a) => a.lane === "effective" && a.release_sha256 === adoptedSha)
+        const record = effectiveAdoptions(state)
+          .filter((a) => a.release_sha256 === adoptedSha)
           .at(-1)?.body_sha256;
         if (record) {
           const issue = await beginAttempt(bucket.gate, attemptKey(record, `prepare-${sha}`), hash);
@@ -4894,7 +5157,7 @@ export function headPorts(
           if (onEcs) {
             const live = await installedRuntime().catch(() => null);
             const runningSha = live?.params.ReleaseSha256 ?? "";
-            const running = rel.loaded.get(runningSha);
+            const running = rel.known(runningSha);
             if (!running) return unread("runtime stack");
             const proof = await ecsHealthAt(running.release, runningSha !== sha);
             return proof.kind === "proven" ? runningSha : proof;
@@ -4902,13 +5165,13 @@ export function headPorts(
           const target = rel.loaded.get(sha);
           if (target === undefined) return unread("release history");
           const previous = await previousRelease(state, record);
-          if (previous && !rel.loaded.has(previous)) return unread("release history");
+          if (previous && !rel.known(previous)) return unread("release history");
           const gate = await stagedGate(target, previous);
           if (gate.kind !== "proven") return gate;
           const staged = await stageReads(sha);
           if (staged.kind !== "proven") return staged;
           const found: string[] = [];
-          for (const [candidate, l] of rel.loaded) {
+          for (const [candidate, l] of rel.all()) {
             if (!hasDigestEvidence(candidate)) continue;
             if (candidate !== sha) {
               if (binding === undefined) continue;
@@ -4958,7 +5221,7 @@ export function headPorts(
                 decidedBy: gateDecision as typeof gateDecision,
               });
               const target = rel.loaded.get(sha);
-              const from = previous === undefined ? target : rel.loaded.get(previous);
+              const from = previous === undefined ? target : rel.known(previous);
               if (
                 target === undefined ||
                 from === undefined ||
@@ -4981,7 +5244,7 @@ export function headPorts(
               }
               const live = await installedRuntime().catch(() => null);
               if (live === null) return { ...stopped("GATE_ADOPT_HEALTH_UNPROVEN"), proof: unread("runtime stack") };
-              if (stackPhase(live.status ?? "") !== "ready") return stopped("GATE_DEPLOY_NOT_SETTLED");
+              if (!runtimeSettled(live.status ?? "")) return stopped("GATE_DEPLOY_NOT_SETTLED");
               if (live.params.ReleaseSha256 !== sha && live.params.ReleaseSha256 !== previous) {
                 const actual = live.params.ReleaseSha256;
                 return {
@@ -4995,7 +5258,7 @@ export function headPorts(
               const issue = await installImageIssue(target);
               if (issue !== null) return { ...stopped(issue.code), proof: issue.proof };
               const ledger = reads.get(state);
-              const approved = ledger === undefined ? null : keeperReleaseDeployment(state, ledger);
+              const approved = ledger === undefined ? null : signedReleaseDeployment(state, ledger);
               if (approved === null || approved.releaseSha256 !== sha) return stopped("GATE_OP_UNAVAILABLE");
               const review = await loadDeploymentReview(bucket.release, sha, approved.commitment).catch(() => null);
               const runtime = review?.intents.find(
@@ -5004,7 +5267,7 @@ export function headPorts(
               );
               if (!review || !runtime) return stopped("GATE_OP_UNAVAILABLE");
               const plan_sha256 = deploymentIntentSha256(runtime);
-              const observed = await readDeploymentEvidence(approved.approvalSha256, runtime);
+              const observed = await readReleaseEvidence(state, approved.approvalSha256, runtime);
               if (live.params.ReleaseSha256 === sha) {
                 const original = await cfn.getTemplate(STACK_NAMES.runtime, { stage: "Original" }).catch(() => null);
                 const canonical = target.release.text.canon.find(({ name }) => name === templateFile("runtime"));
@@ -5070,8 +5333,9 @@ export function headPorts(
           return ["GATE_EXECUTE_PENDING"];
         }
       },
-      facts: (sha) => rel.loaded.get(sha)?.facts ?? null,
-      vouched: (sha) => rel.loaded.has(sha),
+      facts: factsOf,
+      vouched,
+      deliverable: rel.deliverable,
       indexMinimum: () => binding?.index_minimum ?? Number.MAX_SAFE_INTEGER,
       async egressConfig(hosts, sha) {
         if (onEcs || delivery !== "setup") return null;
@@ -5123,16 +5387,15 @@ export function headPorts(
       },
       health: async (sha, previous) => {
         if (onEcs) {
-          const l = rel.loaded.get(sha);
+          const l = rel.known(sha);
           if (l === undefined) return unread("release history");
           const gate = await gateAt(l);
           if (gate.kind !== "proven") return gate;
-          const prior = previous && previous !== sha ? rel.loaded.get(previous)?.release : undefined;
+          const prior = previous && previous !== sha ? rel.known(previous)?.release : undefined;
           if (previous && previous !== sha && !prior) return unread("release history");
           return ecsHealthAt(l.release, false, prior);
         }
-        const l = rel.loaded.get(sha);
-        if (!l) return unread("release history");
+        if (!rel.known(sha)) return unread("release history");
         if (!hasDigestEvidence(sha)) return mismatch("release format", "present", "absent");
         const proof = await podsAtRelease(sha);
         if (proof === null) return unread("pod census");
@@ -5165,7 +5428,7 @@ export function headPorts(
     if (!checked.ok) return checked;
     if (checked.entry.channel !== "stable")
       return { code: "GATE_RELEASE_CANDIDATE", detail: "rollback needs a released target" };
-    const history = state.install_records.adoptions.filter((a) => a.lane === "effective" && countable(a));
+    const history = effectiveAdoptions(state);
     const facts = new Map([[sha, releaseFacts(checked.release)]]);
     for (const a of history) {
       if (facts.has(a.release_sha256)) continue;
@@ -5173,20 +5436,16 @@ export function headPorts(
       if (!r.ok) return { code: r.code, detail: r.detail };
       facts.set(a.release_sha256, releaseFacts(r.release));
     }
-    const bind = (rows: typeof history) =>
-      bindingAdoption(
-        rows,
-        (h) => facts.has(h),
-        (h) => facts.get(h) ?? null,
-      );
-    const result = bind(history);
+    const factsOf = (h: string) => facts.get(h) ?? null;
+    const result = bindingAdoption(history, (h) => facts.has(h), factsOf);
     const current = result.ok ? result.binding : null;
+    // The return can be approved again, so it is judged from the release that ran before the first of its approvals.
+    const replaced = result.ok ? result.replaced : null;
+    const from = replaced?.facts;
     const voided = result.ok
       ? result.void.filter((v) => v.adoption.release_sha256 === sha).at(-1)?.issues[0]
       : undefined;
     if (voided !== undefined && current?.adoption.release_sha256 !== sha) return voided;
-    const previous = current === null ? null : bind(history.slice(0, history.indexOf(current.adoption)));
-    const from = previous?.ok ? previous.binding?.facts : undefined;
     const adopted = adoptedOf(state);
     if (current?.adoption.release_sha256 !== sha || adopted !== sha) {
       // Diagnose an incompatible signed return before asking for an approval that cannot take effect.
@@ -5204,18 +5463,98 @@ export function headPorts(
         detail: "approve this exact release in Version and wait for the rollback adoption to take effect",
       };
     }
-    if (from === undefined || current.facts.seq >= from.seq) {
+    // The release that is installed counts too: the one in force before this return may never have been delivered.
+    const left = leftBehind(history, history.indexOf(current.adoption), factsOf, await installedCode());
+    const newest = left.reduce<ReleaseFacts | undefined>((best, { release_sha256 }) => {
+      const f = factsOf(release_sha256);
+      return f !== null && f.seq > (best?.seq ?? 0) ? f : best;
+    }, from);
+    if (replaced === null || newest === undefined || current.facts.seq >= newest.seq) {
       return { code: "GATE_OP_UNAVAILABLE", detail: "the effective adoption is not a return from a newer release" };
     }
     const issue = judgeRollback({
       target: current.facts,
-      binding: from,
+      binding: newest,
       index_minimum: checked.index.minimum,
-      below_floor: current.adoption.below_floor,
+      below_floor: replaced.by.below_floor,
     }).issues[0];
     if (issue !== undefined) return issue;
     const { version, seq, rollback_floor } = current.facts;
     return { release_sha256: sha, version, seq, rollback_floor };
+  }
+
+  // A release is stored under its own hash, so its facts never change.
+  const signedFacts = new Map<string, ReleaseFacts>();
+  async function readSignedFacts(sha: string): Promise<ReleaseFacts | null> {
+    const known = signedFacts.get(sha);
+    if (known !== undefined) return known;
+    const read = await verifyStocked(bucket.release, sha, builtInRoot, hooks.allowTestRoots === true).catch(() => null);
+    if (!read?.ok) return null;
+    const facts = releaseFacts(read.release);
+    signedFacts.set(sha, facts);
+    return facts;
+  }
+
+  /**
+   * Why an effective return to an older release is not handed over yet, or null. Its wait can outlast what was true when
+   * it was signed, and a record signed outside the console was never judged there. Once the older install service is
+   * in place there is nothing left to hold.
+   */
+  async function heldReturn(
+    state: FoldState,
+    console = consoleStatus,
+  ): Promise<{ readonly approval: string; readonly issue: GateIssue } | null> {
+    const newest = effectiveAdoptions(state).at(-1);
+    if (!newest?.body_sha256) return null;
+    // The approval whose requests are queued: two adoptions of one release can take effect out of ledger order.
+    const input = reads.get(state);
+    const signed = input === undefined ? null : signedReleaseDeployment(state, input);
+    const approval = signed?.approvalSha256 ?? newest.body_sha256;
+    if ((await recordDecision(bucket.gate, approval).catch(() => null)) !== null) return null;
+    const issue = await returnHold(state, signed?.approvalSha256 ?? null, {
+      facts: readSignedFacts,
+      console,
+      installed: installedCode,
+      // The local clock may run ahead by this much before anything calls it skewed.
+      early: () => now() - CLOCK_SKEW_LIMIT_MS,
+    });
+    if (issue === null) return null;
+    if (signed !== null) {
+      const review = await loadDeploymentReview(bucket.release, signed.releaseSha256, signed.commitment).catch(
+        () => null,
+      );
+      const handover = review?.intents.find(({ target }) => target.name === STACK_NAMES.gate);
+      const sent = handover && (await readReleaseEvidence(state, approval, handover));
+      if (sent && (sent.evidence || ("negative" in sent && sent.negative))) return null;
+    }
+    return { approval, issue };
+  }
+
+  /** The hash of the code this install service's stack names; null when it was not read or the stack is not settled. */
+  async function installedCode(): Promise<string | null> {
+    const live = await gateStackRead().catch(() => null);
+    return live !== null && runtimeSettled(live.status) ? (live.params.GateZipSha256 ?? null) : null;
+  }
+
+  /** The status of the stack the console runs in, for a return: null when it was not read, undefined on EKS. */
+  async function consoleStatus(): Promise<string | null | undefined> {
+    if (!onEcs) return undefined;
+    const live = await stackRead(cfn, STACK_NAMES.runtime).catch(() => null);
+    return live?.params.InstallId === config.installId ? live.status : null;
+  }
+
+  /**
+   * The same judgment just before the install service's own update is sent, on a ledger read for it: a record signed
+   * since this pass began counts too. "moved" when another approval carries the plan, or the ledger was not read.
+   */
+  async function heldAtHandover(approval: string): Promise<Awaited<ReturnType<typeof heldReturn>> | "moved"> {
+    // Read first, so that no slower read stands between the ledger and the update.
+    const status = await consoleStatus();
+    const fresh = await foldLedger().catch(() => null);
+    const input = fresh === null ? undefined : reads.get(fresh);
+    if (fresh === null || input === undefined || installationHold(fresh) !== null) return "moved";
+    if (signedReleaseDeployment(fresh, input)?.approvalSha256 !== approval) return "moved";
+    return heldReturn(fresh, () => Promise.resolve(status));
   }
 
   async function rollback(sha: string, phase: "plan" | "apply"): Promise<GateResponse> {
@@ -5224,6 +5563,8 @@ export function headPorts(
     if (hold) return refused("rollback", hold.code, hold.detail);
     const target = await rollbackTarget(folded, sha);
     if ("code" in target) return refused("rollback", target.code, target.detail);
+    const held = await heldReturn(folded);
+    if (held !== null) return refused("rollback", held.issue.code, held.issue.detail);
     if (phase === "apply") {
       const result = await bell(sha);
       if (!result.ok) return { ...result, op: "rollback" };
@@ -5231,8 +5572,16 @@ export function headPorts(
     return { ok: true, op: "rollback", release: target, hosting: onEcs ? "ecs" : "eks" };
   }
 
+  /** Whether the live alias has moved off the version this invocation runs; an unread alias counts as moved. */
+  async function replaced(): Promise<boolean> {
+    const running = (context() as { functionVersion?: unknown } | null)?.functionVersion;
+    if (running === undefined) return false;
+    return (await lambda.getAlias("wardensec-gate", "live").catch(() => null))?.functionVersion !== running;
+  }
+
   async function bell(rollbackSha?: string): Promise<GateResponse> {
     applierThrottled = false;
+    adoptionFinished.clear();
     let poolId: string | null;
     try {
       poolId = await outputOf(outputCfn, "edge", "UserPoolId");
@@ -5265,9 +5614,12 @@ export function headPorts(
     const defendPlans = new Map<string, DefendStackPlan>();
     const rel = releases();
     let rollbackRefusal: GateIssue | null = null;
-    let stagedBusy = false;
+    // Why the signed Defend change this pass sent is not in place yet.
+    let stagedWait: string | null = null;
+    let stagedDefendApproval: string | undefined;
     // This invocation keeps its old renderer even after CloudFormation moves the live alias.
     let yieldToGate = false;
+    let returnHeld: Awaited<ReturnType<typeof heldReturn>> = null;
     const expectedOutcomes = new Map<
       string,
       { hashes: Set<string>; intents: Map<string, DeploymentIntent>; scopes: Map<string, readonly string[]> }
@@ -5411,6 +5763,9 @@ export function headPorts(
       deploymentStatus.clear();
       regionalRequests.clear();
       regionalScopeRead = false;
+      stagedWait = null;
+      stagedDefendApproval = undefined;
+      returnHeld = null;
       state = await foldLedger(true);
       opening = openChannels(state);
       if (rollbackSha === undefined && installationHold(state) === null) {
@@ -5420,7 +5775,6 @@ export function headPorts(
           const channels = await channelRequest(state, input).catch(() => null);
           if (channels !== null) requests.push(channels);
         }
-        let stagedDefendApproval: string | undefined;
         let transferApproval: string | undefined;
         let stagedExpires: number | undefined;
         requiredMemberApproval = null;
@@ -5478,6 +5832,22 @@ export function headPorts(
               });
           }
         }
+        // Defend stays on through an upgrade. What the earlier release turned on is verified here and never sent again.
+        const activated =
+          input === undefined
+            ? undefined
+            : keeperDefendStages(state, input, true).find(
+                ({ status, deployment, approvalSha256, historical }) =>
+                  historical &&
+                  status === "applied" &&
+                  deployment.stage === "activate" &&
+                  approvalSha256 === state?.defend.on?.by,
+              );
+        const activation = activated === undefined ? null : await readDefendReview(activated);
+        if (activated !== undefined && activation !== null) {
+          const hashes = activation.intents.map(deploymentIntentSha256);
+          for (const intent of activation.intents) expectOutcome(activated.approvalSha256, intent, hashes);
+        }
         regionalScopeRead = input !== undefined;
         // A signed review can still be waiting for quorum, its time lock or a notice before it enters requests.
         if (input) {
@@ -5504,13 +5874,30 @@ export function headPorts(
             }
           }
         }
-        const adoption = input === undefined ? null : keeperReleaseDeployment(state, input);
+        const adoption = input === undefined ? null : signedReleaseDeployment(state, input);
         if (adoption !== null) {
           const review = await loadDeploymentReview(bucket.release, adoption.releaseSha256, adoption.commitment).catch(
             () => null,
           );
           if (review === null) regionalScopeRead = false;
           if (review !== null) {
+            // The runtime stack is not among the requests below, and a failed stack closes the approval for all of them.
+            // The same plan signed again waits for the rollback that its earlier approval left.
+            for (const approval of [...earlierAdoptions(state, adoption.approvalSha256), adoption.approvalSha256]) {
+              const refused = await refusedRecord(bucket.gate, approval);
+              if (refused !== null)
+                await continueRefusedAdoption(
+                  {
+                    store: bucket.gate,
+                    now,
+                    timeLeftMs,
+                    continueRollback: continueOrLog,
+                    notRead: (error) => logRollbackNotContinued(null, error),
+                  },
+                  refused,
+                  review.intents,
+                );
+            }
             if (edgeCutover(review.intents)) transferApproval = adoption.approvalSha256;
             const intent_hashes = review.intents.map(deploymentIntentSha256);
             for (const intent of review.intents) expectOutcome(adoption.approvalSha256, intent, intent_hashes);
@@ -5536,7 +5923,15 @@ export function headPorts(
               regionalRequests.set(key, tuple.region);
           }
         }
-        const heldApprovals = new Set<string>();
+        returnHeld = await heldReturn(state);
+        const heldApprovals = new Set<string>(returnHeld === null ? [] : [returnHeld.approval]);
+        /**
+         * An upgrade runs in the order of its signed plan. When one of its stacks is not proven updated, for any reason,
+         * no later stack, Region or account starts in this pass. The next pass begins again with the same stack.
+         */
+        const holdUpgrade = (approval: string) => {
+          if (approval === adoption?.approvalSha256) heldApprovals.add(approval);
+        };
         let sealed =
           stagedDefendApproval && config.deployRoleSuffix === "V2" ? await (await maintenance()).sealedPlan() : null;
         for (const request of requests) {
@@ -5549,7 +5944,11 @@ export function headPorts(
           const staged = request.approval_sha256 === stagedDefendApproval;
           if ((await refusedRecord(bucket.gate, request.approval_sha256)) !== null) continue;
           const record = deploymentRecordKey(request.approval_sha256, intent);
-          const observed = await readDeploymentEvidence(request.approval_sha256, intent);
+          const observed =
+            request.approval_sha256 === adoption?.approvalSha256
+              ? await readReleaseEvidence(state, request.approval_sha256, intent)
+              : await readDeploymentEvidence(request.approval_sha256, intent);
+          if (observed.status === "failed") await continueOrLog(intent);
           const member = intent.target.kind === "member-instances";
           if (observed.evidence) {
             if ((staged || member) && !(await targetSettled(intent))) {
@@ -5601,17 +6000,23 @@ export function headPorts(
           const remaining = timeLeftMs() - 5000;
           if (remaining <= 0) {
             if (staged) break;
+            holdUpgrade(request.approval_sha256);
             continue;
           }
           const gateUpdate =
             adoption?.approvalSha256 === request.approval_sha256 && intent.target.name === STACK_NAMES.gate;
           const beforeGate = gateUpdate ? await gateStackRead() : null;
-          const signIn = await prepareSignedSignIn(state, intent, request).catch(() => ({
-            code: "GATE_PARAM_NOT_READ" as const,
-            detail: "The approved sign-in configuration could not be read.",
-          }));
+          const signIn = await prepareSignedSignIn(state, intent, request).catch(signInUnread("reconcile"));
           if (signIn !== null) {
             if (staged) break;
+            holdUpgrade(request.approval_sha256);
+            continue;
+          }
+          // Earlier requests of this pass took time, and after this one the older release decides.
+          const handover = gateUpdate ? await heldAtHandover(request.approval_sha256) : null;
+          if (handover !== null) {
+            if (handover !== "moved") returnHeld = handover;
+            heldApprovals.add(request.approval_sha256);
             continue;
           }
           // An unsettled StackSet operation must not let its dependent Region start on this pass.
@@ -5630,6 +6035,7 @@ export function headPorts(
           if (response !== null && appliedReply(response)) {
             const verified = await readAppliedReply(request.approval_sha256, intent);
             deploymentStatus.set(record, verified ? "applied" : "pending");
+            if (!verified) holdUpgrade(request.approval_sha256);
             if (staged || member) {
               if (verified && (await targetSettled(intent))) heldApprovals.delete(request.approval_sha256);
               else if (staged) break;
@@ -5643,15 +6049,22 @@ export function headPorts(
             response === '{"ok":false,"code":"APPLIER_REPLAY"}'
           ) {
             deploymentStatus.set(record, "pending");
+            holdUpgrade(request.approval_sha256);
             if (staged) {
-              stagedBusy = applierBusy(response);
+              stagedWait = applierBusy(response) ? "The deployment applier is busy." : STAGED_UNFINISHED;
               break;
             }
           } else {
             const settled = await readDeploymentEvidence(request.approval_sha256, intent);
             if (settled.evidence) deploymentStatus.set(record, "applied");
-            else await publishNegative(settled);
-            if (staged) break;
+            else {
+              holdUpgrade(request.approval_sha256);
+              await publishNegative(settled);
+            }
+            if (staged) {
+              if (!settled.evidence) stagedWait = STAGED_UNFINISHED;
+              break;
+            }
           }
         }
       }
@@ -5696,15 +6109,31 @@ export function headPorts(
     const memberRegions = [...new Set([GLOBAL_REGION, config.homeRegion])];
     const memberFenceOverrides = new Map<string, string>();
     const memberLive = new Map<string, string>();
+    const memberProtections = new Map<string, Readonly<Record<string, string>>>();
+    let identities: ReadonlyMap<string, string> | null = null;
+    const readIdentities = async () => {
+      identities = null;
+      identities = await principals();
+      return identities;
+    };
+    const publishesReview = (folded: FoldState) =>
+      retainedPlanAnchor(folded) !== null &&
+      (folded.defend.off_by !== null || folded.decisions.some((d) => d.defend_preparation_expires_ms !== undefined));
     const deps: ReconcileDeps = {
       store: bucket.gate,
       now,
       timeLeftMs,
+      sleep: clock.sleep,
+      async sealedWait() {
+        if (!stagedDefendApproval || yieldToGate || config.deployRoleSuffix !== "V2") return null;
+        return (await (await maintenance()).sealedPlan()) === stagedDefendApproval ? SEALED_WAIT_MS : null;
+      },
       fold: ledger,
       verifiedOutcome,
       verifiedFailure,
       memberApproval: () => requiredMemberApproval,
       currentRefusals: (folded) => currentRefusals.get(folded) ?? [],
+      returnHold: () => returnHeld?.issue ?? null,
       preserveSlots,
       holdRefusedParam: (folded, p) => writers.get(folded)?.held.set(`${p.stack}.${p.name}`, "fixed"),
       async readPagerTests(folded) {
@@ -5752,8 +6181,19 @@ export function headPorts(
         const outcome = await stackExecution(cfnIn(stack === "hubGlobal" ? GLOBAL_REGION : region), operation);
         return outcome === "unseen" ? { nonce: executionNonce(operation) } : outcome;
       },
+      signedBaseline,
       parameterStartingHash(folded, stack, name, sha) {
         return writers.get(folded)?.signedBefore.get(`${sha}:${stack}.${name}`);
+      },
+      async parameterWaiting(sha, stack) {
+        const name = GATE_STACK_NAMES[stack];
+        const intents = [...(expectedOutcomes.get(sha)?.intents.values() ?? [])].filter(
+          ({ target }) => target.kind === "stack" && target.name === name,
+        );
+        const [intent] = intents;
+        if (intent === undefined || intents.length !== 1) return false;
+        const read = await readDeploymentEvidence(sha, intent);
+        return read.submissionOpen === true && !read.evidence;
       },
       parameterRefusals: (folded) => writers.get(folded)?.refusals ?? [],
       signInCallbacks: () => lastSignInCallbacks,
@@ -5762,6 +6202,11 @@ export function headPorts(
       clusterArn: config.clusterArn,
       onEcs,
       enabledRegions: readEnabledRegions,
+      async reviewIdentities(folded) {
+        // While Defend is on, the run read them already and says itself when it could not.
+        if (folded.defend.on !== null || !publishesReview(folded)) return true;
+        return (await readIdentities().catch(() => null)) !== null;
+      },
       channelOpening(channel_id) {
         return opening?.(channel_id) ?? Promise.resolve(null);
       },
@@ -5829,11 +6274,11 @@ export function headPorts(
         if ("code" in d) return { ok: false, refusals: [d] };
         const release_sha256 = adoptedOf(state) as string;
         if (stack === "hub") {
-          const record = state.install_records.adoptions
-            .filter((a) => a.lane === "effective" && countable(a) && a.release_sha256 === release_sha256)
+          const record = effectiveAdoptions(state)
+            .filter((a) => a.release_sha256 === release_sha256)
             .at(-1);
           const previous = await previousRelease(state, record?.body_sha256 ?? null);
-          const prior = previous === undefined ? undefined : rel.loaded.get(previous);
+          const prior = previous === undefined ? undefined : rel.known(previous);
           const target = rel.loaded.get(release_sha256);
           if (previous && (!prior || !target || !(await hubStaged(target, prior)))) {
             return {
@@ -5876,7 +6321,7 @@ export function headPorts(
         if ("code" in d) return { ok: false, refusals: [d] };
         return await guarded(() => applyOp(d, plan_sha256));
       },
-      principals,
+      principals: readIdentities,
       async defendActivated(record) {
         if (state === null) return false;
         const input = reads.get(state);
@@ -6064,6 +6509,7 @@ export function headPorts(
           const out = new Map<string, MemberDefendRead>();
           memberLive.clear();
           memberFenceOverrides.clear();
+          memberProtections.clear();
           for (const i of members) {
             const key = `${i.account}/${i.region}`;
             const d = await cfn.describeStackInstance(MEMBER_DEFEND_STACK_NAME, i.account, i.region);
@@ -6072,6 +6518,7 @@ export function headPorts(
             if (!observeMemberInstance(out, i.account, i.region, d.status, enabled)) return "pending" as const;
             if (d.status !== "CURRENT") continue;
             memberLive.set(key, enabled);
+            memberProtections.set(key, d.overrides);
             if (
               d.overrides.FencePolicyArn !== undefined &&
               d.overrides.MemberExecutionRoleName === "Wardensec-MemberExec"
@@ -6079,6 +6526,10 @@ export function headPorts(
               memberFenceOverrides.set(key, d.overrides.FencePolicyArn);
           }
           return out;
+        },
+        protections: (member) => {
+          const held = memberRegions.map((r) => memberProtections.get(`${member}/${r}`));
+          return held.every((p) => p !== undefined) ? held : [];
         },
         fenceReady: (member) =>
           memberRegions.every(
@@ -6089,7 +6540,7 @@ export function headPorts(
         async update(instances) {
           if (state === null) return "pending";
           const ledger = reads.get(state);
-          const adoption = ledger === undefined ? null : keeperReleaseDeployment(state, ledger);
+          const adoption = ledger === undefined ? null : signedReleaseDeployment(state, ledger);
           const review =
             standaloneMember?.review ??
             (adoption === null
@@ -6098,7 +6549,8 @@ export function headPorts(
                   () => null,
                 ));
           const approvalSha256 = standaloneMember?.approvalSha256 ?? adoption?.approvalSha256;
-          if (review === null || approvalSha256 === undefined) return "pending";
+          if (review === null || approvalSha256 === undefined || approvalSha256 === returnHeld?.approval)
+            return "pending";
           const desired = new Map(
             instances.flatMap(({ account, enabled }) =>
               memberRegions
@@ -6133,7 +6585,7 @@ export function headPorts(
             )
               return "pending";
             if (response !== '{"ok":true}') {
-              const observed = await readDeploymentEvidence(approvalSha256, intent);
+              const observed = await readReleaseEvidence(state, approvalSha256, intent);
               if ("negative" in observed && observed.negative) {
                 const issue = mappedDeploymentRefusal(
                   observed.negative,
@@ -6147,7 +6599,8 @@ export function headPorts(
               }
               if (!observed.evidence) return "pending";
             }
-            if (!(await readAppliedReply(approvalSha256, intent)) || !(await targetSettled(intent))) return "pending";
+            if (!(await readReleaseApplied(state, approvalSha256, intent)) || !(await targetSettled(intent)))
+              return "pending";
           }
           return true;
         },
@@ -6158,21 +6611,18 @@ export function headPorts(
       async adopt(input, seq) {
         const folded = state;
         if (folded === null) throw new Error("the reconcile trigger folded nothing");
-        const latest = input.adoptions.filter((a) => a.lane === "effective" && countable(a)).at(-1);
+        const adoptions = effectiveAdoptions(folded);
+        const latest = adoptions.find((a) => a.body_sha256 === returnHeld?.approval) ?? adoptions.at(-1);
         if (latest?.body_sha256) {
-          const running = (context() as { functionVersion?: unknown } | null)?.functionVersion;
-          const stale =
-            yieldToGate ||
-            (running !== undefined &&
-              (await lambda.getAlias("wardensec-gate", "live").catch(() => null))?.functionVersion !== running);
-          if (stale) {
-            const prior =
-              input.last?.record_sha256 === latest.body_sha256 ? input.last : starting(latest, input.now_ms);
+          const prior = input.last?.record_sha256 === latest.body_sha256 ? input.last : starting(latest, input.now_ms);
+          if (returnHeld?.approval === latest.body_sha256)
+            return { adoption: { ...prior, phase: "applying", code: returnHeld.issue.code }, plans: [], record: null };
+          if (yieldToGate || (await replaced())) {
             return { adoption: { ...prior, code: "GATE_DEPLOY_NOT_SETTLED" }, plans: [], record: null };
           }
         }
         const deps = await adoptDeps(folded, rel);
-        return adoptionStep(deps, input, async (target, measure) => {
+        return adoptionStep(deps, { ...input, adoptions }, async (target, measure) => {
           const sha = target.body_sha256;
           if (!sha) return measure();
           const last = input.last?.record_sha256 === sha ? input.last : starting(target, input.now_ms);
@@ -6234,18 +6684,13 @@ export function headPorts(
       );
       if (auditReconcile.throttled) applierThrottled = true;
     }
-    if (
-      result.ok &&
-      current &&
-      retainedPlanAnchor(current) &&
-      (current.defend.off_by || current.decisions.some((d) => d.defend_preparation_expires_ms !== undefined))
-    ) {
-      await defendPlan({}, true).catch(() => null);
+    if (result.ok && current && identities !== null && publishesReview(current)) {
+      await defendPlan({}, identities).catch(() => null);
     }
     const issue = rollbackRefusal as GateIssue | null;
     if (applierThrottled)
       return refused(rollbackSha === undefined ? "reconcile" : "rollback", throttleIssue.code, throttleIssue.detail);
-    if (stagedBusy) return refused("reconcile", "GATE_EXECUTE_PENDING", "The deployment applier is busy.");
+    if (stagedWait !== null) return refused("reconcile", "GATE_EXECUTE_PENDING", stagedWait);
     if (
       memberAlreadyCurrent &&
       requiredMemberApproval !== null &&
@@ -6432,7 +6877,7 @@ export function headPorts(
       return { state: "admission_pending" as const, target: version };
     }
     try {
-      const reference = (r: Loaded) =>
+      const reference = (r: SignedRelease) =>
         `${
           usesInstallImage(r.release.text)
             ? installImageRepositoryUri(account as string, region, config.installId)
@@ -6440,7 +6885,7 @@ export function headPorts(
         }@${r.release.text.image.index}`;
       const target = reference(l);
       const from = journal.phase === "rolling_back" ? journal.rolled_back_from : journal.previous_sha256;
-      const previous = from === null ? null : await rel.full(from);
+      const previous = from === null ? null : await rel.history(from);
       const refs =
         settled === journal.release_sha256
           ? [target]
@@ -6503,7 +6948,7 @@ export function headPorts(
     state: FoldState,
   ): Promise<Pick<RuntimeAnswer, "deployment_rollback" | "deployment_state_changed">> {
     const input = reads.get(state);
-    const approved = input && keeperReleaseDeployment(state, input);
+    const approved = input && signedReleaseDeployment(state, input);
     if (!approved) return {};
     const review = await loadDeploymentReview(bucket.release, approved.releaseSha256, approved.commitment).catch(
       () => null,
@@ -6511,10 +6956,12 @@ export function headPorts(
     if (review === null) return {};
     // EKS can remain in the applying phase without a refusal journal row. Only the applier can prove closure.
     for (const intent of review.intents) {
-      const observed = await readDeploymentEvidence(approved.approvalSha256, intent);
+      const observed = await readReleaseEvidence(state, approved.approvalSha256, intent);
       if (verifiesStateChange(observed, approved.approvalSha256, deploymentIntentSha256(intent)))
         return { deployment_state_changed: approved.releaseSha256 };
-      if (intent.target.kind !== "stack" || observed.status !== "rolled-back") continue;
+      // An update whose rollback had to be continued stays recorded as failed. The live stack shows that it is back.
+      if (intent.target.kind !== "stack" || (observed.status !== "rolled-back" && observed.status !== "failed"))
+        continue;
       const live = await stackRead(cfnIn(intent.region), intent.target.name).catch(() => null);
       if (live?.status === "UPDATE_ROLLBACK_COMPLETE")
         return {
@@ -6544,12 +6991,9 @@ export function headPorts(
     if (onEcs) {
       const live = await installedRuntime().catch(() => null);
       const sha = live?.params.ReleaseSha256;
-      if (
-        sha === undefined ||
-        !state.install_records.adoptions.some((a) => a.release_sha256 === sha && a.lane === "effective" && countable(a))
-      )
+      if (sha === undefined || !effectiveAdoptions(state).some((a) => a.release_sha256 === sha))
         return { ok: true, op: "runtime", running: [], settled_sha256: null, health: null, ...failure };
-      const l = await rel.full(sha);
+      const l = await rel.history(sha);
       if ("code" in l || (await ecsHealthAt(l.release)).kind !== "proven")
         return { ok: true, op: "runtime", running: [], settled_sha256: null, health: null, ...failure };
       const journal = await journalAdoption();
@@ -6561,6 +7005,7 @@ export function headPorts(
           activeReleaseReadUnverified("install service package", l.release.text.release),
         );
       const settled =
+        rel.loaded.has(sha) &&
         adoptedOf(state) === sha &&
         journal?.release_sha256 === sha &&
         (journal.phase === "settled" || journal.phase === "rolled_back") &&
@@ -6579,10 +7024,10 @@ export function headPorts(
     }
     const refs = new Map<string, ReleaseRefAnswer>();
     const proofs = new Map<string, RolloutProof>();
-    for (const a of state.install_records.adoptions.filter((a) => a.lane === "effective" && countable(a)).slice(-8)) {
+    for (const a of effectiveAdoptions(state).slice(-8)) {
       const sha = a.release_sha256;
       if (refs.has(sha)) continue;
-      const l = await rel.full(sha);
+      const l = await rel.history(sha);
       if ("code" in l || !usesInstallImage(l.release.text)) continue;
       const t = l.release.text;
       refs.set(sha, { release_sha256: sha, version: t.release, seq: t.seq, rollback_floor: t.rollback_floor });
@@ -6663,18 +7108,24 @@ export function headPorts(
     const adoptedSha = adoptedOf(state);
     if (adoptedSha === null) return none;
     const rel = releases();
-    const ref = async (sha: string): Promise<ReleaseRefAnswer | null> => {
-      const l = await rel.full(sha);
+    const ref = (l: SignedRelease | GateIssue): ReleaseRefAnswer | null => {
       if ("code" in l) return null;
       const t = l.release.text;
-      return { release_sha256: sha, version: t.release, seq: t.seq, rollback_floor: t.rollback_floor };
+      return {
+        release_sha256: l.release.release_sha256,
+        version: t.release,
+        seq: t.seq,
+        rollback_floor: t.rollback_floor,
+      };
     };
-    const adopted = await ref(adoptedSha);
-    // The newest effective adoption, in ledger order, of another release than the binding one.
-    const earlier = state.install_records.adoptions
-      .filter((a) => a.lane === "effective" && countable(a) && a.release_sha256 !== adoptedSha)
+    // The adopted release is named even once revoked: setup reads it to prepare the move off it.
+    const adopted = ref(await rel.history(adoptedSha));
+    // The adoption of another release than the binding one that took effect last.
+    const earlier = effectiveAdoptions(state)
+      .filter((a) => a.release_sha256 !== adoptedSha)
       .at(-1);
-    const previous = earlier === undefined ? null : await ref(earlier.release_sha256);
+    // The earlier one is offered as a release to go back to, so the index must still allow it.
+    const previous = earlier === undefined ? null : ref(await rel.full(earlier.release_sha256));
     return { adopted, previous_adopted: previous };
   }
 
@@ -7581,21 +8032,42 @@ export function headPorts(
         lease = await takeWriterLease(bucket.gate, now);
       }
     }
+    const queued: GateResponse = {
+      ok: true,
+      op: "reconcile",
+      seq: null,
+      notices: [
+        {
+          code: "GATE_BELL_QUEUED",
+          detail: "Waiting for the install service's current write before the next scheduled run.",
+        },
+      ],
+    };
+    let waited = false;
+    if (op === "reconcile") {
+      // The holder may have folded the ledger before this ring's record: one ring waits and runs after it.
+      let behind: number | null = null;
+      let budget = BELL_WRITER_WAIT_MS;
+      while (lease.release === null) {
+        if (lease.k !== behind && !(await waitForWriter(bucket.gate, lease.k, now))) return queued;
+        behind = lease.k;
+        const delay = 5_000 + (random(1)[0] ?? 0) * 10;
+        if (delay > budget || timeLeftMs() < delay + RUN_BUDGET_MS) return queued;
+        await clock.sleep(delay);
+        budget -= delay;
+        waited = true;
+        lease = await takeWriterLease(bucket.gate, now);
+      }
+    }
     if (lease.release === null)
-      return op === "reconcile"
-        ? {
-            ok: true,
-            op,
-            seq: null,
-            notices: [
-              {
-                code: "GATE_BELL_QUEUED",
-                detail: "Waiting for the install service's current write before the next scheduled run.",
-              },
-            ],
-          }
-        : refused(op, "GATE_DEPLOY_WINDOW_BUSY", "Waiting for the install service's current write to finish.");
+      return refused(op, "GATE_DEPLOY_WINDOW_BUSY", "Waiting for the install service's current write to finish.");
     try {
+      if (waited) {
+        // The holder may have installed a new gate or left the deployment journal held since this ring was admitted.
+        if (await replaced()) return queued;
+        const held = await (await maintenance()).frozenWindow("sweepRetry");
+        if (held === "frozen" || held === "ambiguous") return deployWindowBusy(op, held);
+      }
       return await run();
     } finally {
       await lease.release();
@@ -7683,22 +8155,26 @@ export function headPorts(
       const previous = await outcomeAnswer(checked);
       if (previous !== null) return previous;
       if (!checked.submissionOpen || prior?.outcome === "refused") return pending();
+      const held = await heldReturn(state);
+      if (held?.approval === request.approval_sha256) return refused("deploy", held.issue.code, held.issue.detail);
+      const input = reads.get(state);
+      const adoption = input === undefined ? null : signedReleaseDeployment(state, input);
       if (intent.target.name === STACK_NAMES.edge) {
-        const input = reads.get(state);
         if (!input) return pending();
-        const approval = keeperReleaseDeployment(state, input);
-        if (approval?.approvalSha256 === request.approval_sha256) {
-          const review = await loadDeploymentReview(bucket.release, approval.releaseSha256, approval.commitment).catch(
+        if (adoption?.approvalSha256 === request.approval_sha256) {
+          const review = await loadDeploymentReview(bucket.release, adoption.releaseSha256, adoption.commitment).catch(
             () => null,
           );
           if (!review || edgeCutover(review.intents)) return pending();
         }
       }
-      const signIn = await prepareSignedSignIn(state, intent, request).catch(() => ({
-        code: "GATE_PARAM_NOT_READ" as const,
-        detail: "The approved sign-in configuration could not be read.",
-      }));
+      const signIn = await prepareSignedSignIn(state, intent, request).catch(signInUnread("deploy"));
       if (signIn !== null) return refused("deploy", signIn.code, signIn.detail);
+      if (intent.target.name === STACK_NAMES.gate && adoption?.approvalSha256 === request.approval_sha256) {
+        const handover = await heldAtHandover(request.approval_sha256);
+        if (handover === "moved") return pending();
+        if (handover !== null) return refused("deploy", handover.issue.code, handover.issue.detail);
+      }
       const raw = await invokeApplier({ ...request });
       if (raw === throttleAnswer) return refused("deploy", throttleIssue.code, throttleIssue.detail);
       const observed = await readDeploymentEvidence(request.approval_sha256, intent);

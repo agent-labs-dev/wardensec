@@ -7,8 +7,8 @@ import {
 } from "@aws-sdk/client-cloudwatch-logs";
 import type { IAMClient } from "@aws-sdk/client-iam";
 import { GetObjectCommand, type GetObjectCommandOutput, ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
-import { firstPublicationEvent, type ObservationScope } from "../authority/read-deadline.js";
-import { RUN_FACTS_PAGE_SIZE, type RunLedgerPort } from "../authority/run-facts.js";
+import type { ObservationScope } from "../authority/read-deadline.js";
+import { firstRunEvent, RUN_FACTS_PAGE_SIZE, type RunLedgerPort } from "../authority/run-facts.js";
 import { MAX_OBJECT_BYTES, type ReleaseObjects } from "../authority/trust-facts.js";
 import { readBounded } from "../awslite/http.js";
 import { type AuthoritySources, type RunLedgerAccess, sdkSources } from "../run/authority.js";
@@ -35,28 +35,20 @@ export function publicationSdkRuns(logs: CloudWatchLogsClient, group: string, si
       };
     },
     first(stream) {
-      return firstPublicationEvent(async (token) => {
-        const page = await logs.send(
-          new GetLogEventsCommand({
-            logGroupName: group,
-            logStreamName: stream,
-            startFromHead: true,
-            limit: 1,
-            ...(token === null ? {} : { nextToken: token }),
-          }),
-          { abortSignal: signal },
-        );
-        const event = page.events?.[0];
-        if (event && (typeof event.message !== "string" || typeof event.ingestionTime !== "number"))
-          throw new Error("the first run event was incomplete");
-        return {
-          event:
-            event?.message !== undefined && event.ingestionTime !== undefined
-              ? { message: event.message, ingested_at: event.ingestionTime }
-              : null,
-          next: page.nextForwardToken ?? null,
-        };
-      }, signal);
+      return firstRunEvent(
+        (token) =>
+          logs.send(
+            new GetLogEventsCommand({
+              logGroupName: group,
+              logStreamName: stream,
+              startFromHead: true,
+              limit: 1,
+              ...(token === null ? {} : { nextToken: token }),
+            }),
+            { abortSignal: signal },
+          ),
+        signal,
+      );
     },
   };
 }

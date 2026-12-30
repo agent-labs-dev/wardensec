@@ -13,6 +13,7 @@ import type { Band, Ranked } from "../../vulns/rank.js";
 import { BANDS, rank } from "../../vulns/rank.js";
 import type { ReceiptSource } from "../../vulns/receipts.js";
 import {
+  CHECKS_WITHOUT_ROWS,
   factsOfView,
   lifecycleOf,
   receiptStatus,
@@ -284,6 +285,25 @@ export function absentChecks(rule_id: Rule["id"], checks: readonly CheckDecl[]):
       ? []
       : [{ rule_id, check: c.id, check_fact: "check" as const, need, status: "ABSENT" as const }];
   });
+}
+
+/**
+ * What a list-fed rule could not read: every check when the run built no list; a check nothing builds rows for when the
+ * list holds none of its rows; otherwise the scopes where the check's own sources were not read in full.
+ */
+export function listGaps(
+  ctx: RuleCtx,
+  rule_id: Rule["id"],
+  checks: readonly CheckDecl[],
+  rows: readonly { readonly check: string }[] | undefined,
+  sourcesOf: (check: string) => readonly ReceiptSource[],
+): UnobservedScope[] {
+  if (rows === undefined) return absentChecks(rule_id, checks);
+  return checks.flatMap((c) =>
+    CHECKS_WITHOUT_ROWS.has(c.id) && !rows.some((r) => r.check === c.id)
+      ? absentChecks(rule_id, [c])
+      : sourceGaps(ctx, rule_id, c, sourcesOf(c.id)),
+  );
 }
 
 export function withoutKnowledge(ctx: RuleCtx, checks: readonly CheckDecl[]) {

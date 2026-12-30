@@ -1,14 +1,15 @@
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { escHtml } from "../../render/html-escape.js";
-import { projectScope, resourceNameText } from "../../rules/evidence-view.js";
+import { projectAccount, projectScope } from "../../rules/evidence-view.js";
 import { renderStoredReadinessText } from "../../rules/posture/readiness.js";
 import { agentStateWords } from "../agent-state.js";
 import { noticeBox, pageShellHeader } from "../components.js";
+import { swept } from "../finding-record.js";
 import { messagePage } from "../html.js";
 import { redirect } from "../http.js";
 import { type LiveRead, readLive, snapOf } from "../live-read.js";
+import { displayBoard } from "../model/board-read.js";
 import {
-  estate,
   estateHtml,
   type HardenView,
   type LiveSnapshot,
@@ -17,11 +18,13 @@ import {
   type PostureTheme,
   type Sentence,
   sentenceHtml,
+  sentenceText,
 } from "../model/cases.js";
 import { providerName } from "../model/provenance.js";
 import type { ConsoleFacts } from "../model/read-model.js";
+import { listenerPolicyHref } from "../plan/listener-policy.js";
+import { LISTENER_POLICY_ROUTE } from "../route-registry.js";
 import type { ConsoleResponse, RequestContext } from "../types.js";
-import { resourceKindWords, resourceNameWords } from "../words/finding.js";
 import { risksLinkWords } from "../words/harden.js";
 import { HOURLY_WORDS } from "../words/hourly.js";
 import {
@@ -35,7 +38,18 @@ import {
   THEMES_LEDE,
 } from "../words/posture.js";
 import { CHANGE_CHECK_ROW_WORDS } from "../words/read-failures.js";
+import { aboutOf, findingSays, nameOf, rowWhat } from "../words/row.js";
 import { isoDateTimeWords, isoDateWords } from "../words/when.js";
+import {
+  type BoardFinding,
+  boardAccounts,
+  factsHtml,
+  findingPath,
+  gapWordsHtml,
+  placesOf,
+  rowFacts,
+  together,
+} from "./findings.js";
 import { page } from "./ledger.js";
 import { confidenceWhy, severityBadge, severityHtml } from "./severity.js";
 
@@ -97,82 +111,82 @@ export function storyCard(p: PostureStory, full = false, showWhy = true, attack 
   return `<article class="story" id="${escHtml(anchor(p.story_id))}" data-key="${escHtml(p.story_id)}"><p class="story-top"><span class="rank">${p.rank}</span><span class="label">${THEME_WORDS[p.theme]}</span></p><h3 class="story-head">${S(p.sentence)}</h3>${severityHtml(p.severity)}<p class="fix"><span class="label">Fix</span> ${S(p.fix)}</p>${more}</article>`;
 }
 
-type RiskFinding = DashboardInput["findings"][number];
-type RiskIndex = ReadonlyMap<string, RiskFinding>;
+type RiskIndex = ReadonlyMap<string, BoardFinding>;
 
-function resourceLabel(name: string | undefined, type?: string): string {
-  if (!name || /^res-[\w-]+$/.test(name) || name === "resource") return "";
-  const safe = resourceNameText(name, type);
-  return safe ? estateHtml(estate(resourceNameWords(safe))) : R.withheld;
+/** The findings of one risk on the board of its own scan; nothing when one is missing, for then every count is a guess. */
+function riskRows(p: PostureStory, index: RiskIndex | undefined): BoardFinding[] {
+  const rows = p.finding_ids.map((id) => index?.get(id)).filter((f): f is BoardFinding => f !== undefined);
+  return rows.length === p.closes.findings ? rows : [];
 }
 
-// A group can span accounts and Regions. The leading finding alone cannot describe its scope.
-function riskScope(p: PostureStory, index: RiskIndex | undefined, saved: ReturnType<typeof rankDetails>) {
-  const rows = p.finding_ids.map((id) => index?.get(id)).filter((f): f is RiskFinding => f !== undefined);
-  const count = p.closes.findings;
-  const findings = plural(count, "finding", "findings");
-  if (!rows.length || rows.length !== count) {
-    const name = count === 1 && saved.resources < 2 ? resourceLabel(saved.name) : "";
-    return {
-      affected: name || (saved.resources > 1 ? `${saved.resources} resources` : findings),
-      scope: count === 1 && saved.region ? escHtml(saved.region) : THEME_WORDS[p.theme],
-    };
-  }
-  const scopes = rows.map(projectScope);
-  const accounts = new Set(scopes.map((s) => s.account));
-  const regions = new Set(scopes.flatMap((s) => (s.region && s.region !== "global" ? [s.region] : [])));
-  const clusters = new Set(scopes.flatMap((s) => (s.cluster ? [s.cluster] : [])));
-  const scope = [
-    accounts.size > 1 ? `${accounts.size} accounts` : "",
-    scopes.some((s) => !s.region || s.region === "global") ? "Global" : "",
-    regions.size > 1 ? `${regions.size} AWS Regions` : [...regions][0],
-    clusters.size > 1 ? `${clusters.size} clusters` : [...clusters][0],
-  ]
-    .filter(Boolean)
-    .map((value) => escHtml(value ?? ""))
-    .join(" / ");
-  const resources = new Map(
-    rows.flatMap((f, i) => f.resources.map((r) => [JSON.stringify([scopes[i], r.type, r.handle]), r] as const)),
+/** Where the findings of one risk are. One place by its name, several by their number. */
+function riskPlaces(rows: readonly BoardFinding[], accounts: number): string[] {
+  const said = (values: readonly string[], many: string): string => {
+    const distinct = [...new Set(values)];
+    return distinct.length > 1 ? `${distinct.length} ${many}` : (distinct[0] ?? "");
+  };
+  const owners = rows.map(projectAccount).map(({ id, alias }) => alias ?? `account ${id}`);
+  const regions = rows.map((f) => projectScope(f).region).filter((r): r is string => r !== null && r !== "global");
+  const clusters = rows.flatMap((f) => placesOf(f).filter((at) => at !== projectScope(f).region));
+  return [accounts > 1 ? said(owners, "accounts") : "", said(regions, "Regions"), said(clusters, "clusters")].filter(
+    (place) => place !== "",
   );
-  const first = resources.values().next().value;
-  const truncated = rows.some((f) => (f.resources_total ?? 0) > f.resources.length);
-  if (truncated || !first) return { affected: saved.resources > 1 ? `${saved.resources} resources` : findings, scope };
-  const kind = escHtml(resourceKindWords(first.type));
-  if (resources.size === 1) {
-    const name = resourceLabel(first.name?.trim(), first.type);
-    return { affected: name ? `${kind} ${name}` : `1 ${kind}`, scope };
-  }
-  const sameKind = [...resources.values()].every((r) => r.type === first.type);
-  const kinds = !sameKind
-    ? "resources"
-    : /[^aeiou]y$/.test(kind)
-      ? `${kind.slice(0, -1)}ies`
-      : `${kind}${/(?:s|x|ch|sh)$/.test(kind) ? "es" : "s"}`;
-  return { affected: `${resources.size} ${kinds}`, scope };
 }
 
-export function scanRiskCard(p: PostureStory, index?: RiskIndex): string {
-  const fid = p.finding_ids[0];
+/** The findings of one risk in one sentence. A setting has no name, so in several places the places stand for it. */
+function riskSays(rows: readonly BoardFinding[], one: BoardFinding, accounts: number): Sentence {
+  const many = riskPlaces(rows, accounts).find((place) => /^\d+ (?:accounts|Regions|clusters)$/.test(place));
+  return aboutOf(one).things.length > 0 || many === undefined
+    ? findingSays(one, accounts)
+    : [`${many}: ${rowWhat(one)}.`];
+}
+
+/** What a ranking says on its own, when the board of its scan is not there to name anything. */
+function savedFacts(p: PostureStory, saved: ReturnType<typeof rankDetails>): string[] {
   const n = p.closes.findings;
-  const findings =
-    n > 1
-      ? `<p><a href="/findings?story=${encodeURIComponent(p.story_id)}">${escHtml(R.group_findings(new Set(p.finding_ids).size, n))}</a></p>`
-      : fid === undefined
-        ? ""
-        : `<p><a href="/${escHtml(fid)}">${escHtml(R.finding)}</a></p>`;
+  const name =
+    n > 1 || saved.name === undefined || /^res-[\w-]+$|^resource$|^withheld$/.test(saved.name) ? "" : saved.name;
+  const known = name === "" ? null : nameOf({ type: "", handle: "", name });
+  const reach = saved.resources > 1 ? `${saved.resources} resources` : n > 1 ? `${n} findings` : "";
+  return [
+    severityBadge(p.severity.word),
+    saved.provider === undefined ? "" : escHtml(R.unconfirmed(saved.provider)),
+    known === null ? escHtml(reach) : typeof known === "string" ? escHtml(known) : estateHtml(known),
+    n > 1 ? "" : escHtml(saved.region ?? ""),
+    saved.firstSeen === undefined ? "" : escHtml(R.first_seen(saved.firstSeen)),
+  ];
+}
+
+/** The small line of one risk. Of several findings it says what they share, and in how many places they are. */
+function riskFacts(rows: readonly BoardFinding[], one: BoardFinding, says: Sentence, accounts: number, now: number) {
+  if (rows.length === 1) return factsHtml(rowFacts(one, { accounts, now }));
+  const shared = { ...one, region: undefined, cluster: undefined, verdict: undefined, parked: undefined };
+  const spoken = sentenceText(says).toLowerCase();
+  const places = riskPlaces(rows, accounts).filter((place) => !spoken.includes(place.toLowerCase()));
+  return factsHtml([
+    ...rowFacts({ ...shared, state: "OPEN", first_seen: one.last_seen }, {}),
+    ...places.map((text) => ({ text })),
+  ]);
+}
+
+/** One ranked fix: what is wrong and with what, in one sentence, then where and since when, then the fix. */
+export function scanRiskCard(p: PostureStory, index?: RiskIndex, accounts = 1, now = Number.NaN): string {
+  const rows = riskRows(p, index);
+  const one = rows.length === 0 ? null : together(rows);
+  const says = one === null ? p.sentence : riskSays(rows, one, accounts);
   const saved = rankDetails(p.why);
-  const { affected, scope } = riskScope(p, index, saved);
-  const line = (parts: Sentence) => resolveResourceName(sentenceHtml(parts), affected);
-  const metadata = [
-    `Severity ${severityBadge(p.severity.word)}`,
-    `Affected ${affected}`,
-    `Scope ${scope}`,
-    saved.firstSeen && `First seen ${escHtml(saved.firstSeen)}`,
-    saved.factors && escHtml(saved.factors),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return `<article class="story" id="${escHtml(anchor(p.story_id))}" data-key="${escHtml(p.story_id)}"><p class="story-top"><span class="rank">${p.rank}</span><span class="label">${THEME_WORDS[p.theme]}</span></p><h3 class="story-head">${line(p.sentence)}</h3><p class="muted">${metadata}</p><p class="fix"><span class="label">${escHtml(R.fix)}</span> ${line(p.fix)}</p>${findings}</article>`;
+  const small = [
+    ...(one === null ? savedFacts(p, saved) : [riskFacts(rows, one, says, accounts, now)]),
+    escHtml(saved.factors),
+  ].filter((part) => part !== "");
+  const n = p.closes.findings;
+  const fid = p.finding_ids[0];
+  const href = n > 1 ? `/findings?story=${encodeURIComponent(p.story_id)}` : fid === undefined ? null : `/${fid}`;
+  const link = (html: string) => (href === null ? html : `<a href="${escHtml(href)}">${html}</a>`);
+  const head = link(one === null ? S(says) : sentenceHtml(says));
+  const open =
+    href === null ? "" : `<p>${link(escHtml(n > 1 ? R.group_findings(p.finding_ids.length, n) : R.finding))}</p>`;
+  return `<article class="story" id="${escHtml(anchor(p.story_id))}" data-key="${escHtml(p.story_id)}"><p class="story-top"><span class="rank">${p.rank}</span><span class="label">${THEME_WORDS[p.theme]}</span></p><h3 class="story-head">${head}</h3><p class="muted">${small.join(" · ")}</p><p class="fix"><span class="label">${escHtml(R.fix)}</span> ${S(p.fix)}</p>${open}</article>`;
 }
 
 function scanRanking(
@@ -191,7 +205,8 @@ function scanRanking(
           className: "notice",
           exactClass: true,
         });
-  const cards = stories.map((st) => scanRiskCard(st, index));
+  const accounts = board == null ? 1 : boardAccounts(board).length;
+  const cards = stories.map((st) => scanRiskCard(st, index, accounts, Date.parse(s.at)));
   const results =
     cards.length === 0
       ? `<p class="empty-line">${escHtml(R.empty)}</p>`
@@ -221,10 +236,18 @@ export async function remainingRisks(ctx: RequestContext) {
   const last = Math.ceil(ids.length / RANKS_PER_PAGE);
   if (n > last) return redirect(`/posture/ranking?page=${last}`);
   if (n < 1) return messagePage(ctx, 404, title, R.remaining_unread, backLink);
+  const { board: stored } = await displayBoard(ctx);
+  if (stored === null) return messagePage(ctx, 503, title, R.remaining_board_unread, backLink);
+  const board = swept(stored);
+  const index = new Map(board.findings.map((f) => [f.fid as string, f]));
+  const opts = { accounts: boardAccounts(board).length, now: ctx.now.getTime() };
   const offset = (n - 1) * RANKS_PER_PAGE;
-  const rows = ids
-    .slice(offset, offset + RANKS_PER_PAGE)
-    .map((id) => `<li><a href="/${escHtml(id)}">${escHtml(id)}</a></li>`);
+  const rows = ids.slice(offset, offset + RANKS_PER_PAGE).map((id) => {
+    const f = index.get(id);
+    const path = findingPath(id);
+    if (f === undefined || path === null) return `<li>${escHtml(R.not_on_board)}</li>`;
+    return `<li><a href="${path}"><span>${sentenceHtml(findingSays(f, opts.accounts))}</span></a><span class="row-promise">${factsHtml(rowFacts(f, opts))}</span></li>`;
+  });
   const next = n < last ? `<a href="/posture/ranking?page=${n + 1}">${escHtml(R.next)}</a>` : "";
   const end = n + 1 < last ? ` <a href="/posture/ranking?page=${last}">${escHtml(R.last)}</a>` : "";
   const capped = snap.posture.length + ids.length < ranking.count ? `<p>${escHtml(R.remaining_capped)}</p>` : "";
@@ -232,7 +255,7 @@ export async function remainingRisks(ctx: RequestContext) {
     ctx,
     200,
     title,
-    `${pageShellHeader(title)}<p>${escHtml(R.scan(ranking.started_at))}</p><ol start="${snap.posture.length + offset + 1}">${rows.join("")}</ol><p>${next}${end}</p>${capped}${back}`,
+    `${pageShellHeader(title)}<p>${escHtml(R.scan(ranking.started_at))} ${escHtml(R.remaining_lede)}</p><ol start="${snap.posture.length + offset + 1}">${rows.join("")}</ol><p>${next}${end}</p>${capped}${back}`,
     "posture",
   );
 }
@@ -344,14 +367,19 @@ export type PostureFacts = Pick<
 export function postureFactsBand(facts: PostureFacts | undefined): string {
   if (facts === undefined) return "";
   const parts: string[] = [];
-  if (!facts.boardFailed) {
+  const coverage = facts.coverage;
+  const reads = coverage === null ? "" : ` data-coverage-reads="${coverage.made}/${coverage.tried}"`;
+  const gap = coverage === null ? "" : gapWordsHtml(coverage, "page");
+  // "0 open" is good news, and only a scan that finished can bring it.
+  const scanned = facts.board !== null && (facts.openFindings > 0 || facts.board?.run.state !== "FAILED");
+  if (!facts.boardFailed && scanned) {
     const c = facts.scanCounts;
     const apart =
       c == null
         ? ""
         : HOURLY_WORDS.findings_apart(c.provider, c.providerBy.critical, providerName(facts.board?.findings ?? []));
     parts.push(
-      `<p class="muted" data-posture-open="${facts.openFindings}">${escHtml(`${facts.openFindings.toLocaleString("en-US")} open · ${(facts.scanCounts?.wardenBy ?? facts.openBySeverity).critical.toLocaleString("en-US")} critical${apart}`)}</p>`,
+      `<p class="muted" data-posture-open="${facts.openFindings}"${gap === "" ? reads : ""}>${escHtml(`${facts.openFindings.toLocaleString("en-US")} open · ${(facts.scanCounts?.wardenBy ?? facts.openBySeverity).critical.toLocaleString("en-US")} critical${apart}`)}</p>`,
     );
   }
   if (facts.hourlyFailure !== null) {
@@ -366,21 +394,10 @@ export function postureFactsBand(facts: PostureFacts | undefined): string {
       }),
     );
   }
-  if (facts.coverage !== null) {
-    const attrs = ` data-coverage-reads="${facts.coverage.made}/${facts.coverage.tried}"`;
-    if (facts.coverage.chipText !== "") {
-      parts.push(
-        noticeBox({
-          tone: "warn",
-          messageHtml: escHtml(facts.coverage.chipText),
-          next: { href: "/coverage", label: "Coverage" },
-          attrs,
-        }),
-      );
-    } else {
-      parts.push(`<p class="muted"${attrs}>${escHtml(facts.coverage.denominatorText)}</p>`);
-    }
-  }
+  if (gap !== "")
+    parts.push(
+      noticeBox({ tone: "warn", messageHtml: gap, next: { href: "/coverage", label: "Coverage" }, attrs: reads }),
+    );
   const lag = facts.liveLag;
   if (lag.kind !== "absent") {
     const body = `${lag.statusText}${lag.newestEventText === null ? "" : ` ${lag.newestEventText}.`}`;
@@ -429,6 +446,12 @@ export async function pqReadinessText(ctx: RequestContext): Promise<ConsoleRespo
   return { status: 200, body: renderStoredReadinessText(report), contentType: "text/plain" };
 }
 
+// A listener's row opens the policy form with what the report holds. The form itself checks who may sign.
+function listenerLink(item: { readonly rule: string; readonly resource: string; readonly algorithm: string }): string {
+  const href = item.rule === "pq-listener" ? listenerPolicyHref(item.resource, item.algorithm) : null;
+  return href === null ? "" : `<p><a href="${escHtml(href)}">${escHtml(LISTENER_POLICY_ROUTE.name)}</a></p>`;
+}
+
 /** The scheduled post-quantum readiness report: the full resource, setting and remedy table, never only a count. */
 export function pqReadinessPanel(s: Pick<LiveSnapshot, "pq_readiness">): string {
   const report = s.pq_readiness;
@@ -462,7 +485,7 @@ export function pqReadinessPanel(s: Pick<LiveSnapshot, "pq_readiness">): string 
   const rows = report.items
     .map(
       (item) =>
-        `<tr><th scope="row"><code>${escHtml(item.resource)}</code><p>${escHtml(item.rule)}</p></th><td><code>${escHtml(item.algorithm)}</code>${item.detail === undefined ? "" : `<p>${escHtml(item.detail)}</p>`}</td><td>${escHtml(PQ_WORDS.statusWords[item.status])}</td><td>${escHtml(item.remedy)}</td></tr>`,
+        `<tr><th scope="row"><code>${escHtml(item.resource)}</code><p>${escHtml(item.rule)}</p></th><td><code>${escHtml(item.algorithm)}</code>${item.detail === undefined ? "" : `<p>${escHtml(item.detail)}</p>`}</td><td>${escHtml(PQ_WORDS.statusWords[item.status])}</td><td>${escHtml(item.remedy)}${listenerLink(item)}</td></tr>`,
     )
     .join("");
   const table =

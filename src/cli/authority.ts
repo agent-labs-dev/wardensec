@@ -1,5 +1,6 @@
 import {
   type EvidenceGap,
+  evidenceGap,
   evidenceLine,
   evidenceOf,
   foldEvidence,
@@ -23,12 +24,13 @@ import { type BodyHeader, readBody } from "../authority/kernel/body.js";
 import { canon, hasHiddenChar, parseCanonical } from "../authority/kernel/canon.js";
 import { checkRunFacts } from "../authority/kernel/caps.js";
 import type { Now } from "../authority/kernel/clock.js";
-import type { FoldInput, FoldState } from "../authority/kernel/fold.js";
+import type { FoldInput, FoldState, FoldTrust } from "../authority/kernel/fold.js";
 import type { KeeperCredential } from "../authority/kernel/keepers.js";
 import { type KeeperSig, MAX_GENESIS_RECORD_BYTES, parseEnvelope } from "../authority/kernel/record.js";
 import { seal, sealText } from "../authority/kernel/seal.js";
 import { type Json, parseStrict } from "../authority/kernel/strictjson.js";
-import type { HubVersion, MailboxObject } from "../authority/kernel/walk.js";
+import { archivedRelease } from "../authority/kernel/trust.js";
+import { type HubVersion, type MailboxObject, walkObjects } from "../authority/kernel/walk.js";
 import { bodyChallenge, verifyKeeperAssertion } from "../authority/kernel/webauthn.js";
 import { isClean, stateSha256 } from "../authority/lkg.js";
 import { operatorsView, policyView } from "../authority/project.js";
@@ -44,10 +46,18 @@ import {
 import { FoldClock, foldTime } from "../authority/time.js";
 import {
   baseTrust,
+  MAX_OBJECT_BYTES,
+  MAX_RECORDED,
+  needsReleaseFacts,
+  RELEASE_OBJECT_KEY,
   type ReleaseObjects,
   type RunningRelease,
   readTrustFacts,
+  recordedKernelDiffers,
+  recordReleaseObjects,
   releaseFromEnv,
+  releasesNamed,
+  replayReleaseObjects,
   type TrustFactsCache,
 } from "../authority/trust-facts.js";
 import { FIRST_SIGNATURE_WORDS } from "../authority/words/first-signature.js";
@@ -55,6 +65,8 @@ import { ClientFactory } from "../aws/clients.js";
 import { differsFromTestRun } from "../console/authority/proof-forms.js";
 import { notInReleaseWords } from "../console/words/not-in-release.js";
 import { PROOF_FORM_WORDS } from "../console/words/proof.js";
+import { VERSION_WORDS } from "../console/words/version.js";
+import { type NamedRelease, returnsByLedger, settingsUnreadableByLedger } from "../gate/release-return.js";
 import { licenseStateWords } from "../license/boot.js";
 import type { LoadedConfig } from "../model/config.js";
 import { UsageError, WardenError } from "../model/errors.js";
@@ -62,8 +74,9 @@ import { ExitCode } from "../model/exit.js";
 import { AccountId } from "../model/primitives.js";
 import { createRequestHandler } from "../net/http.js";
 import { isNotaryRefusal, isStoreCode, type NotaryRefusal } from "../notary/admit.js";
+import { errorInfo } from "../obs/errors.js";
 import type { ObsLog } from "../obs/log.js";
-import { ownStdout, ownTerminalStdout } from "../obs/stdio-guard.js";
+import { ownStderr, ownStdout, ownTerminalStdout } from "../obs/stdio-guard.js";
 import { BUILT_IN_ROOT_SHA256 } from "../release/root-pin.js";
 import {
   type AuthoritySources,
@@ -72,14 +85,27 @@ import {
   runsReader,
   sdkReleaseObjects,
   sdkSources,
+  settleRunHistory,
 } from "../run/authority.js";
 import { resolveHomeRegion, ulid } from "../run/lifecycle.js";
 import type { AuthorityCommand } from "./args.js";
 import { SEP } from "./bundle.js";
 import { publicationSdkReleaseObjects, publicationSdkRuns, publicationSdkSources } from "./publication-reader.js";
 import { readRefusalOf } from "./read-refusal.js";
+import { formatStop } from "./stop-format.js";
 import type { CommandContext, CommandHandler, CommandResult, ReadContext } from "./types.js";
-import { exportUnfetchedLine, HUB_DENIED, type LedgerRefusalCall, ledgerRefusalNote } from "./words.js";
+import {
+  type ComparedSource,
+  EXPECTED_WORDS,
+  EXPORT_REFUSAL_WORDS,
+  EXPORT_WORDS,
+  exportUnfetchedLine,
+  FILE_PROOF_WORDS,
+  HUB_DENIED,
+  type LedgerRefusalCall,
+  ledgerRefusalNote,
+  RECEIPT_REFUSAL_WORDS,
+} from "./words.js";
 
 // The snapshot a fold is reproduced from lives in a package-free module, so the setup tree's Defend undo can judge
 // anchors the way this CLI does; re-exported here for every importer of this module.
@@ -90,6 +116,9 @@ export { HUB_DENIED } from "./words.js";
 export const AUTHORITY_CLI_DEADLINE_MS = 30_000;
 /** What an export file names itself. */
 export const EXPORT_KIND = "wardensec.authority.export.v1";
+const RELEASE_EXPORT_KIND = "wardensec.authority.export.v2";
+const isExportKind = (kind: Json | undefined) => kind === EXPORT_KIND || kind === RELEASE_EXPORT_KIND;
+const SHARE_KIND = "wardensec.authority.share.v1";
 /** 128 MiB of record bytes, base64, and the listing around them. */
 export const MAX_EXPORT_BYTES = 192 * 1024 * 1024;
 export { NOTARY_ALIAS, NOTARY_DEADLINE_MS, NOTARY_FUNCTION, type NotaryInvoke } from "../notary/invoke.js";
@@ -112,6 +141,8 @@ export interface LedgerAccess {
   readonly publicationRuns?: (signal: AbortSignal) => ReturnType<typeof publicationSdkRuns>;
   /** The release this caller runs, when it was told; unknown otherwise. */
   readonly release?: RunningRelease;
+  /** The release bucket name validated for this install, when available. */
+  readonly releaseBucket?: string;
   /** The release bucket with this caller's session: the trust facts the fold judges releases by. */
   readonly releaseObjects?: (signal: AbortSignal, observation?: ObservationScope) => ReleaseObjects;
   /** Objects already read from the release bucket, kept by a caller that reads the ledger again and again. */
@@ -130,6 +161,10 @@ export interface AuthorityCliDeps {
   readonly invoke?: (env: NodeJS.ProcessEnv, log: ObsLog) => Promise<NotaryInvoke>;
   readonly clock?: () => FoldClock;
   readonly deadlineMs?: number;
+  /** Whether stdout is a person's terminal, where a private file is not printed. */
+  readonly stdoutIsTerminal?: () => boolean;
+  /** The largest export written and read. */
+  readonly maxExportBytes?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -237,10 +272,27 @@ function objectOut(o: HubVersion | MailboxObject, deleteMarker: boolean): Export
   };
 }
 
+// The release files the records are judged by, only when a fold without them answers differently: every other export
+// stays the bytes an earlier release reads.
+function releaseOut(s: LedgerSnapshot): Record<string, Json> {
+  if (s.release === undefined) return {};
+  const input = { ...s.input, checkpoint: null };
+  const bare = foldEvidence({ ...input, trust: { models: [] } }, s.now);
+  if (evidenceOf(bare).length === 0 && stateSha256(bare) === stateSha256(foldEvidence(input, s.now))) return {};
+  const { running, objects } = s.release;
+  return {
+    trust: {
+      release: { release_sha256: running.release_sha256, kernel_sha256: running.kernel_sha256 },
+      objects: Object.fromEntries([...objects].map(([key, bytes]) => [key, Buffer.from(bytes).toString("base64")])),
+    },
+  };
+}
+
 function exportBody(s: LedgerSnapshot): Record<string, Json> {
   const i = s.input;
+  const release = releaseOut(s);
   return {
-    kind: EXPORT_KIND,
+    kind: release.trust === undefined ? EXPORT_KIND : RELEASE_EXPORT_KIND,
     bucket: { name: i.bucket.name, generation: i.bucket.generation },
     sts_account_id: i.sts_account_id,
     // the A17 readback record is a fold input (it makes a genesis Defend choice effective); dropping it would refold
@@ -258,13 +310,15 @@ function exportBody(s: LedgerSnapshot): Record<string, Json> {
     // the run facts are a fold input (a solo quiet's first-week lock); an export without them would refold stricter.
     // Present only when the read had them, so an export without facts is the bytes it always was.
     ...(i.run_facts === undefined || i.run_facts === null ? {} : { run_facts: i.run_facts as unknown as Json }),
+    ...release,
   };
 }
 
+const sealExport = (body: Record<string, Json>): string => `${canon({ ...body, sha256: sha256Hex(canon(body)) })}\n`;
+
 /** Canonical JSON with a sha256 over everything else, so a damaged or edited file is refused, not folded. */
 export function encodeExport(s: LedgerSnapshot): string {
-  const body = exportBody(s);
-  return `${canon({ ...body, sha256: sha256Hex(canon(body)) })}\n`;
+  return sealExport(exportBody(s));
 }
 
 type Obj = { readonly [key: string]: Json };
@@ -287,6 +341,29 @@ const EXPORT_KEYS = [
   "mailbox",
   "sha256",
 ] as const;
+/** Fields an export carries only when its read had them. */
+const OPTIONAL_EXPORT_KEYS = ["run_facts", "trust"] as const;
+const isBase64 = (v: Json | undefined): v is string => isStr(v) && v.length % 4 === 0 && BASE64.test(v);
+
+/** The carried release and its files, as claimed: `foldExport` checks every one before a verdict rests on it. */
+function releaseIn(v: Json): NonNullable<LedgerSnapshot["release"]> | null {
+  if (!isObj(v) || !keysAre(v, ["release", "objects"])) return null;
+  const { release, objects } = v;
+  if (!isObj(release) || !keysAre(release, ["release_sha256", "kernel_sha256"]) || !isObj(objects)) return null;
+  const { release_sha256, kernel_sha256 } = release;
+  if (!isStr(release_sha256) || !SHA256_HEX.test(release_sha256)) return null;
+  if (!isStr(kernel_sha256) || !SHA256_HEX.test(kernel_sha256)) return null;
+  const entries = Object.entries(objects);
+  if (entries.length > MAX_RECORDED) return null;
+  const held = new Map<string, Uint8Array>();
+  for (const [key, text] of entries) {
+    if (!RELEASE_OBJECT_KEY.test(key) || !isBase64(text)) return null;
+    const bytes = new Uint8Array(Buffer.from(text, "base64"));
+    if (bytes.length > MAX_OBJECT_BYTES) return null;
+    held.set(key, bytes);
+  }
+  return { running: { release_sha256, kernel_sha256 }, objects: held };
+}
 
 function objectIn(v: Json | undefined, hub: boolean): HubVersion | null {
   if (!isObj(v) || !keysAre(v, OBJECT_KEYS)) return null;
@@ -295,7 +372,7 @@ function objectIn(v: Json | undefined, hub: boolean): HubVersion | null {
     return null;
   }
   if (typeof delete_marker !== "boolean" || (!hub && delete_marker)) return null;
-  if (bytes !== null && (!isStr(bytes) || bytes.length % 4 !== 0 || !BASE64.test(bytes))) return null;
+  if (bytes !== null && !isBase64(bytes)) return null;
   return {
     key,
     version_id,
@@ -324,7 +401,10 @@ const commitmentIn = (v: Json | undefined): v is string | null => v === null || 
 
 const AUTHORITY_BUCKET = /^wardensec-authority-\d{12}-[a-z0-9-]{1,32}-g(\d{2})$/;
 
-/** An export file back to what its fold read, or null for anything that is not exactly one. */
+/**
+ * An export file back to what its fold read, or null for anything that is not exactly one. Release files it carries
+ * are returned beside the input, unread: `withReleaseFacts` turns them into the fold's trust.
+ */
 export function decodeExport(bytes: Uint8Array): LedgerSnapshot | null {
   let text: string;
   try {
@@ -334,11 +414,12 @@ export function decodeExport(bytes: Uint8Array): LedgerSnapshot | null {
   }
   const parsed = parseStrict(text.endsWith("\n") ? text.slice(0, -1) : text);
   if (!parsed.ok || !isObj(parsed.value)) return null;
-  if (!keysAre(parsed.value, EXPORT_KEYS) && !keysAre(parsed.value, [...EXPORT_KEYS, "run_facts"])) return null;
   const v = parsed.value;
+  if (!keysAre(v, [...EXPORT_KEYS, ...OPTIONAL_EXPORT_KEYS.filter((k) => Object.hasOwn(v, k))])) return null;
   const { sha256, ...rest } = v;
   if (!isStr(sha256) || !SHA256_HEX.test(sha256) || sha256Hex(canon(rest)) !== sha256) return null;
-  if (v.kind !== EXPORT_KIND || typeof v.capped !== "boolean" || !isCount(v.aws_answers)) return null;
+  if (v.kind !== (v.trust === undefined ? EXPORT_KIND : RELEASE_EXPORT_KIND)) return null;
+  if (typeof v.capped !== "boolean" || !isCount(v.aws_answers)) return null;
   const b = v.bucket;
   if (!isObj(b) || !keysAre(b, ["name", "generation"]) || !isStr(b.name) || !isCount(b.generation)) return null;
   // The name is printed and names the fold's bucket: only an authority bucket, of the generation it claims.
@@ -357,6 +438,8 @@ export function decodeExport(bytes: Uint8Array): LedgerSnapshot | null {
   if (hub === "bad" || mailbox === "bad") return null;
   const runFacts = v.run_facts === undefined ? null : checkRunFacts(v.run_facts);
   if (v.run_facts !== undefined && runFacts === null) return null;
+  const release = v.trust === undefined ? undefined : releaseIn(v.trust);
+  if (release === null) return null;
   const input: FoldInput = {
     hub,
     mailbox: mailbox === null ? null : mailbox.map(({ delete_marker: _, ...m }) => m),
@@ -368,7 +451,95 @@ export function decodeExport(bytes: Uint8Array): LedgerSnapshot | null {
     ...(v.capped ? { capped: true } : {}),
     ...(runFacts === null ? {} : { run_facts: runFacts }),
   };
-  return { input, now: { early: t.early, late: t.late }, aws_answers: v.aws_answers };
+  return {
+    input,
+    now: { early: t.early, late: t.late },
+    aws_answers: v.aws_answers,
+    ...(release === undefined ? {} : { release }),
+  };
+}
+
+/**
+ * Release facts for a reader that was told which release an install runs. A release this build archives is not this
+ * build (its hash would have to contain itself), so its facts come from the archive and never from this build's files.
+ */
+export function readerTrust(trust: FoldTrust): FoldTrust {
+  if (trust.release === undefined || archivedRelease(trust.release.release_sha256) === null) return trust;
+  const { release: _, ...facts } = trust;
+  return facts;
+}
+
+/**
+ * A decoded export with the trust its carried release files prove, and what those files leave unread. Null when they
+ * are not the release the file claims: `release.txt` names the kernel. The fold takes each file by a hash: a derived
+ * manifest, a rule pack and params.json by the one a signed body names, or `release.txt` names for a signed release.
+ */
+export async function withReleaseFacts(
+  snap: LedgerSnapshot,
+): Promise<{ readonly snap: LedgerSnapshot; readonly gaps: readonly EvidenceGap[] } | null> {
+  if (snap.release === undefined) return { snap, gaps: [] };
+  const { running, objects } = snap.release;
+  if (recordedKernelDiffers(objects, running)) return null;
+  const { trust, report } = await readTrustFacts(
+    replayReleaseObjects(objects),
+    running,
+    undefined,
+    releasesNamed(snap.input),
+  );
+  const gaps = [...(report.gaps ?? [])];
+  // Every release.json names its guards, and no signature covers its own bytes: one without them was swapped in.
+  if (gaps.length === 0 && report.guards === "absent")
+    gaps.push(evidenceGap("guard manifest", `stock/${running.release_sha256}.txt`));
+  return { snap: { ...snap, input: { ...snap.input, trust: readerTrust(trust) } }, gaps };
+}
+
+/** Whether a record the fold verified adopts the release: genesis, or a `release.adopt` its quorum signed. */
+const adopts = (state: FoldState, release: string): boolean =>
+  state.install_records.adoptions.some((a) => a.release_sha256 === release);
+
+/**
+ * A decoded export, folded. Null when it names a release the files or the verified records do not bear out. Judged on
+ * the fold and not on `releasesNamed`, which also lists records nobody signed.
+ */
+async function foldExport(snap: LedgerSnapshot): Promise<Folded | null> {
+  const read = await withReleaseFacts(snap);
+  if (read === null) return null;
+  const f = foldSnapshot(read.snap, read.gaps);
+  // A degraded fold is never clean, and may not have reached the record that adopts the release.
+  if (snap.release === undefined || f.state.degraded !== null) return f;
+  return adopts(f.state, snap.release.running.release_sha256) ? f : null;
+}
+
+const fitsExport = (text: string, max: number): boolean => Buffer.byteLength(text, "utf8") <= max;
+const maxExportOf = (deps: AuthorityCliDeps): number => deps.maxExportBytes ?? MAX_EXPORT_BYTES;
+
+// A person who saves a file finds out now, not when an auditor opens it, if it does not hold what its fold needs.
+async function readsBack(text: string, state: FoldState, max: number): Promise<boolean> {
+  const snap = fitsExport(text, max) ? decodeExport(Buffer.from(text)) : null;
+  const read = snap === null ? null : await foldExport(snap);
+  return read !== null && stateSha256(read.state) === stateSha256(state);
+}
+
+// The command's stop prints this sentence on stderr, once.
+function refuseExport(why: string): never {
+  throw new WardenError("EXPORT_INVALID", ExitCode.FAILED, why);
+}
+
+/** Why `decodeExport` refused a file, in one sentence. */
+export function explainExport(bytes: Uint8Array): string {
+  const doc = documentIn(bytes);
+  if (doc === null) return EXPORT_REFUSAL_WORDS.notAnExport;
+  if (doc.kind === SHARE_KIND) return EXPORT_REFUSAL_WORDS.receipt;
+  if (!isExportKind(doc.kind)) return EXPORT_REFUSAL_WORDS.notAnExport;
+  const { sha256, ...rest } = doc;
+  if (sha256 !== sha256Hex(canon(rest))) return EXPORT_REFUSAL_WORDS.changed;
+  const known: ReadonlySet<string> = new Set([...EXPORT_KEYS, ...OPTIONAL_EXPORT_KEYS]);
+  return Object.keys(doc).some((k) => !known.has(k)) ? EXPORT_REFUSAL_WORDS.newer : EXPORT_REFUSAL_WORDS.changed;
+}
+
+function documentIn(bytes: Uint8Array): Obj | null {
+  const parsed = parseStrict(Buffer.from(bytes).toString("utf8").trimEnd());
+  return parsed.ok && isObj(parsed.value) ? parsed.value : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -419,7 +590,8 @@ export async function openLedger(
     });
     const { s3, iam, logs } = scope ? await scope.step("client construction", createReaders) : createReaders();
     const runLedger = { logs, group: config.config.ledger.log_group };
-    const running = releaseFromEnv(env);
+    const fromEnv = releaseFromEnv(env);
+    const running = fromEnv.release === undefined ? (config.readerRelease ?? fromEnv) : fromEnv;
     const releaseBucket = running.bucket;
     return {
       account,
@@ -439,6 +611,7 @@ export async function openLedger(
       ...(releaseBucket === null
         ? {}
         : {
+            releaseBucket,
             releaseObjects: (readSignal, observation) =>
               observation
                 ? publicationSdkReleaseObjects(s3, releaseBucket, account, readSignal, observation)
@@ -501,6 +674,20 @@ function callStillFailed(
     case "kms:Decrypt":
       return report.run_facts === "unread";
   }
+}
+
+/** `objects`, with each call AWS denied this session added to `denied`. */
+function noteDenied(objects: ReleaseObjects, denied: Set<string>): ReleaseObjects {
+  const note = <T>(action: string, work: Promise<T>): Promise<T> =>
+    work.catch((e: unknown) => {
+      if (readRefusalOf(e) === "denied") denied.add(action);
+      throw e;
+    });
+  const list = objects.list?.bind(objects);
+  return {
+    get: (key) => note("s3:GetObject", objects.get(key)),
+    ...(list === undefined ? {} : { list: (prefix: string) => note("s3:ListBucket", list(prefix)) }),
+  };
 }
 
 /** Reads this install's ledger with the caller's session and the CLI's deadline. */
@@ -613,7 +800,14 @@ async function readLedgerWith(
     const detach = sources.watch?.(clock) ?? (() => undefined);
     const work = async () => {
       const makeRelease = () => access.releaseObjects?.(signal, scope) ?? null;
-      const objects = scope ? await scope.step("client construction", makeRelease) : makeRelease();
+      const bucketObjects = scope ? await scope.step("client construction", makeRelease) : makeRelease();
+      const denied = new Set<string>();
+      const watched = bucketObjects === null || scope ? bucketObjects : noteDenied(bucketObjects, denied);
+      // A cached object is not asked for again, so a recording beside a cache would not be whole.
+      const recorded =
+        watched === null || scope || access.releaseCache !== undefined ? null : recordReleaseObjects(watched);
+      releaseFiles = recorded?.held;
+      const objects = recorded?.objects ?? watched;
       const list = objects?.list?.bind(objects);
       const scopedObjects: ReleaseObjects | null =
         scope && objects
@@ -649,9 +843,14 @@ async function readLedgerWith(
         ...(scope || notedRuns === undefined ? {} : { runLogGroup: notedRuns.logGroup }),
       });
       if (!scope) {
-        const [t, r] = await Promise.all([release, authority]);
-        gaps = [...(t.report.gaps ?? []), ...(r.report.evidence_gaps ?? [])];
-        return { ...r, input: { ...r.input, trust: t.trust } };
+        const [t, listed] = await Promise.all([release, authority]);
+        const r = settleRunHistory(listed);
+        const unread = needsReleaseFacts(r.input) ? (t.report.gaps ?? []) : [];
+        gaps = [...unread, ...(r.report.evidence_gaps ?? [])];
+        if (unread.length > 0 && denied.size > 0) {
+          releaseDenied = { bucket: access.releaseBucket ?? null, actions: [...denied].sort() };
+        }
+        return { ...r, input: { ...r.input, trust: readerTrust(t.trust) } };
       }
       const runs = access.publicationRuns;
       const [t, r, facts] = await Promise.allSettled([
@@ -660,23 +859,28 @@ async function readLedgerWith(
         runs ? readRunFactsJoined(runs, config.config.instance_id, scope) : Promise.resolve(null),
       ]);
       scope.check();
+      const judged = r.status !== "fulfilled" || needsReleaseFacts(r.value.input);
       if (
         t.status !== "fulfilled" ||
-        t.value.report.capped ||
-        t.value.report.unread > 0 ||
-        (t.value.report.gaps?.length ?? 0) > 0
+        (judged && (t.value.report.capped || t.value.report.unread > 0 || (t.value.report.gaps?.length ?? 0) > 0))
       )
         throw new Error(PUBLICATION_WORDS.releaseEvidenceUnread);
       if (r.status !== "fulfilled") throw new Error(PUBLICATION_WORDS.signedRecordsUnread);
       if (facts.status !== "fulfilled") throw new Error(PUBLICATION_WORDS.historyUnread);
-      gaps = [...(t.value.report.gaps ?? []), ...(r.value.report.evidence_gaps ?? [])];
+      gaps = r.value.report.evidence_gaps ?? [];
       return {
         ...r.value,
-        input: { ...r.value.input, trust: t.value.trust, ...(facts.value ? { run_facts: facts.value } : {}) },
+        input: {
+          ...r.value.input,
+          trust: readerTrust(t.value.trust),
+          ...(facts.value ? { run_facts: facts.value } : {}),
+        },
       };
     };
     let read: Awaited<ReturnType<typeof readAuthority>> | null;
     let gaps: readonly EvidenceGap[] = [];
+    let releaseFiles: ReadonlyMap<string, Uint8Array> | undefined;
+    let releaseDenied: { readonly bucket: string | null; readonly actions: readonly string[] } | undefined;
     try {
       read = scope
         ? await work()
@@ -725,6 +929,10 @@ async function readLedgerWith(
       ...(hubUnfetchedCode === undefined ? {} : { hubUnfetchedCode }),
       ...(mailboxUnfetchedCode === undefined ? {} : { mailboxUnfetchedCode }),
       ...(unfetched.length === 0 ? {} : { unfetched }),
+      ...(releaseDenied === undefined ? {} : { releaseDenied }),
+      ...(access.release === undefined || releaseFiles === undefined
+        ? {}
+        : { release: { running: access.release, objects: releaseFiles } }),
       now: t.now,
       aws_answers: t.aws_answers,
       state: watch ? watchWithState(state, watch) : state,
@@ -740,11 +948,10 @@ async function readLedgerWith(
 /** The fold a command works on: an export file's, or a fresh read's. */
 export async function foldFor(ctx: ReadContext, deps: AuthorityCliDeps, from?: string): Promise<Folded> {
   if (from === undefined) return await readLedger(ctx, deps);
-  const snap = decodeExport(readOrFail(from, MAX_EXPORT_BYTES, "--from"));
-  if (snap === null) {
-    throw new WardenError("EXPORT_INVALID", ExitCode.FAILED, "--from: not an authority export, or it was altered");
-  }
-  return foldSnapshot(snap);
+  const bytes = readOrFail(from, maxExportOf(deps), "--from");
+  const snap = decodeExport(bytes);
+  if (snap === null) return refuseExport(explainExport(bytes));
+  return (await foldExport(snap)) ?? refuseExport(EXPORT_REFUSAL_WORDS.release);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -756,17 +963,17 @@ const LOUD: ReadonlySet<string> = new Set(["critical", "high"]);
 // never part of the ledger's verdict, since an auditor's newer or older CLI says nothing about the records.
 const FOLDER_ALARMS: ReadonlySet<string> = new Set(["RELEASE_NOT_ADOPTED"]);
 
+/** The fold's closed cause beside its kind, when it says more (`unread: hub_unread`). */
+function degradedWhy(state: FoldState): string {
+  const cause = state.degraded_cause ?? null;
+  return cause === null || cause === state.degraded ? String(state.degraded) : `${state.degraded}: ${cause}`;
+}
+
 /** A fold an auditor can call clean: folded, not degraded, no stray, no tampering, no critical or high alarm. */
 export function verdictOf(state: FoldState): { readonly clean: boolean; readonly why: readonly string[] } {
   const why: string[] = [];
   if (state.status === "awaiting_genesis" && state.degraded === null) why.push("awaiting the first signature");
-  if (state.degraded !== null) {
-    // The fold's closed cause beside its kind, when it says more (`unread: hub_unread`, `genesis_mismatch: commitment_mismatch`).
-    const cause = state.degraded_cause ?? null;
-    why.push(
-      `degraded (${cause === null || cause === state.degraded ? state.degraded : `${state.degraded}: ${cause}`})`,
-    );
-  }
+  if (state.degraded !== null) why.push(`degraded (${degradedWhy(state)})`);
   if (state.strays.length > 0) why.push(`${state.strays.length} stray`);
   if (state.tampered.length > 0) why.push(`${state.tampered.length} tampered`);
   const loud = state.alarms.filter((a) => LOUD.has(a.severity) && !FOLDER_ALARMS.has(a.code)).length;
@@ -784,7 +991,74 @@ export function unreadWhy(f: Folded, part: "hub" | "mailbox"): string {
   return "other";
 }
 
-export function renderVerify(f: Folded): string[] {
+/** Everything the read behind an export missed, each with its reason. Any one of them fails the command. */
+export function exportProblems(f: Folded): string[] {
+  const { report, state } = f;
+  const problems: string[] = [];
+  if (report === null) problems.push(EXPORT_WORDS.noAnswer);
+  for (const part of report?.unread ?? []) {
+    const code = report?.unread_codes?.find((c) => c.part === part)?.code;
+    const why = part === "hub" || part === "mailbox" ? unreadWhy(f, part) : (code ?? "other");
+    problems.push(EXPORT_WORDS.partUnread(part, why));
+  }
+  if ((report?.capped ?? null) !== null) problems.push(EXPORT_WORDS.capped);
+  if (report?.run_facts === "unread") problems.push(EXPORT_WORDS.historyUnread);
+  if (f.releaseDenied !== undefined) {
+    problems.push(EXPORT_WORDS.releaseDenied(f.releaseDenied.actions, f.releaseDenied.bucket));
+  }
+  if (state.degraded !== null)
+    problems.push(EXPORT_WORDS.degraded(degradedWhy(state)), ...evidenceOf(state).map(evidenceLine));
+  problems.push(...(f.refusedCalls ?? []).map(ledgerRefusalNote));
+  return problems;
+}
+
+// What the file says of itself, in full, for a person who holds the same values from somewhere else.
+function fileProofLines(f: Folded): string[] {
+  const { install, head } = f.state;
+  if (f.input.hub === null && evidenceOf(f.state).length === 0) return [FILE_PROOF_WORDS.noRecords];
+  if (install === null || head === null) return [];
+  return [
+    FILE_PROOF_WORDS.fingerprint(sealOf(install.genesis_hash), install.genesis_hash),
+    FILE_PROOF_WORDS.head(head.seq, head.hash),
+    FILE_PROOF_WORDS.compare,
+  ];
+}
+
+/** Holds the fold against values a person received separately. */
+export function compareExpected(
+  state: FoldState,
+  expected: {
+    readonly expect_fingerprint?: string;
+    readonly expect_head?: { readonly seq: number; readonly hash: string };
+  },
+  source: ComparedSource,
+): { readonly ok: boolean; readonly lines: readonly string[] } {
+  const lines: string[] = [];
+  let ok = true;
+  const miss = (line: string): void => {
+    ok = false;
+    lines.push(line);
+  };
+  const { expect_fingerprint: fingerprint, expect_head: want } = expected;
+  if (fingerprint !== undefined) {
+    const hash = state.install?.genesis_hash;
+    const words = hash === undefined ? "" : sealOf(hash).replaceAll(" ", "-");
+    if (hash === undefined) miss(EXPECTED_WORDS.noFingerprint(source));
+    else if (fingerprint === hash || fingerprint === words) lines.push(EXPECTED_WORDS.fingerprintMatches);
+    else miss(EXPECTED_WORDS.fingerprintDiffers(fingerprint, words, hash));
+  }
+  if (want !== undefined) {
+    const { head, chain } = state;
+    if (head === null) miss(EXPECTED_WORDS.noHead(source));
+    else if (head.seq < want.seq) miss(EXPECTED_WORDS.headShort(source, head.seq, want.seq));
+    else if (chain.get(want.seq) !== want.hash) miss(EXPECTED_WORDS.headDiffers(source));
+    else lines.push(head.seq === want.seq ? EXPECTED_WORDS.headMatches : EXPECTED_WORDS.headExtends);
+  }
+  return { ok, lines };
+}
+
+/** `file`: the fold is a whole export's, so the report also says what that file proves. */
+export function renderVerify(f: Folded, file = false): string[] {
   const s = f.state;
   const watch = watchScopeOf(s);
   const lines: string[] = watch ? watchScopeWords(watch) : evidenceOf(s).map(evidenceLine);
@@ -804,6 +1078,7 @@ export function renderVerify(f: Folded): string[] {
       ? "head: unread"
       : `${s.degraded === null ? "head" : "last verified head"}: ${head}${SEP}epoch ${s.epoch}${SEP}state ${stateSha256(s)}`,
   );
+  if (file) lines.push(...fileProofLines(f));
   const hubWhy = unreadWhy(f, "hub");
   const hub = f.input.hub === null ? `unread (${hubWhy})` : String(f.input.hub.length);
   const mailbox = f.input.mailbox === null ? `unread (${unreadWhy(f, "mailbox")})` : String(f.input.mailbox.length);
@@ -815,6 +1090,9 @@ export function renderVerify(f: Folded): string[] {
     for (const call of refusedCalls) lines.push(`note: ${ledgerRefusalNote(call)}`);
   } else if (f.input.hub === null && hubWhy === "AccessDenied") {
     lines.push(`note: ${HUB_DENIED}`);
+  }
+  if (f.releaseDenied !== undefined) {
+    lines.push(`note: ${EXPORT_WORDS.releaseDenied(f.releaseDenied.actions, f.releaseDenied.bucket)}`);
   }
   for (const a of s.alarms) {
     const at = a.seq === undefined ? "" : ` at ${a.seq}`;
@@ -833,9 +1111,9 @@ export function renderVerify(f: Folded): string[] {
 
 const SAFE_DISPLAY = /^[\p{L}\p{N} .,'()-]{1,64}$/u;
 
-export function renderShow(f: Folded): string[] {
+export function renderShow(f: Folded, file = false): string[] {
   const s = f.state;
-  const lines = renderVerify(f);
+  const lines = renderVerify(f, file);
   for (const k of operatorsView(s)) {
     const display = SAFE_DISPLAY.test(k.display) ? fence(k.display) : "‹›";
     lines.push(`approver: ${k.keeper_id} ${display}${SEP}${k.state}${SEP}${k.can_sign ? "can sign" : "cannot sign"}`);
@@ -872,6 +1150,8 @@ export const SIGN_OFFLINE_REFUSALS = Object.freeze([
   "enrolment_kind",
   "not_in_release",
   "proof_not_test_run",
+  "return_waiting",
+  "return_blocked",
   "ledger_not_folded",
   "foreign_instance",
   "foreign_account",
@@ -912,9 +1192,46 @@ export interface CheckedBody {
   readonly header: BodyHeader;
   readonly keys: readonly KeeperCredential[];
   readonly install: NonNullable<FoldState["install"]>;
+  /** What the approver must know that this ledger alone does not show. */
+  readonly notes: readonly string[];
 }
 
-export function checkBody(state: FoldState, now: Now, raw: Buffer): CheckedBody {
+/** The release an adoption, or an approval of one, puts in force; null for any other body or one that names none. */
+function adoptedBy(text: string): NamedRelease | null {
+  const body = parseStrict(text);
+  if (!body.ok || !isObj(body.value)) return null;
+  const { kind, version, release_sha256, ref_body_c14n } = body.value;
+  if (kind === "approve" && isStr(ref_body_c14n)) return adoptedBy(ref_body_c14n);
+  return kind === "release.adopt" && isStr(version) && isStr(release_sha256) ? { version, release_sha256 } : null;
+}
+
+/** Whether a signed adoption in its wait goes back. One whose body this ledger does not hold counts as one. */
+function returnWaiting(state: FoldState, input: FoldInput): boolean {
+  const waiting = state.decisions.filter(
+    (d) => d.kind === "release.adopt" && (d.status === "pending" || d.status === "locked" || d.notice_held === true),
+  );
+  if (waiting.length === 0) return false;
+  const { hub, mailbox } = walkObjects(input.hub, input.mailbox, input.capped);
+  const texts = new Map([...hub, ...mailbox].map(({ record }) => [sha256Hex(record.body_c14n), record.body_c14n]));
+  return waiting.some((d) => {
+    const release = adoptedBy(texts.get(d.body_sha256) ?? "");
+    return release === null || returnsByLedger(state, release);
+  });
+}
+
+/**
+ * The console's judgment of a return, as far as the ledger says. The console stack and the release files are not in
+ * the ledger: the note names them, and the install service reads both before it hands over.
+ */
+function returnNotes(state: FoldState, input: FoldInput, kind: string, text: string): readonly string[] {
+  if (kind === "install.params" && returnWaiting(state, input)) refuse("return_waiting", VERSION_WORDS.return_waiting);
+  const release = adoptedBy(text);
+  if (release === null || !returnsByLedger(state, release)) return [];
+  if (settingsUnreadableByLedger(state, release)) refuse("return_blocked", VERSION_WORDS.return_blocked.settings);
+  return [VERSION_WORDS.return_offline];
+}
+
+export function checkBody(state: FoldState, now: Now, raw: Buffer, input: FoldInput): CheckedBody {
   let text = raw.toString("utf8");
   if (text.endsWith("\n")) text = text.slice(0, -1);
   if (!parseCanonical(text).ok) refuse("not_canonical", "the body is not the exact canonical text a key signs");
@@ -953,7 +1270,7 @@ export function checkBody(state: FoldState, now: Now, raw: Buffer): CheckedBody 
   const frozen = new Set(state.freezes.filter((f) => f.in_force).map((f) => f.credential_id));
   const keys = keeper.credentials.filter((c) => c.state === "live" && !frozen.has(c.credential_id));
   if (keys.length === 0) refuse("no_live_key", "the actor has no live key");
-  return { text, header: h, keys, install };
+  return { text, header: h, keys, install, notes: returnNotes(state, input, h.kind, text) };
 }
 
 /** The client data a key signs over for this body, byte for byte what the record will carry. */
@@ -983,6 +1300,7 @@ export function renderPrepare(c: CheckedBody): string[] {
     `client data: ${client.toString("base64url")}`,
     `client data hash: ${createHash("sha256").update(client).digest("base64")}`,
   ];
+  lines.push(...c.notes.map((note) => `note: ${note}`));
   for (const k of c.keys)
     lines.push(`key: ${k.credential_id}${SEP}${k.key_class}${SEP}spki ${short(k.spki_sha256, 16)}`);
   lines.push(
@@ -1113,7 +1431,14 @@ export function readAnswer(a: unknown): SubmitAnswer {
   return { outcome: "unrecognised" };
 }
 
-async function submit(bytes: Buffer, ctx: CommandContext, deps: AuthorityCliDeps, out: (l: string[]) => void) {
+/** `out` takes what was recorded; `fail` takes a refusal, so stdout never reads as a landed record. */
+async function submit(
+  bytes: Buffer,
+  ctx: CommandContext,
+  deps: AuthorityCliDeps,
+  out: (l: string[]) => void,
+  fail: (l: string[]) => void,
+) {
   const file = bytes.toString("utf8");
   // One trailing newline, as sign-offline and an editor write it, is not part of the record.
   const text = file.endsWith("\n") ? file.slice(0, -1) : file;
@@ -1163,7 +1488,7 @@ async function submit(bytes: Buffer, ctx: CommandContext, deps: AuthorityCliDeps
       ]);
       return ExitCode.OK;
     case "refused":
-      out([
+      fail([
         ...(answer.evidence ?? []).map(evidenceLine),
         answer.store_put === undefined
           ? `refused: ${answer.reason}`
@@ -1171,7 +1496,7 @@ async function submit(bytes: Buffer, ctx: CommandContext, deps: AuthorityCliDeps
       ]);
       return ExitCode.FAILED;
     case "unrecognised":
-      out([
+      fail([
         "refused: no answer the ledger writer gives (the call failed, or this role may not invoke it); nothing is known to have landed",
       ]);
       return ExitCode.FAILED;
@@ -1181,8 +1506,6 @@ async function submit(bytes: Buffer, ctx: CommandContext, deps: AuthorityCliDeps
 // ---------------------------------------------------------------------------------------------------------------
 //
 // The command
-
-const SHARE_KIND = "wardensec.authority.share.v1";
 
 // The release root identifies the reader. Only an independently received digest authenticates this
 // receipt. A recipient with the private export can repeat the fold and compare the exact same bytes.
@@ -1212,7 +1535,7 @@ async function proofCommand(
       f.input.capped ||
       f.skewed
     )
-      throw new WardenError("EXPORT_INVALID", ExitCode.FAILED, SHARE_WORDS.incomplete);
+      refuseExport(SHARE_WORDS.incomplete);
     const text = canon({
       kind: SHARE_KIND,
       root: BUILT_IN_ROOT_SHA256,
@@ -1222,22 +1545,24 @@ async function proofCommand(
     writeNew(command.out, text, "--share");
     out([SHARE_WORDS.redacted, SHARE_WORDS.send(sha256Hex(text))]);
   } else {
-    const bytes = readOrFail(command.from, 1024, "--from");
-    const parsed = parseStrict(bytes.toString("utf8"));
-    const doc = parsed.ok ? parsed.value : null;
+    // Read whole, so a private export given by mistake is named as one.
+    const bytes = readOrFail(command.from, maxExportOf(deps), "--from");
+    const doc = documentIn(bytes);
+    if (isExportKind(doc?.kind)) refuseExport(RECEIPT_REFUSAL_WORDS.privateExport);
+    const digest = sha256Hex(bytes);
+    if (digest !== command.digest) refuseExport(RECEIPT_REFUSAL_WORDS.digest(digest, asciiEscape(command.digest)));
+    if (doc?.kind === SHARE_KIND && doc.root !== BUILT_IN_ROOT_SHA256) refuseExport(RECEIPT_REFUSAL_WORDS.root);
     if (
-      !isObj(doc) ||
+      doc === null ||
       !keysAre(doc, ["kind", "root", "head", "state"]) ||
       doc.kind !== SHARE_KIND ||
-      doc.root !== BUILT_IN_ROOT_SHA256 ||
       !isStr(doc.head) ||
       !SHA256_HEX.test(doc.head) ||
       !isStr(doc.state) ||
       !SHA256_HEX.test(doc.state) ||
-      !bytes.equals(Buffer.from(canon(doc))) ||
-      sha256Hex(bytes) !== command.digest
+      !bytes.equals(Buffer.from(canon(doc)))
     )
-      throw new WardenError("EXPORT_INVALID", ExitCode.FAILED, SHARE_WORDS.mismatch);
+      refuseExport(SHARE_WORDS.mismatch);
     out([SHARE_WORDS.matched]);
   }
   return { kind: "exit", code: ExitCode.OK };
@@ -1248,17 +1573,23 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
     const command = ctx.command as AuthorityCommand;
     if (command.name !== "authority") throw new UsageError("not a ledger command");
     const write = ctx.stdout ?? ownStdout;
-    const out = (lines: readonly string[]): void => {
-      if (lines.length > 0) write(`${lines.join("\n")}\n`);
-    };
+    const linesTo =
+      (to: (text: string) => void) =>
+      (lines: readonly string[]): void => {
+        if (lines.length > 0) to(`${lines.join("\n")}\n`);
+      };
+    const out = linesTo(write);
+    const fail = linesTo(ctx.stderr ?? ownStderr);
     switch (command.action) {
       case "share":
       case "check-share":
         return proofCommand(command, ctx, deps, out);
       case "verify": {
         const f = await foldFor(ctx, deps, command.from);
-        out(renderVerify(f));
-        return { kind: "exit", code: verdictOf(f.state).clean ? ExitCode.OK : ExitCode.FAILED };
+        const file = command.from !== undefined;
+        const expected = compareExpected(f.state, command, file ? "file" : "ledger");
+        out([...renderVerify(f, file), ...expected.lines]);
+        return { kind: "exit", code: verdictOf(f.state).clean && expected.ok ? ExitCode.OK : ExitCode.FAILED };
       }
       case "show": {
         const read = await foldFor(ctx, deps, command.from);
@@ -1270,7 +1601,7 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
                 ...(read.refusal === undefined ? {} : { refusal: read.refusal }),
                 ...(read.refusedCalls === undefined ? {} : { refusedCalls: read.refusedCalls }),
               };
-        out(renderShow(f));
+        out(renderShow(f, command.from !== undefined && command.at_ms === undefined));
         const failed =
           !verdictOf(f.state).clean ||
           read.state.degraded !== null ||
@@ -1285,6 +1616,12 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
         return { kind: "exit", code: failed ? ExitCode.FAILED : ExitCode.OK };
       }
       case "export": {
+        const terminal = deps.stdoutIsTerminal ?? (() => ownTerminalStdout().isTTY === true);
+        if (command.out === undefined && terminal()) {
+          const stop = formatStop({ code: "USAGE", cause: EXPORT_WORDS.terminal, next: EXPORT_WORDS.terminalNext });
+          fail(stop.lines);
+          return { kind: "exit", code: stop.exit };
+        }
         const f = await readLedger(ctx, deps);
         const unfetched = f.unfetched ?? [];
         if (unfetched.length > 0 || (f.report?.unfetched ?? 0) > 0 || f.state.degraded === "unfetchable") {
@@ -1295,35 +1632,46 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
                 `${asciiEscape(u.key)} (${asciiEscape(u.version_id)}${u.code === undefined || u.code === "other" ? "" : `: ${u.code}`})`,
             );
           const count = Math.max(unfetched.length, f.report?.unfetched ?? 1);
-          out([
+          fail([
             exportUnfetchedLine(count, shown, Math.max(0, unfetched.length - 8)),
             ...(f.refusedCalls ?? []).map((call) => `note: ${ledgerRefusalNote(call)}`),
           ]);
           return { kind: "exit", code: ExitCode.FAILED };
         }
-        const text = encodeExport(f);
-        if (command.out === undefined) write(text);
-        else {
-          writeNew(command.out, text, "--out");
-          out([`exported: ${f.input.hub?.length ?? 0} hub objects${SEP}sha256 ${sha256Hex(text)}`]);
+        const body = exportBody(f);
+        const text = sealExport(body);
+        const max = maxExportOf(deps);
+        if (!fitsExport(text, max)) {
+          fail([EXPORT_WORDS.tooLarge(MAX_EXPORT_BYTES / 1_048_576)]);
+          return { kind: "exit", code: ExitCode.FAILED };
         }
-        const failed =
-          f.state.degraded !== null ||
-          f.refusal !== undefined ||
-          f.report === null ||
-          f.report.unread.length > 0 ||
-          f.report.run_facts === "unread";
-        return { kind: "exit", code: failed ? ExitCode.FAILED : ExitCode.OK };
+        const notes = [EXPORT_WORDS.isPrivate, ...(body.trust === undefined ? [] : [EXPORT_WORDS.releaseFiles])];
+        if (command.out === undefined) {
+          write(text);
+          fail(notes);
+        } else {
+          writeNew(command.out, text, "--out");
+          out([`exported: ${f.input.hub?.length ?? 0} hub objects${SEP}sha256 ${sha256Hex(text)}`, ...notes]);
+        }
+        const problems = exportProblems(f);
+        if (body.trust !== undefined && !(await readsBack(text, f.state, max))) {
+          const known = f.release === undefined || f.state.degraded !== null;
+          const adopted = known || adopts(f.state, f.release.running.release_sha256);
+          problems.push(adopted ? EXPORT_WORDS.unchecked : EXPORT_WORDS.notAdopted);
+        }
+        if (problems.length === 0) return { kind: "exit", code: ExitCode.OK };
+        fail([EXPORT_WORDS.incomplete, ...problems.map((line) => `  ${line}`)]);
+        return { kind: "exit", code: ExitCode.FAILED };
       }
       case "sign-offline": {
         const raw = readOrFail(command.body, MAX_GENESIS_RECORD_BYTES, "sign-offline");
         const f = await foldFor(ctx, deps, command.from);
         const gaps = evidenceOf(f.state);
         if (gaps.length) {
-          out(gaps.map(evidenceLine));
+          fail(gaps.map(evidenceLine));
           return { kind: "exit", code: ExitCode.FAILED };
         }
-        const checked = checkBody(f.state, f.now, raw);
+        const checked = checkBody(f.state, f.now, raw, f.input);
         if (command.assemble === undefined) {
           out(renderPrepare(checked));
           return { kind: "exit", code: ExitCode.OK };
@@ -1343,11 +1691,16 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
       case "submit":
         return {
           kind: "exit",
-          code: await submit(readOrFail(command.record, MAX_GENESIS_RECORD_BYTES + 1, "submit"), ctx, deps, out),
+          code: await submit(readOrFail(command.record, MAX_GENESIS_RECORD_BYTES + 1, "submit"), ctx, deps, out, fail),
         };
       case "publication": {
         const { runPublication } = await import("./publication.js");
         const clock = deps.clock;
+        const hinted = (to: (lines: readonly string[]) => void) => (lines: readonly string[]) => {
+          const terminal = ownTerminalStdout();
+          const width = terminalWidth(terminal.isTTY ? terminal.columns : undefined);
+          to(lines.flatMap((line) => publicationHintLines(line, width) ?? [line]));
+        };
         return {
           kind: "exit",
           code: await runPublication(command.step, command.file, {
@@ -1358,12 +1711,10 @@ export function authorityCommandWith(deps: AuthorityCliDeps = {}): CommandHandle
                 const invoke = await (deps.invoke ?? notaryInvoker)(ctx.env ?? process.env, ctx.log);
                 return await invoke({ op: "read_publication", ref });
               }),
-            submit: (bytes) => submit(bytes, ctx, deps, out),
-            out: (lines) => {
-              const terminal = ownTerminalStdout();
-              const width = terminalWidth(terminal.isTTY ? terminal.columns : undefined);
-              out(lines.flatMap((line) => publicationHintLines(line, width) ?? [line]));
-            },
+            submit: (bytes) => submit(bytes, ctx, deps, out, fail),
+            out: hinted(out),
+            fail: hinted(fail),
+            record: (error) => ctx.log.fatal("process.unhandled", { error: errorInfo(error) }),
             ...(clock ? { clock: () => foldTime(clock()).now.early } : {}),
           }),
         };

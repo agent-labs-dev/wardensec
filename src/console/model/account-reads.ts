@@ -79,3 +79,20 @@ export async function ruleSummaryOf(
     return null;
   }
 }
+
+/** The records beside a board that its coverage counts, and whether one of them could not be read. */
+export async function coverageReadsOf(ctx: Pick<RequestContext, "deps">, board: DashboardInput) {
+  if (board.run.state === "FAILED") return { reads: {}, unread: false };
+  const { generation } = ctx.deps.config.config.authority;
+  const [accounts, rules] = await Promise.allSettled([
+    acceptedFullBoard(ctx, board, generation).then((accepted) => (accepted ? runAccountReads(ctx, board) : null)),
+    runRuleSummary(ctx, board),
+  ]);
+  return {
+    reads: {
+      accountReads: accounts.status === "fulfilled" ? accounts.value : null,
+      rules: rules.status === "fulfilled" ? rules.value : null,
+    },
+    unread: accounts.status === "rejected" || rules.status === "rejected",
+  };
+}

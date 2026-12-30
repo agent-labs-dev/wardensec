@@ -217,6 +217,43 @@ describe("the simulator's requests", () => {
   });
 });
 
+describe("a denial that rests on context the simulator was not given", () => {
+  const key = jewel(KEY, "signing_key");
+  const plan = planSimulation(role("a"), [key]);
+  const answer = (decision: string, missing_context: boolean) => [
+    { action: "kms:Sign", resource: KEY, decision, missing_context },
+  ];
+  const input = (decision: string, missing_context: boolean) => ({
+    principals: [{ arn: role("a") }],
+    jewels: [key],
+    answers: [outcomeOf(plan, { ok: true, decisions: answer(decision, missing_context), page_digests: ["d"] }, NOW)],
+    now: NOW,
+  });
+
+  it("is possible reach with the gap named, never a denial", () => {
+    expect(readPairs(plan, answer("implicitDeny", true))).toMatchObject({
+      pairs: [{ action: "kms:Sign", resource: KEY, decision: "possible" }],
+      missing_context: true,
+    });
+    expect(reachTests(input("implicitDeny", true))).toMatchObject({ tested: 1, denied: 0 });
+    expect(blastRadius(input("implicitDeny", true))).toMatchObject({
+      jewels: [{ certainty: "possible" }],
+      complete: false,
+      missing: expect.arrayContaining(["missing_context"]),
+    });
+  });
+
+  it("stays a denial when a policy denies outright, or when nothing was missing", () => {
+    for (const [decision, missing] of [
+      ["explicitDeny", true],
+      ["implicitDeny", false],
+    ] as const) {
+      expect(readPairs(plan, answer(decision, missing))).toMatchObject({ pairs: [], missing_context: false });
+      expect(reachTests(input(decision, missing))).toMatchObject({ tested: 1, denied: 1 });
+    }
+  });
+});
+
 describe("the daily uniform sweep", () => {
   const candidates = [
     { arn: ADMIN, tier: "admin" },

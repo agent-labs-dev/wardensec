@@ -34,10 +34,11 @@ import { bootstrapStackOps } from "./bootstrap/deployment.js";
 import { initialDeploymentPlan } from "./bootstrap/initial-plan.js";
 import type { ChangeRow } from "./changeset.js";
 import { doorStackOps } from "./doors.js";
-import { type ActOutcome, executeAct, existenceHint, isExpiredSession, outcomeLines, preparePlan } from "./execute.js";
+import { type ActOutcome, executeAct, existenceHint, isExpiredSession, preparePlan } from "./execute.js";
 import type { LocalStackOps } from "./gate-client.js";
 import { SetupHeldSession } from "./held-session.js";
 import { verifyJournal } from "./journal.js";
+import { outcomeLines } from "./outcome-lines.js";
 import { HELD_PLAN, planFor, planSha256 } from "./plan.js";
 import { recoverInstallerWindow } from "./recover-window.js";
 import { classifyExpiry } from "./session.js";
@@ -427,6 +428,13 @@ describe("before the operator can be shown a step summary", () => {
     };
   };
 
+  it("refuses to plan over a stuck update rollback and prints the command that finishes it", async () => {
+    const next = await prepare(script({ stacks: [stackAt("UPDATE_ROLLBACK_FAILED")] })).result;
+    expect(next.ok === false && next.lines.join("\n")).toContain(
+      `aws cloudformation continue-update-rollback --stack-name ${STACK_ID} --region ${REGION}`,
+    );
+  });
+
   it("before the first signature, hands a rolled-back first create to the install service, its stack bound into the plan hash", async () => {
     const rolled = (failedCreate?: "gate") => {
       const built = deps(script({ stacks: [stackAt("ROLLBACK_COMPLETE")] }));
@@ -729,6 +737,8 @@ describe("the step, end to end", () => {
       "planned",
       "approved",
       "submitted",
+      // prepared, then sending.
+      "stack_event",
       "stack_event",
       "executed",
       "verified",
@@ -962,6 +972,21 @@ describe("half-failure is enumerated, not lumped", () => {
     expect(said).toContain(`Certificate ${cert} is left from this attempt`);
     expect(said).toContain(`aws acm delete-certificate --certificate-arn ${cert} --region us-east-1`);
     expect(actions(driven)).not.toContain("DeleteCertificate");
+  });
+
+  it("never advises deleting a stack whose update AWS put back", async () => {
+    const said = (await drive({ stacks: [stackAt("CREATE_COMPLETE"), stackAt("UPDATE_ROLLBACK_COMPLETE")] })).out.join(
+      "\n",
+    );
+    expect(said).toContain("CloudFormation put the stack back to what it was before this step. Do not delete it.");
+    expect(said).not.toMatch(/delete-stack|cannot be reused/);
+  });
+
+  it("prints the command that finishes a stuck update rollback", async () => {
+    const command = `aws cloudformation continue-update-rollback --stack-name ${STACK_ID} --region ${REGION}`;
+    const driven = await drive({ stacks: [stackAt("CREATE_COMPLETE"), stackAt("UPDATE_ROLLBACK_FAILED")] });
+    expect(driven.out.join("\n")).toContain(command);
+    expect(driven.out.join("\n")).not.toContain("delete-stack");
   });
 
   it("reports an incomplete rollback and points to the stack events without deleting anything", async () => {

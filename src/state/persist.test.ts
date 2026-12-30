@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import type { DestinationStream } from "pino";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { renderRuns } from "../console/pages/runs.js";
@@ -55,6 +57,7 @@ import {
 import { canonicalJson } from "./chain.js";
 import { isStateError } from "./errors.js";
 import { Ledger } from "./ledger.js";
+import { selectBaseline } from "./manifest.js";
 import {
   appendHistory,
   checkRunObjects,
@@ -452,6 +455,33 @@ describe("persistRun", () => {
     expect(r.trace).toContain("post");
   });
 
+  it("fails the step on an index too large to read back, and leaves the version the next run reads in place", async () => {
+    const r = rig();
+    const store = new StateStore({
+      s3: r.bucket.client,
+      bucket: BUCKET,
+      instance_id: INSTANCE,
+      log: silentLog,
+      max_object_bytes: 256 * 1024,
+    });
+    const prior = { v: 1 as const, run_id: RUN_A, entries: {} };
+    const put = await store.putResolvedIndex(prior);
+    if (put.version_id === null) throw new Error("the fixture bucket names a version");
+    const bound = { key: put.key, version_id: put.version_id, sha256: put.sha256 };
+    const entries = Object.fromEntries(
+      Array.from({ length: 4_000 }, (_, i) => [sha256Hex(String(i)), "2026-09-08T06:00:00Z"]),
+    );
+    const out = await persistRun(
+      { store, ledger: r.ledger, log: silentLog },
+      r.plan({ resolved_index: { v: 1, run_id: RUN_B, entries }, trusted_prior: { resolved_index: bound } }),
+    );
+    expect(out.steps.resolved_index).toBe("FAILED");
+    expect(out.codes).toEqual(["STATE_WRITE_FAILED"]);
+    expect(out.degraded).toBe(true);
+    await expect(store.getResolvedIndex()).resolves.toEqual(prior);
+    expect((await store.getManifest(RUN_B))?.trusted_state?.resolved_index).toEqual(bound);
+  });
+
   it("records a failed post as FAILED_POST: post.json and the ledger carry the non-200 status for the dead-man", async () => {
     const r = rig();
     const out = await persistRun(
@@ -704,6 +734,8 @@ describe("write-once run objects", () => {
       "vulns/knowledge.json",
       // the matches still open after the last full run.
       "vulns/open.json",
+      // a full run's first match, made by a 5-minute check when the run itself could match nothing.
+      "vulns/first/*",
       // the case notices already delivered, so a state is mailed once whichever run first builds its case.
       "notify/case-notices.json",
       "notify/case-outbox.json",
@@ -769,6 +801,9 @@ describe("write-once run objects", () => {
       // the push step's delivery book.
       "delivery",
       "excludedIndex",
+      // a full run's first match and the knowledge it stands on.
+      "firstMatchKnowledge",
+      "firstMatchView",
       // the vulns step's knowledge state.
       "knowledgeState",
       "ledgerHead",
@@ -852,6 +887,254 @@ describe("write-once run objects", () => {
       expect(e, e.key).toEqual({ key: e.key, sha256: sha256Hex(stored), bytes: stored.byteLength, bucket: "state" });
     }
     expect(out.objects.map((e) => e.key)).toEqual(list.map((e) => e.key));
+  });
+
+  it("lists the run's board input only when asked to seal it, and only once it is stored", async () => {
+    const input = dashboardInput();
+    input.run = { ...input.run, run_id: RUN_B, instance_id: INSTANCE };
+    const key = stateKeys.dashboardRunInput(INSTANCE, RUN_B);
+    const persisted = async (seal_input?: boolean, fail = false) => {
+      const r = rig();
+      if (fail) r.bucket.failPut = (k) => (k === key ? new Error("SlowDown") : null);
+      const dashboard = { ...dashboardFor(RUN_B), input, ...(seal_input === undefined ? {} : { seal_input }) };
+      const out = await persistRun({ store: r.store, ledger: r.ledger, log: silentLog }, sealedPlan(r, { dashboard }));
+      return { r, out, entry: storedList(r).find((e) => e.key === key) };
+    };
+    const { r, out, entry } = await persisted(true);
+    const bytes = r.bucket.objects.get(key) ?? new Uint8Array();
+    expect(entry).toEqual({ key, sha256: sha256Hex(bytes), bytes: bytes.byteLength, bucket: "state" });
+    const record = out.ledger_record as RunLedgerRecord;
+    expect(record.rc?.objects_sha256).toBe(sha256Hex(out.objects_list));
+    expect((await checkRunObjects(r.store, record))?.problems).toEqual({});
+    // Written over later, it is named like any other sealed object.
+    r.bucket.objects.set(key, objectBytes("{}"));
+    expect((await checkRunObjects(r.store, record))?.problems).toEqual({ checksum: 1 });
+
+    expect((await persisted()).entry).toBeUndefined();
+    expect((await persisted(false)).entry).toBeUndefined();
+    const failed = await persisted(true, true);
+    expect(failed.out.steps.dashboard).toBe("FAILED");
+    expect(failed.entry).toBeUndefined();
+  });
+
+  describe("the board of a run whose report was refused", () => {
+    type Rig = ReturnType<typeof rig>;
+    const BOARD_KEY = stateKeys.dashboardRunInput(INSTANCE, RUN_B);
+    const failing = (part: string) => (r: Rig) => {
+      r.bucket.failPut = (key) => (key.includes(part) ? new Error("SlowDown") : null);
+    };
+    const conflict = () => Object.assign(new Error("lost"), { name: "PreconditionFailed" });
+    const planted = (key: string) => (r: Rig) => void r.bucket.objects.set(key, objectBytes("planted"));
+    const posting = (push_status: PostResult["push_status"]): Partial<PersistPlan> => ({
+      post: () => Promise.resolve({ push_status, attempts: 1, payloads: 0 }),
+    });
+
+    /** RUN_A is good. RUN_B lost its report, and persist asks to seal its board. */
+    async function refusedRun(fault?: (r: Rig) => void | Promise<void>, patch: Partial<PersistPlan> = {}) {
+      const r = rig();
+      r.bucket.putJson(stateKeys.manifest(INSTANCE, RUN_A), manifestFor(RUN_A));
+      const { known_good_candidates: _k, pack_inputs: _p, ...input } = dashboardInput();
+      const own = {
+        run_id: RUN_B,
+        instance_id: INSTANCE,
+        state: "DEGRADED",
+        layout: "failed",
+        degraded_by: [] as string[],
+      } as const;
+      const manifest = manifestFor(RUN_B, { state: "DEGRADED", prev_chain_hash: GENESIS_CHAIN_HASH });
+      const plan = r.plan({
+        manifest,
+        dashboard: { ...dashboardFor(RUN_B), input: { ...input, run: { ...input.run, ...own } }, seal_input: true },
+        ledgerRecord: (post, _at, objects) => {
+          const said = { state: "DEGRADED", push_status: post.push_status } as const;
+          return RunLedgerRecord.parse(
+            sealRun(ledgerFor(RUN_B, GENESIS_CHAIN_HASH, said, manifest.report_hash), objects, null),
+          );
+        },
+        ...patch,
+      });
+      await fault?.(r);
+      const out = await persistRun({ store: r.store, ledger: r.ledger, log: silentLog }, plan);
+      r.bucket.failPut = () => null;
+      const baseline = await selectBaseline(r.store, { recordFor: (id) => r.ledger.recordFor(id) });
+      return { r, out, baseline, listed: out.objects.some((o) => o.key === BOARD_KEY) };
+    }
+
+    it.each<[string, ((r: Rig) => void) | undefined, Partial<PersistPlan>, string[]]>([
+      ["nothing else failed", undefined, {}, []],
+      ["it had nothing to send", undefined, posting("NO_DIGEST"), ["FAILED_POST"]],
+      ["its counters were not written", failing("/obs/counters/"), {}, ["COUNTERS_WRITE_FAILED"]],
+      ["its telemetry was not written", failing(".telemetry.json.gz"), {}, ["TELEMETRY_WRITE_FAILED"]],
+      ["its agents' memory was not written", failing("/agent/memory/"), {}, ["AGENT_MEMORY_WRITE_FAILED"]],
+      ["its index page was not written", failing("/dashboard/index.html"), {}, ["DASHBOARD_WRITE_FAILED"]],
+    ])("is sealed, and the next run compares with it, when %s", async (_why, fault, patch, codes) => {
+      const { out, baseline, listed } = await refusedRun(fault, patch);
+      expect(out.codes).toEqual(codes);
+      expect(listed).toBe(true);
+      expect(baseline).toMatchObject({ run_id: RUN_B, partial: true, skipped: [] });
+    });
+
+    const refusedEarly = { key: stateKeys.checkpoint(INSTANCE, RUN_B), sha256: SHA_A, bytes: 1, refused: true };
+    it.each<[string, ((r: Rig) => void) | undefined, Partial<PersistPlan>, string[]]>([
+      ["evidence", failing("/evidence/"), {}, ["STATE_WRITE_FAILED"]],
+      ["aggregates", failing("/aggregates/"), {}, ["STATE_WRITE_FAILED"]],
+      ["snapshot", failing("/snapshots/"), {}, ["STATE_WRITE_FAILED"]],
+      ["findings", failing("/findings/"), {}, ["STATE_WRITE_FAILED"]],
+      ["resolved index", failing("/resolved/"), {}, ["STATE_WRITE_FAILED"]],
+      ["post record", failing(".post.json"), {}, ["STATE_WRITE_FAILED"]],
+      [
+        "evidence, with nothing to send",
+        failing("/evidence/"),
+        posting("NO_DIGEST"),
+        ["STATE_WRITE_FAILED", "FAILED_POST"],
+      ],
+      ["telemetry over other bytes", planted(stateKeys.telemetry(INSTANCE, RUN_B)), {}, ["STATE_OVERWRITE_REFUSED"]],
+      ["memory over other bytes", planted(stateKeys.agentMemory(INSTANCE, RUN_B)), {}, ["STATE_OVERWRITE_REFUSED"]],
+      ["an earlier step's object over other bytes", undefined, { early_objects: [refusedEarly] }, []],
+      ["post", undefined, posting("PUSH_FAILED"), ["FAILED_POST"]],
+    ])("is not sealed, and the next run compares with the run before, after a failed write: %s", async (...row) => {
+      const [, fault, patch, codes] = row;
+      const { r, out, baseline, listed } = await refusedRun(fault, patch);
+      expect(out.codes).toEqual(codes);
+      expect(out.steps).toMatchObject({ manifest: "DONE", dashboard: "DONE", objects: "DONE", ledger: "DONE" });
+      expect(r.bucket.objects.has(BOARD_KEY)).toBe(true);
+      expect(listed).toBe(false);
+      expect(storedList(r).map((o) => o.key)).not.toContain(BOARD_KEY);
+      expect(baseline.run_id).toBe(RUN_A);
+      expect(baseline.skipped).toEqual([{ run_id: RUN_B, reason: "state", state: "DEGRADED" }]);
+    });
+
+    it.each<["full" | "log", boolean]>([
+      ["full", true],
+      ["full", false],
+      ["log", true],
+    ])(
+      "is not sealed after a refusal its writer caught (%s store, held bytes readable: %s)",
+      async (profile, readable) => {
+        const { out, baseline, listed } = await refusedRun(async (r) => {
+          const store = profile === "full" ? r.store : r.store.withProfile(profile);
+          const key = stateKeys.ruleSummary(store.scope, RUN_B);
+          planted(key)(r);
+          if (!readable) r.bucket.failGet = (k) => (k === key ? new Error("SlowDown") : null);
+          await store.putBytesOnce(key, objectBytes("{}"), "application/json").catch(() => undefined);
+          expect(r.store.runWrites.unproven()).toEqual([key]);
+        });
+        expect(out.codes).toEqual([]);
+        expect(listed).toBe(false);
+        expect(baseline.run_id).toBe(RUN_A);
+      },
+    );
+
+    it("is sealed when an earlier write met its own bytes, or failed and then landed", async () => {
+      const { listed } = await refusedRun(async (r) => {
+        const key = stateKeys.ruleSummary(INSTANCE, RUN_B);
+        const put = () => r.store.putBytesOnce(key, objectBytes("{}"), "application/json");
+        r.bucket.failPut = () => new Error("SlowDown");
+        await expect(put()).rejects.toThrow();
+        expect(r.store.runWrites.unproven()).toEqual([key]);
+        r.bucket.failPut = () => null;
+        expect(await put()).toBe("written");
+        expect(await put()).toBe("idempotent");
+        expect(r.store.runWrites.unproven()).toEqual([]);
+      });
+      expect(listed).toBe(true);
+    });
+
+    it.each<[string, () => Error]>([
+      ["failed", () => new Error("SlowDown")],
+      ["met a key that then read back as empty", () => conflict()],
+    ])("is not sealed after an earlier run object %s and its writer went on", async (_why, fault) => {
+      const { out, baseline, listed } = await refusedRun(async (r) => {
+        const key = stateKeys.ruleSummary(INSTANCE, RUN_B);
+        r.bucket.failPut = fault;
+        await r.store.putBytesOnce(key, objectBytes("{}"), "application/json").catch(() => undefined);
+        r.bucket.failPut = () => null;
+        expect(r.store.runWrites.unproven()).toEqual([key]);
+      });
+      expect(out.codes).toEqual([]);
+      expect(listed).toBe(false);
+      expect(baseline.run_id).toBe(RUN_A);
+    });
+
+    it.each<[string, (r: Rig) => Promise<unknown>]>([
+      ["advisory knowledge", (r) => r.store.putJsonVersioned(z.unknown(), stateKeys.knowledgeState(INSTANCE), {})],
+      ["open matches", (r) => r.store.putVersionedJsonForMerge(z.unknown(), stateKeys.vulnsOpen(INSTANCE), {}, null)],
+    ])("is not sealed when the %s the next run reads could not be written", async (_what, write) => {
+      for (const error of [new Error("SlowDown"), conflict()]) {
+        const { out, listed } = await refusedRun(async (r) => {
+          r.bucket.failPut = () => error;
+          await write(r).catch(() => undefined);
+          r.bucket.failPut = () => null;
+        });
+        expect(out.codes).toEqual([]);
+        expect(listed).toBe(false);
+      }
+    });
+
+    // The board's own details are written beside it, so their answer can come after everything persist awaits.
+    it.each<[string, string, boolean]>([
+      ["other bytes", "planted", false],
+      ["its own bytes", "", true],
+    ])("waits for a slow readback of the board's details, which finds %s", async (_what, held, sealed) => {
+      const isDetail = (key: string) => key.includes("/dashboard/extras-v1/") && !key.endsWith(".outcome.json");
+      let slow = 0;
+      const { known_good_candidates: _k, ...input } = dashboardInput();
+      const { r, out, baseline, listed } = await refusedRun(
+        (rigged) => {
+          const { client } = rigged.bucket;
+          const send = client.send.bind(client) as (command: unknown, ...rest: unknown[]) => Promise<unknown>;
+          client.send = (async (command: { input: { Key?: string; Body?: Uint8Array } }, ...rest: unknown[]) => {
+            const key = command.input.Key ?? "";
+            if (command instanceof PutObjectCommand && isDetail(key) && !rigged.bucket.objects.has(key))
+              rigged.bucket.objects.set(key, held === "" ? (command.input.Body as Uint8Array) : objectBytes(held));
+            if (command instanceof GetObjectCommand && isDetail(key)) {
+              slow += 1;
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            return await send(command, ...rest);
+          }) as typeof client.send;
+        },
+        {
+          dashboard: {
+            ...dashboardFor(RUN_B),
+            input: {
+              ...input,
+              pack_inputs: [{ pack: "crypto-signing", kind: "kms.key", observed: 1 }],
+              run: {
+                ...input.run,
+                run_id: RUN_B,
+                instance_id: INSTANCE,
+                state: "DEGRADED",
+                layout: "failed",
+                degraded_by: [],
+              },
+            },
+            seal_input: true,
+          },
+        },
+      );
+      expect(slow).toBe(1);
+      expect(out.codes).toEqual([]);
+      expect(out.steps.dashboard).toBe("DONE");
+      expect(r.bucket.objects.has(BOARD_KEY)).toBe(true);
+      expect(listed).toBe(sealed);
+      expect(baseline.run_id).toBe(sealed ? RUN_B : RUN_A);
+    });
+
+    it("is not believed when the manifest, the list or the record that would seal it did not land", async () => {
+      const ledgerDown = (r: Rig) => {
+        r.group.failPut = new Error("SlowDown");
+      };
+      for (const [step, fault] of [
+        ["manifest", failing(".manifest.json")],
+        ["objects", failing(".objects.json")],
+        ["ledger", ledgerDown],
+      ] as const) {
+        const { out, baseline } = await refusedRun(fault);
+        expect(out.steps[step], step).toBe("FAILED");
+        expect(baseline.run_id, step).toBe(RUN_A);
+      }
+    });
   });
 
   it("lists every piece of evidence, each under its own key", async () => {

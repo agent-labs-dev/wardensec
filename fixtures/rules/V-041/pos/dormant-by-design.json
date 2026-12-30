@@ -374,8 +374,8 @@
       },
       {
         "eid": "e/pyYTpyNWSY6L",
-        "ahash": "e88577dd29a5604afa2b6e585aaed62de9b5b643bb0237f534c760579d6ee522",
-        "vhash": "5a20aaf7a9e3075197532198c84403bce17182dea90c4932c421d055c2718a58",
+        "ahash": "8b50ad2125bf94a81565dcfe0d360cc308a16e64e73429ccc6c018105d3d1c75",
+        "vhash": "b3b7261ee42c8557e03454c807d62caef6caa4d799c15cc2fb2b84f601fbc897",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -420,12 +420,11 @@
               "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
             }
           ],
-          "RolePolicyList": [],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-04-11T06:00:00.000Z",
             "Region": "us-east-1"
@@ -441,8 +440,8 @@
       },
       {
         "eid": "e/DVhPhsML3ozv",
-        "ahash": "afe8c4ec2a361c87d8b1aeb7aaa4e2b9da606ec1dc916aec016088adcc7121f2",
-        "vhash": "49b0219365f8f243be0f78ab51455f953affd050b8ee4cf2db7a763ff0548779",
+        "ahash": "2b0227e98237bbfaba4fa0568c24003ef00279aef4facae1cc1e5ef0d57ef8d8",
+        "vhash": "eb1bf30479829b9bb41a46d1bf994380d9dc2e8790cb286578876ef1e4871822",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -487,12 +486,11 @@
               "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
             }
           ],
-          "RolePolicyList": [],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-01T06:00:00.000Z",
             "Region": "us-east-1"
@@ -504,6 +502,62 @@
         },
         "fingerprints": {},
         "asset_class": "identity",
+        "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
+      },
+      {
+        "eid": "e/BctkK1ybPdur",
+        "ahash": "8509cdfbd106388b3f6ac6f00641fd50c567a96bcfb7ddf8bfe6c7b8084b0468",
+        "vhash": "2f9a8347241bd8e756a4535c55ebbb5dcb27317a2a518e3d59c4cbe69fdb02c6",
+        "kind": "iam.policy",
+        "source": {
+          "api": "iam:GetAccountAuthorizationDetails",
+          "account": "123456789012",
+          "region": "global",
+          "page": 1,
+          "response_sha256": "730073daab8636d5f5e093d0a775b0b52584c88db4a3c6963ed4fc1bc4b3ed3b",
+          "request": {}
+        },
+        "resource": {
+          "type": "AWS::IAM::Policy",
+          "stable_id_h": "587106020b85863b1ab1fc7a052abdba",
+          "handle": "res-52"
+        },
+        "observed_at": "2026-09-08T06:00:00Z",
+        "material": {
+          "Arn": "arn:aws:iam::aws:policy/AdministratorAccess",
+          "DefaultVersionId": "v1",
+          "AttachmentCount": 3,
+          "IsAttachable": true,
+          "CreateDate": "2025-01-01T00:00:00.000Z",
+          "UpdateDate": "2025-01-01T00:00:00.000Z",
+          "PolicyVersionList": [
+            {
+              "VersionId": "v1",
+              "IsDefaultVersion": true,
+              "CreateDate": "2025-01-01T00:00:00.000Z",
+              "Document": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Action": [
+                      "*"
+                    ],
+                    "Resource": [
+                      "*"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
+        "untrusted": {},
+        "fingerprints": {},
+        "asset_class": "none",
         "collector_run_id": "01J9Q3ZK2M7HX8ABCDEFGHJKMN"
       }
     ],
@@ -527,12 +581,12 @@
   "expect": {
     "findings": 2,
     "severities": {
-      "check=role_idle": "medium",
+      "check=role_idle_consumer_unknown": "medium",
       "check=dormant_by_design_used": "critical"
     },
     "facts": [
       {
-        "check": "role_idle",
+        "check": "role_idle_consumer_unknown",
         "dormant_by_design": true,
         "dormant_by_design_kind": "break_glass",
         "floor_without_allowlist": "high"

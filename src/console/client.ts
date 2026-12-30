@@ -1,7 +1,8 @@
 import { CASE_JS } from "./client-case.js";
 import { COMMAND_MENU_ROUTES, KEYBOARD_GO_MAP, KEYBOARD_SHEET_ROWS, KEYBOARD_TRUST_NOTE } from "./route-registry.js";
 import { FINDING_STATE_GLOSSARY } from "./words/glossary.js";
-import { ACCOUNT_STATUS_WORDS, CASE_STATUS_WORDS } from "./words/status.js";
+import { activeAttackWords, CASE_STATUS_WORDS } from "./words/status.js";
+import { footWords } from "./words/verdict.js";
 
 const PANEL_STATE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(FINDING_STATE_GLOSSARY).map(([k, v]) => [k, v.term]),
@@ -11,34 +12,54 @@ const PANEL_STATE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
 // corner cell over the row headings keeps its slot, so the labels after it stay over their own columns. Only the
 // table's own head and body rows count: a table drawn inside a cell labels its own cells with its own headings.
 export const TABLE_LABELS_JS = `(function (doc) {
-  var tables = doc.querySelectorAll('main table');
-  for (var t = 0; t < tables.length; t++) {
-    var table = tables[t];
-    var headRows = table.querySelectorAll(':scope > thead > tr');
-    if (headRows.length === 0) continue;
-    var heads = headRows[headRows.length - 1].children;
-    if (heads.length === 0) continue;
-    var rows = table.querySelectorAll(':scope > tbody > tr');
-    for (var r = 0; r < rows.length; r++) {
-      var cells = rows[r].children;
-      var column = 0;
-      for (var i = 0; i < cells.length; i++) {
-        var cell = cells[i];
-        var span = cell.colSpan || 1;
-        var head = heads[column];
-        column += span;
-        if (!head || span !== 1 || cell.tagName !== 'TD' || cell.hasAttribute('data-label')) continue;
-        var label = (head.textContent || '').trim();
-        if (label !== '') cell.setAttribute('data-label', label);
+  var labelTables = function () {
+    var tables = doc.querySelectorAll('main table');
+    for (var t = 0; t < tables.length; t++) {
+      var table = tables[t];
+      var headRows = table.querySelectorAll(':scope > thead > tr');
+      if (headRows.length === 0) continue;
+      var heads = headRows[headRows.length - 1].children;
+      if (heads.length === 0) continue;
+      var rows = table.querySelectorAll(':scope > tbody > tr');
+      for (var r = 0; r < rows.length; r++) {
+        var cells = rows[r].children;
+        var column = 0;
+        for (var i = 0; i < cells.length; i++) {
+          var cell = cells[i];
+          var span = cell.colSpan || 1;
+          var head = heads[column];
+          column += span;
+          if (!head || span !== 1 || cell.tagName !== 'TD' || cell.hasAttribute('data-label')) continue;
+          var label = (head.textContent || '').trim();
+          if (label !== '') cell.setAttribute('data-label', label);
+        }
       }
     }
-  }
+  };
+  labelTables();
+  // A live update brings new rows: the scripts that swap them in label them again.
+  doc.wardenLabelTables = labelTables;
 })(document);
 `;
 
-// Now under attack: after 20 s with no input while a plan waits for its signature, the banner's hidden coach line shows
-// and its one action gets a ring. It shows once and stays; any motion is the stylesheet's, and only when the reader
-// allows motion. A hidden tab is not idle time.
+// A link into a closed fold opens it: Health keeps its older detail in one, and many links point into it.
+export const FOLD_TARGET_JS = `(function (doc) {
+  function shut(el) { return el && el.parentElement ? el.parentElement.closest('details:not([open])') : null; }
+  function reveal() {
+    var id = (location.hash || '').slice(1);
+    var target = id ? doc.getElementById(id) : null;
+    var fold = shut(target);
+    if (!fold) return;
+    for (; fold; fold = shut(fold)) fold.open = true;
+    target.scrollIntoView();
+  }
+  reveal();
+  if (typeof window !== 'undefined') window.addEventListener('hashchange', reveal);
+})(document);
+`;
+
+// Now under attack: after 20 s with no input while a plan waits for its signature, the banner's one action gets a ring.
+// It shows once and stays, and nothing on the page moves. A hidden tab is not idle time.
 export const NOW_COACH_JS = String.raw`(function (doc) {
   'use strict';
   if (!doc.querySelector('[data-live-root][data-page="now"]')) return;
@@ -58,7 +79,6 @@ export const NOW_COACH_JS = String.raw`(function (doc) {
     if (!act || !mark) return;
     if (!shown && Date.now() - last < IDLE_MS) return;
     shown = true;
-    if (mark.hidden) mark.hidden = false;
     if (!act.hasAttribute('data-coached')) act.setAttribute('data-coached', '');
   };
   setTimeout(check, 1000);
@@ -160,6 +180,10 @@ export const CONSOLE_JS =
   String.raw`(function () {
   'use strict';
   var doc = document;
+  var within = function (el, top) {
+    for (var p = el; p; p = p.parentNode) if (p === top) return true;
+    return false;
+  };
 
   ${COPY_JS}
 
@@ -210,6 +234,30 @@ export const CONSOLE_JS =
   // Every other shell page carries the attack strip under its header (html.ts ATTACK_SLOT) and the rail's live counts:
   // the same poll keeps them current there, so an attack that starts while the approver reads Findings lights the page.
   var strip = doc.querySelector('[data-attack-strip]');
+  // Text that carries quarantined names, written as text nodes with each ‹name› in its chip (model/cases.ts
+  // nameChipHtml): built from elements and textContent, never parsed as markup.
+  var nameText = function (el, str) {
+    el.textContent = str.indexOf('‹') < 0 ? str : '';
+    if (str.indexOf('‹') < 0) return;
+    var re = /‹([^‹›\n]*)›/g, at = 0, m;
+    while ((m = re.exec(str)) !== null) {
+      if (m.index > at) el.appendChild(doc.createTextNode(str.slice(at, m.index)));
+      var chip = doc.createElement('span');
+      chip.className = 'nm';
+      var open = doc.createElement('span');
+      open.className = 'nm-q';
+      open.textContent = '‹';
+      var close = doc.createElement('span');
+      close.className = 'nm-q';
+      close.textContent = '›';
+      chip.appendChild(open);
+      chip.appendChild(doc.createTextNode(m[1]));
+      chip.appendChild(close);
+      el.appendChild(chip);
+      at = m.index + m[0].length;
+    }
+    if (at < str.length) el.appendChild(doc.createTextNode(str.slice(at)));
+  };
   if (liveRoot || strip) {
     var two = function (n) { return n < 10 ? '0' + n : String(n); };
     var spanWords = function (ms) {
@@ -221,22 +269,38 @@ export const CONSOLE_JS =
       if (h < 48) return m % 60 === 0 ? h + ' h' : h + ' h ' + (m % 60) + ' min';
       return Math.floor(h / 24) + ' days';
     };
+    // The age inside a sentence is in whole words, as the server writes it (words/verdict.ts longAgo).
+    var longWords = function (ms) {
+      var s = Math.max(0, Math.floor(ms / 1000));
+      var m = Math.floor(s / 60);
+      var h = Math.floor(m / 60);
+      var n = s < 60 ? [s, ' second'] : m < 60 ? [m, ' minute'] : h < 48 ? [h, ' hour'] : [Math.floor(h / 24), ' day'];
+      return n[0] + n[1] + (n[0] === 1 ? '' : 's');
+    };
     var stamp = function (el, name) {
       var t = Date.parse(el.getAttribute(name) || '');
       return isFinite(t) ? t : null;
     };
+    var ask = doc.wardenAsk || function (url, init, read) { return fetch(url, init).then(read); };
     var stale = false;
+    // The connection: when the last good answer came, and whether answers have stopped (the poll below decides).
+    var goodAt = Date.now();
+    var lost = false;
     var tickClocks = function () {
-      var now = Date.now();
+      // While the connection is lost the page shows the last answer, so its clock and ages stand at that moment. A
+      // deadline (data-left, data-until) runs on: the time to sign does not wait for the connection.
+      var real = Date.now();
+      var now = lost ? goodAt : real;
       var d = new Date(now);
       doc.querySelectorAll('[data-clock]').forEach(function (el) {
-        el.textContent = two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ':' + two(d.getUTCSeconds()) + ' UTC';
+        var words = two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ' UTC';
+        if (el.textContent !== words) el.textContent = words;
       });
       doc.querySelectorAll('[data-ago]').forEach(function (el) {
         var t = stamp(el, 'data-ago');
         if (t === null) return;
         // A coarse age (the rail's one line) keeps its largest unit: "3 h ago", not "3 h 57 min ago".
-        var words = spanWords(now - t);
+        var words = el.hasAttribute('data-long') ? longWords(now - t) : spanWords(now - t);
         if (el.hasAttribute('data-coarse')) words = words.split(' ').slice(0, 2).join(' ');
         el.textContent = words + ' ago';
       });
@@ -246,17 +310,17 @@ export const CONSOLE_JS =
       });
       doc.querySelectorAll('[data-left]').forEach(function (el) {
         var t = stamp(el, 'data-left');
-        if (t !== null) el.textContent = spanWords(Math.max(0, t - now));
+        if (t !== null) el.textContent = spanWords(Math.max(0, t - real));
       });
       doc.querySelectorAll('[data-until]').forEach(function (el) {
         var t = stamp(el, 'data-until');
-        if (t !== null) el.textContent = t > now ? 'in ' + spanWords(t - now) : 'lapsed';
+        if (t !== null) el.textContent = t > real ? 'in ' + spanWords(t - real) : 'lapsed';
       });
       var beat = doc.querySelector('[data-beat]');
       var last = doc.querySelector('[data-hb=event]');
       if (beat && last) {
         var at = stamp(last, 'data-ago');
-        beat.className = 'beat' + (stale ? ' stale' : (at === null || now - at > 600000 ? ' quiet' : ''));
+        beat.className = 'beat' + (stale || lost ? ' stale' : (at === null || now - at > 600000 ? ' quiet' : ''));
       }
     };
 
@@ -299,22 +363,126 @@ export const CONSOLE_JS =
       if (next) view.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: 'instant' });
     };
 
-    var swap = function (markup) {
+    var CLOCKS = ['data-clock', 'data-ago', 'data-for', 'data-left', 'data-until'];
+    // A copy without the text that changes by the second, so the same facts compare equal.
+    // An age counts from a time that moves with every event, so that time goes too: setClocks carries it over.
+    var AGE_TIMES = ['data-ago', 'datetime', 'title'];
+    var still = function (el) {
+      var copy = doc.importNode(el, true);
+      CLOCKS.forEach(function (name) {
+        var blank = function (n) {
+          n.textContent = '';
+          if (name === 'data-ago') AGE_TIMES.forEach(function (a) { n.removeAttribute(a); });
+        };
+        copy.querySelectorAll('[' + name + ']').forEach(blank);
+        if (copy.hasAttribute(name)) blank(copy);
+      });
+      return copy;
+    };
+    var setClocks = function (old, fresh) {
+      var times = fresh.querySelectorAll('[data-ago]');
+      old.querySelectorAll('[data-ago]').forEach(function (el, i) {
+        AGE_TIMES.forEach(function (a) {
+          if (times[i] && times[i].hasAttribute(a)) el.setAttribute(a, times[i].getAttribute(a));
+        });
+      });
+    };
+    // What the server last sent for each section: the page's own nodes change (clocks, new marks, table labels).
+    var served = {};
+    var remember = function (root) {
+      served = {};
+      root.querySelectorAll('[data-sect]').forEach(function (el) { served[el.getAttribute('data-sect')] = still(el).outerHTML; });
+    };
+    var alertOf = function (root) {
+      var a = root.querySelector('[role=alert]');
+      return a ? still(a.querySelector('.band-head') || a).textContent.trim() : '';
+    };
+    var alarm = '';
+    if (liveRoot) { remember(liveRoot); alarm = alertOf(liveRoot); }
+
+    var placeOf = function (el) {
+      var place = el.closest('[data-key]') || el.closest('[data-sect]');
+      return place ? place.getAttribute('data-key') || place.getAttribute('data-sect') : '';
+    };
+    var foldsIn = function (top, place) {
+      return Array.from(top.querySelectorAll('details')).filter(function (d) { return placeOf(d) === place; });
+    };
+    // A control's name: the item or section it is in, what it is, where it leads and what it says.
+    var nameOf = function (el) {
+      var said = el.tagName === 'DETAILS' ? el.querySelector('summary') : el;
+      return [placeOf(el), el.tagName, el.id || '', el.getAttribute('href') || '', said ? still(said).textContent.trim() : ''].join('|');
+    };
+    var FOCUSABLE = ['a', 'button', 'summary', 'input', 'select', 'textarea'];
+    var named = function (top, tags, name) {
+      var out = [];
+      tags.forEach(function (tag) {
+        top.querySelectorAll(tag).forEach(function (el) { if (nameOf(el) === name) out.push(el); });
+      });
+      return out;
+    };
+    // Where the reader is: the focused control and each open disclosure, by name and by position among equals.
+    var hold = function (top) {
+      var note = function (el, tags) {
+        var name = nameOf(el);
+        var same = named(top, tags, name);
+        var folds = foldsIn(top, placeOf(el));
+        return { name: name, tags: tags, at: same.indexOf(el), of: same.length, place: placeOf(el), fold: folds.indexOf(el), folds: folds.length };
+      };
+      var active = doc.activeElement;
+      var inside = !!active && active !== doc.body && within(active, top);
+      var sect = inside ? active.closest('[data-sect]') : null;
+      var open = [];
+      top.querySelectorAll('details').forEach(function (d) { if (d.hasAttribute('open')) open.push(note(d, ['details'])); });
+      return { active: inside ? active : null, focus: inside ? note(active, FOCUSABLE) : null, sect: sect ? sect.getAttribute('data-sect') : '', open: open };
+    };
+    var find = function (top, n) {
+      var same = named(top, n.tags, n.name);
+      return n.at >= 0 && same.length === n.of ? same[n.at] : null;
+    };
+    var restore = function (top, held) {
+      held.open.forEach(function (n) {
+        // A fold whose own words changed is the one in the same place, while its item has as many folds as before.
+        var folds = foldsIn(top, n.place);
+        var d = find(top, n) || (folds.length === n.folds ? folds[n.fold] : null);
+        if (d) d.setAttribute('open', '');
+      });
+      if (!held.active) return;
+      // The sign button and the docked chat are moved, not redrawn, and moving a node drops its focus.
+      var to = within(held.active, top) ? held.active : find(top, held.focus);
+      if (!to) {
+        // The control is gone: its section's heading is the nearest honest place, never a different control.
+        var home = top;
+        top.querySelectorAll('[data-sect]').forEach(function (s) { if (s.getAttribute('data-sect') === held.sect) home = s; });
+        to = home.querySelector('h1') || home.querySelector('h2') || home.querySelector('h3') || home;
+        if (!to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+      }
+      if (to !== doc.activeElement) to.focus({ preventScroll: true });
+    };
+    // A redrawn section is not news in itself. What is new is said once, in data-attack-updates.
+    var hush = function (top) {
+      if (top.getAttribute('role') === 'alert') top.removeAttribute('role');
+      top.removeAttribute('aria-live');
+      top.querySelectorAll('[role=alert]').forEach(function (el) { el.removeAttribute('role'); });
+      top.querySelectorAll('[aria-live]').forEach(function (el) { el.removeAttribute('aria-live'); });
+    };
+    var relabel = function () { if (doc.wardenLabelTables) doc.wardenLabelTables(); };
+
+    // True once the page shows sections drawn from a record. A page of a record that could not be read is shown, and
+    // then asked for again.
+    var swap = function (markup, wantsRecord) {
       var parsed = new DOMParser().parseFromString(markup, 'text/html');
       var fresh = parsed.querySelector('[data-live-root]');
-      if (!fresh) return;
+      if (!fresh) return false;
+      var drawn = fresh.hasAttribute('data-version') || (version === '' && !wantsRecord);
+      var alarmNow = alertOf(fresh);
       if (attackUpdates) {
         var previous = attackIds(liveRoot);
         var added = attackIds(fresh).filter(function (id) { return previous.indexOf(id) < 0; });
         if (added.length) {
           attackUpdates.textContent = added.length === 1 ? 'A new attack is in progress.' : added.length + ' new attacks are in progress.';
-        }
+        } else if (alarmNow !== '' && alarmNow !== alarm) attackUpdates.textContent = alarmNow;
       }
-      var quiet = fresh.getAttribute('data-home-quiet');
-      if (quiet !== null) {
-        liveRoot.setAttribute('data-home-quiet', quiet);
-        paintHomeQuiet(quiet);
-      }
+      alarm = alarmNow;
       var have = {};
       liveRoot.querySelectorAll('[data-sect]').forEach(function (el) { have[el.getAttribute('data-sect')] = el; });
       var next = [].slice.call(fresh.querySelectorAll('[data-sect]'));
@@ -322,6 +490,8 @@ export const CONSOLE_JS =
       if (!same) {
         // The page's shape changed (a state with other sections): the whole root is replaced.
         var whole = doc.importNode(fresh, true);
+        var heldAll = hold(liveRoot);
+        hush(whole);
         // The docked chat is not a section and the fragment never draws it: move the live node itself across, so
         // its transcript, its intent and what the approver is typing survive the swap.
         var dock = liveRoot.querySelector('.chat-dock');
@@ -335,13 +505,20 @@ export const CONSOLE_JS =
         }
         liveRoot.parentNode.replaceChild(whole, liveRoot);
         liveRoot = whole;
+        remember(fresh);
         markNew(liveRoot);
-        return;
+        restore(liveRoot, heldAll);
+        relabel();
+        return drawn;
       }
       next.forEach(function (s) {
-        var old = have[s.getAttribute('data-sect')];
-        if (old.outerHTML === s.outerHTML) return;
+        var sect = s.getAttribute('data-sect');
+        var old = have[sect];
+        var plain = still(s).outerHTML;
+        if (served[sect] === plain) { setClocks(old, s); return; }
+        var held = hold(old);
         var copy = doc.importNode(s, true);
+        hush(copy);
         // A sign button that still leads to the same place with the same words is the approver's target: the live
         // element moves into the new section rather than being redrawn under the cursor.
         old.querySelectorAll('a.sign').forEach(function (b) {
@@ -352,14 +529,38 @@ export const CONSOLE_JS =
           if (twin && twin.parentNode) twin.parentNode.replaceChild(b, twin);
         });
         old.parentNode.replaceChild(copy, old);
+        served[sect] = plain;
         markNew(copy);
+        restore(copy, held);
       });
+      relabel();
+      return drawn;
     };
 
-    var refresh = function () {
-      return fetch('/now/live?page=' + encodeURIComponent(page), { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } })
-        .then(function (r) { return r.ok ? r.text() : null; })
-        .then(function (t) { if (t) { keepReading(function () { swap(t); }); tickClocks(); } });
+    // True only once the page shows the new sections. After a failure the etag is dropped, so the next poll gets a
+    // whole answer and asks again: at once the first time, then less often, up to a minute.
+    var refreshing = false;
+    var refreshMisses = 0;
+    var retryAt = 0;
+    var refresh = function (wantsRecord) {
+      if (refreshing || Date.now() < retryAt) { etag = ''; return Promise.resolve(false); }
+      refreshing = true;
+      // Eight seconds, so a slow page of sections is not taken for a lost connection (LOST_MS).
+      return ask('/now/live?page=' + encodeURIComponent(page), { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'text/html' } }, function (r) { return r.ok ? r.text() : null; }, 8000)
+        .then(function (t) {
+          var done = false;
+          if (t) { keepReading(function () { done = swap(t, wantsRecord); }); paintMark(); tickClocks(); }
+          return done;
+        })
+        .catch(function () { return false; })
+        .then(function (done) {
+          refreshing = false;
+          if (done) { refreshMisses = 0; retryAt = 0; return true; }
+          refreshMisses += 1;
+          retryAt = refreshMisses < 2 ? 0 : Date.now() + Math.min(60000, 2500 * Math.pow(2, refreshMisses - 1));
+          etag = '';
+          return false;
+        });
     };
 
     var pulse = function () {
@@ -379,88 +580,151 @@ export const CONSOLE_JS =
     };
 
     // An unread answer keeps what the page drew and marks it stale: it never turns a live page into "not running".
-    var setStale = function (on) {
+    var staleWords = '';
+    var setStale = function (on, words) {
       stale = on;
+      staleWords = words || '';
+      paintMark();
+    };
+    var paintMark = function () {
+      var on = stale || lost;
       var head = doc.querySelector('[data-livehead]');
       if (!head) return;
       var mark = head.querySelector('.stale-mark');
       if (on && !mark) {
         mark = doc.createElement('span');
         mark.className = 'stale-mark';
-        mark.textContent = 'Stale: could not read the agent';
         head.insertBefore(mark, head.firstChild);
       } else if (!on && mark) {
         head.removeChild(mark);
       }
+      if (on) mark.textContent = lost ? 'Stale' : staleWords;
+      head.className = head.className.replace(/\s*\bstale\b/, '') + (lost ? ' stale' : '');
     };
 
     var CASE_HEX = /^[0-9a-f]{64}$/;
-    // Text that carries quarantined names, written as text nodes with each ‹name› in its chip (model/cases.ts
-    // nameChipHtml): built from elements and textContent, never parsed as markup.
-    var nameText = function (el, str) {
-      el.textContent = str.indexOf('‹') < 0 ? str : '';
-      if (str.indexOf('‹') < 0) return;
-      var re = /‹([^‹›\n]*)›/g, at = 0, m;
-      while ((m = re.exec(str)) !== null) {
-        if (m.index > at) el.appendChild(doc.createTextNode(str.slice(at, m.index)));
-        var chip = doc.createElement('span');
-        chip.className = 'nm';
-        var open = doc.createElement('span');
-        open.className = 'nm-q';
-        open.textContent = '‹';
-        var close = doc.createElement('span');
-        close.className = 'nm-q';
-        close.textContent = '›';
-        chip.appendChild(open);
-        chip.appendChild(doc.createTextNode(m[1]));
-        chip.appendChild(close);
-        el.appendChild(chip);
-        at = m.index + m[0].length;
-      }
-      if (at < str.length) el.appendChild(doc.createTextNode(str.slice(at)));
-    };
 
+    // The foot of the menu: an open attack on its own line, then Warden's one state in the words the server gave.
+    var ATTACK_WORDS = ${JSON.stringify([activeAttackWords(1), activeAttackWords(2)])};
     var railAttack = doc.querySelector('[data-rail-attack]');
-    var railCalm = doc.querySelector('[data-rail-calm]');
     var railStatus = doc.querySelector('[data-rail-status]');
-    var paintHomeQuiet = function (quiet) {
-      if (!railStatus) return;
-      var attention = quiet !== 'yes';
-      railStatus.textContent = attention ? 'Needs attention' : 'All quiet';
-      railStatus.className = 'pill health ' + (attention ? 'health-look' : 'health-watching');
-      railStatus.setAttribute('href', attention ? '#state' : '/install#health');
+    var LOOKS = { action_needed: 'failing', not_yet_watching: 'waiting', working_with_gaps: 'look', working: 'watching' };
+    // How bad each look is. An old record may only make it worse.
+    var RANK = { watching: 0, waiting: 0, look: 1, unknown: 2, failing: 3 };
+    var UNKNOWN_WORDS = ${JSON.stringify(footWords("unknown"))};
+    // The record was read but is old, or its lane is not current. What it says about an attack still stands.
+    var behind = function (s) { return s.live !== true && !s.reason; };
+    // RECORD_STALE_MS (model/record-time.ts) in seconds. A quiet install is behind for part of every hour; only past
+    // this, or with its lane stopped, is that worth a warning.
+    var RECORD_STALE_S = 4320;
+    var degraded = function (s) {
+      var lane = s.lane || {};
+      return lane.state === 'stalled' || lane.incomplete === true || (typeof s.snapshot_age_s === 'number' && s.snapshot_age_s > RECORD_STALE_S);
     };
-    var paintRail = function (s) {
-      if (!railAttack || !railCalm) return;
-      if (s.live !== true && s.reason !== 'unread') return;
-      var cases = Array.isArray(s.cases) ? s.cases : [];
-      var attack = cases.find(function (c) {
-        return c && c.status === 'active_attack' && typeof c.case_id === 'string' && CASE_HEX.test(c.case_id);
-      });
-      railAttack.textContent = attack ? ${JSON.stringify(ACCOUNT_STATUS_WORDS.under_attack)} : '';
-      if (attack) {
-        if (railAttack.setAttribute) railAttack.setAttribute('href', '/c/' + attack.case_id);
-        if (railAttack.removeAttribute) railAttack.removeAttribute('aria-hidden');
-      } else {
-        if (railAttack.removeAttribute) railAttack.removeAttribute('href');
-        if (railAttack.setAttribute) railAttack.setAttribute('aria-hidden', 'true');
+    var put = function (el, words) { if (el.textContent !== words) el.textContent = words; };
+    var ACT_HREF = /^\/(?:[A-Za-z0-9#][\w\/.?=&%#-]*)?$/;
+    // Only a page of this console.
+    var goesTo = function (v) {
+      var act = v.act || {};
+      return typeof act.label === 'string' && typeof act.href === 'string' && ACT_HREF.test(act.href) ? act : null;
+    };
+    // Health's own line about Warden: every state that the page hears of, the good ones too.
+    var paintHealth = function (v) {
+      var line = doc.querySelector('[data-health-state]');
+      if (!line || typeof v.lead !== 'string' || typeof v.state !== 'string') return;
+      var act = goesTo(v);
+      var said = v.summary + ' ' + (act ? act.href : '');
+      // Written only when something changed: a rewritten line is read out again.
+      if (line.getAttribute('data-health-said') === said) return;
+      var lead = doc.createElement('b');
+      lead.textContent = v.lead;
+      line.textContent = '';
+      line.appendChild(lead);
+      if (v.rest) line.appendChild(doc.createTextNode(' ' + v.rest));
+      if (act) {
+        var link = doc.createElement('a');
+        link.setAttribute('href', act.href);
+        link.textContent = act.label;
+        line.appendChild(doc.createTextNode(' '));
+        line.appendChild(link);
       }
-      railAttack.hidden = !attack;
-      railCalm.hidden = !!attack;
-      if (!railStatus) return;
-      var homeQuiet = liveRoot && liveRoot.getAttribute('data-home-quiet');
-      if (homeQuiet && s.reason !== 'unread') {
-        paintHomeQuiet(homeQuiet === 'yes' && railStatus.hasAttribute('data-rail-healthy') ? 'yes' : 'no');
+      line.setAttribute('data-health-said', said);
+      line.setAttribute('data-health-state', v.state);
+      line.setAttribute('data-shell-state', v.state);
+      line.setAttribute('data-shell-verdict', v.kind);
+      line.setAttribute('data-verdict-label', v.label);
+      var part = line.parentNode;
+      if (part && part.getAttribute && part.getAttribute('data-verdict')) part.setAttribute('data-verdict', v.kind);
+    };
+    // The red box of a page, in the words and with the link that the server gives for the state it answers now.
+    var paintAlert = function (v) {
+      var box = doc.querySelector('[data-warden-alert]');
+      if (!box) return;
+      var bad = v.kind === 'action_needed';
+      box.hidden = !bad;
+      if (!bad || typeof v.lead !== 'string' || typeof v.state !== 'string') return;
+      var words = box.querySelector('p');
+      if (!words) {
+        words = doc.createElement('p');
+        box.appendChild(words);
+      }
+      var rest = [v.rest, v.state === 'not-watching' ? box.getAttribute('data-quiet') : ''].filter(Boolean).join(' ');
+      box.setAttribute('data-warden-alert', v.state);
+      // Written only when something changed: a rewritten box is read out again.
+      if (words.textContent !== v.lead + (rest === '' ? '' : ' ' + rest)) {
+        var lead = doc.createElement('b');
+        lead.textContent = v.lead;
+        words.textContent = '';
+        words.appendChild(lead);
+        if (rest !== '') words.appendChild(doc.createTextNode(' ' + rest));
+      }
+      var act = goesTo(v);
+      var link = box.querySelector('a');
+      if (!act) {
+        if (link) box.removeChild(link);
         return;
       }
-      var counts = s.counters || {};
-      var live = s.reason === 'unread' || counts.needs_you > 0 || counts.suspected > 0;
-      var held = railStatus.hasAttribute('data-rail-held');
-      var defendAttention = railStatus.hasAttribute('data-rail-defend-attention');
-      var attention = live || held || defendAttention || !railStatus.hasAttribute('data-rail-healthy');
-      railStatus.textContent = attention ? 'Needs attention' : 'All quiet';
-      railStatus.className = 'pill health ' + (attention ? 'health-look' : 'health-watching');
-      railStatus.setAttribute('href', !live && held && !defendAttention ? '/' : attention ? '/needs' : '/install#health');
+      if (!link) {
+        link = doc.createElement('a');
+        link.className = 'button';
+        box.appendChild(link);
+      }
+      put(link, act.label);
+      if (link.getAttribute('href') !== act.href) link.setAttribute('href', act.href);
+    };
+    var paintRail = function (s) {
+      var late = behind(s);
+      var read = s.live === true || late;
+      // A record that is gone or could not be read says nothing new about an attack. An attack that an old record no
+      // longer holds stays in the foot until a current one agrees.
+      if (railAttack && read) {
+        var open = (Array.isArray(s.cases) ? s.cases : []).filter(function (c) {
+          return c && c.status === 'active_attack' && typeof c.case_id === 'string' && CASE_HEX.test(c.case_id);
+        });
+        if (open.length) {
+          put(railAttack, ATTACK_WORDS[open.length > 1 ? 1 : 0].replace(/\d+/, open.length));
+          railAttack.setAttribute('href', '/c/' + open[0].case_id);
+          railAttack.removeAttribute('aria-hidden');
+          railAttack.hidden = false;
+        } else if (!late) {
+          put(railAttack, '');
+          railAttack.removeAttribute('href');
+          railAttack.setAttribute('aria-hidden', 'true');
+          railAttack.hidden = true;
+        }
+      }
+      var v = s.verdict;
+      if (!v || typeof v.label !== 'string' || !Object.prototype.hasOwnProperty.call(LOOKS, v.kind)) return;
+      var look = v.label === UNKNOWN_WORDS ? 'unknown' : LOOKS[v.kind];
+      var drawn = railStatus ? (/\bhealth-(\w+)/.exec(railStatus.className) || [])[1] : '';
+      // A record that is behind may raise the state, never lower it. Without a record a red state stays as well.
+      if (v.kind !== 'action_needed' && (late ? RANK[look] <= (RANK[drawn] || 0) : !read && drawn === 'failing')) return;
+      if (railStatus) {
+        put(railStatus, v.label);
+        railStatus.className = 'pill health health-' + look;
+      }
+      paintAlert(v);
+      paintHealth(v);
     };
 
     var paintStrip = function (s) {
@@ -469,24 +733,31 @@ export const CONSOLE_JS =
       var text = strip.querySelector('[data-attack-text]');
       var link = strip.querySelector('[data-attack-link]');
       if (!word || !text || !link) return;
-      if (s.live !== true) {
-        if (s.reason !== 'unread') {
-          word.textContent = '';
-          text.textContent = '';
-          link.textContent = '';
-          if (link.removeAttribute) link.removeAttribute('href');
-          if (strip.setAttribute) strip.setAttribute('aria-hidden', 'true');
-          strip.hidden = true;
-          return;
-        }
-        strip.className = 'attack-strip strip-unread';
-        if (strip.setAttribute) strip.setAttribute('role', 'status');
+      var hide = function () {
+        word.textContent = '';
+        text.textContent = '';
+        link.textContent = '';
+        if (link.removeAttribute) link.removeAttribute('href');
+        if (strip.setAttribute) strip.setAttribute('aria-hidden', 'true');
+        strip.hidden = true;
+      };
+      // Written only when something changed: a rewritten alert is read out again.
+      var show = function (cls, role, said, line, go, href) {
+        if (!strip.hidden && strip.className === cls && word.textContent === said && text.textContent === line && link.getAttribute('href') === href) return;
+        strip.className = cls;
+        if (strip.setAttribute) strip.setAttribute('role', role);
         if (strip.removeAttribute) strip.removeAttribute('aria-hidden');
-        word.textContent = 'Could not read the agent';
-        text.textContent = 'The live record did not answer; that does not mean your accounts are quiet. Health says why.';
-        link.textContent = 'Health';
-        if (link.setAttribute) link.setAttribute('href', '/install#health');
+        word.textContent = said;
+        nameText(text, line);
+        link.textContent = go;
+        if (link.setAttribute) link.setAttribute('href', href);
         strip.hidden = false;
+      };
+      var late = behind(s);
+      if (s.live !== true && !late) {
+        if (s.reason !== 'unread') { hide(); return; }
+        // The server's own words (html.ts attackStripHtml), so a page drawn unread is not announced again.
+        show('attack-strip strip-unread', 'status', 'Could not read the agent', 'The live record did not answer; that does not mean your accounts are quiet. Open Health for the latest check.', 'Health', '/install#health');
         return;
       }
       var active = (Array.isArray(s.cases) ? s.cases : []).filter(function (c) {
@@ -496,22 +767,16 @@ export const CONSOLE_JS =
       var own = doc.body ? doc.body.getAttribute('data-attack-case') : null;
       var others = active.filter(function (c) { return c.case_id !== own; });
       if (others.length === 0) {
-        word.textContent = '';
-        text.textContent = '';
-        link.textContent = '';
-        if (link.removeAttribute) link.removeAttribute('href');
-        if (strip.setAttribute) strip.setAttribute('aria-hidden', 'true');
-        strip.hidden = true;
+        // As in the foot: an old record without the attack does not take the attack off the page.
+        if (late && active.length === 0 && !strip.hidden && strip.className === 'attack-strip') return;
+        if (late && active.length === 0 && degraded(s)) {
+          show('attack-strip strip-unread', 'status', 'The live record is behind', 'New activity may be missing here. Open Health for the latest check.', 'Health', '/install#health');
+        } else hide();
         return;
       }
-      strip.className = 'attack-strip';
-      if (strip.setAttribute) strip.setAttribute('role', 'alert');
-      if (strip.removeAttribute) strip.removeAttribute('aria-hidden');
-      word.textContent = ${JSON.stringify(CASE_STATUS_WORDS.active_attack)} + (active.length > 1 ? ' (' + active.length + ' cases)' : '');
-      nameText(text, typeof others[0].headline === 'string' ? others[0].headline : '');
-      link.textContent = 'Open the case';
-      if (link.setAttribute) link.setAttribute('href', '/c/' + others[0].case_id);
-      strip.hidden = false;
+      var line = typeof others[0].headline === 'string' ? others[0].headline : '';
+      if (late) line = (line === '' ? '' : line + ' ') + 'The live record is behind.';
+      show('attack-strip', 'alert', ${JSON.stringify(CASE_STATUS_WORDS.active_attack)} + (active.length > 1 ? ' (' + active.length + ' cases)' : ''), line, 'Open the case', '/c/' + others[0].case_id);
     };
 
     // One answer from /live.json, whoever fetched it. Returns a promise when the page's sections need a refetch.
@@ -519,15 +784,16 @@ export const CONSOLE_JS =
       if (!s || typeof s !== 'object') return null;
       paintStrip(s);
       paintRail(s);
-      if (s.live !== true) {
-        if (s.reason !== 'none') { setStale(true); return null; }
+      var late = behind(s);
+      if (s.live !== true && !late) {
+        if (s.reason !== 'none') { setStale(true, 'Stale: could not read the agent'); return null; }
         // The source went away: a page drawn live is now wrong, and the honest page for it is a fresh one.
         if (liveRoot && version !== '') location.reload();
         return null;
       }
-      setStale(false);
+      setStale(late, 'Stale: the live record is behind');
       // A page drawn while the agent was not running, or could not be read, is redrawn whole once it answers.
-      if (liveRoot && version === '') { location.reload(); return null; }
+      if (!late && liveRoot && version === '') { location.reload(); return null; }
       var hb = s.heartbeat || {};
       var ev = doc.querySelector('[data-hb=event]');
       if (ev && typeof hb.last_event_at === 'string' && isFinite(Date.parse(hb.last_event_at))) ev.setAttribute('data-ago', hb.last_event_at);
@@ -535,8 +801,14 @@ export const CONSOLE_JS =
       if (rd && typeof hb.last_full_read_at === 'string' && isFinite(Date.parse(hb.last_full_read_at))) rd.setAttribute('data-ago', hb.last_full_read_at);
       var c = s.counters || {};
       setCount('/cases', (c.active || 0) + (c.suspected || 0));
+      // The page counts more than the live record holds: critical findings and signed records that wait. The server
+      // sends that number with the state; the record's own rows stand in only where it did not.
+      setCount('/needs', s.verdict && typeof s.verdict.needs_you === 'number' ? s.verdict.needs_you : c.needs_you);
       tickClocks();
-      if (liveRoot && typeof s.version === 'string' && s.version !== version) { version = s.version; return refresh(); }
+      if (liveRoot && typeof s.version === 'string' && s.version !== version) {
+        var want = s.version;
+        return refresh(true).then(function (done) { if (done) version = want; });
+      }
       return null;
     };
 
@@ -545,56 +817,145 @@ export const CONSOLE_JS =
     doc.addEventListener('wardensec:live', function (e) {
       if (mine || !e || !e.detail) return;
       heard = Date.now();
+      answered();
       apply(e.detail);
     });
+
+    // ---- the connection ------------------------------------------------------------------------------------------
+    // Two polls in a row without an answer, or 10 s waiting for one, and the page says it is showing old data. A
+    // session that ended says so instead, with the way back in. The first good answer clears either.
+    var LOST_MS = 10000;
+    var misses = 0;
+    var asked = 0;
+    var replied = false;
+    var shownAt = goodAt;
+    var signedOut = false;
+    var header = doc.querySelector('.pagehead');
+    var note = null;
+    var utc = function (ms) {
+      var d = new Date(ms);
+      return two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ':' + two(d.getUTCSeconds()) + ' UTC';
+    };
+    // The strip is drawn empty with the page, so a screen reader announces the words when they arrive.
+    if (header && header.parentNode) {
+      note = doc.createElement('p');
+      note.className = 'connection-strip';
+      note.setAttribute('role', 'status');
+      note.setAttribute('data-connection', '');
+      note.hidden = true;
+      header.parentNode.insertBefore(note, header.nextElementSibling);
+    }
+    var paintConnection = function () {
+      if (doc.documentElement && doc.documentElement.setAttribute) {
+        if (lost) doc.documentElement.setAttribute('data-disconnected', '');
+        else doc.documentElement.removeAttribute('data-disconnected');
+      }
+      paintMark();
+      tickClocks();
+      if (!note) return;
+      note.hidden = !lost;
+      note.textContent = !lost ? '' : signedOut ? 'You are signed out. ' : 'Connection lost. Showing data from ' + utc(goodAt) + '. Retrying.';
+      if (!lost || !signedOut) return;
+      // Any page of the console starts the sign-in, and this one is where it comes back to.
+      var link = doc.createElement('a');
+      link.setAttribute('href', location.pathname + (location.search || ''));
+      link.textContent = 'Sign in again.';
+      note.appendChild(link);
+    };
+    var answered = function () {
+      misses = 0;
+      goodAt = Date.now();
+      if (!lost) return;
+      lost = false;
+      signedOut = false;
+      paintConnection();
+    };
+    var lose = function (ended) {
+      if (lost && (signedOut || !ended)) return;
+      lost = true;
+      signedOut = ended;
+      paintConnection();
+    };
+    // An ended session is a redirect to the sign-in page, which the poll's fetch may not follow: it fails exactly as a
+    // dropped network does. Asked not to follow, the same address answers with the redirect itself.
+    var probe = function () {
+      if (signedOut || offline()) return;
+      fetch('/live.json', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual', headers: { accept: 'application/json' } })
+        .then(function (r) {
+          if (lost && (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403)) lose(true);
+        })
+        .catch(function () {});
+    };
+    var offline = function () { return typeof navigator !== 'undefined' && navigator.onLine === false; };
+    var missed = function (status) {
+      misses += 1;
+      if (status === 401 || status === 403) { lose(true); return; }
+      if (misses < 2 && Date.now() - Math.max(goodAt, shownAt) < LOST_MS && !offline()) { setTimeout(pollLive, 1000); return; }
+      lose(false);
+      if (status === 0) probe();
+    };
 
     var pollLive = function () {
       if (busy || doc.hidden || Date.now() - heard < 4000) return;
       busy = true;
+      asked = Date.now();
+      replied = false;
       var headers = { accept: 'application/json' };
       if (etag) headers['if-none-match'] = etag;
       (doc.wardenPollLive || fetch)('/live.json', { credentials: 'same-origin', cache: 'no-store', headers: headers })
         .then(function (r) {
+          replied = true;
+          // The shared reader (live-poll.ts) repeats its last answer for a few seconds: with no network that is not one.
+          if (offline()) { missed(0); return null; }
+          if (r.status !== 304 && !r.ok) { missed(r.status); return null; }
+          answered();
           if (r.status === 304) return null;
-          if (!r.ok) return null;
           var e = r.headers && r.headers.get ? r.headers.get('etag') : null;
           etag = e || '';
           return r.json();
         })
         .then(function (s) {
-          pulse();
+          if (!lost) pulse();
           if (!s || typeof s !== 'object') return null;
           mine = true;
           try { doc.dispatchEvent(new CustomEvent('wardensec:live', { detail: s })); } catch (err) {}
           mine = false;
           return apply(s);
         })
-        .catch(function () {})
+        .catch(function () { if (!replied) missed(0); })
         .then(function () { busy = false; });
     };
 
     tickClocks();
-    setInterval(function () { tickClocks(); }, 1000);
+    setInterval(function () {
+      // A request that never answers holds the poll: ten seconds of that is a lost connection too.
+      if (busy && !doc.hidden && !lost && Date.now() - asked >= LOST_MS) lose(false);
+      tickClocks();
+    }, 1000);
     setInterval(pollLive, 2500);
-    doc.addEventListener('visibilitychange', function () { if (!doc.hidden) pollLive(); });
+    // A hidden tab does not poll, so the time it was hidden is not time without an answer.
+    doc.addEventListener('visibilitychange', function () { if (!doc.hidden) { asked = shownAt = Date.now(); pollLive(); } });
+    if (doc.defaultView && doc.defaultView.addEventListener) {
+      doc.defaultView.addEventListener('offline', function () { misses = 1; missed(0); });
+      doc.defaultView.addEventListener('online', function () { pollLive(); });
+    }
 
     // Now's own state (A3.1 "Live"): GET /api/now every 15 s, from the same computation as the page. The state can
-    // move while the live source's version does not (the last complete read ages into Not watching, or no source is
+    // move while the live source's version does not (the last complete read grows too old, or no source is
     // wired at all), so when its key moves the sections are fetched and swapped as above.
     var nowKey = liveRoot ? liveRoot.getAttribute('data-now') : null;
     var defendKey = liveRoot ? liveRoot.getAttribute('data-defend-key') : null;
     if (nowKey !== null) {
       setInterval(function () {
         if (doc.hidden) return;
-        fetch('/api/now', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+        var limit = typeof AbortSignal === 'function' && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined;
+        fetch('/api/now', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' }, signal: limit })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (n) {
             if (!n || typeof n.key !== 'string') return null;
             var defend = typeof n.defend === 'string' ? n.defend : null;
             if (n.key === nowKey && defend === defendKey) return null;
-            nowKey = n.key;
-            defendKey = defend;
-            return refresh();
+            return refresh(false).then(function (done) { if (done) { nowKey = n.key; defendKey = defend; } });
           })
           .catch(function () {});
       }, 15000);
@@ -1009,7 +1370,7 @@ export const CONSOLE_JS =
     var row = rows[at];
     row.setAttribute('aria-selected', 'true');
     row.setAttribute('tabindex', '0');
-    if (focusIt !== false) row.focus();
+    if (focusIt !== false) { list.setAttribute('data-moved', ''); row.focus(); }
     fillPanel(row);
   };
 
@@ -1034,7 +1395,7 @@ export const CONSOLE_JS =
     head.className = 'panel-head';
     var h = doc.createElement('h2');
     h.className = 'panel-title';
-    h.textContent = row.getAttribute('data-title') || (title ? title.textContent || '' : '');
+    nameText(h, row.getAttribute('data-title') || (title ? title.textContent || '' : ''));
     var closeBtn = doc.createElement('button');
     closeBtn.className = 'panel-close';
     closeBtn.setAttribute('type', 'button');
@@ -1053,7 +1414,7 @@ export const CONSOLE_JS =
     var src = peek && peek.className === 'peek' ? peek.querySelector('.src') : null;
     if (whyText) {
       var wp = doc.createElement('p');
-      wp.textContent = whyText;
+      nameText(wp, whyText);
       panel.appendChild(wp);
     } else if (peek && peek.className === 'peek') {
       var sentence = doc.createElement('p');
@@ -1066,7 +1427,9 @@ export const CONSOLE_JS =
       var fl = doc.createElement('strong');
       fl.textContent = 'Fix: ';
       fp.appendChild(fl);
-      fp.appendChild(doc.createTextNode(fixText));
+      var fw = doc.createElement('span');
+      nameText(fw, fixText);
+      fp.appendChild(fw);
       panel.appendChild(fp);
     }
     var rawState = row.getAttribute('data-state') || '';
@@ -1082,7 +1445,7 @@ export const CONSOLE_JS =
         var dt = doc.createElement('dt');
         dt.textContent = pair[0];
         var dd = doc.createElement('dd');
-        dd.textContent = pair[1];
+        nameText(dd, pair[1]);
         dl.appendChild(dt);
         dl.appendChild(dd);
       });
@@ -1155,6 +1518,7 @@ export const CONSOLE_JS =
   var togglePanel = function (open) {
     if (!panel) return;
     if (open && rows[at]) {
+      list.setAttribute('data-moved', '');
       panel.hidden = false;
       fillPanel(rows[at]);
       if (typeof window !== 'undefined') syncPanel();
@@ -1293,6 +1657,10 @@ export const CONSOLE_JS =
     if (k === '?') { e.preventDefault(); openSheet(); return; }
     if (k === '/') { e.preventDefault(); openSearch(); return; }
     if (newerKey(k, e) || !list) return;
+    // Arrows, Home and End belong to the control that has focus, unless that is the list, its panel or the page.
+    var on = doc.activeElement;
+    var ours = !on || on === doc.body || on.id === 'main' || within(on, list) || (panel && within(on, panel));
+    if (!ours && (k.indexOf('Arrow') === 0 || k === 'Home' || k === 'End')) return;
     if (k === 'j' || k === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (k === 'Home') { e.preventDefault(); moveTo(0); }
@@ -1302,5 +1670,6 @@ export const CONSOLE_JS =
   });
 })();` +
   TABLE_LABELS_JS +
+  FOLD_TARGET_JS +
   NOW_COACH_JS +
   CASE_JS;

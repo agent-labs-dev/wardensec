@@ -19,10 +19,10 @@ const box = makeTempDir("wd-root-parity-");
 afterAll(() => rmSync(box, { recursive: true, force: true }));
 
 /** Runs CHECK (a shell function taking FILE SERIAL) on every vector, from SCRIPT loaded without its last line. */
-function verdicts(argv: string[], script: string, check: string, name: string): string[] {
+function verdicts(argv: string[], script: string, check: string, name: string, roots = VECTORS): string[] {
   const lib = join(box, `${name}.sh`);
   writeFileSync(lib, script.replace(/\nmain "\$@"\n$/, "\n"));
-  const files = VECTORS.map((v, i) => {
+  const files = roots.map((v, i) => {
     const f = join(box, `${name}-${i}.txt`);
     writeFileSync(f, v.root, "latin1");
     return f;
@@ -56,6 +56,28 @@ for (const shell of SHELLS) {
       const script = readFileSync(join(REPO, "launcher", "warden"), "utf8");
       const got = verdicts(shell.argv, script, "wd_root_check", "launcher").map((w) => LAUNCHER_WORDS[w] ?? w);
       expect(VECTORS.map((v, i) => `${v.name}: ${got[i]}`)).toStrictEqual(want);
+    });
+
+    it("gives the verdict parseRoot implies for every shape of reset line", () => {
+      const base = VECTORS.find((v) => v.verdict === "ok" && !v.root.includes("\nreset ")) as RootVector;
+      const hash = "ab".repeat(32);
+      const lines = [
+        ...["41", "1", "999999999"].map((n) => `reset ${n} ${hash}`),
+        ...["1000000000", "0", "041", "x", "-1", "+1", "1.5", "1e3", "0x1"].map((n) => `reset ${n} ${hash}`),
+        ...[hash.toUpperCase(), hash.slice(1), `${hash}a`, "genesis"].map((h) => `reset 41 ${h}`),
+        "reset",
+        "reset 41",
+        `reset ${hash}`,
+        `reset 41 ${hash} 7`,
+        `reset 41 ${hash}\nreset 42 ${hash}`,
+      ];
+      const roots = lines.map((name): RootVector => {
+        const root = base.root.replace(/end\n$/, `${name}\nend\n`);
+        return { name, root, verdict: rootVerdict(root) };
+      });
+      expect(roots.filter((r) => r.verdict === "ok").map((r) => r.name)).toEqual(lines.slice(0, 3));
+      const script = readFileSync(join(REPO, "launcher", "warden"), "utf8");
+      expect(verdicts(shell.argv, script, "wd_root_check", "resets", roots)).toEqual(roots.map((r) => r.verdict));
     });
   });
 }

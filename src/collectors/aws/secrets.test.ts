@@ -13,6 +13,7 @@ import { ACCOUNT, accessDenied, HOME_REGION, makeCtx } from "./__fixtures__/cont
 import { collectResourcePolicies, type ResourcePolicyReads } from "./resource-policies.js";
 import {
   classifyName,
+  classifyParameterName,
   collectParameters,
   PARAMETER_APIS,
   type ParameterReads,
@@ -434,5 +435,37 @@ describe("secrets: the name classification", () => {
     expect(classifyName("log-level")).toEqual({ SecretNamed: false, TokenNamed: false, RecoveryNamed: false });
     // A name that talks to the reader steers only the booleans; "safe" and "ignore" are not words the list knows.
     expect(classifyName(HOSTILE)).toEqual({ SecretNamed: false, TokenNamed: false, RecoveryNamed: false });
+  });
+});
+
+describe("secrets: the parameter name classification", () => {
+  it.each([
+    "/app/prod/db_password_arn",
+    "/app/prod/api-token-ttl",
+    "/app/prod/secret_rotation_days",
+    "/app/prod/token_url",
+    "/app/prod/credential-name",
+  ])("does not call a setting about a secret the secret: %s", (name) => {
+    expect(classifyParameterName(name)).toEqual({ SecretNamed: false, TokenNamed: false, RecoveryNamed: false });
+  });
+
+  it.each([
+    "/app/prod/db_password",
+    "/app/prod/api_token",
+    "/app/prod/aws_secret_access_key",
+    "/app/prod/aws_access_key_id",
+    "/vault/approle/secret_id",
+    "/app/vault-secret-id",
+    "/app/secrets/db_url",
+    "/app/tokens/service-name",
+    "/app/service-name/password",
+    "/app/prod/password_arn_value",
+  ])("still calls %s what the full name says it is", (name) => {
+    expect(classifyParameterName(name)).toEqual(classifyName(name));
+    expect(classifyParameterName(name).SecretNamed).toBe(true);
+  });
+
+  it("leaves a Secrets Manager name alone: there the value is the secret", () => {
+    expect(classifyName("db-password-url").SecretNamed).toBe(true);
   });
 });

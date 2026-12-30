@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { SlotStore } from "../../authority/kernel/caps.js";
 import { fromLastModified } from "../../authority/kernel/clock.js";
 import { type NightWatchOrder, readNightWatchOrder } from "../../authority/kernel/kinds/order.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
@@ -16,7 +15,7 @@ import {
 } from "../../rules/clauses/__fixtures__/trail.js";
 import type { Inventory } from "../../rules/clauses/trail-view.js";
 import { DEACTIVATE, ROLE_QUARANTINE, type Target, USER_QUARANTINE } from "./derive.js";
-import { type Delivered, eventSlotKey, type JudgeFacts } from "./firing.js";
+import { type Delivered, eventSlotKey, type FiringSlots, type JudgeFacts } from "./firing.js";
 import {
   evaluateNightWatch,
   type NightDecision,
@@ -67,12 +66,18 @@ function order(over: Record<string, Json> = {}): NightWatchOrder {
   return o;
 }
 
-class MemoryStore implements SlotStore {
+class MemoryStore implements FiringSlots {
   readonly keys = new Set<string>();
   fail = false;
-  putIfAbsent(key: string): Promise<boolean> {
+  readonly by = new Map<string, string>();
+  claimant(key: string): Promise<string | null> {
+    if (this.fail) return Promise.reject(new Error("503"));
+    return Promise.resolve(this.keys.has(key) ? (this.by.get(key) ?? "") : null);
+  }
+  putIfAbsent(key: string, by = ""): Promise<boolean> {
     if (this.fail) return Promise.reject(new Error("503"));
     if (this.keys.has(key)) return Promise.resolve(false);
+    this.by.set(key, by);
     this.keys.add(key);
     return Promise.resolve(true);
   }
@@ -303,6 +308,60 @@ describe("caps hold", () => {
     const id = String(m.eventID);
     await general.putIfAbsent(eventSlotKey(`${id}`.toLowerCase()));
     expect(why((await decide(m, order(), {}, [], general)).d)).toBe("already_claimed");
+  });
+
+  it("leaves the event to another order when its own night is spent", async () => {
+    const store = new MemoryStore();
+    const spent = order({ max_per_night: 1 });
+    expect(why((await decide(mint(0), spent, {}, [], store)).d)).toBe("fire");
+    const m = mint(5);
+    const held = (await decide(m, spent, {}, [], store)).d;
+    expect(holds(held)).toEqual(["origin:origin", "offspring:budget"]);
+    const key = eventSlotKey(String(m.eventID).toLowerCase());
+    expect(store.keys.has(key)).toBe(false);
+    const other = await decide(m, order(), { order_hash: "d".repeat(64) }, [], store);
+    expect(why(other.d)).toBe("fire");
+    expect(store.keys.has(key)).toBe(true);
+  });
+
+  it("spends none of the night on an event another order claimed, and drops an offspring another claimed", async () => {
+    const store = new MemoryStore();
+    const m = mint(40);
+    store.keys.add(eventSlotKey(String(m.eventID).toLowerCase()));
+    expect(why((await decide(m, order(), {}, [], store)).d)).toBe("already_claimed");
+    expect(store.keys.size).toBe(1);
+    const [u1, u2] = [createUser("u1", 10), createUser("u2", 20)];
+    store.keys.add(eventSlotKey(String(u1.eventID).toLowerCase()));
+    const { d } = await decide(mint(41), order(), {}, [u1, u2], store);
+    if (d.outcome === "ignore") throw new Error(d.why);
+    const ids = d.fire.map((x) => x.event.event_id);
+    expect(ids).toHaveLength(2);
+    expect(ids).toContain(String(u2.eventID).toLowerCase());
+    expect(ids).not.toContain(String(u1.eventID).toLowerCase());
+  });
+
+  it("claims nothing when every target it could act on is already claimed", async () => {
+    const store = new MemoryStore();
+    const [u1, u2] = [createUser("u1", 10), createUser("u2", 20)];
+    // The trigger itself is no target: a console password on a user nobody here made.
+    const t = createLoginProfile("bob", 30);
+    for (const u of [u1, u2]) store.keys.add(eventSlotKey(String(u.eventID).toLowerCase()));
+    const { d } = await decide(t, order(), { fanout: () => true }, [u1, u2], store);
+    expect(why(d)).toBe("hold");
+    if (d.outcome === "ignore") throw new Error(d.why);
+    expect(d.slots).toEqual([]);
+    expect(store.keys.size).toBe(2);
+  });
+
+  it("spends one budget slot on one event, however often it is retried before its hold is recorded", async () => {
+    const store = new MemoryStore();
+    const full = { all_firings_per_hour: 1 };
+    expect(why((await decide(mint(0), order(), full, [], store)).d)).toBe("fire");
+    const m = mint(5);
+    const spent = store.keys.size;
+    for (let i = 0; i < 3; i++)
+      expect(holds((await decide(m, order(), full, [], store)).d)).toContain("offspring:budget");
+    expect(store.keys.size).toBe(spent + 1);
   });
 
   it("holds every target when once-only cannot be recorded", async () => {

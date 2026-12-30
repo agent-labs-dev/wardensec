@@ -8,7 +8,6 @@ import {
   CAVEAT_WORDS,
   earlyUndoWords,
   INVERSE_RULE_WORDS,
-  RECOVERY_WARNING,
   REFUSAL_WORDS,
   STEP_WORDS,
 } from "../../defend/words.js";
@@ -16,6 +15,7 @@ import { escHtml } from "../../render/dashboard.js";
 import type { Caveat, DefendActionId, InverseRule, RefusalCode, StepOp } from "../../verifier/actions/table.js";
 import { listenerConfig } from "../../verifier/actions/table.js";
 import type { BLAST_KEYS } from "../../verifier/parse.js";
+import { actionAdminHtml } from "../plan/action-impact.js";
 import { clockDayWords } from "../words/blocks.js";
 import { REFUSED_PLAN_WORDS, CONTAIN_PANEL_WORDS as W } from "../words/defend-page.js";
 import { dateTimeWords } from "../words/when.js";
@@ -297,7 +297,7 @@ export function renderReview(r: ReviewInput): string {
     `<section class="card"><h2>Who must sign</h2><p>${escHtml(r.who)}</p></section>`,
     `<details class="card"><summary><h2>What it rests on</h2></summary><ul>${rests.join("")}</ul></details>`,
     drill,
-    `<p class="warn">${escHtml(RECOVERY_WARNING)}</p>`,
+    actionAdminHtml(items),
     `<div class="card">${button}</div>`,
   ].join("\n");
 }
@@ -327,7 +327,7 @@ export function renderRefReview(
   return [
     `<h1>Review before you sign</h1>`,
     `<div class="card"><p class="review-summary">${lead} <span class="muted">Who must sign:</span> ${escHtml(r.who)}</p><p class="muted">Class: ${escHtml(REVIEW_CLASS_WORDS[cls] ?? cls)}. Why: ${escHtml(r.note)}</p></div>`,
-    undo ? "" : `<p class="warn">${escHtml(RECOVERY_WARNING)}</p>`,
+    undo ? "" : actionAdminHtml(items, (r.steps ?? []).length === 0),
     `<section class="card"><h2>What it covers</h2><ul>${covers.join("")}</ul></section>`,
     `<section class="card"><h2>Who must sign</h2><p>${escHtml(r.who)}</p></section>`,
     `<details class="card"><summary><h2>What it rests on</h2></summary><ul><li>An approver's statement.</li><li>Plan <code>${escHtml(r.planId)}</code> from verifier build <code>${escHtml(s(r.plan.verifier_build).slice(0, 12))}</code>, evidence ${escHtml(s(r.plan.evidence_check))}</li></ul></details>`,

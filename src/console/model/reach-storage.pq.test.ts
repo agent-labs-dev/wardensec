@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { BUCKET, fakeBucket, INSTANCE, silentLog } from "../../state/__fixtures__/fakes.js";
 import { StateStore } from "../../state/s3.js";
+import { advanceUntilSettled, useVirtualTime } from "../../testing/__fixtures__/virtual-time.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { pqReadinessPanel } from "../pages/posture.js";
 import { restoreSnapshot, storedSnapshot } from "./reach-storage.js";
@@ -276,53 +277,54 @@ it("retries a missing sibling on an old current-format snapshot from its recorde
 });
 
 it("restores reach details intact while a slow readiness report times out on its own deadline", async () => {
-  const bucket = fakeBucket();
-  const store = new StateStore({ s3: bucket.client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
-  const scenario = new DemoScenario("attack", { wall: () => Date.parse("2026-01-01T00:00:00Z") });
-  const snap = await scenario.snapshot();
-  snap.version = "01run.code";
-  const firstCase = snap.cases[0];
-  if (!firstCase) throw new Error("Expected case");
-  firstCase.blast_radius.tested_count = 1;
-  firstCase.blast_radius.evaluations = { ["a".repeat(64)]: true };
-  snap.pq_readiness = {
-    items: [
-      { rule: "pq-key", resource: "a".repeat(32), status: "observed", algorithm: "RSA_2048", remedy: "Test a key." },
-    ],
-    unread: [],
-    total: 1,
-    more: 0,
-  };
-  const encoded = storedSnapshot(snap, store);
-  await settle();
-  expect([...bucket.objects.keys()].some((k) => k.includes("/reach-v1/"))).toBe(true);
-  expect([...bucket.objects.keys()].some((k) => k.includes("/pq-v1/") && k.endsWith(".json"))).toBe(true);
-  const slowReport = (key: string): Promise<Uint8Array | null> =>
-    key.includes("/pq-v1/") && key.endsWith(".json")
-      ? new Promise((resolve) => setTimeout(() => resolve(null), 2_400))
-      : store.getBytes(key);
-  const restored = await restoreWithPq(
-    encoded.snapshot,
-    store.liveSnapshotKey(),
-    encoded.reference,
-    slowReport,
-    encoded.pqExpected,
-  );
-  expect(restored.pq_readiness?.report_unread).toBe(true);
-  expect(restored.cases[0]?.blast_radius.tested_count).toBe(1);
-  expect(restored.cases[0]?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
-  expect(
-    restored.cases[0]?.blast_radius.missing.some((gap) =>
-      gap.some((part) => typeof part === "string" && part.includes("Reach details could not be read")),
-    ),
-  ).toBe(false);
-  const healthy = await restoreWithPq(
-    encoded.snapshot,
-    store.liveSnapshotKey(),
-    encoded.reference,
-    (k) => store.getBytes(k),
-    encoded.pqExpected,
-  );
-  expect(healthy.pq_readiness?.total).toBe(1);
-  expect(healthy.cases[0]?.blast_radius.tested_count).toBe(1);
+  useVirtualTime();
+  try {
+    const bucket = fakeBucket();
+    const store = new StateStore({ s3: bucket.client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
+    const scenario = new DemoScenario("attack", { wall: () => Date.parse("2026-01-01T00:00:00Z") });
+    const snap = await scenario.snapshot();
+    snap.version = "01run.code";
+    const firstCase = snap.cases[0];
+    if (!firstCase) throw new Error("Expected case");
+    firstCase.blast_radius.tested_count = 1;
+    firstCase.blast_radius.evaluations = { ["a".repeat(64)]: true };
+    snap.pq_readiness = {
+      items: [
+        { rule: "pq-key", resource: "a".repeat(32), status: "observed", algorithm: "RSA_2048", remedy: "Test a key." },
+      ],
+      unread: [],
+      total: 1,
+      more: 0,
+    };
+    const encoded = storedSnapshot(snap, store);
+    await settle();
+    expect([...bucket.objects.keys()].some((k) => k.includes("/reach-v1/"))).toBe(true);
+    expect([...bucket.objects.keys()].some((k) => k.includes("/pq-v1/") && k.endsWith(".json"))).toBe(true);
+    const slowReport = (key: string): Promise<Uint8Array | null> =>
+      key.includes("/pq-v1/") && key.endsWith(".json")
+        ? new Promise((resolve) => setTimeout(() => resolve(null), 2_400))
+        : store.getBytes(key);
+    const restored = await advanceUntilSettled(
+      restoreWithPq(encoded.snapshot, store.liveSnapshotKey(), encoded.reference, slowReport, encoded.pqExpected),
+    );
+    expect(restored.pq_readiness?.report_unread).toBe(true);
+    expect(restored.cases[0]?.blast_radius.tested_count).toBe(1);
+    expect(restored.cases[0]?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
+    expect(
+      restored.cases[0]?.blast_radius.missing.some((gap) =>
+        gap.some((part) => typeof part === "string" && part.includes("Reach details could not be read")),
+      ),
+    ).toBe(false);
+    const healthy = await restoreWithPq(
+      encoded.snapshot,
+      store.liveSnapshotKey(),
+      encoded.reference,
+      (k) => store.getBytes(k),
+      encoded.pqExpected,
+    );
+    expect(healthy.pq_readiness?.total).toBe(1);
+    expect(healthy.cases[0]?.blast_radius.tested_count).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 }, 30_000);

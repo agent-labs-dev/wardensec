@@ -19,6 +19,7 @@ import { runInventory, trailViewOfRecord } from "../clauses/trail-view.js";
 import { isMint, mintRelation } from "../clauses/V-004.js";
 import { restricted } from "../conditions.js";
 import { citationProvenance, isVerifiedTrue, type VerifiedFact, verified, verifiedValue } from "../facts/index.js";
+import { adminManagedActions, listOf } from "../iam/privilege.js";
 import { broadResources, coversService, touchesService } from "../shared/glob.js";
 import { type CheckDecl, type Rule, type RuleCtx, type RuleNeed, stateSnapshot } from "../types.js";
 
@@ -48,11 +49,9 @@ const UNUSED_DAYS = 45;
 const MAX_USE_CITATIONS = 25;
 const DAY_MS = 24 * 3600 * 1000;
 
-// AWS-managed admin policies stay literal in material (normalise/kinds.ts ARN spec).
-const ADMIN_MANAGED: ReadonlySet<string> = new Set([
-  "arn:aws:iam::aws:policy/AdministratorAccess",
-  "arn:aws:iam::aws:policy/IAMFullAccess",
-]);
+// What AWS attaches to a user whose access key it found in public. AWS-managed ARNs stay literal in material
+// (normalise/kinds.ts ARN spec), and the name has carried several versions.
+const QUARANTINE = /^arn:aws[a-z-]*:iam::aws:policy\/AWSCompromisedKeyQuarantine(V\d+)?$/;
 const CUTOVER_GRACE_MS = 30 * 60_000;
 
 const AccessKeyMaterial = z.looseObject({
@@ -74,10 +73,11 @@ const Statement = z.looseObject({
 });
 const UserMaterial = z.looseObject({
   Arn_h: KeyedHashSchema.optional(),
-  AttachedManagedPolicies: z.array(z.looseObject({ PolicyArn: z.string().optional() })).optional(),
-  UserPolicyList: z
-    .array(z.looseObject({ PolicyDocument: z.looseObject({ Statement: z.array(Statement).optional() }).optional() }))
-    .optional(),
+  // A list or an entry nobody read is stored as null. The user is still one of the account's.
+  AttachedManagedPolicies: listOf(z.looseObject({ PolicyArn: z.string().optional() }).catch({})),
+  UserPolicyList: listOf(
+    z.looseObject({ PolicyDocument: z.looseObject({ Statement: z.array(Statement).optional() }).optional() }).catch({}),
+  ),
 });
 
 export const TITLES = {
@@ -90,6 +90,7 @@ export const TITLES = {
   multi_active: "More than one Active access key on a user",
   rotation_overdue: "Old access key still Active 7 d after a new key was minted",
   old_key_used: "Old access key used after a new key was minted",
+  quarantined: "AWS reported an exposed access key on this user and a key is still Active",
   post_revocation_unobserved: "Read-only use after an access-key revocation unobserved (lookup source)",
 } as const;
 
@@ -102,7 +103,7 @@ const LOOKUP_NOTE = "read-only use after revocation not read (cloudtrail-events 
 const MAX_REVOCATION_CITATIONS = 25;
 const KEY_FIELDS: FieldPath[] = ["material.Status", "material.CreateDate", "material.UserId_h"];
 
-type Code = "burst" | "mint" | "post_revocation" | "post_revocation_unobserved" | "multi_active";
+type Code = "burst" | "mint" | "post_revocation" | "post_revocation_unobserved" | "multi_active" | "quarantined";
 type Phase = "rotation" | "overdue" | "used" | "standing";
 type MintedBy = "self" | "deployer" | "other" | "unknown";
 
@@ -120,6 +121,7 @@ interface UserView {
   user_h: KeyedHash;
   arn_h: KeyedHash | null;
   admin_direct: boolean;
+  quarantined: boolean;
 }
 
 interface AccountIndex {
@@ -152,7 +154,7 @@ function daysBetween(from: number, to: number): number {
 // condition — rules/conditions.ts); V-010 owns the full computation, group-inherited admin is declared unobserved on
 // every finding that reads this.
 function adminDirect(m: z.infer<typeof UserMaterial>): boolean {
-  if (m.AttachedManagedPolicies?.some((p) => p.PolicyArn !== undefined && ADMIN_MANAGED.has(p.PolicyArn))) return true;
+  if (m.AttachedManagedPolicies?.some((p) => adminManagedActions(p.PolicyArn) !== undefined)) return true;
   for (const inline of m.UserPolicyList ?? []) {
     for (const st of inline.PolicyDocument?.Statement ?? []) {
       if (st.Effect !== "Allow" || restricted(st.Condition)) continue;
@@ -183,6 +185,7 @@ function indexAccounts(ctx: RuleCtx): Map<AccountId, AccountIndex> {
       user_h: record.resource.stable_id_h,
       arn_h: m.data.Arn_h ?? null,
       admin_direct: adminDirect(m.data),
+      quarantined: m.data.AttachedManagedPolicies?.some((p) => QUARANTINE.test(p.PolicyArn ?? "")) === true,
     });
   }
   for (const record of state.byKind("iam.access_key")) {
@@ -667,6 +670,24 @@ function postRevocationUnobserved(
 
 // ---- >1 Active key (aws ID-01, ID-24; CIS 1.13; CIS 1.12 annotation): one standing finding per user ----
 
+const MINT_AUTHORS: ReadonlySet<string> = new Set<MintedBy>(["self", "deployer", "other"]);
+
+// Who made a user's newest key, from the board row whose newest key it was. A row cites its user, then every Active key
+// newest first, and names the author of that first key alone: a key cited further down has no author here.
+const NEWEST_KEY_CITATION = 1;
+function carriedMint(ctx: RuleCtx, account: AccountId, user_h: KeyedHash, newest: KeyView): MintedBy | undefined {
+  return ctx.history.baseline.find(
+    (f) =>
+      f.rule_id === RULE_ID &&
+      f.account === account &&
+      f.state !== "RESOLVED" &&
+      f.facts.code === "multi_active" &&
+      f.facts.user_h === user_h &&
+      MINT_AUTHORS.has(String(f.facts.minted_by)) &&
+      f.evidence[NEWEST_KEY_CITATION]?.ref === newest.record.eid,
+  )?.facts.minted_by as MintedBy | undefined;
+}
+
 function multiActiveFindings(rule: Rule, ctx: RuleCtx, account: AccountId, idx: AccountIndex, mints: readonly Mint[]) {
   const out: Finding[] = [];
   const now = Date.parse(ctx.clock.now);
@@ -676,24 +697,34 @@ function multiActiveFindings(rule: Rule, ctx: RuleCtx, account: AccountId, idx: 
     const user = idx.users.get(user_h);
     const active = keys.filter((k) => k.status === "Active");
     if (user === undefined || active.length < MULTI_ACTIVE_KEYS) continue;
-    // Newest by CreateDate; a key without one sorts oldest.
     const ordered = [...active].sort((a, b) => (b.created ?? -1) - (a.created ?? -1) || byHash(a, b));
-    const newest = ordered[0] as KeyView;
-    const old = ordered.slice(1);
-    const newestAge = newest.created === null ? null : daysBetween(newest.created, now);
-    const mint = mintByKey.get(newest.key_h);
-    // The mint is out of the window once the grace period has passed: minted_by is then unknown by construction.
-    const minted_by: MintedBy = mint?.minted_by ?? "unknown";
-    const rotation_shaped = (minted_by === "self" || minted_by === "deployer") && !user.admin_direct;
-    const cutover = newest.created === null ? null : newest.created + (rotation_shaped ? CUTOVER_GRACE_MS : 0);
+    // One key without a CreateDate leaves the order unknown: no key is then the newest, none is old, and the user's keys
+    // are a standing condition, never a rotation that ran late.
+    const newest = active.every((k) => k.created !== null) ? ordered[0] : undefined;
+    const old = newest === undefined ? [] : ordered.slice(1);
+    const created = newest?.created ?? null;
+    const newestAge = created === null ? null : daysBetween(created, now);
+    const mint = newest === undefined ? undefined : mintByKey.get(newest.key_h);
+    // The mint leaves the event window after a day. The board row that saw it still names who made it.
+    const carried = newest === undefined || mint !== undefined ? undefined : carriedMint(ctx, account, user_h, newest);
+    const minted_by: MintedBy = mint?.minted_by ?? carried ?? "unknown";
+    const ownMint = minted_by === "self" || minted_by === "deployer";
+    const rotation_shaped = ownMint && !user.admin_direct;
+    const recorded = mint !== undefined || carried !== undefined;
+    // The old key signs its own replacement, so the allowance covers every self or pipeline mint, an administrator's
+    // included.
+    const cutover = created === null ? null : created + (ownMint ? CUTOVER_GRACE_MS : 0);
     const usedOld = old.filter((k) => cutover !== null && k.last_used !== null && k.last_used > cutover);
     const usedAfterNew = usedOld.length;
     const overdue = newestAge !== null && newestAge > GRACE_DAYS;
     const oldAges = old.map((k) => (k.created === null ? 0 : daysBetween(k.created, now)));
     const oldIdle = old.map((k) => (k.created === null ? 0 : daysBetween(k.last_used ?? k.created, now)));
     // The phase is in the fingerprint: the HIGH rotation form RESOLVES and the CRITICAL escalation posts NEW, since a
-    // last-used tick is volatile and never drives CHANGED.
-    const phase: Phase = usedAfterNew > 0 ? "used" : overdue ? "overdue" : rotation_shaped ? "rotation" : "standing";
+    // last-used tick is volatile and never drives CHANGED. CRITICAL needs a recorded mint: without one, two old keys are
+    // a standing condition and not a rotation that failed.
+    const late = recorded && overdue;
+    const usedLate = recorded && usedAfterNew > 0 && (overdue || !rotation_shaped);
+    const phase: Phase = usedLate ? "used" : late ? "overdue" : rotation_shaped ? "rotation" : "standing";
     const title =
       phase === "used"
         ? TITLES.old_key_used
@@ -707,9 +738,9 @@ function multiActiveFindings(rule: Rule, ctx: RuleCtx, account: AccountId, idx: 
       phase,
       keys_active: active.length,
       newest_key_age_days: newestAge ?? -1,
-      new_key_in_diff: ctx.diff.byEid(newest.record.eid)?.kind === "NEW",
+      new_key_in_diff: newest !== undefined && ctx.diff.byEid(newest.record.eid)?.kind === "NEW",
       minted_by,
-      old_keys: old.length,
+      old_keys: active.length - 1,
       old_key_max_age_days: Math.max(0, ...oldAges),
       old_key_min_idle_days: old.length === 0 ? 0 : Math.min(...oldIdle),
       old_keys_over_90d: oldAges.filter((d) => d >= ROTATE_DAYS).length,
@@ -740,9 +771,47 @@ function multiActiveFindings(rule: Rule, ctx: RuleCtx, account: AccountId, idx: 
           ...(mint === undefined || mint.event === null ? [] : [citeEvent(mint.event, MINT_FIELDS)]),
         ],
         facts,
-        floor: overdue || usedAfterNew > 0 ? "critical" : "high",
+        floor: usedLate || late ? "critical" : "high",
         attck: ["T1098.001"],
         sources: ["aws ID-01", "aws ID-24", "CIS 1.12", "CIS 1.13"],
+        coverage_note: ADMIN_GROUP_NOTE,
+      }),
+    );
+  }
+  return out;
+}
+
+// ---- AWS quarantined the user: the policy limits what the exposed key can do and leaves it working ----
+
+function quarantineFindings(rule: Rule, ctx: RuleCtx, account: AccountId, idx: AccountIndex): Finding[] {
+  const out: Finding[] = [];
+  for (const [user_h, keys] of [...idx.byUser.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const user = idx.users.get(user_h);
+    const active = keys.filter((k) => k.status === "Active");
+    if (user?.quarantined !== true || active.length === 0) continue;
+    out.push(
+      build(rule, ctx, {
+        code: "quarantined",
+        conditionKeys: ["quarantined", `u:${user_h}`],
+        mode: "state",
+        title: TITLES.quarantined,
+        account,
+        resources: [resourceOf(user.record), ...active.map((k) => resourceOf(k.record))],
+        evidence: [
+          cite(user.record, ["material.Arn_h", "material.AttachedManagedPolicies"]),
+          ...active.map((k) => cite(k.record, KEY_FIELDS)),
+        ],
+        facts: {
+          user_h,
+          keys_active: active.length,
+          admin_direct: user.admin_direct,
+          admin_via_group: "unobserved",
+          rotation_shaped: false,
+          condition: true,
+        },
+        floor: "critical",
+        attck: ["T1078.004"],
+        sources: [...SOURCES],
         coverage_note: ADMIN_GROUP_NOTE,
       }),
     );
@@ -761,6 +830,8 @@ function conditionKeysOf(f: Finding): string[] {
       return [code, ...p, `k:${String(f.facts.key_h)}`];
     case "multi_active":
       return [code, `u:${String(f.facts.user_h)}`, `phase:${String(f.facts.phase)}`];
+    case "quarantined":
+      return [code, `u:${String(f.facts.user_h)}`];
     case "post_revocation_unobserved":
       return [code, `acct:${f.account}`];
     default:
@@ -783,6 +854,7 @@ export const CHECK_DECLS: readonly CheckDecl[] = [
   ),
   { id: "mint", mode: "log", needs: NEEDS },
   { id: "multi_active", mode: "state", needs: NEEDS },
+  { id: "quarantined", mode: "state", needs: ["iam.access_key", "iam.user"] },
 ];
 
 export const V004: Rule = {
@@ -813,6 +885,7 @@ export const V004: Rule = {
       "fixtures/rules/V-004/pos/cross-user-and-dormant-mints.json",
       "fixtures/rules/V-004/pos/use-after-revocation.json",
       "fixtures/rules/V-004/pos/rotation-shaped-and-overdue.json",
+      "fixtures/rules/V-004/pos/quarantined-by-aws.json",
     ],
     negative: ["fixtures/rules/V-004/neg/routine-keys-and-self-mint.json"],
     empty: ["fixtures/rules/V-004/empty/events-receipt-failed.json"],
@@ -857,6 +930,7 @@ export const V004: Rule = {
       out.push(...postRevocationFindings(V004, ctx, account, idx, events));
       out.push(...postRevocationUnobserved(V004, ctx, account, idx, events));
       out.push(...multiActiveFindings(V004, ctx, account, idx, eventMints));
+      out.push(...quarantineFindings(V004, ctx, account, idx));
     }
     return gateChecks(V004, ctx, out);
   },

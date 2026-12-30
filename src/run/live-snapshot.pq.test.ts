@@ -13,6 +13,7 @@ import { HandleTable } from "../normalise/handles.js";
 import { citeEvent } from "../rules/build.js";
 import { BUCKET, fakeBucket, INSTANCE, silentLog } from "../state/__fixtures__/fakes.js";
 import { StateStore } from "../state/s3.js";
+import { advanceUntilSettled, useVirtualTime } from "../testing/__fixtures__/virtual-time.js";
 import { type LiveSnapshotInput, writeLiveSnapshot } from "./live-snapshot.js";
 import type { CaseRecord } from "./steps/common.js";
 
@@ -248,35 +249,119 @@ describe("an optional readiness read never blocks case publication", () => {
   it.each(["full", "hourly"] as const)(
     "publishes through the %s writer when the previous report read is slow past its deadline",
     async (path) => {
+      useVirtualTime();
+      try {
+        const { bucket, state, readBack } = await setup();
+        const get = state.getBytesWithEtag.bind(state);
+        let priorReportReads = 0;
+        vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) => {
+          if (!k.includes("/pq-v1/")) return get(k, ...rest);
+          priorReportReads += 1;
+          return new Promise((resolve) => setTimeout(() => resolve(null), 2_400));
+        });
+        const written = await advanceUntilSettled(
+          writeLiveSnapshot(
+            state,
+            silentLog,
+            caseRunInput(RUN2, at2(), makePq(3)),
+            path === "hourly" ? state : undefined,
+          ),
+        );
+        expect(written).toBe(true);
+        vi.mocked(state.getBytesWithEtag).mockRestore();
+        await settle();
+        // The incoming run recorded its own report, so neither writer reads the slow prior one at all.
+        expect(priorReportReads).toBe(0);
+        const back = await readBack();
+        expect(back.version).toBe(`${RUN2}.code`);
+        expect(back.pq_readiness?.total).toBe(3);
+        // The new case's reach details survived beside the report: a saved outcome, a reach row, and the
+        // tested count on a healthy reread, never a timed-out gap.
+        const reachOutcomes = [...bucket.objects.entries()]
+          .filter(([k]) => k.includes("/reach-v1/") && k.endsWith(".outcome.json"))
+          .map(([, bytes]) => JSON.parse(Buffer.from(bytes).toString("utf8")) as { state: string });
+        expect(reachOutcomes.some((o) => o.state === "saved")).toBe(true);
+        expect(reachOutcomes.some((o) => o.state === "failed")).toBe(false);
+        const withReach = back.cases.find((c) => c.blast_radius.tested_count !== undefined);
+        expect(withReach?.blast_radius.tested_count).toBe(1);
+        expect(withReach?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
+        expect(
+          back.cases.some((c) =>
+            c.blast_radius.missing.some((gap) =>
+              gap.some((part) => typeof part === "string" && part.includes("not saved")),
+            ),
+          ),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+    30_000,
+  );
+
+  it("still saves the hourly case's reach details when slow prior report recovery was needed", async () => {
+    useVirtualTime();
+    try {
       const { bucket, state, readBack } = await setup();
       const get = state.getBytesWithEtag.bind(state);
-      let priorReportReads = 0;
-      vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) => {
-        if (!k.includes("/pq-v1/")) return get(k, ...rest);
-        priorReportReads += 1;
-        return new Promise((resolve) => setTimeout(() => resolve(null), 2_400));
-      });
-      const written = await writeLiveSnapshot(
-        state,
-        silentLog,
-        caseRunInput(RUN2, at2(), makePq(3)),
-        path === "hourly" ? state : undefined,
+      vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) =>
+        k.includes("/pq-v1/") ? new Promise((resolve) => setTimeout(() => resolve(null), 2_400)) : get(k, ...rest),
+      );
+      // No report of its own: the merge must spend its budget recovering the prior one, and the new case's
+      // reach write still gets a usable deadline afterwards.
+      const incoming = caseRunInput(RUN2, at2(), makePq(3));
+      const { pqReadiness: _dropped, ...reportless } = incoming;
+      const written = await advanceUntilSettled(
+        writeLiveSnapshot(state, silentLog, reportless as LiveSnapshotInput, state),
       );
       expect(written).toBe(true);
       vi.mocked(state.getBytesWithEtag).mockRestore();
       await settle();
-      // The incoming run recorded its own report, so neither writer reads the slow prior one at all.
-      expect(priorReportReads).toBe(0);
       const back = await readBack();
       expect(back.version).toBe(`${RUN2}.code`);
-      expect(back.pq_readiness?.total).toBe(3);
-      // The new case's reach details survived beside the report: a saved outcome, a reach row, and the
-      // tested count on a healthy reread, never a timed-out gap.
+      const withReach = back.cases.find((c) => c.blast_radius.tested_count !== undefined);
+      expect(withReach?.blast_radius.tested_count).toBe(1);
+      expect(withReach?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
       const reachOutcomes = [...bucket.objects.entries()]
         .filter(([k]) => k.includes("/reach-v1/") && k.endsWith(".outcome.json"))
         .map(([, bytes]) => JSON.parse(Buffer.from(bytes).toString("utf8")) as { state: string });
       expect(reachOutcomes.some((o) => o.state === "saved")).toBe(true);
       expect(reachOutcomes.some((o) => o.state === "failed")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it("still saves the hourly case's reach details when prior report recovery arrives just before its deadline", async () => {
+    useVirtualTime();
+    try {
+      const { bucket, state, readBack } = await setup();
+      const get = state.getBytesWithEtag.bind(state);
+      vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) =>
+        k.includes("/pq-v1/") && k.endsWith(".json")
+          ? new Promise((resolve) => setTimeout(() => resolve(get(k, ...rest)), 1_700))
+          : get(k, ...rest),
+      );
+      const put = state.putBytesOnce.bind(state);
+      vi.spyOn(state, "putBytesOnce").mockImplementation((k, ...rest) =>
+        k.includes("/reach-v1/") && !k.endsWith(".outcome.json")
+          ? new Promise((resolve) => setTimeout(() => resolve(put(k, ...rest)), 500))
+          : put(k, ...rest),
+      );
+      const incoming = caseRunInput(RUN2, at2(), makePq(3));
+      const { pqReadiness: _dropped, ...reportless } = incoming;
+      const written = await advanceUntilSettled(
+        writeLiveSnapshot(state, silentLog, reportless as LiveSnapshotInput, state),
+      );
+      expect(written).toBe(true);
+      // The reach write outlives the snapshot write by its own delay.
+      await vi.advanceTimersByTimeAsync(800);
+      vi.mocked(state.getBytesWithEtag).mockRestore();
+      vi.mocked(state.putBytesOnce).mockRestore();
+      await settle();
+      const back = await readBack();
+      expect(back.version).toBe(`${RUN2}.code`);
+      expect(back.pq_readiness?.total).toBe(2);
       const withReach = back.cases.find((c) => c.blast_radius.tested_count !== undefined);
       expect(withReach?.blast_radius.tested_count).toBe(1);
       expect(withReach?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
@@ -287,76 +372,14 @@ describe("an optional readiness read never blocks case publication", () => {
           ),
         ),
       ).toBe(false);
-    },
-    30_000,
-  );
-
-  it("still saves the hourly case's reach details when slow prior report recovery was needed", async () => {
-    const { bucket, state, readBack } = await setup();
-    const get = state.getBytesWithEtag.bind(state);
-    vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) =>
-      k.includes("/pq-v1/") ? new Promise((resolve) => setTimeout(() => resolve(null), 2_400)) : get(k, ...rest),
-    );
-    // No report of its own: the merge must spend its budget recovering the prior one, and the new case's
-    // reach write still gets a usable deadline afterwards.
-    const incoming = caseRunInput(RUN2, at2(), makePq(3));
-    const { pqReadiness: _dropped, ...reportless } = incoming;
-    const written = await writeLiveSnapshot(state, silentLog, reportless as LiveSnapshotInput, state);
-    expect(written).toBe(true);
-    vi.mocked(state.getBytesWithEtag).mockRestore();
-    await settle();
-    const back = await readBack();
-    expect(back.version).toBe(`${RUN2}.code`);
-    const withReach = back.cases.find((c) => c.blast_radius.tested_count !== undefined);
-    expect(withReach?.blast_radius.tested_count).toBe(1);
-    expect(withReach?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
-    const reachOutcomes = [...bucket.objects.entries()]
-      .filter(([k]) => k.includes("/reach-v1/") && k.endsWith(".outcome.json"))
-      .map(([, bytes]) => JSON.parse(Buffer.from(bytes).toString("utf8")) as { state: string });
-    expect(reachOutcomes.some((o) => o.state === "saved")).toBe(true);
-    expect(reachOutcomes.some((o) => o.state === "failed")).toBe(false);
-  }, 30_000);
-
-  it("still saves the hourly case's reach details when prior report recovery arrives just before its deadline", async () => {
-    const { bucket, state, readBack } = await setup();
-    const get = state.getBytesWithEtag.bind(state);
-    vi.spyOn(state, "getBytesWithEtag").mockImplementation((k, ...rest) =>
-      k.includes("/pq-v1/") && k.endsWith(".json")
-        ? new Promise((resolve) => setTimeout(() => resolve(get(k, ...rest)), 1_700))
-        : get(k, ...rest),
-    );
-    const put = state.putBytesOnce.bind(state);
-    vi.spyOn(state, "putBytesOnce").mockImplementation((k, ...rest) =>
-      k.includes("/reach-v1/") && !k.endsWith(".outcome.json")
-        ? new Promise((resolve) => setTimeout(() => resolve(put(k, ...rest)), 500))
-        : put(k, ...rest),
-    );
-    const incoming = caseRunInput(RUN2, at2(), makePq(3));
-    const { pqReadiness: _dropped, ...reportless } = incoming;
-    const written = await writeLiveSnapshot(state, silentLog, reportless as LiveSnapshotInput, state);
-    expect(written).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    vi.mocked(state.getBytesWithEtag).mockRestore();
-    vi.mocked(state.putBytesOnce).mockRestore();
-    await settle();
-    const back = await readBack();
-    expect(back.version).toBe(`${RUN2}.code`);
-    expect(back.pq_readiness?.total).toBe(2);
-    const withReach = back.cases.find((c) => c.blast_radius.tested_count !== undefined);
-    expect(withReach?.blast_radius.tested_count).toBe(1);
-    expect(withReach?.blast_radius.evaluations).toEqual({ ["a".repeat(64)]: true });
-    expect(
-      back.cases.some((c) =>
-        c.blast_radius.missing.some((gap) =>
-          gap.some((part) => typeof part === "string" && part.includes("not saved")),
-        ),
-      ),
-    ).toBe(false);
-    const reachOutcomes = [...bucket.objects.entries()]
-      .filter(([k]) => k.includes("/reach-v1/") && k.endsWith(".outcome.json"))
-      .map(([, bytes]) => JSON.parse(Buffer.from(bytes).toString("utf8")) as { state: string });
-    expect(reachOutcomes.some((o) => o.state === "saved")).toBe(true);
-    expect(reachOutcomes.some((o) => o.state === "failed")).toBe(false);
+      const reachOutcomes = [...bucket.objects.entries()]
+        .filter(([k]) => k.includes("/reach-v1/") && k.endsWith(".outcome.json"))
+        .map(([, bytes]) => JSON.parse(Buffer.from(bytes).toString("utf8")) as { state: string });
+      expect(reachOutcomes.some((o) => o.state === "saved")).toBe(true);
+      expect(reachOutcomes.some((o) => o.state === "failed")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 30_000);
 });
 

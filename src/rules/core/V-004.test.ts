@@ -4,9 +4,11 @@ import { calibrateAll } from "../../calibrate/severity.js";
 import type { Finding } from "../../model/index.js";
 import { Allowlists, EVENT_FAMILIES, Finding as FindingSchema, PolicyFile } from "../../model/index.js";
 import { decideAllowlists } from "../../policy/allowlists.js";
+import { copyFor } from "../../render/templates.js";
 import { ACCOUNT, baseInput, healthyReceipts, OTHER_ACCOUNT, receipt } from "../__fixtures__/estate.js";
 import {
   arnH,
+  boardRow,
   burstEstate,
   daysAgo,
   deployer,
@@ -17,6 +19,8 @@ import {
   keyRecord,
   mintEstate,
   mintEvent,
+  QUARANTINE_ARN,
+  quarantineEstate,
   revocationEstate,
   revokeEvent,
   rotationEstate,
@@ -405,9 +409,9 @@ describe("V-004 access-key anomalies", () => {
     expect(findings).toEqual([]);
   });
 
-  it(">1 Active key: rotation-shaped HIGH within 7 d, CRITICAL once overdue or when the old key is used after the new one", () => {
+  it(">1 Active key: rotation-shaped HIGH within 7 d, CRITICAL once a recorded mint is overdue or the old key is used after another principal's", () => {
     const { findings } = run(rotationEstate());
-    expect(findings).toHaveLength(4);
+    expect(findings).toHaveLength(5);
     const alice = one(findings, "multi_active", (f) => f.facts.user_h === userH("alice"));
     expect(alice).toMatchObject({
       title: TITLES.rotation,
@@ -446,18 +450,21 @@ describe("V-004 access-key anomalies", () => {
       newest_key_age_days: 10,
       overdue: true,
       grace_days_left: 0,
-      minted_by: "unknown",
-      rotation_shaped: false,
+      minted_by: "self",
+      rotation_shaped: true,
       old_keys_over_90d: 1,
       old_key_min_idle_days: 20,
       old_keys_used_after_new: 0,
     });
     const carol = one(findings, "multi_active", (f) => f.facts.user_h === userH("carol"));
     expect(carol).toMatchObject({ title: TITLES.old_key_used, severity: { floor: "critical", assigned: "critical" } });
-    expect(carol.facts).toMatchObject({ overdue: false, old_keys_used_after_new: 1 });
+    expect(carol.facts).toMatchObject({ overdue: false, minted_by: "other", old_keys_used_after_new: 1 });
     const dave = one(findings, "multi_active", (f) => f.facts.user_h === userH("dave"));
     expect(dave).toMatchObject({ title: TITLES.multi_active, severity: { assigned: "high" } });
     expect(dave.facts).toMatchObject({ admin_direct: true, minted_by: "self", rotation_shaped: false });
+    const erin = one(findings, "multi_active", (f) => f.facts.user_h === userH("erin"));
+    expect(erin).toMatchObject({ title: TITLES.multi_active, severity: { floor: "high", assigned: "high" } });
+    expect(erin.facts).toMatchObject({ overdue: true, minted_by: "unknown", phase: "standing" });
   });
 
   it("admin is decided from attached AWS-managed and unconditioned inline `*` documents; group admin stays unobserved", () => {
@@ -504,19 +511,24 @@ describe("V-004 access-key anomalies", () => {
     for (const f of [...before.findings, ...after.findings]) {
       for (const c of f.evidence) expect(c.fields.every((p) => !p.startsWith("volatile"))).toBe(true);
     }
-    // Every old key now reads "used after the new key". The phase is a condition key, so the escalation posts as its
-    // own NEW while the HIGH form RESOLVES — never an in-place escalation the differ cannot see.
-    expect(byCode(after.findings, "multi_active").every((f) => f.title === TITLES.old_key_used)).toBe(true);
-    expect(byCode(after.findings, "multi_active").every((f) => f.facts.phase === "used")).toBe(true);
+    // Every old key now reads "used after the new key". The phase is a condition key, so an escalation posts as its own
+    // NEW while the HIGH form RESOLVES, never an in-place escalation the differ cannot see. Inside its seven days a
+    // rotation is still draining, and keys whose mint nobody recorded are a standing condition however they are used.
     const phases = (fs: readonly Finding[]) =>
-      byCode(fs, "multi_active")
-        .map((f) => String(f.facts.phase))
-        .sort();
-    expect(phases(before.findings)).toEqual(["overdue", "rotation", "standing", "used"]);
+      Object.fromEntries(byCode(fs, "multi_active").map((f) => [String(f.facts.user_h), f.facts.phase]));
+    const named = (alice: string, bob: string, carol: string, dave: string, erin: string) => ({
+      [userH("alice")]: alice,
+      [userH("bob")]: bob,
+      [userH("carol")]: carol,
+      [userH("dave")]: dave,
+      [userH("erin")]: erin,
+    });
+    expect(phases(before.findings)).toEqual(named("rotation", "overdue", "used", "standing", "standing"));
+    expect(phases(after.findings)).toEqual(named("rotation", "used", "used", "used", "standing"));
     for (const b of before.findings) {
       const a = after.findings.find((f) => f.facts.user_h === b.facts.user_h && f.facts.code === b.facts.code);
       expect(a).toBeDefined();
-      expect(a?.fingerprint === b.fingerprint).toBe(b.facts.phase === "used");
+      expect(a?.fingerprint === b.fingerprint).toBe(a?.facts.phase === b.facts.phase);
       // Citations hash material only: the tick moved no cited page.
       expect(a?.evidence.map((c) => c.ahash_at_eval)).toEqual(b.evidence.map((c) => c.ahash_at_eval));
     }
@@ -555,10 +567,9 @@ describe("V-004 access-key anomalies", () => {
       "detect",
     );
     expect(events.findings).toEqual([]);
-    // Per check: every check reads the key events.
-    expect(events.skipped).toEqual(
-      (V004.checks ?? []).map((c) => ({ rule_id: "V-004", check: c.id, missing: ["ev:key"] })),
-    );
+    // Per check: only the quarantine is read from the account's records alone.
+    const eventChecks = (V004.checks ?? []).filter((c) => c.id !== "quarantined");
+    expect(events.skipped).toEqual(eventChecks.map((c) => ({ rule_id: "V-004", check: c.id, missing: ["ev:key"] })));
     expect(events.unobserved[0]).toMatchObject({
       rule_id: "V-004",
       need: "ev:key",
@@ -575,6 +586,59 @@ describe("V-004 access-key anomalies", () => {
     expect(iam.skipped).toEqual(
       (V004.checks ?? []).map((c) => ({ rule_id: "V-004", check: c.id, missing: ["iam.access_key", "iam.user"] })),
     );
+  });
+
+  describe("a user AWS quarantined for an exposed key", () => {
+    const judged = (attached: string, status: "Active" | "Inactive" = "Active") =>
+      byCode(
+        run({
+          evidence: [
+            userRecord("mallory", { attached }),
+            keyRecord("mallory-1", { user: "mallory", status, created: daysAgo(90), last_used: daysAgo(1) }),
+          ],
+        }).findings,
+        "quarantined",
+      );
+    const NAME = "iam::aws:policy/AWSCompromisedKeyQuarantine";
+
+    it.each([
+      QUARANTINE_ARN,
+      `arn:aws:${NAME}`,
+      `arn:aws:${NAME}V3`,
+      `arn:aws-us-gov:${NAME}V2`,
+      `arn:aws-cn:${NAME}V2`,
+    ])("is CRITICAL while a key is Active under %s", (arn) => {
+      const [f] = judged(arn);
+      expect(f).toMatchObject({ title: TITLES.quarantined, severity: { assigned: "critical" } });
+      expect(f?.facts).toMatchObject({ user_h: userH("mallory"), keys_active: 1 });
+      expect(judged(arn, "Inactive")).toEqual([]);
+    });
+
+    it("is not another policy of a like name", () => {
+      for (const arn of [`arn:aws:${NAME}V2-copy`, `arn:aws:${NAME}Vx`, "arn:aws:iam::aws:policy/ReadOnlyAccess"])
+        expect(judged(arn), arn).toEqual([]);
+    });
+
+    it("needs no key events, and leaves a user with no Active key alone", () => {
+      const out = run({ ...quarantineEstate(), receipts: eventsFailedReceipts() });
+      expect(out.findings.map((f) => [f.facts.code, f.facts.user_h])).toEqual([["quarantined", userH("mallory")]]);
+    });
+  });
+
+  it("reads the administrator policies of every AWS partition", () => {
+    for (const arn of [
+      "arn:aws-us-gov:iam::aws:policy/AdministratorAccess",
+      "arn:aws-cn:iam::aws:policy/IAMFullAccess",
+    ]) {
+      const { findings } = run({
+        evidence: [
+          userRecord("trent", { attached: arn }),
+          keyRecord("trent-1", { user: "trent", created: daysAgo(20) }),
+          keyRecord("trent-2", { user: "trent", created: daysAgo(10) }),
+        ],
+      });
+      expect(one(findings, "multi_active").facts, arn).toMatchObject({ admin_direct: true });
+    }
   });
 
   it("injection: attacker-controlled strings arrive as handles and change neither verdict nor severity (I5)", () => {
@@ -634,7 +698,7 @@ describe("V-004 access-key anomalies", () => {
   });
 });
 
-it("allows a short overlap only for a non-admin rotation by its owner or deployer", () => {
+it("allows a short overlap for a key its owner or deployer made, an administrator's included", () => {
   const title = (since: number, admin = false) =>
     one(
       run({
@@ -646,10 +710,194 @@ it("allows a short overlap only for a non-admin rotation by its owner or deploye
         events: [mintEvent({ by: "erin", time: hoursAgo(1), key: "next" })],
       }).findings,
       "multi_active",
-    ).title;
-  expect(title(1800)).toBe(TITLES.rotation);
-  expect(title(1801)).toBe(TITLES.old_key_used);
-  expect(title(1, true)).toBe(TITLES.old_key_used);
+    );
+  // The old key signs its own replacement, and drains for up to seven days.
+  expect(title(1800)).toMatchObject({ title: TITLES.rotation, severity: { assigned: "high" } });
+  expect(title(1801)).toMatchObject({ title: TITLES.rotation, severity: { assigned: "high" } });
+  expect(title(1, true)).toMatchObject({ title: TITLES.multi_active, severity: { assigned: "high" } });
+  // An administrator's old key still in use half an hour later is also the shape of a stolen one.
+  expect(title(1801, true)).toMatchObject({ title: TITLES.old_key_used, severity: { assigned: "critical" } });
+});
+
+describe("a mint that has left the event window", () => {
+  const MINT_H = 26;
+  // erin's two keys, the newest made `hours` ago, the old one last used `after` hours later.
+  const keys = (hours: number, after: number | null, old: "Active" | "Inactive" = "Active") => [
+    userRecord("erin"),
+    keyRecord("prior", {
+      user: "erin",
+      status: old,
+      created: daysAgo(90),
+      last_used: after === null ? daysAgo(60) : hoursAgo(hours - after),
+    }),
+    keyRecord("next", { user: "erin", created: hoursAgo(hours) }),
+  ];
+  const self = (hours: number) => mintEvent({ by: "erin", time: hoursAgo(hours), key: "next" });
+  const judge = (hours: number, after: number | null, baseline: Finding[]) =>
+    one(run({ evidence: keys(hours, after), history: { baseline } }).findings, "multi_active");
+
+  it("stays the rotation the board recorded, however the old key drains", () => {
+    for (const after of [1 / 6, 20]) {
+      const row = boardRow(keys(MINT_H, null), self(MINT_H));
+      const f = judge(MINT_H, after, [row]);
+      expect(f, String(after)).toMatchObject({ title: TITLES.rotation, severity: { floor: "high", assigned: "high" } });
+      expect(f.facts).toMatchObject({ minted_by: "self", rotation_shaped: true, phase: "rotation" });
+      // One row, no second post.
+      expect(f.fingerprint).toBe(row.fingerprint);
+    }
+  });
+
+  it("is overdue on day eight", () => {
+    const f = judge(8 * 24, null, [boardRow(keys(MINT_H, null), self(MINT_H))]);
+    expect(f).toMatchObject({ title: TITLES.rotation_overdue, severity: { assigned: "critical" } });
+  });
+
+  it("stays critical when another principal made the key and the old one is used", () => {
+    const row = boardRow(keys(MINT_H, null), mintEvent({ ...runner(hoursAgo(MINT_H)), key: "next" }));
+    const f = judge(MINT_H, 20, [row]);
+    expect(f).toMatchObject({ title: TITLES.old_key_used, severity: { assigned: "critical" } });
+    expect(f.facts).toMatchObject({ minted_by: "other", rotation_shaped: false });
+  });
+
+  it("is not read from a resolved row or one that saw another key", () => {
+    const row = boardRow(keys(MINT_H, null), self(MINT_H));
+    const other = boardRow(
+      [
+        userRecord("erin"),
+        keyRecord("prior", { user: "erin", created: daysAgo(90) }),
+        keyRecord("gone", { user: "erin", created: daysAgo(3) }),
+      ],
+      mintEvent({ by: "erin", time: daysAgo(3), key: "gone" }),
+    );
+    for (const stale of [{ ...row, state: "RESOLVED" as const, resolved_at: hoursAgo(1) }, other]) {
+      expect(judge(MINT_H, null, [stale]).facts).toMatchObject({ minted_by: "unknown", phase: "standing" });
+    }
+  });
+
+  it("is not read from a row that cited the key as an old one", () => {
+    // `next` was the older of two keys when somebody else made `gone`; `gone` has since been deleted.
+    const row = boardRow(
+      [
+        userRecord("erin"),
+        keyRecord("next", { user: "erin", created: hoursAgo(MINT_H) }),
+        keyRecord("gone", { user: "erin", created: hoursAgo(3) }),
+      ],
+      mintEvent({ ...runner(hoursAgo(3)), key: "gone" }),
+    );
+    const next = keyRecord("next", { user: "erin", created: hoursAgo(MINT_H) });
+    expect(row.facts.minted_by).toBe("other");
+    expect(row.evidence.map((c) => c.ref)).toContain(next.eid);
+    const f = judge(MINT_H, 20, [row]);
+    expect(f).toMatchObject({ title: TITLES.multi_active, severity: { floor: "high", assigned: "high" } });
+    expect(f.facts).toMatchObject({ minted_by: "unknown", phase: "standing" });
+  });
+
+  it("reports nothing once the old key is Inactive", () => {
+    const row = boardRow(keys(MINT_H, null), self(MINT_H));
+    const { findings } = run({ evidence: keys(MINT_H, 20, "Inactive"), history: { baseline: [row] } });
+    expect(byCode(findings, "multi_active")).toEqual([]);
+  });
+
+  it("leaves two keys kept for years a standing condition", () => {
+    const evidence = [
+      userRecord("erin"),
+      keyRecord("prior", { user: "erin", created: daysAgo(700), last_used: daysAgo(1) }),
+      keyRecord("next", { user: "erin", created: daysAgo(400), last_used: daysAgo(1) }),
+    ];
+    const f = one(run({ evidence }).findings, "multi_active");
+    expect(f).toMatchObject({ title: TITLES.multi_active, severity: { floor: "high", assigned: "high" } });
+    expect(f.facts).toMatchObject({ phase: "standing", minted_by: "unknown", condition: true });
+  });
+});
+
+describe("keys whose creation date was not read", () => {
+  const undated = (key: string, last_used: string | null = null) => {
+    const r = keyRecord(key, { user: "erin", created: daysAgo(400), last_used });
+    const { CreateDate: _, ...material } = r.material;
+    return { ...r, material };
+  };
+  const dated = (hours: number) => keyRecord("next", { user: "erin", created: hoursAgo(hours) });
+  const judge = (keys: ReturnType<typeof undated>[], over: Partial<Input> = {}) =>
+    one(run({ evidence: [userRecord("erin"), ...keys], ...over }).findings, "multi_active");
+  const standing = { title: TITLES.multi_active, severity: { floor: "high", assigned: "high" } };
+
+  it("stand at High, neither overdue nor used since a newer key, whichever keys are undated", () => {
+    const used = hoursAgo(1);
+    for (const keys of [
+      [undated("prior", used), dated(30 * 24)],
+      [undated("prior", used), dated(48)],
+      [undated("prior", used), undated("other", used)],
+    ]) {
+      const f = judge(keys);
+      expect(f).toMatchObject(standing);
+      expect(f.facts).toMatchObject({
+        phase: "standing",
+        minted_by: "unknown",
+        rotation_shaped: false,
+        keys_active: 2,
+        old_keys: 1,
+        newest_key_age_days: -1,
+        overdue: false,
+        old_keys_used_after_new: 0,
+      });
+    }
+  });
+
+  it("take no author from an event or an earlier row, since the dated key may not be the newest", () => {
+    const mint = mintEvent({ by: "erin", time: hoursAgo(8 * 24), key: "next" });
+    const row = boardRow(
+      [userRecord("erin"), keyRecord("prior", { user: "erin", created: daysAgo(90) }), dated(8 * 24)],
+      mint,
+    );
+    expect(row.facts.minted_by).toBe("self");
+    for (const over of [{ history: { baseline: [row] } }, { events: [mint] }]) {
+      const f = judge([undated("prior"), dated(8 * 24)], over);
+      expect(f).toMatchObject(standing);
+      expect(f.facts).toMatchObject({ phase: "standing", minted_by: "unknown" });
+    }
+  });
+
+  it("are described as undated, not as keys with an unknown author", () => {
+    const { what } = copyFor(judge([undated("prior"), dated(48)]));
+    expect(what).toContain("could not read when every key was created");
+    expect(what).not.toContain("who created");
+  });
+});
+
+describe("the words for two standing keys", () => {
+  const minted = (mint: ReturnType<typeof mintEvent>[], admin = false) =>
+    one(
+      run({
+        evidence: [
+          userRecord("dave", { admin }),
+          keyRecord("dave-1", { user: "dave", created: daysAgo(20) }),
+          keyRecord("dave-2", { user: "dave", created: hoursAgo(1) }),
+        ],
+        events: mint,
+      }).findings,
+      "multi_active",
+    );
+  const at = hoursAgo(1);
+
+  it("name the user when the user made the newest key", () => {
+    const f = minted([mintEvent({ by: "dave", time: at, key: "dave-2" })], true);
+    expect(f.facts).toMatchObject({ phase: "standing", minted_by: "self" });
+    const { what } = copyFor(f);
+    expect(what).toMatch(/^The user created the newest key\./);
+    expect(what).not.toMatch(/no record|could not tell|unknown/);
+  });
+
+  it("name another principal when one did", () => {
+    const f = minted([mintEvent({ ...runner(at), key: "dave-2" })]);
+    expect(f.facts).toMatchObject({ phase: "standing", minted_by: "other" });
+    expect(copyFor(f).what).toMatch(/^Someone other than the user created the newest key\./);
+  });
+
+  it("say the author is not known only when it is not", () => {
+    const f = minted([]);
+    expect(f.facts).toMatchObject({ phase: "standing", minted_by: "unknown" });
+    expect(copyFor(f).what).toMatch(/^Warden could not tell who created the newest key\./);
+  });
 });
 
 it("recognizes equivalent service-wide grants on access key owners", () => {
@@ -670,6 +918,26 @@ it("recognizes equivalent service-wide grants on access key owners", () => {
       ],
     }).findings;
     expect(one(rows, "multi_active").facts.admin_direct).toBe(true);
+  }
+});
+
+it("keeps a key's owner in view when a policy list on the user was not read", () => {
+  const grant = { PolicyDocument: { Statement: [{ Effect: "Allow", Action: ["iam:*"], Resource: ["*"] }] } };
+  for (const [over, admin] of [
+    [{ UserPolicyList: [null, grant] }, true],
+    [{ UserPolicyList: [grant], AttachedManagedPolicies: null }, true],
+    [{ UserPolicyList: null, AttachedManagedPolicies: [null] }, false],
+  ] as const) {
+    const user = userRecord("erin");
+    Object.assign(user.material, over);
+    const rows = run({
+      evidence: [
+        user,
+        keyRecord("old", { user: "erin", created: daysAgo(30) }),
+        keyRecord("new", { user: "erin", created: hoursAgo(1) }),
+      ],
+    }).findings;
+    expect(one(rows, "multi_active").facts.admin_direct, JSON.stringify(over)).toBe(admin);
   }
 });
 

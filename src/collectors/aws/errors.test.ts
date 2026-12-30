@@ -14,6 +14,7 @@ import { createRequestHandler, HttpError, ProxyTunnelError, request } from "../.
 import { type LogTarget, obsLog } from "../../obs/log.js";
 import { accessDenied, notFound, serverError, throttled } from "./__fixtures__/context.js";
 import { classifyAwsError, tokenOf } from "./errors.js";
+import { outsideAllowSet } from "./paginate.js";
 
 describe("classifyAwsError", () => {
   it("recognizes throttling by name, retryable trait and HTTP 429", () => {
@@ -149,6 +150,18 @@ describe("classifyAwsError", () => {
     expect(classifyAwsError(Object.assign(new Error("x"), { $metadata: { httpStatusCode: 418 } })).code).toBe(
       "Http418",
     );
+  });
+
+  it.each([
+    ["with an explicit deny in a service control policy", "ScpDeny", true],
+    ["because no service control policy allows the ec2:DescribeVpcs action", "ScpDeny", true],
+    ["with an explicit deny in a VPC endpoint policy", "VpceDeny", true],
+    ["because no VPC endpoint policy allows the ec2:DescribeVpcs action", "VpceDeny", true],
+    ["because no identity-based policy allows the ec2:DescribeVpcs action", "IdentityPolicy", false],
+  ])("reads the layer that refused from %j", (message, cause, outside) => {
+    const denied = classifyAwsError(accessDenied("AccessDeniedException", `User is not authorized ${message}`));
+    expect(denied).toMatchObject({ cls: "AccessDenied", cause });
+    expect(outsideAllowSet({ stop: "AccessDenied", cause: denied.cause })).toBe(outside);
   });
 
   it("tokenOf keeps the Token charset and caps the length", () => {

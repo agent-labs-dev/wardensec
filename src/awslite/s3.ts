@@ -16,6 +16,7 @@ import {
   TransportError,
 } from "./http.js";
 import { failure, PageLimitError, regionalEndpoint } from "./protocol.js";
+import { readConnectDeadline, sendRead } from "./retry.js";
 import { bool as booleanShape, consistentPage, int, opt, req, str, struct } from "./shape.js";
 import { type Credentials, hasControlCharacter, sign, uriEncode } from "./sigv4.js";
 import { parseXml, readRestXml, restXmlError, type XmlElement, XmlError } from "./xml.js";
@@ -377,37 +378,42 @@ export function s3Client(opts: S3ClientOptions): S3Client {
       maxResponseBytes: number;
     },
   ): Promise<HttpResponse> {
-    const signed = sign(
-      {
-        method: req.method,
-        host: `${bucket}.${SERVICE}.${opts.region}.${dnsSuffix}`,
-        path: req.key === null ? "/" : `/${uriEncode(req.key, true)}`,
-        query: req.query,
-        headers:
-          opts.expectedBucketOwner === undefined
-            ? req.headers
-            : { ...req.headers, "x-amz-expected-bucket-owner": opts.expectedBucketOwner },
-        body: req.body,
-      },
-      opts.credentials(),
-      { region: opts.region, service: SERVICE, at: now() },
-      { s3: true },
-    );
-    const res = await transport({
-      method: signed.method,
-      host: signed.host,
-      path: signed.path,
-      queryString: signed.queryString,
-      headers: signed.headers,
-      body: signed.body,
-      maxResponseBytes: req.maxResponseBytes,
-      deadlineMs,
-    });
-    // A transport that ignored the cap does not get to widen it.
-    if (res.body.length > req.maxResponseBytes) {
-      throw new TransportError("too_large", `response ran past the cap of ${req.maxResponseBytes} bytes`);
-    }
-    return res;
+    const once = async (leftMs: number): Promise<HttpResponse> => {
+      const signed = sign(
+        {
+          method: req.method,
+          host: `${bucket}.${SERVICE}.${opts.region}.${dnsSuffix}`,
+          path: req.key === null ? "/" : `/${uriEncode(req.key, true)}`,
+          query: req.query,
+          headers:
+            opts.expectedBucketOwner === undefined
+              ? req.headers
+              : { ...req.headers, "x-amz-expected-bucket-owner": opts.expectedBucketOwner },
+          body: req.body,
+        },
+        opts.credentials(),
+        { region: opts.region, service: SERVICE, at: now() },
+        { s3: true },
+      );
+      const res = await transport({
+        method: signed.method,
+        host: signed.host,
+        path: signed.path,
+        queryString: signed.queryString,
+        headers: signed.headers,
+        body: signed.body,
+        maxResponseBytes: req.maxResponseBytes,
+        deadlineMs: leftMs,
+        ...(req.method === "GET" ? { connectDeadlineMs: readConnectDeadline(leftMs) } : {}),
+      });
+      // A transport that ignored the cap does not get to widen it.
+      if (res.body.length > req.maxResponseBytes) {
+        throw new TransportError("too_large", `response ran past the cap of ${req.maxResponseBytes} bytes`);
+      }
+      return res;
+    };
+    // A GET only reads. A PUT is sent once: its condition is judged by the one answer it gets.
+    return req.method === "GET" ? await sendRead(deadlineMs, once, errorCode) : await once(deadlineMs);
   }
 
   async function send(operation: string, bucket: string, req: Parameters<typeof exchange>[1]): Promise<HttpResponse> {
@@ -418,6 +424,15 @@ export function s3Client(opts: S3ClientOptions): S3Client {
 
   function listPage(op: string, bucket: string, query: [string, string][]): Promise<HttpResponse> {
     return send(op, bucket, { method: "GET", key: null, query, maxResponseBytes: LIST_PAGE_MAX_RESPONSE_BYTES });
+  }
+
+  function errorCode(res: HttpResponse): string | null {
+    try {
+      const root = parseXml(new TextDecoder("utf-8", { fatal: true }).decode(res.body));
+      return root.name === "Error" ? optional(root, "Code") : null;
+    } catch {
+      return null;
+    }
   }
 
   function failure(operation: string, res: HttpResponse): AwsError {

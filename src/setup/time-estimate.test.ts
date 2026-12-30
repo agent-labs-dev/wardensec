@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { STACK_NAMES } from "../install/contract.js";
 import { WINDOW_CLOSE_BUDGET_MS } from "../install/deploy-window-caller.js";
+import { forgetRoundTrips, recordRoundTrip } from "../install/network-profile.js";
 import { regionalAuditIntent } from "./audit-regions.js";
-import type { PlanAct } from "./go-plan.js";
+import { installEstimateMinutes, type PlanAct } from "./go-plan.js";
 import { HELD_PLAN } from "./plan.js";
+import { APPROVED_ROUND_TRIP } from "./session-budget.js";
 import { defendActivationWait, durationEstimateLine, estimateRunDuration, setupWorkMs } from "./time-estimate.js";
 import { usualRemovalMs } from "./uninstall/session-end.js";
 
@@ -45,6 +47,31 @@ it.each(["ecs", "eks"] as const)("include every step, settle and renewal in the 
     minutes < 60 ? `Allow about ${minutes} min` : `Allow about ${Math.floor(minutes / 60)} h ${minutes % 60} min`,
   );
 });
+
+it.each(["ecs", "eks"] as const)(
+  "shows %s setup's time on this network, and approves one that no network moves",
+  (hosting) => {
+    const close = hosting === "ecs" ? "A11e close" : "A11 close";
+    const acts = [step("A06", { deploy_window: HELD_PLAN }), step(close, { does: "close" })];
+    const typical = new Map([
+      ["A06", 8 * MINUTE],
+      [close, 5 * MINUTE],
+    ]);
+    const approved = () => [
+      estimateRunDuration({ acts }, hosting, "this-account", typical, APPROVED_ROUND_TRIP).totalMs,
+      installEstimateMinutes(hosting, typical, APPROVED_ROUND_TRIP),
+    ];
+    const shown = () => estimateRunDuration({ acts }, hosting, "this-account", typical).totalMs;
+    const near = { approved: approved(), shown: shown() };
+    try {
+      for (let i = 0; i < 5; i++) recordRoundTrip(1500);
+      expect(approved()).toEqual(near.approved);
+      expect(shown()).toBeGreaterThan(near.shown);
+    } finally {
+      forgetRoundTrips();
+    }
+  },
+);
 
 it("labels an unknown duration without inventing an estimate", () => {
   const estimate = estimateRunDuration({ acts: [step("A15")] }, "eks", "organization");

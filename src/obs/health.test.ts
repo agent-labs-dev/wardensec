@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { consoleHeadline, firstHealthCheck, needRows, pillState } from "../console/pages/health.js";
 import { installActionRows } from "../console/pages/health-links.js";
-import { homeNotices } from "../console/pages/now.js";
 import type { ConsoleHealthRead } from "../console/types.js";
 import { STATUS_WORDS } from "../console/words/status.js";
 import { RUN_LATE_GRACE_S } from "../plane/constants.js";
@@ -951,8 +950,6 @@ describe("steps.budget: an overrun that wrote its results is advisory", () => {
     defend_on: false,
     overruns: input.telemetry.full === null ? [] : stepOverruns(input.telemetry.full),
   });
-  const notices = (read: ConsoleHealthRead) =>
-    homeNotices({ health: pillState(read), healthCheck: firstHealthCheck(read) }).join("");
 
   it("a scan that read everything with one step 95 s of a 90 s budget is healthy everywhere but its own row", () => {
     const input = withSteps([step("rules", "breached", 95_000, 90_000)]);
@@ -965,9 +962,8 @@ describe("steps.budget: an overrun that wrote its results is advisory", () => {
     expect(isAdvisory(row(v) as NonNullable<ReturnType<typeof row>>)).toBe(true);
     expect(row(v)?.value).toBe(95);
     expect(row(v)?.target).toBe(90);
-    // The pill says OK; Home and Needs you carry no Health notice; the headline counts nothing to look at.
+    // The pill says OK, and the headline counts nothing to look at.
     expect(pillState(read)).toBe(STATUS_WORDS.ok);
-    expect(notices(read)).not.toContain('data-key="health"');
     expect(consoleHeadline(read)).toBe(headlineText(v));
     expect(consoleHeadline(read)).not.toMatch(/look at|failing|Not watching/i);
     // Install still lists the overrun, apart from what needs a person.
@@ -982,7 +978,6 @@ describe("steps.budget: an overrun that wrote its results is advisory", () => {
     expect(read.full.verdict).toBe("failing");
     expect(status(read.full, "steps.budget")).toBe("fail");
     expect(pillState(read)).toBe(STATUS_WORDS.failing);
-    expect(notices(read)).toContain("A Health check is failing.");
     expect(firstHealthCheck(read)).toBe("steps.budget");
     expect(installActionRows(needRows(read), null).rows.map((r) => [r.check, r.kind])).toEqual([
       ["steps.budget", "fail"],

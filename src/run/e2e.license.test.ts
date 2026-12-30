@@ -14,6 +14,7 @@ import { FoldClock } from "../authority/time.js";
 import { DERIVED_PREFIX } from "../authority/trust-facts.js";
 import type { HubSession } from "../aws/identity.js";
 import { renderVerify } from "../cli/authority.js";
+import { everySection } from "../console/__fixtures__/settings-pages.js";
 import { consoleHarness } from "../console/__fixtures__/signing.js";
 import { ledgerBody } from "../console/pages/ledger.js";
 import { gateOutbound } from "../llm/gate.js";
@@ -249,7 +250,6 @@ describe("Watch paging with incomplete authority evidence", () => {
     "release stock",
     "guard manifest",
     "derived release",
-    "run history",
     "record listing",
     "cold start",
     "off chain",
@@ -353,17 +353,6 @@ describe("Watch paging with incomplete authority evidence", () => {
               attempts++;
               return Promise.reject(new Error("missing"));
             },
-          },
-        };
-      if (kind === "run history")
-        return {
-          ...input,
-          runs: {
-            streams: () => {
-              attempts++;
-              return Promise.reject(new Error("denied"));
-            },
-            first: () => Promise.resolve(null),
           },
         };
       if (kind !== "record listing") return input;
@@ -738,7 +727,7 @@ describe("the console shows the same license", () => {
         "Warden keeps watching without a license. Changes to what it watches or does need one. Keys, approvers, stops and vetoes always work.",
       );
     }
-    const lic = await h.get("viewer@example.com", "/settings");
+    const lic = await everySection(h, "viewer@example.com");
     expect(lic.status).toBe(200);
     expect(lic.body).toContain(
       "Every license, including the free Watch license, allows signed changes to Warden&#39;s settings. Defend actions need a Defend license. Warden keeps watching in every license state.",

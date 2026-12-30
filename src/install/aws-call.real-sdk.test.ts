@@ -121,6 +121,35 @@ describe("the setup credential snapshot reaches the real SDK", () => {
     expect(Object.keys(snapshot).sort()).toEqual(["accessKeyId", "secretAccessKey", "sessionToken"]);
   });
 
+  it("tells the caller AWS's time, and what the client adds to this clock when it signs the next request", async () => {
+    const snapshot = await realSnapshot();
+    const awsAheadMs = 3_600_000;
+    const { handler, sent } = stubRequestHandler(() => ({
+      status: 200,
+      headers: { "content-type": "text/xml", date: new Date(Date.now() + awsAheadMs).toUTCString() },
+      body: callerIdentityXml(ARN, ACCOUNT),
+    }));
+    const aws = setupAws({ region: REGION, credentials: snapshot, loader: realSdkLoader(handler).loader });
+    const offsets: number[] = [];
+    const dates: unknown[] = [];
+    const opts = {
+      onSend: (offset: number) => void offsets.push(offset),
+      responseDate: (date: unknown) => void dates.push(date),
+    };
+    await aws.call("sts", "GetCallerIdentity", {}, CallerIdentity, opts);
+    const before = Date.now();
+    await aws.call("sts", "GetCallerIdentity", {}, CallerIdentity, opts);
+    expect(offsets[0]).toBe(0);
+    expect(Math.abs((offsets[1] ?? 0) - awsAheadMs)).toBeLessThan(60_000);
+    const signed = (sent[1]?.headers["x-amz-date"] ?? "").replace(
+      /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/,
+      "$1-$2-$3T$4:$5:$6Z",
+    );
+    expect(Math.abs(Date.parse(signed) - (before + (offsets[1] ?? 0)))).toBeLessThan(60_000);
+    expect(dates).toHaveLength(2);
+    for (const date of dates) expect(Math.abs(Date.parse(String(date)) - (before + awsAheadMs))).toBeLessThan(60_000);
+  });
+
   it("gives each client its own copy, so one client's tag never reaches another", async () => {
     const snapshot = await realSnapshot();
     const { handler } = stubRequestHandler(() => ({ throws: new NoNetwork("offline") }));

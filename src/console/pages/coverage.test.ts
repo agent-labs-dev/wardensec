@@ -102,7 +102,7 @@ describe("Settings › Watching › What the last run could not read", () => {
     expect(body).toContain("Trail read denied");
     expect(body).toContain("Live event read incomplete");
     expect(body).toContain("No enrolled forwarder in this region");
-    expect(body).toContain("exact forwarding route of each receipt is unknown");
+    expect(body).toContain("Events without recorded coverage are listed as not checked");
   });
 
   // the reason alone ("ReadFailed") never said which call failed.

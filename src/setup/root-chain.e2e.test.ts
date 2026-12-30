@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { applierRelease } from "../applier/release.js";
-import { Bucket, hex, indexText, release as stockedRelease, T0 } from "../gate/__fixtures__/stocked.js";
+import { Bucket, DAY, hex, indexText, release as stockedRelease, T0 } from "../gate/__fixtures__/stocked.js";
 import { loadRelease, stockKey, verifyStocked } from "../gate/release-load.js";
 import { AwsCallError } from "../install/aws-call.js";
 import { DEPLOYMENT_TEMPLATE_FILES, HUB_DEPLOYMENT_ARCHIVES } from "../install/deployment-intent.js";
 import { CHAIN_ROOT1, CHAIN_ROOT2, G1, G2, root2Sigs, samePair } from "../release/__fixtures__/chain.js";
 import { INDEX_NAMESPACE, PUBLICATION_HOLD_MS } from "../release/index.js";
 import { RELEASE_NAMESPACE } from "../release/verify.js";
+import { type Held, ISSUED, mounted, NEWER, OLDER, writeOnceAws } from "./__fixtures__/restocked.js";
 import { recordingAws } from "./__fixtures__/verified.js";
 import { walkA03 } from "./a03.js";
-import { deploymentReleaseReady, protectedReleaseProof, publishDeploymentRelease } from "./bootstrap/release-proof.js";
+import {
+  deploymentReleaseReady,
+  offerProtectedIndex,
+  protectedReleaseProof,
+  publishDeploymentRelease,
+} from "./bootstrap/release-proof.js";
 import { publishWithCause } from "./dispatch.js";
 import { loadReleaseDir } from "./release-dir.js";
 
@@ -341,5 +347,185 @@ describe("a release under root 2, from the launcher's directory to the gate", ()
     const files = launcherDir({ rootSigs: root2Sigs({ prev: samePair(G1) }) });
     const out = loadReleaseDir(dirIo(files), "/release", { builtInRoot: CHAIN_ROOT1 });
     expect(out).toMatchObject({ ok: false, why: expect.stringContaining("ROOT_CUSTODY_DUPLICATE") });
+  });
+});
+
+// A release's load manifest is write-once and names the index it was stocked under. A return to the release comes under
+// a later index, so its manifest differs from the one held.
+describe("a return to a release stocked under an earlier index", () => {
+  const TEMPLATES = "wardensec-templates-111122223333-us-east-1-abcd2345";
+  const KEY = `${TEMPLATES}/${stockKey(OLDER.sha)}`;
+  const TRUST = { builtInRoot: CHAIN_ROOT1 };
+  const TAMPERED = "RELEASE_OBJECT_TAMPERED";
+
+  async function stocked() {
+    const s3 = writeOnceAws();
+    const custody = { account: "111122223333", region: "us-east-1", installId: "abcd2345", aws: s3.aws };
+    const publish = (
+      serial: number,
+      r = OLDER,
+      trust: Parameters<typeof publishDeploymentRelease>[5] = TRUST,
+    ): ReturnType<typeof publishDeploymentRelease> => {
+      const { release: dir, bytes } = mounted(serial, r);
+      return publishDeploymentRelease(custody, dir.verified, dir.read, bytes, undefined, trust);
+    };
+    const offers = () => s3.bucket(TEMPLATES).list("stock/index/");
+    const permitted = (now: number) =>
+      applierRelease(
+        s3.bucket(TEMPLATES),
+        { release_sha256: OLDER.sha, builtInRoot: CHAIN_ROOT1, now, allowCandidate: false },
+        OLDER.m.seq,
+      );
+    expect(await publish(1)).toEqual({ ok: true });
+    const first = s3.held.get(KEY);
+    if (first === undefined) throw new Error("the load manifest was not stocked");
+    return { ...s3, custody, publish, offers, permitted, first };
+  }
+
+  it("keeps the first load manifest and offers the later index, so the applier permits it past the first's expiry", async () => {
+    const s = await stocked();
+    const now = ISSUED(2) + DAY;
+    expect(await s.permitted(ISSUED(1) + DAY)).toMatchObject({ release_sha256: OLDER.sha });
+    expect(await s.permitted(now)).toBeNull();
+    // The same index again finds the same manifest, and has nothing to offer.
+    expect(await s.publish(1)).toEqual({ ok: true });
+    expect(await s.offers()).toEqual([]);
+
+    expect(await s.publish(2)).toEqual({ ok: true });
+    expect(s.held.get(KEY)).toBe(s.first);
+    const [offer, ...more] = await s.offers();
+    expect(more).toEqual([]);
+    const written = s.held.get(`${TEMPLATES}/${offer}`);
+    expect(offer).toBe(`stock/index/${hex(written?.bytes ?? "")}.txt`);
+    expect(written?.head.VersionId).toMatch(/^v-\d+$/);
+    expect(s.puts().at(-1)?.input).toMatchObject({ Key: offer, IfNoneMatch: "*", ExpectedBucketOwner: "111122223333" });
+    expect(await s.permitted(now)).toMatchObject({ release_sha256: OLDER.sha });
+
+    // Away to the newer release and back under a third index, and a rerun of that return.
+    expect(await s.publish(2, NEWER)).toEqual({ ok: true });
+    expect(await s.permitted(ISSUED(3) + DAY)).toBeNull();
+    for (const _ of ["return", "rerun"]) expect(await s.publish(3)).toEqual({ ok: true });
+    expect(s.held.get(KEY)).toBe(s.first);
+    expect(await s.offers()).toHaveLength(2);
+    expect(await s.permitted(ISSUED(3) + DAY)).toMatchObject({ release_sha256: OLDER.sha });
+  });
+
+  const edited = (from: RegExp, to: string) => (held: Held) =>
+    Buffer.from(Buffer.from(held.bytes).toString("latin1").replace(from, to), "latin1");
+  it.each<[string, (held: Held) => Uint8Array]>([
+    ["is not a manifest", () => Buffer.from("not a manifest\n")],
+    ["names another release.json", edited(/^json sha256:[0-9a-f]{64}$/m, `json sha256:${hex("another")}`)],
+    [
+      "names an object that is not stored",
+      edited(/^(sig release\.txt \S+ sha256:)[0-9a-f]{64}$/m, `$1${hex("absent")}`),
+    ],
+    ["is larger than a manifest can be", (held) => Buffer.concat([held.bytes, Buffer.alloc(1024 * 1024, "\n")])],
+  ])("refuses a held manifest that %s", async (_what, change) => {
+    const s = await stocked();
+    s.put(KEY, change(s.first));
+    await expect(s.publish(2)).rejects.toMatchObject({ code: TAMPERED, message: expect.stringContaining("checksum") });
+    expect(await s.offers()).toEqual([]);
+  });
+
+  it("refuses another release's manifest, bytes that are not the checksum's, and a manifest it cannot verify", async () => {
+    const s = await stocked();
+    expect(await s.publish(2, NEWER)).toEqual({ ok: true });
+    const other = s.held.get(`${TEMPLATES}/${stockKey(NEWER.sha)}`);
+    if (other === undefined) throw new Error("the newer release was not stocked");
+    s.held.set(KEY, other);
+    await expect(s.publish(3)).rejects.toMatchObject({ code: TAMPERED });
+    s.held.set(KEY, { ...s.first, bytes: Buffer.concat([s.first.bytes, Buffer.from("\n")]) });
+    await expect(s.publish(3)).rejects.toMatchObject({ code: TAMPERED });
+    s.held.set(KEY, s.first);
+    // No root to verify it from, and a root that did not sign it. The default is the root this build ships.
+    for (const trust of [null, { builtInRoot: CHAIN_ROOT2 }, undefined])
+      await expect(
+        (() => {
+          const { release: dir, bytes } = mounted(3);
+          return publishDeploymentRelease(s.custody, dir.verified, dir.read, bytes, undefined, trust);
+        })(),
+      ).rejects.toMatchObject({ code: TAMPERED });
+    expect(await s.offers()).toEqual([]);
+    expect(await s.publish(3)).toEqual({ ok: true });
+  });
+
+  // An equal checksum does not excuse storage setup never writes.
+  it.each([
+    ["another storage class", { StorageClass: "GLACIER" }, "storage class"],
+    ["a KMS key", { ServerSideEncryption: "aws:kms", SSEKMSKeyId: "key" }, "encryption"],
+    ["a KMS key id alone", { SSEKMSKeyId: "key" }, "encryption"],
+    ["a customer key", { SSECustomerAlgorithm: "AES256" }, "encryption"],
+    ["no encryption", { ServerSideEncryption: undefined }, "encryption"],
+    ["no version", { VersionId: undefined }, "version"],
+    ["the null version", { VersionId: "null" }, "version"],
+  ])("refuses a held manifest stored with %s", async (_what, head, field) => {
+    const s = await stocked();
+    s.held.set(KEY, { ...s.first, head: { ...s.first.head, ...head } });
+    for (const serial of [1, 2])
+      await expect(s.publish(serial)).rejects.toMatchObject({
+        code: TAMPERED,
+        message: expect.stringContaining(field),
+      });
+    expect(await s.offers()).toEqual([]);
+  });
+
+  it("offers a later index beside a staged release, once, and nothing under the index it was stocked with", async () => {
+    const s = await stocked();
+    const offer = (serial: number) => {
+      const { release: dir, bytes } = mounted(serial);
+      return offerProtectedIndex(s.custody, dir.verified, bytes);
+    };
+    const before = s.puts().length;
+    expect(await offer(1)).toEqual({ ok: true });
+    expect(s.puts()).toHaveLength(before);
+
+    expect(await offer(2)).toEqual({ ok: true });
+    const held = s.held.size;
+    expect(await offer(2)).toEqual({ ok: true });
+    expect(s.held.size).toBe(held);
+    expect(s.held.get(KEY)).toBe(s.first);
+    expect(await s.offers()).toHaveLength(1);
+    expect(s.puts().every(({ input }) => input.IfNoneMatch === "*")).toBe(true);
+    expect(await s.permitted(ISSUED(2) + DAY)).toMatchObject({ release_sha256: OLDER.sha });
+    // The administrator's session lists nothing in this store.
+    expect(s.aws.calls.map(({ action }) => action)).not.toContain("ListObjectsV2");
+  });
+
+  it("offers no index where the release is not stored, or where an object has no pinned version", async () => {
+    const s = await stocked();
+    const { release: dir, bytes } = mounted(2);
+    const offer = () => offerProtectedIndex(s.custody, dir.verified, bytes);
+    const before = s.puts().length;
+    const cause = `the deployment store holds no pinned version of ${stockKey(OLDER.sha)}`;
+    s.held.set(KEY, { ...s.first, head: { ...s.first.head, VersionId: "null" } });
+    expect(await offer()).toEqual({ ok: false, cause });
+    s.held.delete(KEY);
+    expect(await offer()).toEqual({ ok: false, cause });
+    expect(s.puts()).toHaveLength(before);
+
+    s.held.set(KEY, s.first);
+    const call = s.aws.call.bind(s.aws);
+    s.aws.call = async (service, action, input, out, ...rest) => {
+      const answer = await call(service, action, input, out, ...rest);
+      return action === "PutObject" && String(input.Key).startsWith("stock/index/") ? out.parse({}) : answer;
+    };
+    expect(await offer()).toEqual({
+      ok: false,
+      cause: expect.stringMatching(/^s3:PutObject stock\/index\/[0-9a-f]{64}\.txt returned no object version$/),
+    });
+  });
+
+  it("names a refused read of the held manifest as the refusal it is, and offers nothing", async () => {
+    const s = await stocked();
+    const call = s.aws.call.bind(s.aws);
+    s.aws.call = (service, action, ...rest) =>
+      action === "GetObject"
+        ? Promise.reject(new AwsCallError("s3", "GetObject", "AccessDenied", 403))
+        : call(service, action, ...rest);
+    expect(await publishWithCause(s.custody, () => s.publish(2))()).toEqual({
+      ok: false,
+      cause: "s3:GetObject (AccessDenied)",
+    });
+    expect(await s.offers()).toEqual([]);
   });
 });

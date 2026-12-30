@@ -26,6 +26,7 @@ import { uninstallBucketPolicies } from "../../install/__fixtures__/uninstall-po
 import { expectUninstallWrites, signedUninstallScope } from "../../install/__fixtures__/uninstall-writes.js";
 import { readOnlyAws } from "../../install/checks/types.js";
 import { WINDOW_CLOSURE_SETTLEMENT_MS } from "../../install/deploy-window.js";
+import { INITIAL_EMBERS_DESCRIPTION, resetToken } from "../../install/embers.js";
 import { isRemovalMutation } from "../../install/removal-evidence.js";
 import { ValidationSnapshot } from "../../install/validation-records.js";
 import { jsonAnswer } from "../../testing/__fixtures__/awslite-fake.js";
@@ -1749,6 +1750,180 @@ describe("warden uninstall, end to end", () => {
     },
   );
 
+  describe("with decoys recorded in the registry", () => {
+    const PATH = "wardensec/q2r3s4t5/embers";
+    const recorded = { VersionIdsToStages: { seed: ["AWSPREVIOUS"], v1: ["AWSCURRENT"] } };
+    const initial = { Description: INITIAL_EMBERS_DESCRIPTION, VersionIdsToStages: { seed: ["AWSCURRENT"] } };
+    const reset = { VersionIdsToStages: { v1: ["AWSPREVIOUS"], [resetToken(PATH, "v1")]: ["AWSCURRENT"] } };
+    const registration = {
+      salt: "ab".repeat(32),
+      embers: [
+        { kind: "access_key" as const, h: "1".repeat(64), type_label: "IAM access key" },
+        { kind: "role" as const, h: "2".repeat(64), type_label: "IAM role" },
+        { kind: "secret" as const, h: "3".repeat(64), type_label: "Secrets Manager secret" },
+      ],
+      count: 3,
+    };
+    const command = `aws secretsmanager put-secret-value --region ${REGION} --secret-id ${PATH} --secret-string '{"v":1,"embers":[]}' --client-request-token ${resetToken(PATH, "v1")}`;
+
+    it.each([
+      ["EKS", "signed"],
+      ["ECS", "signed"],
+      ["EKS", "unsigned"],
+      ["ECS", "unsigned"],
+    ])("stops an %s uninstall with the removal %s before anything is asked or removed", async (hosting, removal) => {
+      const e = uninstallEstate({
+        ...(hosting === "ECS" ? { ecs: {} } : {}),
+        ...(removal === "signed" ? {} : { decommission: false }),
+        decoyRegistry: () => recorded,
+        decoyRegistration: registration,
+      });
+      const { r, asked, printed } = await run(e, () => e.inventory.install_id);
+      const text = printed.join("\n");
+      expect(r, text).toEqual({ exit: 1, code: "UNINSTALL_REFUSED" });
+      expect(text).toContain("3 registered decoys: 1 IAM access key, 1 IAM role, 1 Secrets Manager secret.");
+      expect(text).toContain("Nothing was removed in this run.");
+      expect(printed.map((line) => line.trim())).toContain(command);
+      expect(asked).toEqual([]);
+      expect(e.deletes).toEqual([]);
+      expect(e.otherWrites).toEqual([]);
+      expect(e.retireCalls).toEqual([]);
+      expect(e.previews).toEqual([]);
+    });
+
+    it.each(["EKS", "ECS"])("completes the %s uninstall after the registry is cleared", async (hosting) => {
+      let answer: Readonly<Record<string, unknown>> = recorded;
+      const e = uninstallEstate({
+        ...(hosting === "ECS" ? { ecs: {} } : {}),
+        decoyRegistry: () => answer,
+        decoyRegistration: registration,
+      });
+      expect((await run(e, () => e.inventory.install_id)).r.exit).toBe(1);
+      answer = reset;
+      const { r, printed } = await run(e, () => e.inventory.install_id);
+      expect(r, printed.slice(-8).join("\n")).toEqual({ exit: 0, code: null });
+      expect(printed.filter((line) => line.startsWith("DECOYS"))).toHaveLength(1);
+    });
+
+    it("says nothing and reads twice when the registry holds the hub's empty value", async () => {
+      let reads = 0;
+      const e = uninstallEstate({
+        decoyRegistry: () => {
+          reads++;
+          return initial;
+        },
+      });
+      const { r, printed } = await run(e, () => e.inventory.install_id);
+      expect(r.exit, printed.slice(-8).join("\n")).toBe(0);
+      expect(printed.join("\n")).not.toContain("DECOYS");
+      expect(reads).toBe(2);
+    });
+
+    it.each(["EKS", "ECS"])("keeps the %s hub when decoys are recorded after the removal started", async (hosting) => {
+      const files = new Map<string, { text: string; mode: number }>();
+      const answers: Readonly<Record<string, unknown>>[] = [initial, recorded];
+      let answer: Readonly<Record<string, unknown>> = initial;
+      const e = uninstallEstate({
+        ...(hosting === "ECS" ? { ecs: {} } : {}),
+        decoyRegistry: () => {
+          answer = answers.shift() ?? answer;
+          return answer;
+        },
+      });
+      const first = await run(e, () => e.inventory.install_id, files);
+      const text = first.printed.join("\n");
+      expect(first.r, text).toEqual({ exit: 1, code: "UNINSTALL_STEP_FAILED" });
+      expect(text).toContain("DecoysRecorded");
+      expect(text).toContain("The hub was not removed.");
+      expect(text).toContain(command);
+      expect(e.stacks.has("wardensec-hub")).toBe(true);
+      expect(e.deletes.filter((line) => line.startsWith("retire stack "))).toEqual([]);
+      expect(e.retireCalls.map((c) => c.step)).not.toContain("stacks");
+      answer = reset;
+      const second = await run(e, () => e.inventory.install_id, files);
+      expect(second.r, second.printed.slice(-8).join("\n")).toEqual({ exit: 0, code: null });
+      expect(e.stacks.size).toBe(0);
+    });
+
+    it.each(["EKS", "ECS"])("reads the registry again before a later request on %s", async (hosting) => {
+      let reads = 0;
+      let shift = 0;
+      const e = uninstallEstate({
+        ...(hosting === "ECS" ? { ecs: {} } : {}),
+        slowDelete: {
+          ms: { "wardensec-defend": 40 * 60_000 },
+          advance: (ms) => {
+            shift += ms;
+          },
+        },
+        decoyRegistry: () => (reads++ < 2 ? initial : recorded),
+      });
+      const { r, printed } = await run(
+        e,
+        () => e.inventory.install_id,
+        undefined,
+        false,
+        () => NOW + shift,
+        undefined,
+        {
+          onSleep: (ms) => {
+            shift += ms;
+          },
+        },
+      );
+      const text = printed.join("\n");
+      expect(r, text).toEqual({ exit: 1, code: "UNINSTALL_STEP_FAILED" });
+      expect(text).toContain("This install's decoy registry has been written to");
+      expect(text).toContain("The hub was not removed.");
+      expect(e.retireCalls.filter((c) => c.step === "stacks")).toHaveLength(1);
+      expect(e.stacks.has("wardensec-hub")).toBe(true);
+    });
+
+    it.each(["signed", "unsigned"])(
+      "stops a %s removal while the registry is scheduled for deletion, recorded or not",
+      async (removal) => {
+        for (const versions of [recorded, initial, reset]) {
+          const e = uninstallEstate({
+            ...(removal === "signed" ? {} : { decommission: false }),
+            decoyRegistry: () => ({ ...versions, DeletedDate: 1793000000 }),
+            decoyRegistration: registration,
+          });
+          const { r, asked, printed } = await run(e, () => e.inventory.install_id);
+          const text = printed.join("\n");
+          expect(r, text).toEqual({ exit: 1, code: "UNINSTALL_REFUSED" });
+          expect(text).toContain(`The decoy registry ${PATH} is scheduled for deletion`);
+          expect(printed.map((line) => line.trim())).toContain(
+            `aws secretsmanager restore-secret --region ${REGION} --secret-id ${PATH}`,
+          );
+          expect(asked).toEqual([]);
+          expect(e.deletes).toEqual([]);
+          expect(e.otherWrites).toEqual([]);
+        }
+      },
+    );
+
+    it("still issues a preview and prints the decoys in it", async () => {
+      const e = uninstallEstate({ ecs: {}, decoyRegistry: () => recorded, decoyRegistration: registration });
+      const { r, printed } = await run(e, () => "", undefined, false, undefined, undefined, { preview: true });
+      const text = printed.join("\n");
+      expect(r, text).toEqual({ exit: 0, code: null });
+      expect(text).toContain("Removal preview issued.");
+      expect(text).toContain("DECOYS  3 registered decoys");
+      expect(text).toContain(command);
+      expect(e.previews).toHaveLength(1);
+      expect(e.deletes).toEqual([]);
+    });
+
+    it("stops as not read when the registry read is denied", async () => {
+      const e = uninstallEstate({ decoyRegistry: () => "denied" });
+      const { r, asked, printed } = await run(e, () => e.inventory.install_id);
+      expect(r, printed.join("\n")).toEqual({ exit: 1, code: "UNINSTALL_NOT_READ" });
+      expect(printed.join("\n")).toContain(`The decoy registry ${PATH} could not be read`);
+      expect(asked).toEqual([]);
+      expect(e.deletes).toEqual([]);
+    });
+  });
+
   it("starts nothing without the typed install id", async () => {
     const e = uninstallEstate();
     const { r } = await run(e, () => "yes");
@@ -1777,7 +1952,7 @@ describe("warden uninstall, end to end", () => {
 
   it("in an organization estate detaches the install guard before Decommission, so the run is not blocked", async () => {
     const e = uninstallEstate({ orgStack: true });
-    const { progress } = await run(e, () => e.inventory.install_id);
+    const { progress, printed } = await run(e, () => e.inventory.install_id);
     // The guard came off first, before any delete; Decommission then passed and the cluster was retired.
     expect(removalDeletes(e)[0]).toBe("admin detach p-install1");
     expect(e.guard.attached).toBe(false);
@@ -1787,20 +1962,186 @@ describe("warden uninstall, end to end", () => {
     const step = (a: string) => progress?.steps.find((s) => s.action === a);
     expect(step("confirm_decommission")?.status).toBe("done");
     expect(step("remove_namespaced_objects")?.status).toBe("done");
-    // wardensec-org lives in the management account: this session says so and stops, truthfully, there.
-    const org = progress?.steps.find((s) => s.target === "wardensec-org");
-    expect(org).toMatchObject({ status: "failed", code: "ManagementAccountAct" });
+    // Nothing of the organization's is a step, and nobody is told to remove its guards while the hub stands.
+    expect(progress?.steps.some((s) => s.target === "wardensec-org")).toBe(false);
+    expect(printed.join("\n")).toContain("Keep the stack as it is while wardensec-hub stands");
   });
 
-  it("keeps a same-name replacement for the approved organization policy", async () => {
+  it("waits after the hub for the organization's guards, finishes once they are lifted, and then reads the handoff done", async () => {
+    const e = uninstallEstate({ orgStack: true });
+    const files = new Map<string, { text: string; mode: number }>();
+    const approve = () => e.inventory.install_id;
+    const first = await run(e, approve, files);
+    expect(first.r.exit, first.printed.join("\n")).toBe(1);
+    expect(e.stacks.has("wardensec-hub")).toBe(false);
+    expect(e.stacks.has("wardensec-base")).toBe(true);
+    const waiting = first.printed.join("\n");
+    expect(waiting).toContain("wardensec-hub is gone, and Wardensec-Guard-Hub p-guardhub1 from wardensec-org is still");
+    expect(waiting).toContain("sets HubGuards to lifted on wardensec-org");
+    expect(waiting).not.toContain("Customer-Baseline");
+    // Nothing was tried against a guard that refuses it, now or on a second run that finds it still attached.
+    const before = [...e.deletes];
+    const again = await run(e, approve, files);
+    expect(again.r.exit).toBe(1);
+    expect(again.printed.join("\n")).toContain("Then run warden uninstall again to continue.");
+    expect(e.deletes).toEqual(before);
+
+    e.guard.hub = false;
+    const finished = await run(e, approve, files);
+    expect(finished.r, finished.printed.join("\n")).toEqual({ exit: 0, code: null });
+    expect(e.stacks.has("wardensec-base")).toBe(false);
+    const open = finished.printed.slice(finished.printed.indexOf("Uninstall finished.")).join("\n");
+    expect(open).toContain("Still attached to this account by wardensec-org: Wardensec-NoData p-nodata001.");
+    expect(open).toContain("The management account administrator now deletes wardensec-org.");
+
+    // wardensec-org is deleted there, outside this session: the next run acknowledges it.
+    e.guard.noData = false;
+    const done = await run(e, approve, files);
+    expect(done.r, done.printed.join("\n")).toEqual({ exit: 0, code: null });
+    const closed = done.printed.slice(done.printed.indexOf("Uninstall finished.")).join("\n");
+    expect(closed).toContain("No policy of wardensec-org is attached to this account any more.");
+    expect(closed).not.toContain("Still attached");
+    expect(e.calls.some((c) => c.action === "DeleteStack" && String(c.input.StackName).includes("wardensec-org"))).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ["a policy still stands and every read is refused", { hub: false, unread: true }],
+    ["wardensec-org was deleted and took the read with it", { hub: false, noData: false, unread: true }],
+    ["only the no-data policy's read is refused", { hub: false, unread: "resource" }],
+  ] as const)("does not finish when %s, and finishes once the policies are read", async (_name, after) => {
+    const e = uninstallEstate({ orgStack: true });
+    const files = new Map<string, { text: string; mode: number }>();
+    const approve = () => e.inventory.install_id;
+    expect((await run(e, approve, files)).r.exit).toBe(1);
+    expect(e.stacks.has("wardensec-hub")).toBe(false);
+    Object.assign(e.guard, after);
+    // What AWS still lets go is removed; the uninstall says it is unfinished, on this run and on the next.
+    for (let again = 0; again < 2; again += 1) {
+      const held = await run(e, approve, files);
+      const text = held.printed.join("\n");
+      expect(held.r, text).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+      expect(e.stacks.has("wardensec-base")).toBe(false);
+      expect(text).toContain(
+        "could not read which organization policies are attached to this account, so this uninstall",
+      );
+      expect(text).toContain("organizations:ListPoliciesForTarget");
+      // One line says the check is not complete, and the search it did finish goes by its own name.
+      expect(text).toContain("Final check: not complete. The uninstall is not finished until it is.");
+      expect(text).toMatch(/^Tag search: \d+ left; 0 of them should not be there;/m);
+      expect(text).not.toContain("After uninstall:");
+      expect(text).not.toContain("Uninstall finished.");
+      expect(text).not.toContain("No policy of wardensec-org is attached");
+      expect([...files.values()].some((f) => /"state":\s*"done"/.test(f.text))).toBe(false);
+      expect(e.progress.some((p) => /"state":\s*"done"/.test(p))).toBe(false);
+    }
+    Object.assign(e.guard, { hub: false, noData: false, unread: false });
+    const finished = await run(e, approve, files);
+    expect(finished.r, finished.printed.join("\n")).toEqual({ exit: 0, code: null });
+    expect(finished.printed).toContain("Uninstall finished.");
+  });
+
+  it("stays unfinished on unread policies when the approval has expired and every step is settled", async () => {
+    const e = uninstallEstate({ orgStack: true });
+    const files = new Map<string, { text: string; mode: number }>();
+    const approve = () => e.inventory.install_id;
+    expect((await run(e, approve, files)).r.exit).toBe(1);
+    Object.assign(e.guard, { hub: false, unread: true });
+    expect((await run(e, approve, files)).r).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+    const later = () => NOW + 3 * 86_400_000;
+    const unread = await run(e, approve, files, false, later);
+    const text = unread.printed.join("\n");
+    expect(unread.r, text).toEqual({ exit: 1, code: "UNINSTALL_PROOF_NOT_READ" });
+    expect(text).toContain("could not read which organization policies are attached to this account");
+    Object.assign(e.guard, { unread: false });
+    const read = await run(e, approve, files, false, later);
+    expect(read.r.code, read.printed.join("\n")).not.toBe("UNINSTALL_PROOF_NOT_READ");
+    expect(read.printed.join("\n")).toContain("Still attached to this account by wardensec-org: Wardensec-NoData");
+  });
+
+  it("stops at the first delete AWS refuses when the guards still stand and cannot be read", async () => {
+    const e = uninstallEstate({ orgStack: true });
+    const files = new Map<string, { text: string; mode: number }>();
+    const approve = () => e.inventory.install_id;
+    expect((await run(e, approve, files)).r.exit).toBe(1);
+    Object.assign(e.guard, { unread: true });
+    for (let again = 0; again < 2; again += 1) {
+      const held = await run(e, approve, files);
+      const text = held.printed.join("\n");
+      expect(held.r.exit, text).toBe(1);
+      expect(text).not.toContain("Uninstall finished.");
+      expect(e.stacks.has("wardensec-base")).toBe(true);
+      expect(e.progress.some((p) => /"state":\s*"done"/.test(p))).toBe(false);
+    }
+    Object.assign(e.guard, { hub: false, noData: false, unread: false });
+    const finished = await run(e, approve, files);
+    expect(finished.r, finished.printed.join("\n")).toEqual({ exit: 0, code: null });
+  });
+
+  it("finishes in an account that has left its organization, where no policy can be attached", async () => {
+    const e = uninstallEstate({ orgStack: true });
+    const files = new Map<string, { text: string; mode: number }>();
+    const approve = () => e.inventory.install_id;
+    expect((await run(e, approve, files)).r.exit).toBe(1);
+    Object.assign(e.guard, { hub: false, noData: false, unread: "left" });
+    const finished = await run(e, approve, files);
+    expect(finished.r, finished.printed.join("\n")).toEqual({ exit: 0, code: null });
+    expect(finished.printed.join("\n")).toContain("No policy of wardensec-org is attached to this account any more.");
+  });
+
+  it("says the detach may have worked when its answer was lost and another policy took the name", async () => {
+    const e = uninstallEstate({ orgStack: true, detach: "lost_replaced" });
+    const files = new Map<string, { text: string; mode: number }>();
+    const { progress, printed } = await run(e, () => e.inventory.install_id, files);
+    expect(progress?.steps.find((s) => s.action === "confirm_decommission")?.code).toBe(
+      "GuardNotDetached.GuardReplaced",
+    );
+    const text = printed.join("\n");
+    expect(text).toContain("p-install1 is no longer attached, so that request may have detached it");
+    expect(text).toContain("A different policy with the same name is attached now: p-foreign1");
+    expect(text).not.toContain("detached nothing");
+    expect(e.calls.filter((c) => c.action === "DetachPolicy").map((c) => c.input.PolicyId)).toEqual(["p-install1"]);
+    expect(removalDeletes(e)).toEqual([]);
+  });
+
+  it("keeps a same-name replacement for the approved organization policy, and tells nobody to detach it", async () => {
     const e = uninstallEstate({ orgStack: true, foreignGuard: true });
-    const { progress } = await run(e, () => e.inventory.install_id);
+    const { progress, printed } = await run(e, () => e.inventory.install_id);
     expect(progress?.steps.find((s) => s.action === "confirm_decommission")?.code).toBe(
       "GuardNotDetached.GuardIdentityChanged",
     );
     expect(e.guard.attached).toBe(true);
     expect(e.calls.some((c) => c.action === "DetachPolicy")).toBe(false);
     expect(removalDeletes(e)).toEqual([]);
+    const text = printed.join("\n");
+    expect(text).toContain(`account ${HUB_ACCOUNT} is the one this uninstall approved, p-install1`);
+    expect(text).toContain("Do not detach a policy by its name");
+    expect(text).toContain("InstallGuardPolicy of the stack wardensec-org");
+    expect(text).not.toMatch(/(?<!not )detach (it|exactly|the policy)/i);
+  });
+
+  it.each([
+    ["refused", "GuardNotDetached.AccessDeniedException", "detach exactly that policy from exactly that account"],
+    ["lost_unapplied", "GuardNotDetached.GuardDetachUnconfirmed", "It may have been detached."],
+    ["lost_unread", "GuardNotDetached.GuardDetachUnconfirmed", "It may have been detached."],
+  ] as const)("says what is known when the guard's detach is %s", async (detach, code, words) => {
+    const e = uninstallEstate({ orgStack: true, detach });
+    const { progress, printed } = await run(e, () => e.inventory.install_id);
+    expect(progress?.steps.find((s) => s.action === "confirm_decommission")?.code).toBe(code);
+    const text = printed.join("\n");
+    expect(text).toContain(words);
+    expect(text).toContain("p-install1");
+    expect(text).not.toContain("nothing was removed");
+    expect(e.calls.filter((c) => c.action === "DetachPolicy")).toHaveLength(1);
+    expect(e.calls.some((c) => c.action === "DeleteStack")).toBe(false);
+  });
+
+  it("goes on when the detach took effect and only its answer was lost", async () => {
+    const e = uninstallEstate({ orgStack: true, detach: "lost_applied" });
+    const { progress } = await run(e, () => e.inventory.install_id);
+    expect(progress?.steps.find((s) => s.action === "confirm_decommission")?.status).toBe("done");
+    expect(e.stacks.has("wardensec-hub")).toBe(false);
   });
 
   it.each([

@@ -1538,7 +1538,7 @@ describe("where notices go", () => {
   });
 
   // The subject changed: left out, it is empty, since the owner subscription already gives the notice topic its
-  // subscriber and the same address on both would be one SNS subscription carrying the notice filter.
+  // subscriber and the same address on both would be one SNS subscription, held by two resources.
   it("is empty when it was left out, or when it is the owner address", async () => {
     expect(ANSWERS.noticeEmail).toBeUndefined();
     const r = await resolveSources(deps(refusing().aws), wanted);
@@ -3081,6 +3081,31 @@ describe("A06's ProxiedRegions", () => {
     expect(unread.values.get("proxiedRegions")).toBe("");
     expect(unread.provenance.get("proxiedRegions")).toContain("coverage gap");
   });
+});
+
+it("skips long trail log group names and explains when the plan leaves its alarms off", async () => {
+  const trail = (group: string) => ({
+    Name: group,
+    IsOrganizationTrail: group.length > 58,
+    CloudWatchLogsLogGroupArn: `arn:aws:logs:eu-central-1:111122223333:log-group:${group}:*`,
+  });
+  const long = trail("a".repeat(70));
+  const short = trail("b".repeat(58));
+  const resolve = (...trailList: ReturnType<typeof trail>[]) =>
+    resolveSources(
+      {
+        ...deps({ call: () => Promise.resolve({ trailList }) } as unknown as ReadOnlyAws),
+        answers: { ...ANSWERS, trailLogGroupName: undefined },
+      },
+      new Set(["trailLogGroupInAccount", "trailLogGroupName"]),
+    );
+  const fallback = await resolve(long);
+  expect(fallback.values.get("trailLogGroupInAccount")).toBe("false");
+  expect(fallback.provenance.get("trailLogGroupName")).toMatch(/58-character limit.*leave both trail alarms off/);
+  expect(fallback.unread).toEqual([]);
+  const usable = await resolve(long, short);
+  expect(usable.values.get("trailLogGroupName")).toBe(short.Name);
+  expect(usable.values.get("trailLogGroupInAccount")).toBe("true");
 });
 
 it("describes only the configured destination of a stopped trail", async () => {

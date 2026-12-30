@@ -10,6 +10,7 @@ import { RULES } from "../rules/index.js";
 import { DemoScenario } from "./__fixtures__/scenarios.js";
 import { ALICE, consoleHarness, NOW } from "./__fixtures__/signing.js";
 import { SignOutcomes } from "./authority/decide.js";
+import { sentenceText } from "./model/cases.js";
 import { liveAudit, ruleAudit } from "./model/live-audit.js";
 import { run as foldLedger, K1, Ledger, newKey } from "./pages/__fixtures__/authority.js";
 import { clustersPart } from "./pages/clusters.js";
@@ -18,6 +19,7 @@ import { renderOverview } from "./pages/overview.js";
 import { buildRuleBook, renderRulesPage } from "./pages/rules.js";
 import { footerOf } from "./routes/read.js";
 import { auditScopeHtml, auditStatusHtml } from "./words/live-audit.js";
+import { footWords, STATE_LINES } from "./words/verdict.js";
 
 const stripHtml = (html: string): string =>
   html
@@ -188,6 +190,15 @@ describe("cross-page status truth invariants", () => {
       const res = await h.get(ALICE, path);
       expect(res.status, path).toBe(200);
       const txt = stripHtml(res.body);
+      // Every page says the one state, in the menu and in its first line or box, with the link to the whole story.
+      const { lead, rest, act } = STATE_LINES.setup_access();
+      expect(res.body.match(/data-rail-checks[^>]*>([^<]*)/)?.[1], path).toBe(footWords("check-install"));
+      expect(txt, `${path} must say that the setup access is still on`).toContain(
+        `${lead} ${sentenceText(rest)} ${act?.label}`,
+      );
+      expect(res.body, `${path} must link the parameter`).toContain(` href="${act?.href}">${act?.label}</a>`);
+      // Home and Needs you stop there. The page behind the link, Health and Settings hold the times and the command.
+      if (path === "/" || path === "/needs") continue;
       expect(txt, `${path} must surface the expiry`).toContain(new Date(NOW.getTime() - 3_600_000).toISOString());
       expect(txt, `${path} must show live yes and signed target no`).toContain("Signed no · running yes");
       expect(txt, `${path} must include close command`).toContain(
@@ -197,6 +208,8 @@ describe("cross-page status truth invariants", () => {
 
     const paramsRes = await h.get(ALICE, "/install/reference/parameters");
     const paramsTxt = stripHtml(paramsRes.body);
+    expect(STATE_LINES.setup_access().act?.href).toBe("/install/reference/parameters#param-gate-GateBootstrap");
+    expect(paramsRes.body).toContain('id="param-gate-GateBootstrap"');
     expect(paramsTxt).toContain("Differs from what you signed");
     expect(paramsTxt).not.toContain("reverts on its own");
 

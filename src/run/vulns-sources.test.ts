@@ -14,7 +14,14 @@ import { T0 } from "./__fixtures__/estate.js";
 import { vulnSourceCalls } from "./__fixtures__/estate-vulns.js";
 import { runDays } from "./__fixtures__/run-days.js";
 import { memoRematch, tickRematch } from "./tick-vulns.js";
-import { KnowledgeState, sdkAdvisories, stockedReleaseFiles, stockedRoot } from "./vuln-chain.js";
+import {
+  advisoriesBucketOf,
+  KnowledgeState,
+  STATUS_OBJECT,
+  sdkAdvisories,
+  stockedReleaseFiles,
+  stockedRoot,
+} from "./vuln-chain.js";
 
 // the scanner's own sources, its trust in the knowledge it stands on, and the root it verifies, on the production
 // composition: the real vulns step over the offline estate's SDK mocks, the real chain, rules and persist.
@@ -149,6 +156,59 @@ describe("the scanner's root", () => {
     expect(stale.some((f) => f.includes("no_root") && f.includes("release_unknown"))).toBe(true);
   }, 120_000);
 
+  it("reads nothing of the advisory bucket before the first signature, its status included", async () => {
+    const status = {
+      v: 1,
+      mode: "live",
+      last_success: null,
+      failing_since: null,
+      failed: [],
+      last_error: null,
+      rejected: { kind: "head", check: "split_view", since: at(T0 - 600_000) },
+    };
+    const files = new Map([...FEED(), [STATUS_OBJECT, Buffer.from(JSON.stringify(status))] as const]);
+    const run = async (adopted: string | null) => {
+      const calls: { op: string; bucket?: string; key?: string }[] = [];
+      const s3 = {
+        send: (command: { constructor: { name: string }; input: { Bucket?: string; Key?: string } }) => {
+          const { Bucket, Key = "" } = command.input;
+          calls.push({ op: command.constructor.name, ...(Bucket === undefined ? {} : { bucket: Bucket }), key: Key });
+          const bytes = files.get(Key);
+          return bytes === undefined
+            ? Promise.reject(Object.assign(new Error("absent"), { name: "NoSuchKey" }))
+            : Promise.resolve({
+                ContentLength: bytes.length,
+                Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(bytes)) },
+              });
+        },
+      };
+      const asked: (string | null | undefined)[] = [];
+      const days = await runDays(FEED, undefined, 1, {
+        ...NPM,
+        advisories: (ctx, hub, release) => {
+          asked.push(release);
+          return sdkAdvisories({ ...ctx, clients: { client: () => s3 } } as never, hub, adopted);
+        },
+      });
+      // No run here adopted a release: the production step asks for none.
+      expect(asked).toEqual([null]);
+      return { calls, ...days };
+    };
+
+    const unsigned = await run(null);
+    expect(unsigned.calls).toEqual([]);
+    expect(unsigned.out[0]?.manifest.knowledge).toMatchObject({ source: "none", none_reason: "no_root" });
+    const told = boardOf(unsigned.bucket, unsigned.instance, unsigned.out[0]?.run_id as string);
+    expect(told.some((f) => f.includes("ADVISORIES_SPLIT_VIEW"))).toBe(false);
+
+    // The same bucket under an adopted release is read, and what its status says is told.
+    const signed = await run("e".repeat(64));
+    const bucketName = advisoriesBucketOf(signed.config.config.state.bucket);
+    expect(signed.calls.filter((c) => c.bucket === bucketName).map((c) => c.key)).toContain(STATUS_OBJECT);
+    const board = boardOf(signed.bucket, signed.instance, signed.out[0]?.run_id as string);
+    expect(board.some((f) => f.includes("ADVISORIES_SPLIT_VIEW"))).toBe(true);
+  }, 180_000);
+
   it("verifies the stocked chain like the fetch function, and names why when it cannot", async () => {
     const store = new Bucket();
     const r = release();
@@ -272,7 +332,10 @@ describe("the tick re-matches the stored inventory (2.4)", () => {
     b.objects.delete(stateKeys.vulnsOpen(instance));
     expect((await tickRematch(deps)).new_matches).toBe(first.affected);
     // A memoised tick over the same run and head answers `unchanged` without matching again.
-    const memo = memoRematch({ ...deps, headSha: () => Promise.resolve("a".repeat(64)) });
+    const memo = memoRematch({
+      ...deps,
+      listHead: () => Promise.resolve({ file_sha256: "a".repeat(64), body_sha256: null }),
+    });
     expect((await memo()).status).toBe("matched");
     expect((await memo()).status).toBe("unchanged");
     // The inventory object does not hash to the entry the run listed: nothing is matched.

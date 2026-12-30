@@ -39,7 +39,8 @@ const NEVER = [
   "The AI agents are not switched on",
 ];
 
-const PAGES = ["/", "/agents", "/cases", "/chat", "/settings"] as const;
+// Settings opens as an index now, so this is read on its section page.
+const PAGES = ["/", "/agents", "/cases", "/chat", "/settings?tab=agents"] as const;
 
 function agentsRecord(codes: AgentsResult["self_codes"]): AgentsResult {
   return AgentsResult.parse({
@@ -94,19 +95,20 @@ describe("a finished scan whose record of cases has not arrived (LIVE-DIAGNOSIS 
     for (const [p, body] of Object.entries(pages)) {
       for (const w of NEVER) expect(body, `${p}: ${w}`).not.toContain(w);
     }
-    // The record state: one sentence on Now and Cases, and the chat's own line that names the same fact.
-    const said = pages["/"]?.match(
+    // The record state: one sentence on Cases and Agents, and the chat's own line that names the same fact.
+    const said = pages["/cases"]?.match(
       /The full scan that finished ([0-9]{1,2} [A-Z][a-z]{2} [0-9]{4}, [0-9:]+ UTC) did not publish/,
     )?.[1];
     expect(said).toBeDefined();
     const sentence = RECORD_WORDS.not_published(said ?? "");
-    expect(pages["/"]).toContain(sentence);
     expect(pages["/cases"]).toContain(sentence);
     expect(pages["/agents"]).toContain(sentence);
     expect(pages["/chat"]).toContain(CHAT_STATE_WORDS.record_questions);
     expect(pages["/chat"]).not.toContain(CHAT_STATE_WORDS.no_record);
-    // The header names the scan by the same time.
-    expect(pages["/"]).toContain(`Full scan finished ${said}`);
+    // Home keeps one line about Warden: it names the same scan by its start, and says nothing about cases.
+    expect(said).toBe("10 Sep 2026, 06:04 UTC");
+    expect(pages["/"]).toContain("Last full scan 10 September, 06:00 UTC.");
+    expect(pages["/"]).not.toMatch(/\bno (?:open )?cases?\b/i);
     // The agents state: one head and one sentence wherever the agents are named.
     const st = AGENTS_STATUS_WORDS.no_model;
     // Home says one sentence; the agents' state is named where the agents are.

@@ -10,8 +10,13 @@ export function handleClosedPipes(): void {
   }
 }
 
-export async function flushAndExit(code: number): Promise<void> {
+export const FLUSH_MS = 10_000;
+
+/** Exit once the log and the output are written out, or after `withinMs` when they are not; at once when it is 0. */
+export async function flushAndExit(code: number, withinMs = FLUSH_MS): Promise<void> {
   process.exitCode = code;
+  if (withinMs <= 0) return process.exit(code);
+  const timeout = setTimeout(() => process.exit(code || 1), withinMs);
   await flushLog();
   // The logger flushes its own descriptor. Queue a callback behind each stream's pending CLI output, even
   // below the high water mark. The guard acknowledges an empty foreign write immediately, so use its own writer.
@@ -20,7 +25,6 @@ export async function flushAndExit(code: number): Promise<void> {
     if (stream.destroyed || stream.writableLength === 0) return Promise.resolve();
     return new Promise<void>((done) => ownOutput(stream).write("", () => done()));
   });
-  const timeout = setTimeout(() => process.exit(code || 1), 10_000);
   await Promise.all(pending);
   clearTimeout(timeout);
   process.exit(code);

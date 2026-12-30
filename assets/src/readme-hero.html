@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Warden readme hero</title>
+<style>
+  @font-face {
+    font-family: "Geist Variable";
+    src: url("fonts/geist-latin-wght-normal.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "Geist Mono Variable";
+    src: url("fonts/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+  }
+  :root {
+    --bg: #0e131b; --card: #111722; --line: #273143; --text: #ece8df; --muted: #a4aab6;
+    --blue: #8cc8f5; --gold: #c9a45c;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f6f8; --card: #ffffff; --line: #d3d8e0; --text: #0e1320; --muted: #4c5364;
+    --blue: #1f6fb2; --gold: #8a6a2f;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 1280px; height: 420px; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "Geist Variable", sans-serif;
+    padding: 40px 56px;
+    display: flex; gap: 48px;
+  }
+  .left { flex: 0 0 640px; display: flex; flex-direction: column; }
+  .mark { display: flex; align-items: center; gap: 12px; font-size: 27px; font-weight: 650; letter-spacing: -0.01em; }
+  .mark svg { flex: none; display: block; }
+  h1 { margin-top: 34px; font-size: 43px; line-height: 1.16; font-weight: 620; letter-spacing: -0.015em; }
+  h1 .gold { color: var(--gold); }
+  .sub { margin-top: 20px; font-size: 19px; line-height: 1.5; color: var(--muted); max-width: 600px; }
+  .foot { margin-top: auto; font-size: 17px; color: var(--muted); }
+  .foot strong { color: var(--text); font-weight: 600; }
+  .right {
+    flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+    padding: 20px 28px; display: flex; flex-direction: column; gap: 0;
+  }
+  .cap { font-size: 17px; color: var(--muted); margin-bottom: 10px; }
+  .row { padding: 9px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: none; padding-top: 0; }
+  .row .t { font-size: 20px; font-weight: 620; }
+  .row .t .tag { color: var(--blue); font-weight: 600; }
+  .row .d { margin-top: 4px; font-size: 17px; line-height: 1.45; color: var(--muted); }
+  .arrow { font-family: "Geist Mono Variable", monospace; font-size: 17px; color: var(--muted); padding: 2px 0; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="mark"><svg width="32" height="32" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2.335 44A32 32 0 1 1 61.665 44H59.495A30 30 0 1 0 4.505 44Z M3.733 47A32 32 0 0 0 60.267 47H57.981A30 30 0 0 1 6.019 47Z M6.702 44A28 28 0 1 1 57.298 44Z M21 44V21A14.6 14.6 0 0 1 43 21V44Z M8.357 47A28 28 0 0 0 55.643 47Z"/></svg>Warden</div>
+    <h1>AWS security that runs in your account.<br>A person <span class="gold">signs</span> before it acts.</h1>
+    <p class="sub">Read-only Watch ranks fixes from evidence in the AWS regions you configure. Optional Defend contains stolen identities only under a passkey-signed plan or standing order.</p>
+    <p class="foot"><strong>Watch is free (FSL-1.1-ALv2)</strong> &middot; ECS/Fargate and EKS &middot; No account telemetry</p>
+  </div>
+  <div class="right">
+    <p class="cap">Inside your AWS account</p>
+    <div class="row">
+      <p class="t"><span class="tag">Watch</span>: read-only</p>
+      <p class="d">Collects evidence and runs fixed rules.</p>
+    </div>
+    <p class="arrow">&darr; findings</p>
+    <div class="row">
+      <p class="t">Passkey signing</p>
+      <p class="d">A person signs each plan or standing order.</p>
+    </div>
+    <p class="arrow">&darr; signature</p>
+    <div class="row">
+      <p class="t"><span class="tag">Defend</span>: optional</p>
+      <p class="d">Runs small, reversible steps. Re-checks each target live, with undo.</p>
+    </div>
+  </div>
+</body>
+</html>

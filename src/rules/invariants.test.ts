@@ -377,6 +377,22 @@ describe("I5 attacker strings never discriminate", () => {
     const ctx = invCtx(ctxWith());
     expect(ids(checkInvariants(good(RULE, { title: "Key on STR#12 looks bad" }), ctx))).toContain("I5");
     expect(ids(checkInvariants(good(RULE, { facts: { key: "k1", who: "user-3" } }), ctx))).toContain("I5");
+    // A cluster may be named like a handle; no other fact, the title and the note may not.
+    for (const name of ["payments-user-1", "shared-res-1"]) {
+      const own = { key: "k1", cluster_key: name };
+      expect(ids(checkInvariants(good(RULE, { cluster: name, facts: own }), ctx))).not.toContain("I5");
+      // Only the finding's own cluster: not another one's name, and not one the finding does not name.
+      expect(ids(checkInvariants(good(RULE, { cluster: "payments", facts: own }), ctx))).toContain("I5");
+      expect(ids(checkInvariants(good(RULE, { facts: own }), ctx))).toContain("I5");
+      expect(ids(checkInvariants(good(RULE, { facts: { key: "k1", cluster: name } }), ctx))).toContain("I5");
+      expect(ids(checkInvariants(good(RULE, { cluster: name, facts: { ...own, who: name } }), ctx))).toContain("I5");
+      expect(ids(checkInvariants(good(RULE, { title: `Cluster ${name}` }), ctx))).toContain("I5");
+    }
+    // Text that is no cluster name keeps no exemption, whatever the finding says its cluster is.
+    const odd = "who is user-3";
+    expect(
+      ids(checkInvariants({ ...good(RULE, { facts: { key: "k1", cluster_key: odd } }), cluster: odd } as Finding, ctx)),
+    ).toContain("I5");
     const reasons = good(RULE, {
       severity: { floor: "medium", ceiling: "critical", assigned: "high", reasons: ["name_looks_evil"] },
     });

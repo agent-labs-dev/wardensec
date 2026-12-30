@@ -4,7 +4,7 @@ import { restoreSnapshot } from "../src/console/model/reach-storage.js";
 import { eksRemovalScan } from "../src/footprint/__fixtures__/uninstall.js";
 import { type WriteOnceStore, writeInventory } from "../src/footprint/inventory.js";
 import { newestInventory } from "../src/footprint/read.js";
-import { inventoryKey } from "../src/footprint/record.js";
+import { inventoryKey, parseInventory } from "../src/footprint/record.js";
 import { dashboardInput } from "../src/render/__fixtures__/dashboard.js";
 import { advanceLastEvent } from "../src/run/live-snapshot.js";
 import { BUCKET, fakeBucket, INSTANCE, RUN_B, silentLog } from "../src/state/__fixtures__/fakes.js";
@@ -84,7 +84,8 @@ it.each(["saved", "refused", "threw", "rejected", "timed out"] as const)(
         ? { state: "saved", reference: expect.stringMatching(/^[a-f0-9]{64}$/) }
         : { state: "failed", reason },
     );
-    expect(await read()).toEqual({
+    // Read as every reader does: a reason id v0.1.0 does not know is saved as null and restored here.
+    expect(parseInventory(await read())).toEqual({
       ...inv,
       ...(mode === "saved" ? { stranded_certificates: certs } : { certificate_details_unread: reason }),
     });

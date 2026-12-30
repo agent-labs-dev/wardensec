@@ -207,6 +207,7 @@ describe("API Gateway reads", () => {
       integrationUri: expect.stringContaining("functions/arn:aws:lambda:eu-west-1:111122223333:function:billing"),
       connectionType: "INTERNET",
     });
+    expect(m).not.toHaveProperty("integrationTarget");
     expect(JSON.stringify(m)).not.toMatch(/role|secret/);
     expect(fake.requests[2]?.queryString).toContain("embed=methods");
     expect(fake.requests[2]?.queryString).toContain("position=p3");
@@ -312,4 +313,25 @@ describe("API Gateway reads", () => {
     expect(await rejection(c.getMethod("abc123", "r1", "get"))).toBeInstanceOf(ProtocolInputError);
     expect(fake.requests).toHaveLength(0);
   });
+});
+
+it("reads the load balancer a REST method's VPC link names", async () => {
+  const integrationTarget = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/web/50dc6c495c0c9188";
+  const fake = new Fake(() =>
+    jsonAnswer(
+      {
+        authorizationType: "NONE",
+        methodIntegration: {
+          type: "HTTP_PROXY",
+          uri: "https://b.example/",
+          connectionType: "VPC_LINK",
+          integrationTarget,
+        },
+      },
+      200,
+      "application/json",
+    ),
+  );
+  const method = await apiGatewayClient(serviceOptions(fake.transport)).getMethod("abc123", "r1", "GET");
+  expect(method).toMatchObject({ connectionType: "VPC_LINK", integrationTarget });
 });

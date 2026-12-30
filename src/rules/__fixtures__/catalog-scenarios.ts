@@ -12,7 +12,7 @@ import { resource, statement, v011Input } from "./V-011.js";
 import { ADMIN_ROLE_H, awsAuthRecord } from "./V-012.js";
 import { call, warmStores } from "./V-018.js";
 import { lbRecord, NAT_IP, natRecord } from "./V-021.js";
-import { ALICE_ARN_H, consoleLogin, credentialReportRecord, ROOT_ARN_H } from "./V-022.js";
+import { ADMIN_ARN_H, ALICE_ARN_H, consoleLogin, credentialReportRecord, ROOT_ARN_H, targetedEvent } from "./V-022.js";
 import { dataTrail, getObjects, objectDataRead, SENSITIVE_H, streamReceipts } from "./V-027.js";
 import { bucketRecord, cdnStatement, SOURCE_ARN, v037Input } from "./V-037.js";
 import { emberEvent, KMS_EMBER, selfRun } from "./V-045.js";
@@ -183,6 +183,9 @@ export const claimInputs: Record<string, RuleCtxInput> = {
   }),
   refusedSignInNoMfa: baseInput({
     events: [consoleLogin({ principal_h: ALICE_ARN_H, mfa: false, result: "Failure" })],
+  }),
+  virtualMfaDeletedAlone: baseInput({
+    events: [targetedEvent({ name: "DeleteVirtualMFADevice", actor_h: ADMIN_ARN_H })],
   }),
   missingAnalyzer: baseInput({
     evidence: [analyzer.record],

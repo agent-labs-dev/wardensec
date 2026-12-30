@@ -4,7 +4,7 @@ import { albPolicyClient } from "../../awslite/svc/alb-policy.js";
 import { loadAlbPolicyTable } from "../../pq/alb-policy-groups.js";
 import { renderPostQuantumReport } from "../../render/post-quantum.js";
 import { collectAlbPostQuantum } from "../../run/pq-alb.js";
-import { albPolicyReadsFrom } from "../../run/pq-alb-reads.js";
+import { albPolicyReadsFrom, inventoryReadOptions } from "../../run/pq-alb-reads.js";
 import { Fake, serviceOptions, xmlAnswer } from "../../testing/__fixtures__/awslite-fake.js";
 import published from "./alb-policy-groups.json" with { type: "json" };
 
@@ -31,7 +31,7 @@ const sampleTable = loadAlbPolicyTable({
 interface FixtureOptions {
   deny?: boolean;
   partial?: boolean;
-  throttle?: boolean;
+  throttle?: "once" | "always";
   missingPolicy?: boolean;
   unknownPolicy?: boolean;
   denyPolicy?: boolean;
@@ -57,7 +57,7 @@ function setup(flags: FixtureOptions = {}) {
       case "DescribeLoadBalancers":
         if (flags.deny || (marker && flags.partial))
           return error(flags.deny ? "AccessDenied" : "InternalFailure", flags.deny ? 403 : 500);
-        if (flags.throttle && !throttled) {
+        if (flags.throttle === "always" || (flags.throttle === "once" && !throttled)) {
           throttled = true;
           return error("Throttling", 400);
         }
@@ -116,7 +116,8 @@ function setup(flags: FixtureOptions = {}) {
     }
   });
   const ready = vi.fn(() => Promise.resolve());
-  return { client: albPolicyReadsFrom(albPolicyClient(serviceOptions(fake.transport)), ready), fake, ready };
+  const client = albPolicyClient(inventoryReadOptions(serviceOptions(fake.transport)));
+  return { client: albPolicyReadsFrom(client, ready), fake, ready };
 }
 
 function scan(flags?: Parameters<typeof setup>[0]) {
@@ -214,12 +215,21 @@ describe("unmanaged HTTPS listener coverage", () => {
   });
 
   it("covers the recovered page after throttling", async () => {
-    const { fake, ready, report } = scan({ throttle: true });
+    const { fake, ready, report } = scan({ throttle: "once" });
     expect((await report).outcomes).toContainEqual(
       expect.objectContaining({ operation: "DescribeLoadBalancers", status: "covered" }),
     );
     expect(fake.operations().slice(0, 2)).toEqual(["DescribeLoadBalancers", "DescribeLoadBalancers"]);
     expect(ready).toHaveBeenCalledTimes(fake.operations().length);
+  });
+
+  it("stops after three credential checks and three requests when throttling persists", async () => {
+    const { fake, ready, report } = scan({ throttle: "always" });
+    expect((await report).outcomes).toContainEqual(
+      expect.objectContaining({ operation: "DescribeLoadBalancers", status: "unavailable", unreadInputs: 1 }),
+    );
+    expect(fake.operations()).toEqual(["DescribeLoadBalancers", "DescribeLoadBalancers", "DescribeLoadBalancers"]);
+    expect(ready).toHaveBeenCalledTimes(3);
   });
 
   it("reports asked, read, denied, unread and excluded totals and limits mixed-protocol extrema", async () => {

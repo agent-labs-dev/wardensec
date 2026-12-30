@@ -435,6 +435,88 @@ describe("V-022 root & console hygiene — identity events (aws ID-03, ID-06, ID
     expect(byCode(findings, "ROOT_ACTIVITY")?.facts.events).toBe(1);
   });
 
+  // As CloudTrail records them: no resource, the user and the device only as this run's handles.
+  const named = (
+    name: Parameters<typeof targetedEvent>[0]["name"],
+    minutes: number,
+    request: EventRecord["request"],
+    actor_h = ADMIN_ARN_H,
+  ): EventRecord => ({ ...targetedEvent({ name, actor_h, time: T_MINUS(minutes) }), request });
+  const codeRows = (events: EventRecord[], code: string) =>
+    run({ evidence: report(), events }).filter((f) => f.facts.code === code);
+
+  it("a password reset is never hidden by a user the same actor created just before", () => {
+    const rows = (...events: EventRecord[]) => codeRows(events, "LOGIN_PROFILE_EXISTING_USER");
+    const create = named("CreateUser", 30, { userName: "user-901" });
+    const [reset, ...rest] = rows(create, named("UpdateLoginProfile", 25, { userName: "user-902" }));
+    expect(rest).toEqual([]);
+    expect(reset).toMatchObject({ severity: { assigned: "high" }, facts: { updated: 1, target_known: false } });
+    expect(JSON.stringify(reset?.facts)).not.toContain("user-902");
+    // A first password on another user is not that chain either; one on the user just created is.
+    expect(rows(create, named("CreateLoginProfile", 25, { userName: "user-902" }))).toHaveLength(1);
+    expect(rows(create, named("CreateLoginProfile", 25, { userName: "user-901" }))).toEqual([]);
+    // With no name on either side, only a first password follows the actor's own CreateUser.
+    expect(rows(named("CreateUser", 30, {}), named("CreateLoginProfile", 25, {}))).toEqual([]);
+    expect(rows(named("CreateUser", 30, {}), named("UpdateLoginProfile", 25, {}))).toHaveLength(1);
+  });
+
+  it("deactivating and deleting one device is one finding, and deleting one that protected nobody is information", () => {
+    const rows = (...events: EventRecord[]) => codeRows(events, "MFA_DEVICE_DEACTIVATED");
+    const off = named("DeactivateMFADevice", 30, { userName: "user-901", serialNumber: "res-901" });
+    const gone = named("DeleteVirtualMFADevice", 29, { serialNumber: "res-901" });
+    const change = rows(off, gone);
+    expect(change).toHaveLength(1);
+    expect(change[0]).toMatchObject({
+      severity: { assigned: "high" },
+      facts: { deactivated: 1, deleted: 1, events: 2, events_cited: 2 },
+    });
+    expect(change[0]?.fingerprint).toBe(rows(off)[0]?.fingerprint);
+    expect(rows(gone)).toMatchObject([{ severity: { assigned: "info" }, facts: { deactivated: 0, deleted: 1 } }]);
+    // Another device, another actor, or a delete that came first is not the same change.
+    for (const other of [
+      named("DeleteVirtualMFADevice", 29, { serialNumber: "res-902" }),
+      named("DeleteVirtualMFADevice", 29, { serialNumber: "res-901" }, ALICE_ARN_H),
+      named("DeleteVirtualMFADevice", 31, { serialNumber: "res-901" }),
+    ]) {
+      expect(
+        rows(off, other)
+          .map((f) => f.severity.assigned)
+          .sort(),
+      ).toEqual(["high", "info"]);
+    }
+  });
+
+  it("a virtual device deleted on its own is not told as protection lost", () => {
+    const off = named("DeactivateMFADevice", 30, { userName: "user-901", serialNumber: "res-901" });
+    const gone = named("DeleteVirtualMFADevice", 29, { serialNumber: "res-901" });
+    const copyOf = (...events: EventRecord[]) =>
+      codeRows(events, "MFA_DEVICE_DEACTIVATED").map((f) => ({ sev: f.severity.assigned, copy: copyFor(f) }));
+    const [alone] = copyOf(gone);
+    const [taken] = copyOf(off);
+    const [change] = copyOf(off, gone);
+    if (alone === undefined || taken === undefined || change === undefined) throw new Error("expected three findings");
+    expect(alone.sev).toBe("info");
+    expect(alone.copy.what).toContain("took a second factor from nobody");
+    expect(alone.copy.agent).toMatch(/^Do not change anything\./);
+    // Only a deactivation takes a factor off a user, alone or with the delete that finishes it.
+    expect(change.copy).toEqual(taken.copy);
+    for (const field of ["label", "what", "why", "fix", "agent"] as const) {
+      expect(alone.copy[field], field).not.toBe(taken.copy[field]);
+      expect(alone.copy[field], field).not.toMatch(
+        /password alone|only a password|lost|no longer protected|re-?enrol/i,
+      );
+    }
+  });
+
+  it("enrolling a new device does not lower the finding on the one taken off", () => {
+    const off = named("DeactivateMFADevice", 30, { userName: "user-901", serialNumber: "res-901" });
+    const enrol = {
+      ...named("CreateUser", 28, { userName: "user-901", serialNumber: "res-902" }),
+      event_name: "EnableMFADevice",
+    };
+    expect(codeRows([off, enrol], "MFA_DEVICE_DEACTIVATED")).toMatchObject([{ severity: { assigned: "high" } }]);
+  });
+
   it("an out-of-org actor raises external_principal; the deployer allowlist lowers by one and never exempts (I7)", () => {
     const external = run({
       evidence: report(),
@@ -596,9 +678,10 @@ describe("V-022 coverage, quiet estate and injection", () => {
 
   it("reads no side-table string (I5)", () => {
     const source = readFileSync(new URL("./V-022.ts", import.meta.url), "utf8");
-    expect(source).not.toMatch(
-      /\.untrusted|STR#|ua_class|request\.userName|request\.roleSessionName|\.handle\b(?![,:])/,
-    );
+    expect(source).not.toMatch(/\.untrusted|STR#|ua_class|request\.roleSessionName|\.handle\b(?![,:])/);
+    // One use of the user name: is it the same handle on both events of a run. Its text is never read or reported.
+    expect(source.match(/[\w.]*request\.userName.*/g)).toEqual(["e.request.userName;", "c.request.userName;"]);
+    expect(source).toContain("if (name !== undefined && createdName !== undefined) return name === createdName;");
   });
 
   it("declares its contract: every code has a title in the registry, the identity names it reads, the R-10 template", () => {

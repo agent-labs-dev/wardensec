@@ -4,7 +4,7 @@ import { canon } from "../authority/kernel/canon.js";
 import type { FoldInput, FoldState } from "../authority/kernel/fold.js";
 import { EDGE_FILE, replacementShape } from "../gate/edge-transition-cfn.js";
 import { keeperReleaseDeployment } from "../gate/keeper-deployments.js";
-import { inRegion } from "../install/aws.js";
+import { inRegion, isAccessDenied } from "../install/aws.js";
 import { type AwsCaller, callAllListed, callAllPages } from "../install/aws-call.js";
 import { isPinnedS3Version, STACK_NAMES } from "../install/contract.js";
 import {
@@ -13,6 +13,7 @@ import {
   applierStackScope,
   bindAccountRole,
   type DeploymentIntent,
+  deploymentIntentSha256,
   deploymentTemplateFile,
   HUB_DEPLOYMENT_ARCHIVES,
   intentAccountRole,
@@ -83,10 +84,25 @@ export async function discoverRegionalDeployments(
   account: string,
   homeRegion: string,
   regions: readonly string[],
+  closed?: (region: string) => void,
 ): Promise<StackScope[]> {
   const scopes: StackScope[] = [];
   for (const region of regions) {
-    const pages = await callAllPages(aws, "cloudformation", "ListStacks", {}, StackSummaries, { region });
+    const pages = await callAllPages(aws, "cloudformation", "ListStacks", {}, StackSummaries, { region }).catch(
+      (error: unknown) => {
+        // An organization policy that closes a Region refuses every caller of the account, so no stack can change there.
+        if (
+          closed === undefined ||
+          region === homeRegion ||
+          region === "us-east-1" ||
+          !isAccessDenied(error) ||
+          error.deniedBy !== "service control policy"
+        )
+          throw error;
+        closed(region);
+        return [];
+      },
+    );
     for (const { StackSummaries: stacks = [] } of pages) {
       for (const { StackName: name, StackStatus: status } of stacks) {
         const target = { kind: "stack", name } as const;
@@ -658,7 +674,58 @@ export async function reviewUpgradeDeployments(input: UpgradeReviewInput): Promi
     } else approved.push(intent);
   }
   if (prepared && approved.some(conflictsWithPreparation)) return null;
-  return buildDeploymentReview(role ? approved.map((i) => bindAccountRole(i, role)) : approved);
+  return inUpgradeOrder(role ? approved.map((intent) => bindAccountRole(intent, role)) : approved);
+}
+
+/**
+ * What the Regions that an organization policy closes mean for the plan. `hub` is the hub's live parameters, or null
+ * when it was not read: then nothing says that a closed Region holds no stack of this install, and the plan stops.
+ */
+export function closedRegions(
+  closed: readonly string[],
+  hub: Readonly<Record<string, string>> | null,
+): { readonly stop: string } | { readonly note: string } | null {
+  if (closed.length === 0) return null;
+  const denied = (names: readonly string[]) => `an organization policy denies CloudFormation in ${names.join(", ")}`;
+  if (hub === null) return { stop: `${denied(closed)}, and the hub was not read` };
+  const audited = (hub.RegionalAuditRegions ?? "").split(",").map((name) => name.trim());
+  const lost = closed.filter((name) => audited.includes(name));
+  if (lost.length > 0) return { stop: `${denied(lost)}, where this install has a stack` };
+  return {
+    note: `An organization policy denies CloudFormation in ${closed.join(", ")}. The hub lists no audit stack there, so the plan leaves these Regions out. If a stack of this install is still there, this upgrade does not change it.`,
+  };
+}
+
+const UPGRADE_ORDER: readonly string[] = [STACK_NAMES.gate, STACK_NAMES.hubGlobal, STACK_NAMES.hub, STACK_NAMES.defend];
+const NONCE_DRAWS = 4096;
+
+/**
+ * A plan lists its stacks by hash, and the install service applies them in that order. So draw each nonce again until
+ * the hashes keep this order: the install service first, so that the new code carries out the rest, then the hub, then
+ * Defend, which starts no new action until its own stack has the adopted release, then the others. A nonce stays random.
+ * Without a nonce for each place there is no plan, because a person must not sign another order.
+ */
+export function inUpgradeOrder(approved: readonly DeploymentIntent[]): DeploymentReview | null {
+  const role = intentAccountRole(approved[0]);
+  const rank = ({ target }: DeploymentIntent) => {
+    const at = target.kind === "stack" ? UPGRADE_ORDER.indexOf(target.name) : -1;
+    return at < 0 ? UPGRADE_ORDER.length : at;
+  };
+  const wanted = [...approved].sort((a, b) => rank(a) - rank(b));
+  const share = 2 ** 32 / wanted.length;
+  const placed = (intent: DeploymentIntent, i: number) =>
+    Math.floor(Number.parseInt(deploymentIntentSha256(intent).slice(0, 8), 16) / share) === i;
+  const ordered: DeploymentIntent[] = [];
+  for (const [i, intent] of wanted.entries()) {
+    let drawn = intent;
+    for (let draws = 0; draws < NONCE_DRAWS && !placed(drawn, i); draws++) {
+      const fresh = { ...intent, nonce: randomBytes(32).toString("hex") };
+      drawn = role ? bindAccountRole(fresh, role) : fresh;
+    }
+    if (!placed(drawn, i)) return null;
+    ordered.push(drawn);
+  }
+  return buildDeploymentReview(ordered);
 }
 
 /** Protect the two in-place changes with the installed release. The replacement is the

@@ -30,7 +30,7 @@ const text = (html: string) =>
     .replace(/&#39;/g, "'")
     .replace(/\s+/g, " ");
 const pill = (html: string) =>
-  text(/<a class="pill health[^"]*" href="\/install#health">[\s\S]*?<\/a>/.exec(html)?.[0] ?? "");
+  text(/<a class="pill health[^>]*data-rail-checks[^>]*>[\s\S]*?<\/a>/.exec(html)?.[0] ?? "").trim();
 
 const newestRun = (d: { readonly runs: readonly unknown[] } | null) =>
   (d?.runs[0] as { run_id?: string } | undefined)?.run_id;
@@ -71,8 +71,11 @@ describe("the first health verdict, read through the console's deployed caches",
     expect(page).not.toContain("Warden cannot tell yet whether it is watching");
     expect(page).not.toContain("No full scan has finished");
     expect(page).not.toContain("no data no data");
-    expect(pill(html)).not.toContain("Cannot tell");
-    expect(pill((await h.get(ALICE, "/")).body)).not.toContain("Cannot tell");
+    // The menu's foot knows the state, and it is not the one of a record that did not load.
+    for (const body of [html, (await h.get(ALICE, "/")).body]) {
+      expect(pill(body)).toMatch(/^Warden: /);
+      expect(pill(body)).not.toContain("state unknown");
+    }
   });
 
   it("a later full scan's verdict replaces the older one with the later board", { timeout: 120_000 }, async () => {
@@ -105,9 +108,9 @@ describe("the first health verdict, read through the console's deployed caches",
       if (k.endsWith(".telemetry.json.gz")) estate.bucket.objects.delete(k);
     h.clock.now = new Date(estate.clock.now() + 20_000);
     const html = (await h.get(ALICE, "/install")).body;
-    expect(text(html)).toContain(`Health verdict unavailable. The scan telemetry for run ${scan.run_id}`);
+    expect(text(html)).toContain(`Health result unavailable. The scan telemetry for run ${scan.run_id}`);
     expect(text(html)).toContain("is missing when the console checked");
     expect(text(html)).toContain("wardensec-verdict-read-failed");
-    expect(pill(html)).toContain("Cannot tell");
+    expect(pill(html)).toContain("Warden: state unknown");
   });
 });

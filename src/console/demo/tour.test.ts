@@ -575,6 +575,7 @@ describe.skipIf(PW === null)("demo tour and body-swap Chromium checks (M2 & M4)"
 
         const m = await p.evaluate<{
           scrollY: number;
+          marked: boolean;
           wrapH: number;
           wrapTop: number;
           wrapBottom: number;
@@ -597,6 +598,7 @@ describe.skipIf(PW === null)("demo tour and body-swap Chromium checks (M2 & M4)"
           const overlap = review.height > 0 && tour.height > 0 && review.bottom > tour.top && review.top < tour.bottom;
           return {
             scrollY: window.scrollY,
+            marked: document.querySelector('#lineage.demo-tour-hl') !== null,
             wrapH: wrap.height,
             wrapTop: wrap.top,
             wrapBottom: wrap.bottom,
@@ -612,7 +614,8 @@ describe.skipIf(PW === null)("demo tour and body-swap Chromium checks (M2 & M4)"
         if (vp.phone) {
           expect(m.wrapH).toBe(0);
           expect(m.listH).toBeGreaterThan(0);
-          expect(m.scrollY).toBeGreaterThan(1000);
+          expect(m.marked).toBe(true);
+          expect(m.scrollY).toBeGreaterThan(0);
           expect(m.listTop).toBeGreaterThanOrEqual(m.bannerBottom - 1);
           expect(m.listTop).toBeLessThan(m.tourTop);
           expect(m.reviewOverlap).toBe(false);
@@ -711,10 +714,13 @@ describe.skipIf(PW === null)("demo tour and body-swap Chromium checks (M2 & M4)"
         else {
           await p.click(".demo-tour [data-tour-next]");
           // Polled from the test: the page's policy refuses a predicate compiled in the page.
-          const there = `location.pathname === ${JSON.stringify(caseUrl)} && window.scrollY > 1000`;
-          for (let i = 0; i < 100 && !(await p.evaluate<boolean>(there).catch(() => false)); i++) {
-            await p.waitForTimeout(100);
+          const there = `location.pathname === ${JSON.stringify(caseUrl)} && document.querySelector('#lineage.demo-tour-hl') !== null && window.scrollY > 0`;
+          let arrived = false;
+          for (let i = 0; i < 100 && !arrived; i++) {
+            arrived = await p.evaluate<boolean>(there).catch(() => false);
+            if (!arrived) await p.waitForTimeout(100);
           }
+          expect(arrived, label).toBe(true);
         }
         if (!k.early) await still(p);
         const short = await p.evaluate<Read>(READ);

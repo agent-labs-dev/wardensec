@@ -68,14 +68,17 @@ function moduleUses(filename: string, source: string) {
   const computed: string[] = [];
   const reexports: string[] = [];
   const capabilities: string[] = [];
+  const builtins: string[] = [];
   const protectedBindings = new Map<string, string>();
   const location = (node: ts.Node) => {
     const { line } = parsed.getLineAndCharacterOfPosition(node.getStart(parsed));
     return `${filename}: ${source.split("\n")[line]?.trim()}`;
   };
-  const add = (value: ts.Node | undefined) => {
-    if (value && ts.isStringLiteralLike(value)) literal.push(value.text);
-    else if (value) computed.push(location(value));
+  const add = (value: ts.Node | undefined, within: ts.Node) => {
+    if (value && ts.isStringLiteralLike(value)) {
+      literal.push(value.text);
+      if (MODULE_BUILTIN.test(value.text)) builtins.push(source.slice(within.getStart(parsed), within.end));
+    } else if (value) computed.push(location(value));
   };
   for (const node of parsed.statements) {
     if (
@@ -93,7 +96,7 @@ function moduleUses(filename: string, source: string) {
       for (const element of bindings.elements) protectedBindings.set(element.name.text, node.moduleSpecifier.text);
   }
   const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier);
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier, node);
     if (ts.isExportDeclaration(node)) {
       if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier))
         reexports.push(node.moduleSpecifier.text);
@@ -105,8 +108,8 @@ function moduleUses(filename: string, source: string) {
       }
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference))
-      add(node.moduleReference.expression);
-    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(node.argument.literal);
+      add(node.moduleReference.expression, node);
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(node.argument.literal, node);
     if (
       ts.isPropertyAccessExpression(node) ||
       (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
@@ -142,12 +145,12 @@ function moduleUses(filename: string, source: string) {
           ts.isIdentifier(callee.expression) &&
           callee.expression.text === "module")
       )
-        add(node.arguments[0]);
+        add(node.arguments[0], node);
     }
     ts.forEachChild(node, visit);
   };
   visit(parsed);
-  return { literal, computed, reexports, capabilities };
+  return { literal, computed, reexports, capabilities, builtins };
 }
 
 const moduleCache = new Map<string, ReturnType<typeof moduleUses>>();
@@ -169,7 +172,7 @@ function uses(file: string) {
     source.includes("\\u") ||
     source.includes("\\x")
       ? moduleUses(file, source)
-      : { literal, computed: [], reexports: [], capabilities: [] };
+      : { literal, computed: [], reexports: [], capabilities: [], builtins: [] };
   moduleCache.set(file, parsed);
   return parsed;
 }
@@ -210,10 +213,14 @@ function protectedPath(path: string | null): boolean {
 const MODULE_BUILTIN = /^(?:node:)?(?:module|vm|worker_threads)$/;
 const STANDALONE = "src/proof/wdp2/wdproof-verify.mjs";
 const VERSION_SOURCE = "src/version.ts";
+const STANDALONE_V1 = "src/proof/standalone.ts";
+const STANDALONE_V1_IMPORT = 'import { createRequire } from "node:module";';
 
 function loaderViolations(file: string, parsed: ReturnType<typeof moduleUses>): string[] {
   const denials = parsed.literal.filter(
-    (name) => /^(?:file:|data:|\/)/.test(name) || (MODULE_BUILTIN.test(name) && file !== VERSION_SOURCE),
+    (name) =>
+      /^(?:file:|data:|\/)/.test(name) ||
+      (MODULE_BUILTIN.test(name) && file !== VERSION_SOURCE && !(file === STANDALONE_V1 && name === "node:module")),
   );
   for (const path of parsed.reexports) {
     const target = resolved(file, path);
@@ -225,10 +232,15 @@ function loaderViolations(file: string, parsed: ReturnType<typeof moduleUses>): 
     )
       denials.push(path);
   }
+  // One lookup, by one static import of one name: a second import of any kind could load a module.
+  if (file === STANDALONE_V1 && (parsed.builtins.length !== 1 || parsed.builtins[0] !== STANDALONE_V1_IMPORT))
+    denials.push("the version 1 checker's module import changed");
   const standaloneLines = [
     'if (proc?.versions?.node !== undefined && typeof proc.getBuiltinModule === "function" && proc.argv?.[1]) {',
     'const fs = proc.getBuiltinModule("node:fs");',
     'const url = proc.getBuiltinModule("node:url");',
+    'const path = proc.getBuiltinModule("node:path");',
+    'const loader = proc.getBuiltinModule("node:module");',
   ].map((line) => `${STANDALONE}: ${line}`);
   for (const capability of parsed.capabilities)
     if (file !== STANDALONE || !standaloneLines.includes(capability)) denials.push(capability);
@@ -280,6 +292,17 @@ describe("retired Proof code stays unreachable from the product", () => {
     expect(version.match(/\b(?:req|createRequire)\b/g)).toHaveLength(4);
     expect(uses(VERSION_SOURCE).literal.filter((name) => MODULE_BUILTIN.test(name))).toEqual(["node:module"]);
     expect(uses(VERSION_SOURCE).literal).toContain("../package.json");
+    // Each stand-alone checker takes createRequire once and only resolves the typed name with it; it loads nothing.
+    for (const [file, taken] of [
+      [STANDALONE_V1, STANDALONE_V1_IMPORT],
+      [STANDALONE, "{ createRequire }) {"],
+    ] as const) {
+      const text = staticText(file);
+      expect(text, file).toContain(taken);
+      expect(text, file).toContain("program = createRequire(import.meta.url).resolve(file);");
+      expect(text.match(/\bcreateRequire\b/g), file).toHaveLength(2);
+    }
+    expect(staticText(STANDALONE).match(/\bloader\b/g)).toHaveLength(2);
   });
 
   // Covered loaders: static imports, dynamic imports, re-exports, CommonJS require/module.require,
@@ -312,6 +335,34 @@ describe("retired Proof code stays unreachable from the product", () => {
         ...parsed.literal.filter((name) => protectedPath(resolved(file, name))),
       ].length,
     ).toBeGreaterThan(0);
+  });
+
+  it("allows the version 1 checker exactly one import of node:module, of createRequire alone", () => {
+    const found = (code: string) => loaderViolations(STANDALONE_V1, moduleUses(STANDALONE_V1, code));
+    expect(found(STANDALONE_V1_IMPORT)).toEqual([]);
+    expect(uses(STANDALONE_V1).builtins).toEqual([STANDALONE_V1_IMPORT]);
+    for (const code of [
+      "",
+      'import { createRequire, registerHooks } from "node:module";',
+      'import { createRequire as make } from "node:module";',
+      'import * as loader from "node:module";',
+      'import loader from "node:module";',
+      'await import("node:module");',
+      ...[
+        'import { registerHooks } from "node:module";',
+        STANDALONE_V1_IMPORT,
+        'import "node:module";',
+        'import type { Module } from "node:module";',
+        'const loader = await import("node:module");',
+        "const loader = await import(`node:module`);",
+        'const loader = require("node:module");',
+        'import loader = require("node:module");',
+        'export { registerHooks } from "node:module";',
+        'import { registerHooks } from "module";',
+        'const loader = process.getBuiltinModule("node:module");',
+      ].map((extra) => `${STANDALONE_V1_IMPORT}\n${extra}`),
+    ])
+      expect(found(code), code).not.toEqual([]);
   });
 
   it("rejects computed module paths except the three fixed AWS SDK loaders", () => {

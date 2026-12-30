@@ -191,7 +191,7 @@ describe("the newest full scan's vulnerability state", () => {
     expect(line).not.toContain("15:50");
     expect(line).toContain("before your first signature");
     expect(line).toContain(
-      "The first full scan after your first signature fills this in; the next one starts at 06:00 UTC tomorrow.",
+      "After that signature Warden matches what this scan recorded within minutes, and every full scan matches again; the next one starts at 06:00 UTC tomorrow.",
     );
     expect(line).not.toContain("could not be read");
     // a schedule that cannot be read leaves the time out and says the rest.
@@ -203,7 +203,72 @@ describe("the newest full scan's vulnerability state", () => {
       () => Promise.reject(new Error("forbidden")),
     )();
     expect(blind).toMatchObject({ kind: "unmatched", next_scan_ms: null });
-    expect(vulnStateSentence(blind, NOW)).toContain("The first full scan after your first signature fills this in.");
+    expect(vulnStateSentence(blind, NOW)).toContain(
+      "After that signature Warden matches what this scan recorded within minutes, and every full scan matches again.",
+    );
+  });
+
+  it("after the first signature, matching is said to be under way for an hour, and only while that signature stands", async () => {
+    const inventory = VulnInventoryDoc.parse({
+      v: 1,
+      run_id: RUN,
+      at: FINISHED,
+      release_sha256: null,
+      inventory: [],
+    });
+    const readAfter = async (
+      fold: unknown,
+      reason: NonNullable<KnowledgeRecord["none_reason"]> = "no_root",
+      held: Pick<Fake, "inventory"> = { inventory },
+    ) =>
+      await vulnStateReader(
+        store({ knowledge: none(reason), genesis: null, ...held }),
+        () => "live",
+        () => NOW,
+        undefined,
+        () => Promise.resolve(NEXT),
+        () => (fold instanceof Error ? Promise.reject(fold) : Promise.resolve(fold as FoldState)),
+      )();
+    const signed = (ago_ms: number, o = {}) => ({
+      status: "folded",
+      degraded: null,
+      install: { genesis_lm: NOW - ago_ms },
+      ...o,
+    });
+    const now = await readAfter(signed(3 * 60_000));
+    expect(now).toMatchObject({ kind: "unmatched", reason: "matching_now", scan_ms: Date.parse(STARTED) });
+    const line = vulnStateSentence(now, NOW) ?? "";
+    expect(line).toContain("not a clean result");
+    expect(line).toContain("Warden is matching it now");
+    expect(line).toContain("within minutes");
+    expect(plainViolations(line, { keepers: 1 })).toEqual([]);
+    // A fetch that brings no list is the cause, and is said instead.
+    const failing = {
+      last_fetch_ms: null,
+      source: null,
+      delegation_until_ms: null,
+      failing_since_ms: NOW - 30 * 60_000,
+      last_error: "http",
+      last_attempt_ms: NOW - 60_000,
+      mode: "live",
+    };
+    if (now.kind !== "unmatched") throw new Error("unmatched");
+    expect(vulnStateSentence({ ...now, fetch: failing as never }, NOW)).not.toContain("Warden is matching it now");
+    for (const fold of [
+      signed(61 * 60_000),
+      signed(3 * 60_000, { degraded: { code: "x" } }),
+      { status: "awaiting_genesis", degraded: null },
+      new Error("unread"),
+    ])
+      expect(await readAfter(fold)).toMatchObject({ reason: "before_first_signature" });
+    expect(await readAfter(signed(3 * 60_000), "no_feed")).toMatchObject({ reason: "feed_not_fetched" });
+    // With no stored inventory, or another scan's, no check can match it: the next full scan does.
+    for (const held of [{}, { inventory: { ...inventory, run_id: "01JB0000000000000000000001" } }]) {
+      const missing = await readAfter(signed(3 * 60_000), "no_root", held);
+      expect(missing).toMatchObject({ kind: "unmatched", reason: "not_matched" });
+      expect(vulnStateSentence(missing, NOW)).not.toContain("matching it now");
+      expect(vulnStateSentence(missing, NOW)).toContain("The next full scan");
+    }
   });
 
   it("the page's reader reads through the state reader: a throw naming the state its model cannot carry, null before any scan", async () => {
@@ -267,7 +332,7 @@ describe("the newest full scan's vulnerability state", () => {
     const f: Fake = {
       head: () => {
         if (fail) throw new Error("AccessDenied");
-        return { run_id: RUN, authority: { genesis_hash: GENESIS } };
+        return { run_id: RUN, report_hash: GENESIS, authority: { genesis_hash: GENESIS } };
       },
       knowledge: none("no_feed"),
     };

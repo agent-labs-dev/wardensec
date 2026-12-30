@@ -4,9 +4,10 @@ import { channelFingerprint, genesisChannels, normaliseAddress } from "../author
 import { a17ReadbackRecord } from "../authority/kernel/genesiscarry.js";
 import { POLICY_DEFAULTS, POLICY_KEY_TABLE } from "../authority/kernel/policykeys.js";
 import type { Json } from "../authority/kernel/strictjson.js";
+import { inEffectOrder } from "./adoption-order.js";
 import type { GateCode, GateStack } from "./api.js";
 import type { SignedRouteFold } from "./derived/agent-models.js";
-import { type DefendDeploy, defendDeploy } from "./derived/defend.js";
+import { type DefendDeploy, type DefendRefusal, defendDeploy } from "./derived/defend.js";
 import { defendTargets } from "./derived/defend-targets.js";
 
 // The effective state the bell drives the install to.
@@ -204,7 +205,7 @@ export interface EffectiveState {
    * an effective `defend.disable` sets (derived/defend.ts); null when no Defend record is in effect (pending,
    * cancelled, never signed, or genesis's own choice, which A17 deploys).
    */
-  readonly defend_deploy: DefendDeploy | DeriveRefusal | null;
+  readonly defend_deploy: DefendDeploy | DefendRefusal | null;
 }
 
 /** The policy rows the gate applies, in the kernel's table order. */
@@ -233,9 +234,10 @@ const sortedSet = (xs: Iterable<string>): string[] => [...new Set(xs)].sort();
 
 /** The newest effective adoption's record: genesis's when it is the one. */
 function adoptionRecord(state: Fold): string | null {
-  let newest: { body_sha256: string | null } | null = null;
-  for (const a of state.install_records.adoptions) if (a.lane === "effective" && !a.below_floor) newest = a;
-  if (newest === null) return null;
+  const newest = inEffectOrder(state.install_records.adoptions)
+    .filter((a) => !a.below_floor)
+    .at(-1);
+  if (newest === undefined) return null;
   return newest.body_sha256 ?? genesisRecord(state);
 }
 

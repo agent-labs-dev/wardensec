@@ -8,7 +8,7 @@ export const PASSKEY_WORDS = Object.freeze({
   registration: "Passkey registration",
   ledger_unread: readFailures.passkeys("incomplete"),
   ledger_only:
-    "Your passkeys are held in the authority ledger: adding one here drafts the change, and a passkey you already hold signs it. Remove one from",
+    "Your passkeys are held in the signed record: adding one here drafts the change, and a passkey you already hold signs it. Remove one from",
   ledger_only_link: "Settings, Your passkeys",
   ledger_only_where: "Where the new passkey will live",
   sign_in_heading: "Console sign-in passkey",

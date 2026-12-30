@@ -141,13 +141,13 @@ async function runRow(ctx: RequestContext, read: BoardRead): Promise<SetupRow> {
   if (post.push_status === NOT_PUSHED && post.push === undefined) {
     return row(
       true,
-      `The last run finished at ${finished} with nothing to itemise, so its notification was written, not sent. Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the ledger. The run is on the board, in the state bucket and in the ledger.`,
+      `The last run finished at ${finished} with nothing to itemise, so its notification was written, not sent. Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the run records. The run is on the board, in the state bucket and in the run records.`,
     );
   }
   if (post.push_status === NOT_PUSHED) {
     return row(
       true,
-      `The last run finished at ${finished} and its notification passed the install service. The run itself is not pushed: Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the ledger. The run is on the board, in the state bucket and in the ledger.`,
+      `The last run finished at ${finished} and its notification passed the install service. The run itself is not pushed: Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the run records. The run is on the board, in the state bucket and in the run records.`,
     );
   }
   const answer = typeof post.push_status === "number" ? `HTTP ${post.push_status}` : post.push_status;

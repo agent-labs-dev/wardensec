@@ -3,6 +3,8 @@ import {
   ECS_BOOT_ENV,
   ECS_BOOT_ROOT,
   ECS_EMBERS_SECRET_ENV,
+  ECS_HEALTH_FILE,
+  ECS_HEALTH_STALE_MS,
   ECS_INSTALL_ID_ENV,
   ECS_PUSH_STAGED_ENV,
   ECS_RUN_DEADLINE_MS,
@@ -319,7 +321,7 @@ export const ECS_REWRITES = [
   "NO_PROXY: the task credential and metadata address, the endpoint-served hosts and S3 through its gateway",
   "paths: /etc/wardensec* and /var/run/secrets move under /tmp",
   "egress: read and write access to the start's own directory under /tmp, in place of its config mount's read",
-  "preview: retain the 384 MiB heap in the 1,024 MiB task",
+  "preview: a 768 MiB heap in a 0.5 vCPU, 2,048 MiB task",
   "install values: AWS_REGION, genesis, log switch and egress digest from stack parameters",
   "dropped: the case-notice writer pins, which need Kubernetes",
   "added: WARDEN_RUNTIME=ecs and WARDEN_INSTALL_ID, which names the release bucket the start reads",
@@ -329,7 +331,9 @@ export const ECS_REWRITES = [
   "staged push values: injected only into the scanner and written separately from the fingerprint keys",
   "service account token: none, ECS has no Kubernetes API",
   "/tmp: every task gets a task-local bind mount on its read-only root, in place of any emptyDir",
-  "probes: none in the task; the console's target group checks it",
+  "health checks: the egress proxy accepts a connection, the lane and preview touched their health file; the console's target group checks it, and the scanner has none",
+  "rollout: the console and egress start the new tasks before they stop the old ones; the lane and preview never overlap",
+  "console: 110 seconds to finish open answers after a stop",
   "Job deadline: the start's own one-hour exit, which must equal the Job's",
   "CronJob schedule: one schedule with no retries",
 ] as const;
@@ -441,6 +445,34 @@ const SHAPE: Readonly<Record<string, unknown>> = {
   privileged: false,
   runAsNonRoot: true,
 };
+
+/**
+ * How ECS looks into the tasks no load balancer checks. The image has no shell, so each check is one line of the node
+ * the release runs, in a 32 MiB heap beside the workload's own.
+ */
+const healthCheck = (script: string): CfnValue => ({
+  Command: ["CMD", "/nodejs/bin/node", "--max-old-space-size=32", "-e", script],
+  Interval: 30,
+  Timeout: 10,
+  Retries: 3,
+  StartPeriod: 60,
+});
+const BEAT_CHECK = healthCheck(
+  `process.exit(Date.now()-require("node:fs").statSync("${ECS_HEALTH_FILE}").mtimeMs<${ECS_HEALTH_STALE_MS}?0:1)`,
+);
+const ECS_HEALTH_CHECKS: Readonly<Record<string, CfnValue>> = {
+  egress: healthCheck(
+    `const s=require("node:net").connect(${EGRESS_LISTEN_PORT},"127.0.0.1",()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),3000)`,
+  ),
+  lane: BEAT_CHECK,
+  preview: BEAT_CHECK,
+};
+
+/** The preview's task on ECS: it parses up to 64 MiB of stored JSON at once, which the pod's 512 MiB does not hold. */
+const ECS_PREVIEW_SIZE = { cpu: 512, memory: 2048 } as const;
+const ECS_PREVIEW_HEAP = "--max-old-space-size=768";
+/** The console's grace on ECS: over the target group's drain (wardensec-edge.yaml), within Fargate's 120 s. */
+const ECS_CONSOLE_STOP_S = 110;
 
 function container(w: ManifestWorkload, image: string, short: string, logGroup: string): CfnResource {
   const pod = w.sourcePod;
@@ -564,7 +596,7 @@ function container(w: ManifestWorkload, image: string, short: string, logGroup: 
   for (const a of args) {
     // Only the chart's preview runs within 512 MiB. The console has 1 GiB on both platforms.
     if (short === "preview" && a === "--max-old-space-size=320") {
-      command.push("--max-old-space-size=384");
+      command.push(ECS_PREVIEW_HEAP);
       continue;
     }
     if (writes || !a.startsWith("--allow-fs-read=/tmp/wardensec")) {
@@ -581,6 +613,10 @@ function container(w: ManifestWorkload, image: string, short: string, logGroup: 
     return { ContainerPort: port.containerPort as number, Protocol: "tcp" } as CfnValue;
   });
   const grace = pod.terminationGracePeriodSeconds;
+  if (short === "console" && typeof grace === "number" && grace > ECS_CONSOLE_STOP_S)
+    throw new Error(`ECS template: ${w.name} asks for ${grace} seconds to stop, over ECS's ${ECS_CONSOLE_STOP_S}`);
+  const stopTimeout = short === "console" ? ECS_CONSOLE_STOP_S : grace;
+  const check = ECS_HEALTH_CHECKS[short];
 
   return {
     Name: str(c.name, "container name"),
@@ -617,7 +653,8 @@ function container(w: ManifestWorkload, image: string, short: string, logGroup: 
     LinuxParameters: { Capabilities: { Drop: ["ALL"] }, InitProcessEnabled: false },
     MountPoints: [{ SourceVolume: "tmp", ContainerPath: "/tmp", ReadOnly: false }],
     ...(ports.length > 0 ? { PortMappings: ports } : {}),
-    ...(typeof grace === "number" ? { StopTimeout: Math.min(grace, 120) } : {}),
+    ...(check === undefined ? {} : { HealthCheck: check }),
+    ...(typeof stopTimeout === "number" ? { StopTimeout: Math.min(stopTimeout, 120) } : {}),
     LogConfiguration: {
       LogDriver: "awslogs",
       Options: { "awslogs-group": ref(logGroup), "awslogs-region": ref("AWS::Region"), "awslogs-stream-prefix": short },
@@ -701,6 +738,23 @@ function deployment(w: ManifestWorkload, replicas: number): { min: number; max: 
   };
 }
 
+/**
+ * The rollout ECS uses. The chart's console and egress give up a pod before they add one, for the quota and node room
+ * a cluster has; Fargate has room for both, so here the new tasks answer before an old one stops, in both footprints.
+ * The lane and preview keep the chart's: two of either would work one queue at once.
+ */
+function ecsDeployment(w: ManifestWorkload, short: string, replicas: number): { min: number; max: number } {
+  const signed = deployment(w, replicas);
+  return short === "console" || short === "egress" ? { min: 100, max: 200 } : signed;
+}
+
+/** The task's size: the manifest's resources, except the preview's. */
+function ecsSize(w: ManifestWorkload, short: string): { cpu: number; memory: number } {
+  const c = obj(arr(w.sourcePod.containers)[0], "container");
+  const size = fargateSize(obj(c.resources, "resources") as never, short === "scanner");
+  return short === "preview" ? { ...ECS_PREVIEW_SIZE } : size;
+}
+
 function cronRate(expression: string): string {
   const m = /^\*\/([1-9][0-9]?) \* \* \* \*$/.exec(expression);
   if (!m) throw new Error(`ECS template: schedule ${expression} is not every n minutes`);
@@ -714,9 +768,10 @@ export function ecsTaskSizes(manifestText: string): Record<string, { cpu: number
   for (const w of standard) {
     const spec = ECS_WORKLOADS[w.name as WorkloadName];
     if (spec === undefined) continue;
-    const c = obj(arr(w.sourcePod.containers)[0], "container");
-    const size = fargateSize(obj(c.resources, "resources") as never, spec.short === "scanner");
-    out[spec.short] = { ...size, tasks: w.lifecycle === "service" ? Number(w.scheduling.replicas) : 1 };
+    out[spec.short] = {
+      ...ecsSize(w, spec.short),
+      tasks: w.lifecycle === "service" ? Number(w.scheduling.replicas) : 1,
+    };
   }
   return out;
 }
@@ -758,9 +813,8 @@ export function ecsWorkloadResources(manifestText: string): Record<string, CfnRe
       Properties: { LogGroupName: `${ECS_LOG_PREFIX}${spec.short}`, RetentionInDays: 30, Tags: tags() },
     };
     const c = obj(arr(w.sourcePod.containers)[0], "container");
-    const smallC = obj(arr(other.sourcePod.containers)[0], "container");
-    const size = fargateSize(obj(c.resources, "resources") as never, spec.short === "scanner");
-    const smallSize = fargateSize(obj(smallC.resources, "resources") as never, spec.short === "scanner");
+    const size = ecsSize(w, spec.short);
+    const smallSize = ecsSize(other, spec.short);
     const secret = arr(w.sourcePod.volumes).some(
       (v) => (obj(v, "volume").secret as Obj | undefined)?.secretName === SCANNER_SECRET,
     );
@@ -841,8 +895,8 @@ export function ecsWorkloadResources(manifestText: string): Record<string, CfnRe
     }
     const count = Number(replicas);
     const smallCount = Number(smallReplicas);
-    const big = deployment(w, count);
-    const little = deployment(w, smallCount);
+    const big = ecsDeployment(w, spec.short, count);
+    const little = ecsDeployment(w, spec.short, smallCount);
     const isConsole = w.name === "wardensec-console";
     const isEgress = w.name === "wardensec-egress";
     out[`${spec.id}Service`] = {

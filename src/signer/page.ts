@@ -11,6 +11,7 @@ import {
   WARRANT_IDENTIFIERS,
   WARRANT_LICENCE_TEXT,
 } from "../authority/kernel/describe.js";
+import { MANAGED_TEMPLATES } from "../authority/kernel/describe-templates.js";
 import { CLAIM_FIELDS, MAX_SPKI_BYTES } from "../authority/kernel/enrol.js";
 import { INVITE_MAX_MS } from "../authority/kernel/keepers.js";
 import { decommissionWindow } from "../authority/kernel/kinds/install-decommission.js";
@@ -22,7 +23,9 @@ import { FIRST_SIGNATURE_WORDS } from "../authority/words/first-signature.js";
 import { NOT_PROVEN, PASSKEY_NAME_PREFIX, SPARE_BUTTON, SPARE_TRAP } from "../authority/words/keyclass.js";
 import { SEND_TEST_APPROVAL } from "../authority/words/run-request.js";
 import { CONSOLE_CSS, FAVICON_LINK } from "../console/css.js";
+import { THEME_TOGGLE_HTML, themeHead } from "../console/theme.js";
 import { DISPLAY_SWAPS } from "../defend/display-words.js";
+import { ADMIN_WORDS, CONSUMER_WORDS, IMPACT_WORDS, NOT_SELF_UNDONE, STOPS_IDENTITY } from "../defend/impact-words.js";
 import {
   actionWords,
   HELD_HEADING,
@@ -37,7 +40,6 @@ import {
   CAVEAT_WORDS,
   INVERSE_RULE_WORDS,
   MANAGED_TARGET_WORDS,
-  RECOVERY_WARNING,
   REFUSAL_WORDS,
   SESSION_CUTOFF_WORDS,
   STANDING_TARGET_WORDS,
@@ -45,7 +47,6 @@ import {
 } from "../defend/words.js";
 import { OPERATOR_LIMITS } from "../model/limits.js";
 import { MEASURED_MODELS, measurementLabel, modelApprovalLines } from "../model/model-choice.js";
-import { INSTALLED_MODEL_CHOICE } from "../model/scanner-words.js";
 import { PROOF_RECORD_NOTE } from "../proof/wdp2/note.js";
 import { escHtml } from "../render/html-escape.js";
 import {
@@ -98,7 +99,7 @@ import {
   TRANCHES,
 } from "../verifier/plan/records.js";
 import { DEFEND_TARGET_JS } from "./defend-target.js";
-import { SIGNER_FONT_MONO400, SIGNER_FONT_SANS400, SIGNER_FONT_SERIF600 } from "./fontdata.js";
+import { SIGNER_FONT_MONO400, SIGNER_FONT_SANS400, SIGNER_FONT_SANS600 } from "./fontdata.js";
 import { MAX_GENESIS_RECORD_BYTES, MAX_LINK, MAX_RECORD_BYTES, MAX_STATEMENT_CHARS } from "./limits.js";
 import { STATEMENT_LINES_JS } from "./statement-lines.js";
 
@@ -141,12 +142,12 @@ const TITLE: Readonly<Record<SignerPage, string>> = {
 };
 
 // The three faces, embedded: the signer serves no file, so each travels in the page as a data: URI under font-src data:
-// (signer/server.ts). Newsreader 600 is the warrant sentence and the wordmark, Inter 400 the text, Plex Mono 400 the
+// (signer/server.ts). Inter 600 is the headings and the wordmark, Inter 400 the text, Plex Mono 400 the
 // ids, seal words and labels. The names after each family in the console's stacks draw the text until a face decodes.
 const FACE = (family: string, weight: number, b64: string): string =>
   `@font-face{font-family:"${family}";font-style:normal;font-weight:${weight};font-display:swap;src:url(data:font/woff2;base64,${b64}) format("woff2")}`;
 export const SIGNER_FACES = [
-  FACE("Newsreader", 600, SIGNER_FONT_SERIF600),
+  FACE("Inter", 600, SIGNER_FONT_SANS600),
   FACE("Inter", 400, SIGNER_FONT_SANS400),
   FACE("IBM Plex Mono", 400, SIGNER_FONT_MONO400),
 ].join("\n");
@@ -155,43 +156,47 @@ export const SIGNER_FACES = [
 // that names this host, so an operator also recognises that this is not the console.
 export const SIGNER_CSS = `${SIGNER_FACES}
 ${CONSOLE_CSS}
-:root{--serif:"Newsreader",Georgia,serif;--t-11:var(--t-13);--t-12:var(--t-13);--t-14:var(--t-15);--t-17:var(--t-20);--t-22:var(--t-20);--t-30:var(--t-28)}
+:root{--t-11:var(--t-13);--t-12:var(--t-13);--t-14:var(--t-15);--t-17:var(--t-20);--t-22:var(--t-20);--t-30:var(--t-28)}
 header.top{border-bottom:var(--hairline) solid var(--line-3)}
-header.top .brand{font-size:var(--t-22);letter-spacing:var(--ls-22);line-height:var(--lh-tight)}
+header.top .brand{align-items:center;font-size:var(--t-22);letter-spacing:var(--ls-22);line-height:var(--lh-tight)}
+header.top .brand svg{display:block;flex:none;fill:currentColor;fill-rule:evenodd}
+header.top .install{font-size:var(--t-13);color:var(--fg-2);overflow-wrap:anywhere}
+header.top .who{max-width:calc(100% - var(--h-button) - var(--s-3))}
 body>main#signer{max-width:720px;padding:var(--s-8) var(--s-4) var(--s-12)}
-/* The warrant. One page, one sentence, one button. The sentence is Newsreader and large; the class in words and
-   the field values are Inter; ids, seal words, fingerprints and labels are Plex Mono. A raised sheet on Ink with
-   a hairline, square corners, no shadow. The only Paper block on it is the "Sign with your passkey" button; brass
-   marks the seals, the sigil's lit cells and the signed state, and an unsigned plan is neutral. */
+/* The warrant. One page, one sentence, one button. The sentence, the class in words and the field values are Inter,
+   as in the console; ids, seal words, fingerprints and labels are Plex Mono. A raised sheet on Ink with a hairline and
+   no shadow. The only Paper block on it is the "Sign with your passkey" button. Brass marks the signed state
+   and nothing else: everything unsigned is neutral, the check picture included. */
 section.warrant,section.decision{background:var(--bg-1);border:var(--hairline) solid var(--line-1);border-radius:var(--r);
 padding:var(--s-6);margin:0 0 var(--s-4)}
-section.warrant h2,section.decision h2{font:var(--w-semibold) var(--t-30)/1.15 var(--serif);letter-spacing:var(--ls-30);
+section.warrant h2,section.decision h2{font:var(--w-semibold) var(--t-20)/1.3 var(--sans);letter-spacing:var(--ls-22);
 color:var(--fg-1);margin:0 0 var(--s-3)}
 section.warrant p.class-words{font:var(--w-regular) var(--t-17)/var(--lh-prose) var(--sans);letter-spacing:var(--ls-17);
 color:var(--fg-2);margin:0 0 var(--s-5)}
-section.warrant dl,section.decision dl{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);
-gap:var(--s-3) var(--s-5);margin:0 0 var(--s-4);padding-top:var(--s-4);border-top:var(--hairline) solid var(--line-1)}
+section.warrant dl,section.decision dl{display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);
+gap:var(--s-3) var(--s-5);margin:var(--s-4) 0;padding-top:var(--s-4);max-width:none;border-top:var(--hairline) solid var(--line-1)}
 dt{font:var(--w-regular) var(--t-12)/var(--lh-row) var(--mono);color:var(--fg-3);padding-top:var(--s-05)}
+main#signer dl:not([class])>dt{margin:0;font-weight:var(--w-regular);color:var(--fg-3)}
 section.warrant dd,section.decision dd,dd{margin:0;font:var(--w-regular) var(--t-15)/var(--lh-row) var(--sans);
 letter-spacing:var(--ls-15);color:var(--fg-1);overflow-wrap:anywhere}
 .context,section.context p.context-text{font-style:italic}
 p.context-label,p.seal-label,p.fingerprint-label{font:var(--w-regular) var(--t-11)/var(--lh-row) var(--mono);color:var(--fg-3);margin:0 0 var(--s-1)}
-p.seal-label{color:var(--signed)}
 main button{margin:var(--s-2) 0;height:44px;padding:0 var(--s-6);font-size:var(--t-15)}
 /* The new key's fingerprint is the largest element on the page, grouped in fours: comparing it with what the
    console shows is the one check a person can make that a key was not substituted between the two screens. */
 p.fingerprint{font:var(--w-regular) 28px/1.3 var(--mono);letter-spacing:.04em;margin:var(--s-2) 0;user-select:all;overflow-wrap:anywhere;color:var(--fg-1)}
 label input{margin-top:var(--s-1)}
+main#signer input:not([type="checkbox"]):disabled{border-style:dashed;color:var(--fg-3);cursor:not-allowed}
 /* The seals: the install's and the decision's, side by side, each a words block above its sigil. */
 section.seals{display:flex;gap:var(--s-4);flex-wrap:wrap;margin:0 0 var(--s-4)}
-section.seals{padding-top:var(--s-3);border-top:2px solid var(--signed)}
-div.seal{flex:1 1 220px;min-width:0;padding:var(--s-3) var(--s-4);background:var(--bg-0);border:var(--hairline) solid var(--line-1);border-left:2px solid var(--signed);border-radius:var(--r)}
-.seal-words{font:var(--w-regular) var(--t-15)/var(--lh-row) var(--mono);color:var(--signed);margin:var(--s-1) 0 var(--s-3);overflow-wrap:anywhere}
-.sigil{display:grid;grid-template-columns:repeat(8,10px);gap:1px;width:max-content}
-.sigil .cell{width:10px;height:10px;display:block}
-.sigil .seal{background:var(--wd-seal)}
-.sigil .paper{background:var(--fg-1)}
+div.seal{flex:1 1 220px;min-width:0;padding:var(--s-3) var(--s-4);background:var(--bg-0);border:var(--hairline) solid var(--line-1);border-radius:var(--r)}
+.seal-words{font:var(--w-regular) var(--t-15)/var(--lh-row) var(--mono);color:var(--fg-1);margin:var(--s-1) 0 var(--s-3);overflow-wrap:anywhere}
+.sigil{display:grid;grid-template-columns:repeat(8,7px);gap:3px;padding:6px;width:max-content;background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
+.sigil .cell{width:7px;height:7px;display:block}
+.sigil .seal{background:var(--fg-1)}
+.sigil .paper{background:var(--line-1);opacity:.55}
 p.line,p.class-words{margin:var(--s-15) 0}
+main#signer>h1+.flash{margin-top:var(--s-4)}
 p.ash,section.context{color:var(--muted)}
 /* A response plan: one block per step, the verb at 600 and the target in mono, the notes indented and muted. */
 ol.sign-steps{list-style:none;margin:0 0 var(--s-4);padding:0;border-top:var(--hairline) solid var(--line-1);max-width:none}
@@ -199,37 +204,79 @@ ol.sign-steps>li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(-
 ol.sign-steps .n{font:var(--w-regular) var(--t-13)/var(--lh-row) var(--mono);color:var(--fg-3)}
 ol.sign-steps p{margin:0;color:var(--fg-1);font-size:var(--t-15)}
 ol.sign-steps .verb{font-weight:var(--w-semibold)}
-ol.sign-steps .tag{margin-left:var(--s-2);font:var(--w-semibold) var(--t-11)/1 var(--mono);color:var(--fg-2);border:var(--hairline) solid var(--line-3);border-radius:var(--r);padding:var(--s-05) var(--s-15)}
+ol.sign-steps p.step-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-2)}
+ol.sign-steps .tag{font:var(--w-semibold) var(--t-11)/1 var(--mono);color:var(--fg-2);border:var(--hairline) solid var(--line-3);border-radius:var(--r);padding:var(--s-05) var(--s-15)}
 ol.sign-steps .tag-critical{border-color:var(--wd-caution);color:var(--wd-caution);font-weight:var(--w-semibold)}
 ol.sign-steps p.step-target{font:var(--w-regular) var(--t-13)/1.45 var(--mono);overflow-wrap:anywhere;margin:var(--s-05) 0 var(--s-1)}
 ol.sign-steps p.note{margin:var(--s-05) 0 0 var(--s-3);color:var(--fg-3);font-size:var(--t-13)}
 ol.sign-steps p.note.does{margin-left:0;color:var(--fg-2);font-size:var(--t-14)}
+/* What breaks if this plan is signed: the console's card, in the same four rows. */
+section.decision-card{margin:0 0 var(--s-4)}
+main#signer dl.card{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0}
+dl.card>div{display:grid;grid-template-columns:minmax(9.5rem,11rem) minmax(0,1fr);gap:var(--s-1) var(--s-4);padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
+main#signer dl.card dt{margin:0;font:var(--w-semibold) var(--t-13)/var(--lh-row) var(--sans);color:var(--fg-2)}
+main#signer dl.card dd{margin:0;min-width:0}
+dl.card p{margin:0;color:var(--fg-1);font-size:var(--t-15);max-width:var(--w-prose)}
+dl.card ul.stops{list-style:none;margin:0;padding:0;display:grid;gap:var(--s-3);max-width:none}
+dl.card li{margin:0}
+dl.card b{font-weight:var(--w-semibold);overflow-wrap:anywhere}
+dl.card p.more{margin-top:var(--s-3);color:var(--fg-3);font-size:var(--t-13)}
+dl.card p.use,ol.sign-steps p.use{color:var(--fg-2);font-size:var(--t-13)}
+dl.card p.use.amber,ol.sign-steps p.use.amber,p.admin.not_confirmed,dl.card p.admin.not_confirmed{color:var(--warn)}
+dl.card p.use.muted,ol.sign-steps p.use.muted,dl.card p.admin.checked{color:var(--fg-3)}
+section.decision-card>p.flash.admin.found{border-color:var(--sev-critical);border-left-width:3px}
+ol.sign-steps p.note.ends{margin-left:0}
+ol.sign-steps details.step-more{margin:var(--s-1) 0 0}
+ol.sign-steps details.step-more>summary{color:var(--fg-2);font-size:var(--t-13);padding:var(--s-1) 0}
+label.field{display:block;margin:var(--s-4) 0;font:var(--w-regular) var(--t-15)/1.3 var(--sans);color:var(--fg-1)}
+label.field input{display:block;box-sizing:border-box;width:100%;max-width:360px;height:44px;margin:var(--s-2) 0 0}
+p.undo-line{color:var(--fg-2)}
+p.way-back{margin:var(--s-4) 0 0;font-size:var(--t-13)}
+p.way-back a{display:inline-flex;align-items:center;min-height:44px}
 section.plan-blocks .follow,section.plan-blocks .sign-tail{color:var(--fg-2)}
 section.plan-blocks .tasks-head{margin:var(--s-3) 0 var(--s-1);color:var(--fg-1);font-weight:var(--w-semibold)}
 section.plan-blocks ul{margin:0 0 var(--s-4);padding-left:var(--s-5);color:var(--fg-2)}
+/* Two principals whose names are easy to confuse: the console's caution style, both full names one above the other. */
+div.look-alike{border-left:3px solid var(--wd-caution);background:var(--bg-2);border-radius:var(--r);padding:var(--s-3) var(--s-4);margin:var(--s-2) 0}
+ol.sign-steps div.look-alike p.look-head{font-weight:var(--w-semibold);margin:0 0 var(--s-2)}
+div.look-alike p.look-head::before{content:"! ";color:var(--wd-caution)}
+ol.sign-steps div.look-alike p.look-label{font-size:var(--t-13);color:var(--fg-2)}
+ol.sign-steps div.look-alike p.look-name{font:var(--w-semibold) var(--t-17)/1.35 var(--mono);overflow-wrap:anywhere}
+ol.sign-steps div.look-alike p.look-arn{font:var(--w-regular) var(--t-13)/1.45 var(--mono);color:var(--fg-2);overflow-wrap:anywhere;margin:0 0 var(--s-2)}
+ol.sign-steps div.look-alike p.note{margin:0;color:var(--fg-1)}
+/* A page that signs nothing: what to do next, and the way back. */
+p.guide{margin:0 0 var(--s-4);color:var(--fg-2)}
+p.back a.button{display:inline-flex;align-items:center}
+section.decision details.exact-record{margin:var(--s-4) 0 0;border-top:var(--hairline) solid var(--line-1)}
+section.decision details.exact-record>section.seals{margin:var(--s-3) 0 0}
+details.exact-record>pre.exact-text{margin:var(--s-3) 0 0;padding:var(--s-3);background:var(--bg-0);border:var(--hairline) solid var(--line-1);border-radius:var(--r);font:var(--w-regular) var(--t-13)/1.5 var(--mono);color:var(--fg-2);white-space:pre-wrap;overflow-wrap:anywhere}
 details.exact-record{margin:0 0 var(--s-4)}
 details.exact-record>summary{color:var(--fg-2);padding:var(--s-2) 0}
 details.exact-record .plan-line{margin:0 0 var(--s-1);font:var(--w-regular) var(--t-13)/1.5 var(--mono);color:var(--fg-1)}
 details.exact-record .plan-line.sub{padding-left:var(--s-5);color:var(--fg-2)}
 details.exact-record .plan-line.tranche{margin-top:var(--s-3);font-weight:var(--w-semibold)}
-/* The sign bar: the six check words as chips beside the one button, stuck to the foot of the screen. */
-div.sign-bar{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-3) var(--s-5);margin:var(--s-4) calc(-1 * var(--s-4)) 0;padding:var(--s-3) var(--s-4);background:var(--bg-1);border-top:var(--hairline) solid var(--line-3)}
-.sign-bar-words{flex:1 1 320px;min-width:0}
+/* The sign bar: the six check words beside the one button, in a card of its own after everything it signs. It is in the
+   flow and never pinned, so it cannot cover a field of the record. */
+div.sign-bar{position:static;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-4) var(--s-5);margin:var(--s-5) 0 0;padding:var(--s-5);background:var(--bg-1);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
+.sign-bar-words{min-width:0}
 .sign-bar-words:empty{display:none}
-p.sign-bar-label{margin:0 0 var(--s-1);font:var(--w-regular) var(--t-12)/1.3 var(--sans);color:var(--fg-3)}
-ol.check-words{list-style:none;display:flex;flex-wrap:wrap;gap:var(--s-2);margin:0;padding:0;max-width:none}
-ol.check-words li{margin:0;padding:var(--s-1) var(--s-3);font:var(--w-regular) var(--t-17)/1.3 var(--mono);color:var(--fg-1);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
-div.sign-bar button.primary{margin:0;height:48px;padding:0 var(--s-6);font-size:var(--t-17);flex:0 0 auto}
+main#signer>p.status,main#signer>.sign-bar~p.flash{margin:var(--s-3) 0 0;scroll-margin:var(--s-3)}
+p.sign-bar-label{margin:0 0 var(--s-2);font:var(--w-regular) var(--t-12)/1.3 var(--sans);color:var(--fg-3)}
+div.sign-bar:has(.sign-gate){grid-template-columns:minmax(0,1fr)}
+div.sign-bar:has(.sign-gate)>button.primary{justify-self:start}
+ol.check-words,ol.seal-chips{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-2);margin:var(--s-1) 0 0;padding:0;max-width:420px}
+ol.check-words li,ol.seal-chips li{margin:0;padding:var(--s-15) var(--s-2);text-align:center;font:var(--w-regular) var(--t-15)/1.3 var(--mono);color:var(--fg-1);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r);overflow-wrap:anywhere}
+div.sign-bar button.primary{margin:0;height:44px;padding:0 var(--s-6);font-size:var(--t-15);white-space:nowrap}
 /* The plan's id beside its six words, at the size and in the face the console draws them in. The typed gate sits under
    them: a plan's button waits for the first two words typed. */
 p.plan-id{margin:0 0 var(--s-2);font:var(--w-regular) var(--t-17)/1.3 var(--mono);color:var(--fg-1)}
 p.plan-id .plan-id-label{font-family:var(--sans);font-size:var(--t-12);color:var(--fg-3);margin-right:var(--s-2)}
-.sign-gate{flex:1 1 100%;min-width:0}
+.sign-gate{min-width:0}
 .sign-gate label{display:block;margin:0 0 var(--s-1);font:var(--w-regular) var(--t-15)/1.3 var(--sans);color:var(--fg-1)}
 .sign-gate input{display:block;width:100%;max-width:360px;height:44px;margin:0;padding:0 var(--s-3);font:var(--w-regular) var(--t-17)/1.3 var(--mono);color:var(--fg-1);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
 .sign-gate p[hidden]{display:none}
 .sign-gate input:focus-visible{outline:2px solid var(--fg-1);outline-offset:2px}
-.sign-gate input[aria-invalid="true"]{border-color:var(--bad)}
+.sign-gate input[aria-invalid="true"]{border-color:var(--warn)}
 .sign-gate p.sign-gate-error{margin:var(--s-1) 0 0;padding:var(--s-2) var(--s-3);font:var(--w-regular) var(--t-15)/1.3 var(--sans);color:var(--fg-1)}
 /* A Defend act: its own layout, a 3 px neutral rule over the heading (an unsigned plan is neutral), and the target in
    full in the mono face at the largest size on the page, broken only after / and :. */
@@ -238,7 +285,7 @@ section.defend-act{border-top:3px solid var(--line-3);padding:var(--s-4) 0 0;mar
 main#signer .flash.ok{border-color:var(--signed);color:var(--signed)}
 svg.seal-mark{display:block;flex:none;margin:0 0 var(--s-2);fill:var(--signed);fill-rule:evenodd}
 svg.seal-mark[hidden]{display:none}
-section.defend-act h2{font:var(--w-semibold) var(--t-30)/1.15 var(--serif);letter-spacing:var(--ls-30);color:var(--fg-1);margin:0 0 var(--s-3)}
+section.defend-act h2{font:var(--w-semibold) var(--t-20)/1.3 var(--sans);letter-spacing:var(--ls-22);color:var(--fg-1);margin:0 0 var(--s-3)}
 p.arn{font:var(--w-regular) 28px/1.3 var(--mono);letter-spacing:.02em;margin:var(--s-2) 0 var(--s-4);user-select:all;color:var(--fg-1);overflow-wrap:break-word}
 section.context{padding:var(--s-3) var(--s-4);border-top:var(--hairline) solid var(--line-1);margin:0 0 var(--s-4)}
 section.statement{padding:var(--s-3) var(--s-4);border-top:var(--hairline) solid var(--line-1);margin:0 0 var(--s-4)}
@@ -246,15 +293,34 @@ section.statement{padding:var(--s-3) var(--s-4);border-top:var(--hairline) solid
 header.top .brand{white-space:nowrap}
 section.warrant dl,section.decision dl{align-items:baseline}
 section.enrol h2{font-size:var(--t-22);letter-spacing:var(--ls-22);line-height:1.25}
-ol.seal-chips{list-style:none;display:flex;flex-wrap:wrap;gap:var(--s-2);margin:var(--s-1) 0 var(--s-3);padding:0;max-width:none}
-ol.seal-chips li{margin:0;padding:var(--s-1) var(--s-3);font:var(--w-regular) var(--t-17)/1.3 var(--mono);color:var(--signed);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
 section.seals.enrol-seals div.seal{flex:1 1 100%;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"label label" "sigil chips";column-gap:var(--s-4);align-items:center}
 section.seals.enrol-seals div.seal>p.seal-label{grid-area:label}
-section.seals.enrol-seals ol.seal-chips{grid-area:chips;margin:var(--s-1) 0 0;justify-content:flex-start}
-svg.sigil-svg{grid-area:sigil;display:block;width:88px;height:88px;margin-top:var(--s-1);background:var(--fg-1)}
-svg.sigil-svg path{fill:var(--wd-seal)}
+section.seals.enrol-seals ol.seal-chips{grid-area:chips}
+svg.sigil-svg{grid-area:sigil;display:block;box-sizing:border-box;width:80px;height:80px;padding:4px;margin-top:var(--s-1);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
+svg.sigil-svg path{fill:var(--fg-1)}
+svg.sigil-svg path.sigil-off{fill:var(--line-1);opacity:.55}
 section.warrant dl.glance{margin:0 0 var(--s-4);padding-top:var(--s-3)}
-dl.glance dt.hash,dl.glance dd.hash{font:var(--w-regular) var(--t-12)/var(--lh-row) var(--mono);color:var(--fg-3)}
+dl.glance dt.hash{font:var(--w-regular) var(--t-12)/var(--lh-row) var(--mono);color:var(--fg-3)}
+/* A hash is always two lines of 32, so two hashes are compared line by line. The text is the hash, nothing added. */
+.hash-pair{display:block;width:max-content;max-width:100%;font:var(--w-regular) var(--t-12)/1.5 var(--mono);color:var(--fg-2);user-select:all}
+.hash-pair>span{display:block;white-space:nowrap}
+/* The exact value a change signs: whole, in the open, never behind a scroll. */
+section.warrant dd.exact-value,section.decision dd.exact-value{font:var(--w-regular) var(--t-13)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+/* What the page cannot read in the signed text is under one label that says whose word it is. */
+p.claim-label{margin:var(--s-4) 0 var(--s-1);font:var(--w-regular) var(--t-12)/var(--lh-row) var(--mono);color:var(--fg-3)}
+section.template-does{margin:var(--s-4) 0;padding:var(--s-3) var(--s-4);background:var(--bg-0);border:var(--hairline) solid var(--line-3);border-radius:var(--r)}
+section.template-does h3{margin:0 0 var(--s-2);font:var(--w-semibold) var(--t-15)/1.3 var(--sans);color:var(--fg-1)}
+section.template-does p{margin:0 0 var(--s-2);color:var(--fg-1)}
+section.template-does ul{margin:0;padding-left:var(--s-5);color:var(--fg-2)}
+/* A page that will not sign: one framed card, its title, why, and the way back. */
+section.decision.refusal-card{max-width:560px;margin:var(--s-8) auto;padding:var(--s-6)}
+section.decision.refusal-card h1{margin:0 0 var(--s-4)}
+section.decision.refusal-card p.back{margin:var(--s-4) 0 0}
+section.decision.refusal-card p.guide:last-child{margin-bottom:0}
+dd.setup-summary{overflow-wrap:anywhere}
+dd.setup-summary ul{display:grid;gap:var(--s-1);list-style:none;margin:0;padding:0}
+dd.setup-summary li{margin:0}
+dd.setup-summary p{margin:var(--s-1) 0 0}
 p.glance-off{margin:0 0 var(--s-4);color:var(--fg-2)}
 .muted-value{color:var(--fg-3)}
 details.rows-group{margin:0;border-top:var(--hairline) solid var(--line-1)}
@@ -263,44 +329,76 @@ details.rows-group>summary .count{color:var(--fg-3)}
 details.rows-group details.rows-group{margin-left:var(--s-3)}
 details.rows-group>dl,details.rows-group>div.rows-body{margin:0 0 var(--s-3)}
 section.warrant details.rows-group dl{border-top:0;padding-top:0}
-section.warrant dl.setting{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-1) var(--s-4);margin:0;padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
+/* As many columns as hold a whole line of a hash. */
+section.warrant dl.setting{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,256px),1fr));gap:var(--s-1) var(--s-4);margin:0;padding:var(--s-3) 0;border-top:var(--hairline) solid var(--line-1)}
 section.warrant dl.setting dt{font-size:var(--t-11);color:var(--fg-3)}
 section.warrant dl.setting>div{min-width:0}
 section.warrant dl.setting dt{padding-top:0}
 pre.warrant{margin:var(--s-2) 0 var(--s-4);padding:var(--s-3);background:var(--bg-0);border:var(--hairline) solid var(--line-1);border-radius:var(--r);font:var(--w-regular) var(--t-12)/1.5 var(--mono);color:var(--fg-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
-div.sign-bar .sign-bar-act{display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
-div.sign-bar .sign-bar-act label:not([hidden]){font:var(--w-regular) var(--t-13)/1.3 var(--sans);color:var(--fg-2);display:flex;align-items:center;gap:var(--s-2)}
+div.sign-bar .sign-bar-act{display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-3)}
+div.sign-bar .sign-bar-act label:not([hidden]){font:var(--w-regular) var(--t-13)/1.3 var(--sans);color:var(--fg-2);display:flex;align-items:center;gap:var(--s-2);min-height:44px;cursor:pointer}
 div.enrol-made{margin:0}
-/* The first signature's bar: the check words left, the checkbox and the one button right, in the column's own width.
-   Its edges are the column's, so it lines up with the text above it. */
-div.sign-bar.enrol-bar{flex-wrap:nowrap;justify-content:space-between;margin:var(--s-4) 0 0;padding:var(--s-3) 0;background:var(--bg-0)}
-div.sign-bar.enrol-bar .sign-bar-words{flex:1 1 0}
-div.sign-bar.enrol-bar .sign-bar-label:not(.draft-label){display:none}
-div.sign-bar.enrol-bar ol.check-words{flex-wrap:wrap}
-div.sign-bar.enrol-bar ol.check-words li{font-size:var(--t-13);padding:var(--s-05) var(--s-2)}
-div.sign-bar.enrol-bar .sign-bar-act{flex-direction:column;align-items:flex-end;gap:var(--s-1);margin-left:auto}
-div.sign-bar.enrol-bar.seals-in-view .sign-bar-words{display:none}
-@media (min-width:1040px){
-section.warrant dl.setting{grid-template-columns:repeat(4,minmax(0,1fr))}
-}
 @media (max-width:500px){
 header.top .who{display:none}
-svg.sigil-svg{width:72px;height:72px}
-ol.seal-chips li{font-size:var(--t-15);padding:var(--s-05) var(--s-2)}
+header.top .install{flex:1 1 0;min-width:0}
+header.top .theme-toggle{margin-left:auto}
+}
+@media (max-width:640px){
+div.sign-bar{grid-template-columns:minmax(0,1fr);margin:var(--s-4) 0 0;padding:var(--s-4);gap:var(--s-3)}
+div.sign-bar .sign-bar-act{align-items:stretch;width:100%}
+div.sign-bar button.primary,div.sign-bar:has(.sign-gate)>button.primary{width:100%;justify-self:stretch}
+}
+@media (max-width:420px){
+ol.check-words,ol.seal-chips{gap:var(--s-15);max-width:100%}
+ol.check-words li,ol.seal-chips li{font-size:var(--t-13);padding:var(--s-15) var(--s-1)}
+section.seals.enrol-seals div.seal{grid-template-columns:minmax(0,1fr);grid-template-areas:"label" "chips" "sigil";row-gap:var(--s-2)}
 }
 @media (max-width:560px){
 body>main#signer{padding:var(--s-4) var(--s-3) var(--s-8)}
-div.sign-bar .sign-bar-act{flex-direction:column;align-items:stretch;width:100%;gap:var(--s-2)}
 section.warrant,section.decision{padding:var(--s-4)}
-section.warrant dl,section.decision dl{grid-template-columns:minmax(0,1fr);gap:var(--s-05) 0}
-dd{margin-bottom:var(--s-2)}
+dl.card>div{grid-template-columns:minmax(0,1fr)}
+label.field input{max-width:none}
+ol.sign-steps details.step-more>summary{min-height:44px;line-height:44px;padding:0}
+details.rows-group>summary{min-height:44px}
+section.warrant dl,section.warrant dl.setting,section.decision dl{grid-template-columns:minmax(0,1fr);gap:var(--s-05) 0}
+p.arn{font-size:var(--t-17);overflow-wrap:anywhere}
+main#signer dl:not([class])>dd,dd{margin-bottom:var(--s-3)}
 main button{width:100%}
-div.sign-bar{margin:var(--s-4) calc(-1 * var(--s-3)) 0;padding:var(--s-2) var(--s-3);gap:var(--s-2)}
-ol.check-words li{font-size:var(--t-15);padding:var(--s-05) var(--s-2)}
-div.sign-bar button.primary{width:100%;height:44px}
-div.sign-bar.enrol-bar{flex-wrap:wrap;padding:var(--s-2) 0}
-div.sign-bar.enrol-bar .sign-bar-act{flex-direction:column;align-items:stretch;margin-left:0}
 }
+`;
+
+const ONE_LINK_JS = `
+  // One page reads one link. A link opened over it changes only the fragment, and a page the browser kept and shows
+  // again still has its button off, so both start again from the link in the address.
+  addEventListener('hashchange', function () { location.reload(); });
+  addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+`;
+
+const DEADLINE_JS = `
+  // Holds an open page to the first moment a signature comes too late. ended() is asked right before each passkey call,
+  // with nothing awaited in between, and again before anything is handed over; the timer, and the look when a tab wakes
+  // or is returned to, turn the page off with nobody pressing anything. Once ended it stays ended, whatever the clock
+  // says next. done() is for a signature that went out in time.
+  function deadline(end, stop) {
+    var over = false;
+    var out = false;
+    function ended() {
+      if (!over && !out && !(Date.now() < end)) {
+        over = true;
+        stop();
+      }
+      return over;
+    }
+    function wait() {
+      if (!out && !ended()) setTimeout(wait, Math.min(end - Date.now(), 2147483647));
+    }
+    document.addEventListener('visibilitychange', ended);
+    addEventListener('focus', ended);
+    return { ended: ended, watch: wait, done: function () { out = true; } };
+  }
+  function endedWords(what) {
+    return 'The time to ' + what + ' Go back to the console and start this step again. If you just started it, check the clock on this device. ';
+  }
 `;
 
 const PASSKEY_FAILURES_JS = `
@@ -309,18 +407,18 @@ const PASSKEY_FAILURES_JS = `
   // for, and InvalidStateError on registration is a device that already holds a passkey recorded for this operator.
   var FAILED = {
     get: {
-      NotAllowedError: 'the passkey prompt was canceled or timed out, or this device holds none of your registered passkeys. Try again, sign on the device you registered, or register this device on Passkeys.'
+      NotAllowedError: 'The passkey prompt was closed or timed out. Try again. If this device has no Warden passkey, sign on the device you registered.'
     },
     create: {
-      NotAllowedError: 'the passkey prompt was canceled or timed out. You can try again.',
-      InvalidStateError: 'this device already holds one of your recorded passkeys, so it can already sign decisions.',
-      NotSupportedError: 'this device cannot make a key Warden can verify. Use one that supports ES256, Ed25519 or RS256.'
+      NotAllowedError: 'The passkey prompt was closed or timed out. Try again.',
+      InvalidStateError: 'This device already holds one of your recorded passkeys, so it can already sign decisions.',
+      NotSupportedError: 'This device cannot make a key Warden can verify. Use one that supports ES256, Ed25519 or RS256.'
     }
   };
   // Every other name (SecurityError, AbortError, one a browser adds later) gets the step that works whatever the cause.
   var FAILED_OTHERWISE = {
-    get: 'the passkey prompt did not complete. Try again on the device you registered, or register this device on Passkeys.',
-    create: 'the passkey prompt did not complete. Try again, or register another device from Passkeys.'
+    get: 'The passkey prompt did not complete. Try again on the device you registered, or register this device on Passkeys.',
+    create: 'The passkey prompt did not complete. Try again, or register another device from Passkeys.'
   };
 `;
 
@@ -335,6 +433,7 @@ export const SIGNER_JS = String.raw`(function () {
   var root = document.getElementById('signer');
   var lede = document.getElementById('signer-lede');
   if (!root || !lede) return;
+${ONE_LINK_JS}
   var CONSOLE_ORIGIN = root.getAttribute('data-console-origin') || '';
   var INSTANCE = root.getAttribute('data-instance') || '';
   var PAGE = root.getAttribute('data-page') || '';
@@ -348,8 +447,8 @@ export const SIGNER_JS = String.raw`(function () {
   var INTENT = /^[0-9a-f]{8}\.[0-9]{13}\.[A-Za-z0-9_-]{43}$/;   // console/intent.ts: key id, expiry, MAC. Carried through untouched
   var HEX64 = /^[0-9a-f]{64}$/;
   var EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.[a-z]{2,63}$/;
-  var DATETIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?Z$/;
-  var DATE_OR_DATETIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?Z)?$/;
+  var DATETIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z$/;
+  var DATE_OR_DATETIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z)?$/;
   var WHEN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}/;
   var RULE = /^V-[0-9]{3}[a-z]?$/;
   var FINDING = /^f\/[1-9A-HJ-NP-Za-km-z]{10}$/;
@@ -430,7 +529,7 @@ export const SIGNER_JS = String.raw`(function () {
   // FRESH_MS); the page states the deadline so an operator knows when signing stops being worth it.
   var FRESH_MS = 15 * 60 * 1000;
 
-${PASSKEY_FAILURES_JS}
+${PASSKEY_FAILURES_JS}${DEADLINE_JS}
 
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function isObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -444,10 +543,10 @@ ${PASSKEY_FAILURES_JS}
     }
     var name = e && typeof e.name === 'string' ? e.name : '';
     if (own(FAILED[call], name)) {
-      line.textContent = prefix + ': ' + FAILED[call][name];
+      line.textContent = prefix + '. ' + FAILED[call][name];
       return;
     }
-    line.textContent = prefix + ': ' + FAILED_OTHERWISE[call];
+    line.textContent = prefix + '. ' + FAILED_OTHERWISE[call];
     if (name !== '' && name !== 'Error') line.appendChild(el('span', 'muted', ' (' + name + ')'));
   }
 
@@ -469,6 +568,14 @@ ${PASSKEY_FAILURES_JS}
     if (typeof v !== 'string' || list.indexOf(v) < 0) throw refusal(what + ' is not well formed');
     return v;
   }
+  // A date the console's own schema takes (src/model/primitives.ts IsoDateTime, IsoDate). Date reads 31 September as
+  // 1 October, so every part must come back as it was written, before a passkey is asked for.
+  function moment(v, re, what) {
+    var n = text(v, re, what).split(/[^0-9]/).map(Number);
+    var back = new Date(Date.UTC(n[0], n[1] - 1, n[2], n[3] || 0, n[4] || 0, n[5] || 0));
+    var parts = [back.getUTCFullYear(), back.getUTCMonth() + 1, back.getUTCDate(), back.getUTCHours(), back.getUTCMinutes(), back.getUTCSeconds()];
+    if (!parts.every(function (p, i) { return p === (n[i] || 0); })) throw refusal(what + ' is not well formed');
+  }
 
   function checkOverlay(o) {
     if (!isObject(o)) throw refusal('the settings change is not an object');
@@ -483,22 +590,22 @@ ${PASSKEY_FAILURES_JS}
           exactKeys(entry, ['id', 'reason', 'expires'], [], 'an external account');
           text(entry.id, ACCOUNT, 'an account id');
           text(entry.reason, null, 'a reason', 200);
-          text(entry.expires, DATE_OR_DATETIME, 'an entry expiry');
+          moment(entry.expires, DATE_OR_DATETIME, 'an entry expiry');
         } else if (k === 'dormant_by_design') {
           exactKeys(entry, ['arn', 'kind', 'owner', 'reason', 'reviewed', 'expires'], [], 'an identity kept idle by design');
           text(entry.arn, IAM_IDENTITY, 'an identity ARN', 600);
           oneOf(entry.kind, Object.keys(DORMANT_KIND), 'a kind');
           text(entry.owner, TOKEN, 'an owner');
           text(entry.reason, null, 'a reason', 200);
-          text(entry.reviewed, DATE, 'a review date');
-          text(entry.expires, DATE, 'an entry expiry');
+          moment(entry.reviewed, DATE, 'a review date');
+          moment(entry.expires, DATE, 'an entry expiry');
         } else if (k === 'cluster_admins') {
           exactKeys(entry, ['arn', 'owner', 'reason', 'reviewed', 'expires'], [], 'a cluster admin');
           text(entry.arn, IAM_IDENTITY, 'an identity ARN', 600);
           text(entry.owner, TOKEN, 'an owner');
           text(entry.reason, null, 'a reason', 200);
-          text(entry.reviewed, DATE, 'a review date');
-          text(entry.expires, DATE, 'an entry expiry');
+          moment(entry.reviewed, DATE, 'a review date');
+          moment(entry.expires, DATE, 'an entry expiry');
         } else if (k === 'weak_imds_asgs') {
           exactKeys(entry, ['asg_or_lt_tag', 'max_count'], [], 'a weak-IMDS entry');
           text(entry.asg_or_lt_tag, null, 'a tag', 400);
@@ -520,18 +627,18 @@ ${PASSKEY_FAILURES_JS}
     exactKeys(b, COMMON.concat(WANT[kind]), MAY[kind], 'the decision');
     if (b.v !== 1) throw refusal('the decision is not version 1');
     text(b.instance_id, INSTANCE_ID, 'the instance');
-    text(b.created, DATETIME, 'the creation time');
+    moment(b.created, DATETIME, 'the creation time');
     text(b.actor, EMAIL, 'the e-mail', 254);
     text(b.nonce, NONCE, 'the nonce');
     text(b.note, null, 'the note', 200);
     if (kind === 'suppress' || kind === 'accept_class') {
       oneOf(b.reason, Object.keys(REASONS), 'the reason');
-      text(b.expires, DATETIME, 'the expiry');
+      moment(b.expires, DATETIME, 'the expiry');
       if (own(b, 'proposed_by_model') && typeof b.proposed_by_model !== 'boolean') throw refusal('the model flag is not well formed');
       if (own(b, 'model_confidence')) oneOf(b.model_confidence, CONFIDENCE, 'the model confidence');
     }
     if (kind === 'run') {
-      text(b.not_after, DATETIME, 'the deadline');
+      moment(b.not_after, DATETIME, 'the deadline');
       if (own(b, 'send_test')) text(b.send_test, /^C-[0-9a-f]{8}$/, 'the channel');
     } else if (kind === 'suppress') {
       var t = exactKeys(b.target, ['rule_id', 'fingerprint', 'ahash', 'max_severity', 'finding_id'], [], 'the finding');
@@ -554,10 +661,10 @@ ${PASSKEY_FAILURES_JS}
         if (!fine) throw refusal('the fact ' + k + ' is not well formed');
       });
     } else if (kind === 'overlay') {
-      text(b.expires, DATETIME, 'the expiry');
+      moment(b.expires, DATETIME, 'the expiry');
       checkOverlay(b.overlay);
     } else if (kind === 'setting') {
-      text(b.expires, DATETIME, 'the expiry');
+      moment(b.expires, DATETIME, 'the expiry');
       var st = exactKeys(b.setting, ['key', 'value'], [], 'the setting');
       oneOf(st.key, Object.keys(SETTING), 'the setting');
       if (st.key === 'llm.enabled') {
@@ -766,9 +873,21 @@ ${PASSKEY_FAILURES_JS}
     });
     parent.appendChild(dl);
   }
-  function refuse(e, prefix) {
-    lede.textContent = prefix + (e && typeof e.refusal === 'string' ? e.refusal : 'the link is not readable') + '.';
+  // A page that drew nothing says its way back (away), and its refusal is one card. Over a page already drawn there is
+  // none, and the refusal is said at the top, where the page's own words were.
+  function refuse(e, prefix, away) {
+    var said = e && typeof e.refusal === 'string' ? e.refusal : 'the link is not readable';
+    lede.textContent = said === 'the link is not readable'
+      ? 'This link is empty or incomplete. ' + (PAGE === 'sign' ? 'Open the change in the console and choose Sign with passkey again.' : 'Open Passkeys in the console and start again.')
+      : prefix + said + '.';
     lede.className = 'flash error';
+    if (away === undefined) return;
+    var card = el('section', 'decision refusal-card');
+    var title = document.getElementById('signer-title');
+    if (title) card.appendChild(title);
+    card.appendChild(lede);
+    root.appendChild(card);
+    card.appendChild(backLinks(away[0], away[1]));
   }
   function canUsePasskeys(method) {
     return typeof navigator === 'object' && navigator !== null && navigator.credentials && typeof navigator.credentials[method] === 'function';
@@ -800,6 +919,26 @@ ${PASSKEY_FAILURES_JS}
     }
     root.appendChild(p);
     return p;
+  }
+
+  // The first moment the console refuses the reply: its form token's own end, and for a draft the moment it is more than
+  // FRESH_MS old or its request to scan has lapsed. A test run is dated by its token alone.
+  function endOf(req, draft) {
+    var by = Number(req.intent.split('.')[1]);
+    if (draft === null) return by;
+    if (own(draft, 'not_after')) by = Math.min(by, Date.parse(draft.not_after));
+    return Math.min(by, Date.parse(draft.created) + FRESH_MS + 1);
+  }
+  // Says so where the page's own words were, with the way back; every button and field is already off.
+  function showEnded(what, status, way) {
+    status.textContent = '';
+    lede.setAttribute('role', 'alert');
+    lede.className = 'flash error';
+    lede.textContent = endedWords(what);
+    var back = el('a', null, way[1]);
+    back.setAttribute('href', CONSOLE_ORIGIN + way[0]);
+    lede.appendChild(back);
+    if (typeof lede.scrollIntoView === 'function') lede.scrollIntoView({ block: 'nearest' });
   }
 
   function submit(req, bodyText, credential) {
@@ -842,18 +981,28 @@ ${PASSKEY_FAILURES_JS}
     var status = el('p', 'muted', '');
     status.setAttribute('role', 'status');
     root.appendChild(status);
-    backLinks('/defend', 'Back to Defend');
+    var way = ['/defend', 'Back to Defend'];
+    backLinks(way[0], way[1]);
+    var time = deadline(endOf(req, null), function () {
+      button.disabled = true;
+      showEnded('sign this test run ended. No signature was sent.', status, way);
+    });
     button.addEventListener('click', function () {
+      if (time.ended()) return;
       button.disabled = true;
       sha256(utf8(req.body)).then(function (digest) {
-        return assertOver(bytesOf(digest), req.credentials);
+        return assertOver(bytesOf(digest), req.credentials, time);
       }).then(function (credential) {
+        if (time.ended()) return;
         postTo('/defend/test-run/decide', req, req.body, { sig: credential });
+        time.done();
       }).catch(function (e) {
+        if (time.ended()) return;
         button.disabled = false;
         failed(status, 'The test run did not verify', e, 'get');
       });
     });
+    time.watch();
   }
 
   function signPage() {
@@ -866,12 +1015,10 @@ ${PASSKEY_FAILURES_JS}
       req = checkRequest(raw);
       bodyText = canonical(req.body);
     } catch (e) {
-      refuse(e, 'This link cannot be signed: ');
-      var away = backOf(isObject(raw) ? raw.return : null);
-      backLinks(away[0], away[1]);
+      refuse(e, 'This link cannot be signed: ', backOf(isObject(raw) ? raw.return : null));
       return;
     }
-    lede.textContent = 'Read what your passkey will sign. Everything below is read from the decision itself; nothing the console says elsewhere is signed.';
+    lede.textContent = 'Your passkey signs only the exact record below.';
     describe(req.body).forEach(function (s) {
       var card = el('section', 'card decision');
       card.appendChild(el('h2', null, s.heading));
@@ -879,7 +1026,7 @@ ${PASSKEY_FAILURES_JS}
       root.appendChild(card);
     });
     if (req.context.title !== '') root.appendChild(el('p', 'muted context', 'As the console describes it: ' + req.context.title));
-    root.appendChild(el('p', 'muted', 'The signature goes to ' + CONSOLE_ORIGIN + req.return + '.'));
+    root.appendChild(el('p', 'muted', 'The signature goes to ' + CONSOLE_ORIGIN.split('//').pop() + '.'));
     root.appendChild(el('p', 'muted', 'Sign before ' + when(new Date(Date.parse(req.body.created) + FRESH_MS).toISOString()) + ': the console refuses a draft more than 15 minutes old.'));
     var button = el('button', null, 'Sign with passkey');
     button.type = 'button';
@@ -893,16 +1040,25 @@ ${PASSKEY_FAILURES_JS}
 
     var challenge = null;
     var busy = false;
+    var asked = false;
+    var time = deadline(endOf(req, req.body), function () {
+      button.disabled = true;
+      showEnded('sign this ended. ' + (asked ? 'No signature was sent.' : 'Nothing was signed.'), status, way);
+    });
+    time.watch();
     var digests = [sha256(utf8(bodyText))];
     if (req.body.kind === 'approve' || req.body.kind === 'revoke') digests.push(sha256(utf8(canonical(req.body.target_body))));
     Promise.all(digests).then(function (d) {
       // The page never takes a hash from the console, and an approval must carry the very decision it names.
       if (d.length > 1 && hex(d[1]) !== req.body.ref) throw refusal('the decision it acts on is not the one it names');
       if (!canUsePasskeys('get')) throw refusal('this browser cannot use passkeys');
+      if (time.ended()) return;
       challenge = bytesOf(d[0]);
       button.disabled = false;
       status.textContent = 'Ready. Your device will ask for your fingerprint, face or PIN.';
     }).catch(function (e) {
+      // The page signs nothing from here on, so its deadline has nothing to say over this.
+      time.done();
       refuse(e, 'This link cannot be signed: ');
       status.textContent = 'Nothing was signed.';
     });
@@ -911,6 +1067,8 @@ ${PASSKEY_FAILURES_JS}
       if (challenge === null || busy) return;
       busy = true;
       button.disabled = true;
+      if (time.ended()) return;
+      asked = true;
       status.textContent = 'Waiting for your passkey...';
       navigator.credentials.get({
         publicKey: {
@@ -921,10 +1079,14 @@ ${PASSKEY_FAILURES_JS}
           timeout: 120000
         }
       }).then(function (credential) {
+        if (time.ended()) return;
         if (!credential || !credential.response || !credential.response.signature) throw refusal('the passkey returned no signature');
         status.textContent = 'Signed. Sending the signature to the console...';
         submit(req, bodyText, credential);
+        time.done();
       }).catch(function (e) {
+        asked = false;
+        if (time.ended()) return;
         busy = false;
         button.disabled = false;
         failed(status, 'Nothing was signed', e, 'get');
@@ -944,7 +1106,7 @@ ${PASSKEY_FAILURES_JS}
     text(req.intent, INTENT, 'the console form token');
     text(req.instance_id, INSTANCE_ID, 'the instance');
     if (req.instance_id !== INSTANCE) throw refusal('the link is for instance ' + req.instance_id + ', and this signer serves ' + INSTANCE);
-    text(req.created, DATETIME, 'the creation time');
+    moment(req.created, DATETIME, 'the creation time');
     text(req.actor, EMAIL, 'the e-mail', 254);
     text(req.actor_sub, SUB, 'the sign-in');
     text(req.nonce, NONCE, 'the nonce');
@@ -1006,8 +1168,10 @@ ${PASSKEY_FAILURES_JS}
     form.submit();
   }
 
-  // An assertion over the record's own hash, on this origin, with the person's fingerprint, face or PIN.
-  function assertOver(hash, allow) {
+  // An assertion over the record's own hash, on this origin, with the person's fingerprint, face or PIN; null, with no
+  // prompt, once the time is over.
+  function assertOver(hash, allow, time) {
+    if (time.ended()) return Promise.resolve(null);
     return navigator.credentials.get({
       publicKey: {
         challenge: hash,
@@ -1027,8 +1191,7 @@ ${PASSKEY_FAILURES_JS}
     try {
       req = checkEnrol(readFragment(16384));
     } catch (e) {
-      refuse(e, 'This link cannot register or remove a passkey: ');
-      backLinks('/passkeys', 'Back to Passkeys');
+      refuse(e, 'This link cannot register or remove a passkey: ', ['/passkeys', 'Back to Passkeys']);
       return;
     }
     if (req.kind === 'revoke_credential') return removePage(req);
@@ -1043,8 +1206,8 @@ ${PASSKEY_FAILURES_JS}
       ['Created', when(req.created)]
     ]);
     root.appendChild(card);
-    root.appendChild(el('p', null, 'Your device makes a key pair for ' + location.hostname + ' and keeps the private half. The public half and this page\'s record of the ceremony go back to the console, which records them at once: there is nothing to copy.'));
-    var label = el('label', null, 'Name this device (optional, up to 40 characters)');
+    root.appendChild(el('p', null, 'Your device keeps the private key for ' + location.hostname + '. The public key goes back to the console, which records it at once.'));
+    var label = el('label', 'field', 'Name this device (optional, up to 40 characters)');
     var input = el('input');
     input.type = 'text';
     input.name = 'label';
@@ -1060,21 +1223,26 @@ ${PASSKEY_FAILURES_JS}
     status.setAttribute('role', 'status');
     root.appendChild(status);
     var back = backLinks('/passkeys', 'Back to Passkeys');
-    if (!usable) {
-      button.disabled = true;
-      return;
-    }
+    if (!usable) button.disabled = true;
     var busy = false;
+    var signing = [];
+    var time = deadline(endOf(req, req), function () {
+      [input, button].concat(signing).forEach(function (control) { control.disabled = true; });
+      showEnded('register this passkey ended. No passkey was added to Warden.', status, ['/passkeys', 'Back to Passkeys']);
+    });
+    time.watch();
+    if (!usable) return;
 
     button.addEventListener('click', function () {
       if (busy) return;
       busy = true;
       button.disabled = true;
-      status.textContent = 'Waiting for your device...';
       var made = null;
+      if (time.ended()) return;
+      status.textContent = 'Waiting for your device...';
       navigator.credentials.create({
         publicKey: {
-          rp: { id: location.hostname, name: 'Warden AI' },
+          rp: { id: location.hostname, name: 'Warden' },
           // The handle is the Cognito sub the console signed this person in with, not a hash of the e-mail: an
           // address that changes must not orphan the keys a person holds, and a platform authenticator replaces the
           // credential it holds for a handle, so the handle has to be the stable one.
@@ -1087,6 +1255,7 @@ ${PASSKEY_FAILURES_JS}
           timeout: 120000
         }
       }).then(function (credential) {
+        if (time.ended()) return;
         var response = credential && credential.response;
         var alg = response && typeof response.getPublicKeyAlgorithm === 'function' ? response.getPublicKeyAlgorithm() : null;
         var spki = response && typeof response.getPublicKey === 'function' ? response.getPublicKey() : null;
@@ -1115,6 +1284,7 @@ ${PASSKEY_FAILURES_JS}
         };
         return sha256(bytesOf(spki));
       }).then(function (digest) {
+        if (time.ended()) return;
         // The fingerprint is the largest thing on the page, and the console's Passkeys page prints the same sixteen
         // characters: two screens a person can hold against each other is the only check that catches a key
         // substituted between them.
@@ -1126,31 +1296,50 @@ ${PASSKEY_FAILURES_JS}
         root.appendChild(back);
         var bodyText = canonical(made);
         return sha256(utf8(bodyText)).then(function (h) {
+          if (time.ended()) return;
           button.hidden = true;
           var confirm = el('button', null, 'Confirm and record');
           confirm.type = 'button';
           shown.appendChild(confirm);
           status.textContent = 'Created. Confirm to record it: your device signs once for the new passkey' + (req.first ? '.' : ', and once with a passkey you already hold.');
-          confirm.addEventListener('click', function () {
-            confirm.disabled = true;
-            status.textContent = 'Waiting for your passkey...';
-            var challenge = bytesOf(h);
-            assertOver(challenge, [made.credential.id]).then(function (possession) {
-              if (req.first) return { sig_credential: possession };
-              status.textContent = 'Now with a passkey you already hold...';
-              return assertOver(challenge, req.exclude).then(function (existing) {
-                return { sig_credential: possession, sig_existing: existing };
+          var challenge = bytesOf(h);
+          // A browser may open one passkey prompt per click, so each signature has a button of its own and a failed
+          // second one keeps the first.
+          function signs(button, allow, then) {
+            signing.push(button);
+            button.addEventListener('click', function () {
+              button.disabled = true;
+              if (time.ended()) return;
+              status.textContent = 'Waiting for your passkey...';
+              assertOver(challenge, allow, time).then(function (credential) {
+                if (!time.ended()) then(credential);
+              }).catch(function (e) {
+                if (time.ended()) return;
+                button.disabled = false;
+                failed(status, 'Nothing was recorded', e, 'get');
               });
-            }).then(function (sigs) {
-              status.textContent = 'Signed. Sending it to the console...';
-              postTo('/passkeys/register', req, bodyText, sigs);
-            }).catch(function (e) {
-              confirm.disabled = false;
-              failed(status, 'Nothing was recorded', e, 'get');
             });
+          }
+          function send(sigs) {
+            status.textContent = 'Signed. Sending it to the console...';
+            postTo('/passkeys/register', req, bodyText, sigs);
+            time.done();
+          }
+          signs(confirm, [made.credential.id], function (possession) {
+            if (req.first) { send({ sig_credential: possession }); return; }
+            confirm.hidden = true;
+            var held = el('button', null, 'Sign with a passkey you already hold');
+            held.type = 'button';
+            shown.appendChild(held);
+            status.textContent = 'Signed with the new passkey. Now sign with a passkey you already hold.';
+            signs(held, req.exclude, function (existing) {
+              send({ sig_credential: possession, sig_existing: existing });
+            });
+            if (typeof held.focus === 'function') held.focus();
           });
         });
       }).catch(function (e) {
+        if (time.ended()) return;
         busy = false;
         button.disabled = false;
         failed(status, 'No passkey was created', e, 'create');
@@ -1181,6 +1370,11 @@ ${PASSKEY_FAILURES_JS}
     status.setAttribute('role', 'status');
     root.appendChild(status);
     backLinks('/passkeys', 'Back to Passkeys');
+    var time = deadline(endOf(req, req), function () {
+      button.disabled = true;
+      showEnded('remove this passkey ended. Nothing was removed.', status, ['/passkeys', 'Back to Passkeys']);
+    });
+    time.watch();
     if (!canUsePasskeys('get')) {
       button.disabled = true;
       return;
@@ -1202,16 +1396,19 @@ ${PASSKEY_FAILURES_JS}
     var bodyText = canonical(body);
     var busy = false;
     button.addEventListener('click', function () {
-      if (busy) return;
+      if (busy || time.ended()) return;
       busy = true;
       button.disabled = true;
       status.textContent = 'Waiting for your passkey...';
       sha256(utf8(bodyText)).then(function (h) {
-        return assertOver(bytesOf(h), others);
+        return assertOver(bytesOf(h), others, time);
       }).then(function (existing) {
+        if (time.ended()) return;
         status.textContent = 'Signed. Sending it to the console...';
         postTo('/passkeys/revoke', req, bodyText, { sig_existing: existing });
+        time.done();
       }).catch(function (e) {
+        if (time.ended()) return;
         busy = false;
         button.disabled = false;
         failed(status, 'Nothing was removed', e, 'get');
@@ -1267,6 +1464,7 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
   var root = document.getElementById('signer');
   var lede = document.getElementById('signer-lede');
   if (!root || !lede) return;
+${ONE_LINK_JS}
   var CONSOLE_ORIGIN = root.getAttribute('data-console-origin') || '';
   var INSTANCE = root.getAttribute('data-instance') || '';
   // the install's genesis hash from the signer's own deploy config, or '' when the deployment carries none.
@@ -1299,7 +1497,6 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
     return encode(['wardensec/removal-stacks', 1, stacks]);
   }
   var removalStackRow = (__REMOVAL_STACK_ROW__);
-  var MODEL_CHOICE = __MODEL_CHOICE__;
   var modelApprovalLines = __MODEL_APPROVAL_LINES__;
   var measurementLabel = __MEASUREMENT_LABEL__;
   var measuredModels = __MEASURED_MODELS__;
@@ -1308,6 +1505,8 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
       s.appendChild(el('p', 'line', measurementLabel(choice.ref.lane, choice.target, measuredModels)));
     modelApprovalLines(choice).forEach(function (line) { s.appendChild(el('p', 'line', line)); });
   }
+  // The managed order templates this release ships: what each does, by the digest an order signs.
+  var MANAGED_TEMPLATES = __MANAGED_TEMPLATES__;
   var SEAL_WORDS = __SEAL_WORDS__;
   var WORDS = __ENROL_WORDS__;
 
@@ -1321,7 +1520,16 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
   var MAX_LINK = ${MAX_LINK};
   var MAX_BODY = ${MAX_RECORD_BYTES};
   var MAX_GENESIS_BODY = ${MAX_GENESIS_RECORD_BYTES};
-  var LINK_KEYS = ['v', 'body', 'kind', 'bodyz', 'body_sha256', 'facts', 'credentials', 'exclude', 'hardware', 'return', 'intent', 'context', 'door', 'aliases', 'statement', 'proofRecords'];
+  var LINK_KEYS = ['v', 'body', 'kind', 'bodyz', 'body_sha256', 'facts', 'credentials', 'exclude', 'hardware', 'return', 'intent', 'context', 'door', 'aliases', 'statement', 'proofRecords', 'order'];
+  // The records that act on a standing order name it by hash alone: the link carries the order's text, and this page
+  // hashes it itself and shows what the order does.
+  var ORDER_KINDS = ['defend.order_review', 'defend.order_end'];
+  // How far ahead of this device's clock a record may be dated: what the ledger writer allows an authority record, and
+  // what the verifier allows a Defend one.
+  var MAX_AHEAD_MS = 60000;
+  var DEFEND_AHEAD_MS = 300000;
+  // The least time the ledger writer needs left before a record's sign-by.
+  var SIGN_BY_LEFT_MS = 15000;
   // A test run's seal and publication sign a statement by its hash: the link carries the statement's text, and this
   // page hashes it itself and shows what it says above the button.
   var STATEMENT_KINDS = ['proof.seal', 'proof.publish'];
@@ -1372,7 +1580,8 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
     bad_ref_body: 'the record it refers to is not one this page can read',
     words_differ: 'the plan\'s words differ from the words Warden computes for it',
     wrong_instance: 'the plan belongs to another instance than the one this signer serves',
-    wrong_install: 'the link names another install than the one this signer was set up for'
+    wrong_install: 'the link names another install than the one this signer was set up for',
+    unknown_template: 'the order names a template this release does not ship, so this page cannot say what the order would do'
   };
 
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -1527,7 +1736,7 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
   // ---- a setting in words (kernel/describe.ts, line for line): DATA.setting_words is the kernel's table.
   var SW = DATA.setting_words;
   var SW_MAX_ITEMS = 6;
-  var SW_ARN_NAME = /^arn:[^:]+:eks:[^:]*:[0-9]*:cluster\/(.+)$/;
+  var SW_ARN_NAME = /^arn:[^:]+:eks:([^:]*):([0-9]*):cluster\/(.+)$/;
   var SW_UTC = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):[0-9]{2}Z$/;
   function swW(name) { var v = SW.words[name]; return typeof v === 'string' ? v : ''; }
   function swTpl(t, vars) { return t.replace(/\{([a-z_]+)\}/g, function (m, k) { return own(vars, k) ? vars[k] : m; }); }
@@ -1633,7 +1842,11 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
       case 'scope': {
         var list = swOpt(fmt, 'list');
         f = swFields(v);
-        items = swStrings(f[list]).map(function (x) { var a = SW_ARN_NAME.exec(x); return a !== null && a[1] !== undefined ? a[1] : x; });
+        items = swStrings(f[list]).map(function (x) {
+          var a = SW_ARN_NAME.exec(x);
+          if (a === null) return x;
+          return full ? a[3] + ' (' + a[2] + ', ' + a[1] + ')' : a[3];
+        });
         said = swList(items, swW('none'), full);
         if (f.mode === 'only') return swTpl(swW('only_scope'), { items: said });
         if (f.mode === 'except') return swTpl(swW('except_scope'), { list: list, items: said });
@@ -1970,13 +2183,45 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
     var s = w.sentence;
     if (typeof s === 'string') return s;
     var key;
-    if (s.by === '@class') key = cls === null ? '_' : cls;
+    if (s.by === '@class') key = cls !== null && (body.kind === 'install.params' || classOfBody(body) === cls) ? cls : '_';
     else {
       var found = resolve(body, s.by);
       var v = found && found[0] ? found[0].v : undefined;
       key = typeof v === 'string' ? v : '';
     }
     return own(s.cases, key) ? s.cases[key] : no('bad_field');
+  }
+  function linkOf(body) {
+    if (!isObject(body.link)) return 'none';
+    return own(body.link, 'anchor') ? 'anchor' : 'prev';
+  }
+  function linkKindFor(kind, cls) {
+    if ((DATA.kind_classes[kind] || []).indexOf(cls) < 0) return null;
+    if (kind === 'genesis') return 'none';
+    return cls !== 'special' && DATA.floats.indexOf(cls) >= 0 ? 'anchor' : 'prev';
+  }
+  function paramClassOf(body) {
+    var rank = -1;
+    var changes = Array.isArray(body.changes) ? body.changes : [];
+    for (var i = 0; i < changes.length; i++) {
+      var effect = isObject(changes[i]) && typeof changes[i].effect === 'string' ? changes[i].effect : '';
+      if (!own(DATA.param_classes, effect)) return null;
+      rank = Math.max(rank, DATA.param_rank.indexOf(DATA.param_classes[effect]));
+    }
+    return rank < 0 ? null : DATA.param_rank[rank];
+  }
+  // The one class the signed body can have, or null when the body alone does not settle it.
+  function classOfBody(body) {
+    var kind = body.kind;
+    if (isObject(body.effect)) return body.effect.class;
+    if (kind === 'approve' && typeof body.ref_body_c14n === 'string') {
+      var ref;
+      try { ref = parseCanonical(body.ref_body_c14n); } catch (e) { return null; }
+      return isObject(ref) ? classOfBody(ref) : null;
+    }
+    if (kind === 'install.params') return paramClassOf(body) === 'root' ? 'root' : null;
+    var fits = (DATA.kind_classes[kind] || []).filter(function (c) { return linkKindFor(kind, c) === linkOf(body); });
+    return fits.length === 1 ? fits[0] : null;
   }
   function headerRows(body) {
     var rows = [
@@ -2410,7 +2655,7 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
             if (e && typeof e.path === 'string') e.path = spec.path + '.' + e.path;
             throw e;
           }
-          approving = { kind: inner.part.kind, heading: own(w, 'heading') ? w.heading : '', sentence: inner.part.sentence, rows: inner.part.rows, approving: inner.part.approving };
+          approving = { kind: inner.part.kind, heading: own(w, 'heading') ? w.heading : '', sentence: inner.part.sentence, rows: inner.part.rows, approving: inner.part.approving, body: inner.body };
           return;
         }
         if (spec.as === 'policyvalue') {
@@ -2517,6 +2762,12 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
     var classes = DATA.kind_classes[kind] || [];
     if (typeof f.class !== 'string' || classes.indexOf(f.class) < 0) no('bad_facts');
     if (isObject(body.effect) && body.effect.class !== f.class) no('bad_facts');
+    // The class is the console's word; the signed body can refute it (describe.ts checkFacts).
+    if (linkKindFor(kind, f.class) !== linkOf(body)) no('bad_facts');
+    var settled = classOfBody(body);
+    if (settled !== null && settled !== f.class) no('bad_facts');
+    var asked = kind === 'install.params' ? paramClassOf(body) : null;
+    if (asked !== null && DATA.param_rank.indexOf(f.class) < DATA.param_rank.indexOf(asked)) no('bad_facts');
     var k = f.keepers;
     if (!isIntIn(k, 1, DATA.max_keepers)) no('bad_facts');
     var q = f.quorum;
@@ -2567,7 +2818,7 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
       return { class_words: L.special_class[kind], quorum_line: L.special_quorum[kind], lock_line: L.special_lock[kind] };
     }
     var cls = f.class;
-    var class_words = DATA.class_words[cls];
+    var class_words = own(DATA.kind_class_words, kind) ? DATA.kind_class_words[kind] : DATA.class_words[cls];
     if (cls === 'standdown' && f.keepers > 1) class_words = class_words + ' ' + L.standdown_undo;
     var q = f.quorum;
     var others = q - 1;
@@ -2653,7 +2904,7 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
       return {
         kind: top.part.kind, heading: '', sentence: top.part.sentence, rows: top.part.rows, approving: top.part.approving,
         body: top.body, body_sha256: body_sha256, install_seal: install, decision_seal: decision,
-        class_words: l.class_words, quorum_line: l.quorum_line, lock_line: l.lock_line,
+        class_words: l.class_words, class_signed: classOfBody(top.body) === facts.class, quorum_line: l.quorum_line, lock_line: l.lock_line,
         blast_line: blastOf(top.part.kind, top.body, facts.class),
         license_line: facts.license_blocks ? DATA.lines.licence : null,
         key_class_line: facts.signer_key_class === null ? null : 'You sign with: ' + DATA.key_class_words[facts.signer_key_class] + '.',
@@ -2673,29 +2924,92 @@ export const SIGNER_V2_JS_TEMPLATE = String.raw`(function () {
     if (content !== undefined && content !== null) e.textContent = content;
     return e;
   }
-${PASSKEY_FAILURES_JS}
+${PASSKEY_FAILURES_JS}${DEADLINE_JS}
+  // What the lede said before an error took its place, for the next attempt.
+  var calm = null;
   function showError(message) {
+    if (calm === null) calm = lede.textContent;
     lede.setAttribute('role', 'alert');
     lede.className = 'flash error';
     lede.textContent = message;
     if (typeof lede.scrollIntoView === 'function') lede.scrollIntoView({ block: 'nearest' });
   }
-  function refuse(e) {
-    showError('This page will not sign this: ' + (e && typeof e.refusal === 'string' ? e.refusal : 'the link is not readable') + '.');
+  // Taken down when a person tries again: the page no longer says that nothing was signed while it asks, and the same
+  // error a second time is a change a screen reader reads out.
+  function clearError() {
+    if (calm === null) return;
+    lede.setAttribute('role', 'status');
+    lede.className = 'lede';
+    lede.textContent = calm;
+    calm = null;
   }
-  function passkeyFailed(e, call, spare) {
+  // What a person can do about a refusal, in the page's own fixed words: nothing here comes from the link. The way back
+  // is the console origin the server put on the page, so a refused link can never choose where it leads.
+  var UNREADABLE = ['the link carries nothing', 'the link is not readable', 'the compressed record in this link is not readable'];
+  var OLD_BROWSER = 'this browser cannot open this link';
+  var guided = false;
+  var planLink = false;
+  // Set once a record is drawn: a refusal after that is said above the record, not in place of it.
+  var drawn = false;
+  function refuse(e) {
+    var said = e && typeof e.refusal === 'string' ? e.refusal : 'the link is not readable';
+    var again = PAGE === 'enrol' ? 'Go back to the console and start this step again.' : 'Open the change in the console and choose Review and sign again.';
+    var whole = said === REFUSED.wrong_instance || said === REFUSED.wrong_install;
+    if (said === OLD_BROWSER) showError('This browser cannot open this link. Update it or use another browser.');
+    else if (UNREADABLE.indexOf(said) >= 0) showError('This link is empty or incomplete. ' + again);
+    else if (whole) showError(planLink ? 'This plan belongs to a different Warden installation.' : 'This record belongs to a different Warden installation.');
+    else showError('This page will not sign this: ' + said + '.');
+    if (guided) return;
+    guided = true;
+    var host = root;
+    if (!drawn) {
+      host = el('section', 'decision refusal-card');
+      var title = document.getElementById('signer-title');
+      if (title) host.appendChild(title);
+      host.appendChild(lede);
+      root.appendChild(host);
+    }
+    if (whole) host.appendChild(el('p', 'guide', 'Nothing was signed: ' + said + '. Open the console of the install you mean and sign it from there.'));
+    else if (said !== OLD_BROWSER && UNREADABLE.indexOf(said) < 0 && said.indexOf('draft the record again') < 0) host.appendChild(el('p', 'guide', again));
+    if (CONSOLE_ORIGIN === '') return;
+    var p = el('p', 'back');
+    p.appendChild(backToConsole('button'));
+    host.appendChild(p);
+  }
+  function backToConsole(cls) {
+    var back = el('a', cls, 'Back to the console');
+    back.setAttribute('href', CONSOLE_ORIGIN + '/');
+    return back;
+  }
+  // Under the button: where the signature goes, and the way out of the page without signing. The addresses that take a
+  // signature do not open by a link, so the way back is the plan's own page or the console's first page.
+  function wayBack(req, path) {
+    if (CONSOLE_ORIGIN === '') return;
+    var p = el('p', 'back way-back');
+    if (own(req, 'return')) p.appendChild(el('span', 'muted', 'The signature goes to ' + CONSOLE_ORIGIN.split('//').pop() + '. '));
+    var back = backToConsole();
+    if (path !== null) back.setAttribute('href', CONSOLE_ORIGIN + path);
+    p.appendChild(back);
+    root.appendChild(p);
+  }
+  // A failed passkey call is said beside the button that asked for it, where the next try is; a refusal of the record
+  // itself is still said at the top.
+  function passkeyFailed(e, call, say, spare) {
     if (e && e.refusal) { refuse(e); return; }
     var name = e && e.name;
     if (call === 'create' && name === 'InvalidStateError') {
-      showError(spare ? WORDS.spare_trap : 'This device already holds a passkey for this install. Try another device or password manager.');
+      say(spare ? WORDS.spare_trap : 'This device already holds a passkey for this install. Try another device or password manager.', true);
       return;
     }
     if (call === 'get' && name === 'NotSupportedError') {
-      showError('This browser cannot use this passkey. Try another browser on the device you registered.');
+      say('This browser cannot use this passkey. Try another browser on the device you registered.', true);
       return;
     }
-    var prefix = call === 'get' ? 'Nothing was signed: ' : 'No passkey was made: ';
-    showError(prefix + (own(FAILED[call], name) ? FAILED[call][name] : FAILED_OTHERWISE[call]));
+    var prefix = call === 'get' ? 'Nothing was signed. ' : 'No passkey was made. ';
+    var known = own(FAILED[call], name);
+    // The name is never the sentence; it follows as an aside, for whoever reports the problem.
+    var aside = !known && typeof name === 'string' && name !== '' && name !== 'Error' ? ' (' + name + ')' : '';
+    say(prefix + (known ? FAILED[call][name] : FAILED_OTHERWISE[call]), true, aside);
   }
   function refusedRecord(w) {
     var message = REFUSED[w.refused] || 'the record is not one this page can read';
@@ -2748,6 +3062,9 @@ ${PASSKEY_FAILURES_JS}
         req.proofRecords.some(function (t) { return typeof t !== 'string'; }))) {
       throw refusal('the link carries a field this page cannot show');
     }
+    if (own(req, 'order') && (typeof req.order !== 'string' || req.order.length < 1 || req.order.length > MAX_BODY)) {
+      throw refusal('the order the link carries is out of shape');
+    }
     if (own(req, 'aliases')) {
       if (!isObject(req.aliases) || Object.keys(req.aliases).length > 10) throw refusal('the console’s own words are out of shape');
       Object.keys(req.aliases).forEach(function (id) {
@@ -2759,12 +3076,12 @@ ${PASSKEY_FAILURES_JS}
   }
   function zRefusal() { return refusal('the compressed record in this link is not readable'); }
   function inflateCapped(bytes, cap) {
-    if (typeof DecompressionStream !== 'function' || typeof ReadableStream !== 'function') return Promise.reject(zRefusal());
+    if (typeof DecompressionStream !== 'function' || typeof ReadableStream !== 'function') return Promise.reject(refusal(OLD_BROWSER));
     var reader;
     try {
       reader = new ReadableStream({ start: function (c) { c.enqueue(bytes); c.close(); } })
         .pipeThrough(new DecompressionStream('deflate-raw')).getReader();
-    } catch (e) { return Promise.reject(zRefusal()); }
+    } catch (e) { return Promise.reject(refusal(OLD_BROWSER)); }
     var chunks = [];
     var total = 0;
     function step() {
@@ -3088,7 +3405,7 @@ ${PASSKEY_FAILURES_JS}
   function sealBlock(parent, label, s) {
     var box = el('div', 'seal');
     box.appendChild(el('p', 'seal-label', label));
-    box.appendChild(el('p', 'seal-words', s.words.join(' ')));
+    if (s.words.length > 0) box.appendChild(el('p', 'seal-words', s.words.join(' ')));
     var grid = el('div', 'sigil');
     s.sigil.forEach(function (row) {
       for (var i = 0; i < row.length; i++) {
@@ -3100,47 +3417,183 @@ ${PASSKEY_FAILURES_JS}
     box.appendChild(grid);
     parent.appendChild(box);
   }
+  // A value as text. A hash is drawn as two halves of 32, one above the other; its text is the hash and nothing else.
+  function valueCell(value, cls) {
+    if (!HEX64.test(value)) return el('dd', cls, value);
+    var cell = el('dd', cls);
+    var pair = el('span', 'hash-pair');
+    pair.appendChild(el('span', null, value.slice(0, 32)));
+    pair.appendChild(el('span', null, value.slice(32)));
+    cell.appendChild(pair);
+    return cell;
+  }
+  // Names from an attacker's reach are signed inside ‹ ›. The reading layer draws each as a chip and keeps the marks in
+  // the text, for a copy and for a screen reader; the words signed are drawn as they are.
+  function quotedText(parent, text) {
+    var at = 0;
+    text.replace(/‹([^›]+)›/g, function (whole, inner, start) {
+      if (start > at) parent.appendChild(el('span', null, text.slice(at, start)));
+      var chip = el('span', 'nm');
+      chip.appendChild(el('span', 'nm-q', '‹'));
+      chip.appendChild(el('span', null, inner));
+      chip.appendChild(el('span', 'nm-q', '›'));
+      parent.appendChild(chip);
+      at = start + whole.length;
+      return whole;
+    });
+    if (at === 0) parent.textContent = text;
+    else if (at < text.length) parent.appendChild(el('span', null, text.slice(at)));
+    return parent;
+  }
   function rowsList(parent, rows, kind) {
     var dl = el('dl');
     rows.forEach(function (r) {
-      dl.appendChild(el('dt', null, kind === 'defend.order' && r.label === 'Starts' ? 'Earliest start' : r.label));
-      var value = el('dd', null, r.value);
+      dl.appendChild(el('dt', null, kind === 'defend.order' && r.label === 'Starts' ? 'Earliest start' : labelShown(r.label)));
+      var value = valueCell(r.value, r.label === EXACT_LABEL ? 'exact-value' : null);
       if (r.field !== undefined) value.setAttribute('data-signed-field', r.field);
       dl.appendChild(value);
     });
     parent.appendChild(dl);
   }
-  var sealsHost = null;
+  // The rows a person does not read a change by: formats, counters, and hashes of things the page shows or checks some
+  // other way. They are drawn, every one, inside "Show the exact record". Each label is matched whole, and each hash is
+  // listed by name, so a label this list does not name (a new field, or one that carries a name from the record) stays
+  // in front of the reader. A hash that alone says which release, code, principal, person or record is meant is never
+  // listed here, and neither is the exact value a change signs: its words may say less than it does.
+  var EXACT_LABEL = DATA.setting_words.words.exact_label;
+  var TECH_ROWS = [
+    /^(Record format|Record kind|Record nonce|Install generation|Authority epoch|Follows record|Anchored at record|Previous record|Based on run|Approver|Install)$/,
+    /^(Epoch root|Previous record|Anchor record|Policy before|Policy after|Run report|Recovery code|Case record seen) \(hash\)$/,
+    /^(Hardware roots|License keys|Never-quiet list|Defaults|Floors|Watchdog duties|Capabilities|Defend capabilities|Detection|Parameters|What the install service derived|Source changes|Deployment plans) \(hash\)$/,
+    /^(Trust-path files \(hashes\)|Removal stacks \(hash\)|Notice policy \(hash\)|Seed stack \(hash\))$/,
+    /^(Script|Permissions of the run's role|Stack the run creates|Statement) \(hash\)$/,
+    /^(Alert deployment release|Alert deployment plan|Prior alert deployment) \(hash\)$/,
+    /^(Invitation record hash|Enrolment record hash|Statement record hash|Record hash|Asset hash|Report hash|Finding fingerprint)$/,
+    /^(New a|First a|A)pprover's id$/,
+    /^(New passkey|Passkey [0-9]+): (id|algorithm|public key|model id \(as the key reports\))$/,
+    /^Channel [0-9]+: id$/,
+    /^[A-Z][A-Za-z'’(), -]* · (Size|Version size|Hold modes)$/
+  ];
+  var LEAD_ROWS = ['What it may do that it could not', 'What it detects differently', 'Reason', 'Starts', 'Ends'];
+  // A setting's hash is folded beside its value in clear. Where the value is not in the record, the hash is all there is
+  // to compare, so it stays in front.
+  var SETTING_HASH = /^(Setting [0-9]+: value(?: before| after)?) \(hash\)$/;
+  function isTechRow(r, i, rows) {
+    var setting = SETTING_HASH.exec(r.label);
+    if (setting === null) return TECH_ROWS.some(function (t) { return t.test(r.label); });
+    return rows.some(function (x) { return x.label === setting[1] && x.value !== 'Not shown' && x.value !== 'None'; });
+  }
+  function exactFold(rows, kind) {
+    var d = el('details', 'exact-record');
+    d.appendChild(el('summary', null, 'Show the exact record'));
+    if (rows.length > 0) rowsList(d, rows, kind);
+    return d;
+  }
+  // The rows in front of the reader, and the rest for the fold: each row lands in exactly one of the two.
+  function splitRows(rows, kind) {
+    // Why, then from when and until when, then the rest in the kernel's order. A release leads with what it changes,
+    // and every hash it names is compared in the fold.
+    var folds = function (r, i) { return isTechRow(r, i, rows) || (kind === 'release.adopt' && / \(hash\)$/.test(r.label)); };
+    var shown = rows.filter(function (r, i) { return !folds(r, i); });
+    var rest = shown.filter(function (r) { return LEAD_ROWS.indexOf(r.label) < 0; });
+    var lead = [];
+    LEAD_ROWS.forEach(function (label) { shown.forEach(function (r) { if (r.label === label) lead.push(r); }); });
+    return { shown: lead.concat(rest), folded: rows.filter(folds) };
+  }
+  // One setting reads better as the act it is than as its name and two values. The kernel's own sentence stays in the
+  // fold; every other record is headed by it.
+  function headlineOf(w) {
+    var c = w.kind === 'policy.change' ? w.body.change : null;
+    if (!isObject(c) || c.key !== 'scan.paused' || c.op !== 'set') return w.sentence;
+    if (c.value === null) return 'Resume scheduled scans.';
+    return isObject(c.value) && typeof c.value.until === 'string' ? 'Pause scheduled scans until ' + swWhen(c.value.until) + '.' : w.sentence;
+  }
+  // The six check words are in the bar beside the button, once. The fold holds the install's words and the sigil.
+  function sigilOnly(parent, label, s) {
+    sealBlock(parent, label, { words: [], sigil: s.sigil });
+  }
+  // The lines about a record. What the signed text settles comes first; the class, approvals, wait, license and key
+  // line the console worked out come after one label that says so.
+  function consequence(s, w) {
+    if (w.class_signed) s.appendChild(el('p', 'class-words', w.class_words));
+    if (w.blast_line !== null) s.appendChild(el('p', 'line blast', w.blast_line));
+    if (own(w, 'body') && w.fixed !== true) s.appendChild(el('p', 'claim-label', 'Worked out by your console, not signed'));
+    if (!w.class_signed) s.appendChild(el('p', 'class-words', w.class_words));
+    [['quorum', w.quorum_line], ['lock', w.lock_line], ['licence', w.license_line], ['key-class', w.key_class_line], ['census', w.census_line]].forEach(function (l) {
+      if (l[1] !== null) s.appendChild(el('p', 'line ' + l[0], l[1]));
+    });
+  }
+  // What a managed order does is its template's, so the page carries the release's own templates and reads the order by
+  // the digest it signs. Null for any other record. An order whose digest names none of them is refused before it is
+  // started, approved or let act; one that is only being ended or canceled is shown as an order this page cannot read.
+  function templateOf(kind, body) {
+    if (kind !== 'defend.order' || body.subtype !== 'managed' || !isObject(body.template)) return null;
+    var t = MANAGED_TEMPLATES.filter(function (x) { return x.sha256 === body.template.sha256; })[0];
+    return t !== undefined && t.id === body.template.id && t.version === body.template.version ? t : false;
+  }
+  // How to go back, under the sentence and not part of it. A kind that is not here says nothing.
+  var UNDO_LINES = {
+    'defend.enable': 'To undo: turn Defend off in Settings with a new signature.',
+    'defend.disable': 'To turn it back on, an approver signs again.',
+    'defend.settings': 'To undo: sign another change with the old values. Compare with the current limits in Settings before you sign.'
+  };
+  function templateDoes(parent, t) {
+    if (t === null) return;
+    var s = el('section', 'template-does');
+    s.appendChild(el('h3', null, 'What this order does on its own'));
+    if (t === false) s.appendChild(el('p', 'template-unknown', 'This page cannot say: the order names a template this release does not ship.'));
+    else {
+      s.appendChild(el('p', 'template-sentence', t.sentence));
+      var ul = el('ul', 'template-actions');
+      t.actions.forEach(function (a) { ul.appendChild(el('li', null, a.name + ': ' + a.does)); });
+      s.appendChild(ul);
+    }
+    parent.appendChild(s);
+  }
+  // Draws the record and returns its fold, so the page can add the exact text to it.
   function render(w, req) {
-    var seals = el('section', 'seals');
-    // A genesis founds the install: there is no install seal yet, only this record's own.
-    if (w.kind !== 'genesis') sealBlock(seals, 'Install check words', w.install_seal);
-    sealBlock(seals, 'Check words for this record', w.decision_seal);
-    root.appendChild(seals);
-    sealsHost = seals;
     var s = el('section', 'decision warrant');
-    s.appendChild(el('h2', null, w.sentence));
+    var headline = headlineOf(w);
+    s.appendChild(el('h2', null, headline));
+    var order = own(w, 'order') && w.order !== null ? w.order.body : w.body;
     if (w.kind === 'defend.order' || w.kind === 'defend.order_review') {
-      var managed = w.kind === 'defend.order_review' || w.body.subtype === 'managed';
+      var managed = order.subtype === 'managed' || order === w.body && w.kind === 'defend.order_review';
       s.appendChild(el('p', 'flash warn', managed ? DEFEND.managed_recovery : DEFEND.standing_recovery));
     }
-    s.appendChild(el('p', 'class-words', w.class_words));
+    if (ORDER_KINDS.indexOf(w.kind) >= 0 && order === w.body) {
+      s.appendChild(el('p', 'flash warn order-missing', 'Your console did not send the order itself, so this page cannot show what ' + (w.kind === 'defend.order_end' ? 'stops' : 'would act without asking') + '. Before you sign, open record ' + w.body.ref.seq + ' in the console’s Ledger and compare its record hash with the one below.'));
+    }
+    if (own(UNDO_LINES, w.kind)) s.appendChild(el('p', 'line undo-line', UNDO_LINES[w.kind]));
+    templateDoes(s, templateOf(w.kind, w.body));
     if (w.kind === 'policy.change' && isObject(w.body.change) && w.body.change.key === 'agents.model_target') {
       showModelChoice(s, w.body.change.value);
     } else if (w.kind === 'policy.change' && isObject(w.body.change) &&
         ['agents.models', 'agents.allow_global_profile'].includes(w.body.change.key)) {
       s.appendChild(el('p', 'line', 'This legacy setting grants no installed model access. Use signed investigation lanes in Settings.'));
     }
-    rowsList(s, w.rows, w.kind);
-    [['quorum', w.quorum_line], ['lock', w.lock_line], ['blast', w.blast_line], ['licence', w.license_line], ['key-class', w.key_class_line], ['census', w.census_line]].forEach(function (l) {
-      if (l[1] !== null) s.appendChild(el('p', 'line ' + l[0], l[1]));
-    });
+    var rows = splitRows(w.rows, w.kind);
+    consequence(s, w);
+    rowsList(s, rows.shown, w.kind);
+    var fold = exactFold([], w.kind);
+    if (headline !== w.sentence) fold.appendChild(el('p', 'line kernel-sentence', w.sentence));
+    if (rows.folded.length > 0) rowsList(fold, rows.folded, w.kind);
+    var seals = el('section', 'seals');
+    // A genesis founds the install: there is no install seal yet, only this record's own.
+    if (w.kind !== 'genesis') sealBlock(seals, 'Install check words', w.install_seal);
+    sigilOnly(seals, 'Visual check for this record', w.decision_seal);
+    fold.appendChild(seals);
+    s.appendChild(fold);
     root.appendChild(s);
-    if (w.approving !== null) {
+    drawn = true;
+    var about = own(w, 'order') && w.order !== null ? w.order : w.approving;
+    if (about !== null) {
       var a = el('section', 'decision approving');
-      a.appendChild(el('h2', null, w.approving.heading));
-      a.appendChild(el('p', 'sentence', w.approving.sentence));
-      rowsList(a, w.approving.rows, w.approving.kind);
+      a.appendChild(el('h2', null, about.heading));
+      a.appendChild(el('p', 'sentence', about.sentence));
+      templateDoes(a, own(about, 'body') ? templateOf(about.kind, about.body) : null);
+      var refRows = splitRows(about.rows, about.kind);
+      rowsList(a, refRows.shown, about.kind);
+      if (refRows.folded.length > 0) a.appendChild(exactFold(refRows.folded, about.kind));
       root.appendChild(a);
     }
     if (own(req, 'context')) {
@@ -3149,6 +3602,7 @@ ${PASSKEY_FAILURES_JS}
       c.appendChild(el('p', 'context-text', req.context));
       root.appendChild(c);
     }
+    return fold;
   }
   // The first signature, laid out so a person sees what they sign before the detail. Presentation only: every kernel
   // row is drawn once, with its own label and value, either in the glance block or under one disclosure. ROW_GROUP is
@@ -3162,7 +3616,7 @@ ${PASSKEY_FAILURES_JS}
     ['This record', /^(Note|Drafted|Sign before|Approver|Install|Account|Follows record|Anchored at record|Record format|Record kind|Install generation|Authority epoch|Epoch root \(hash\)|Record nonce|Previous record(?: \(hash\))?|Anchor record \(hash\))$/]
   ];
   var OTHER_ROWS = 'Other rows';
-  var GLANCE_ROWS = ['First approver\'s name', 'Licence', 'Release', 'Release sequence', 'Release (hash)', 'Kernel (hash)', 'Ledger rules in force', 'Defend, turned on now'];
+  var GLANCE_ROWS = ['First approver\'s name', 'License', 'Release', 'Release sequence', 'Release (hash)', 'Kernel (hash)', 'Ledger rules in force', 'Defend, turned on now'];
   var GLANCE_HASH = ['Release (hash)', 'Kernel (hash)'];
   var SETTING_ROW = /^Setting ([0-9]+): (stack|name|value|value \(hash\))$/;
   function groupOf(label) {
@@ -3170,10 +3624,12 @@ ${PASSKEY_FAILURES_JS}
     return OTHER_ROWS;
   }
   function isBlankValue(v) { return v === 'Empty' || v === 'Not shown'; }
+  // A kernel label this page words otherwise. Rows are matched by the kernel's label; only what is drawn changes.
+  function labelShown(label) { return label === 'Co-founder invited' ? 'Second approver invited' : label; }
   function rowPair(dl, r, cls) {
-    dl.appendChild(el('dt', cls || null, r.label));
+    dl.appendChild(el('dt', cls || null, labelShown(r.label)));
     var c = [cls, isBlankValue(r.value) ? 'muted-value' : null].filter(function (x) { return x; }).join(' ');
-    var value = el('dd', c === '' ? null : c, r.value);
+    var value = valueCell(r.value, c === '' ? null : c);
     if (r.field !== undefined) value.setAttribute('data-signed-field', r.field);
     dl.appendChild(value);
   }
@@ -3225,7 +3681,7 @@ ${PASSKEY_FAILURES_JS}
           if (!own(s, k)) return;
           var cell = el('div');
           cell.appendChild(el('dt', null, s[k].label));
-          var value = el('dd', isBlankValue(s[k].value) ? 'muted-value' : null, s[k].value);
+          var value = valueCell(s[k].value, isBlankValue(s[k].value) ? 'muted-value' : null);
           if (s[k].field !== undefined) value.setAttribute('data-signed-field', s[k].field);
           cell.appendChild(value);
           dl.appendChild(cell);
@@ -3237,23 +3693,32 @@ ${PASSKEY_FAILURES_JS}
     if (gaps.length > 0) plainRows(g, gaps);
     parent.appendChild(g);
   }
-  // The sigil as one picture: a single path for the lit cells over the paper, so the page counts one element for it.
+  // The sigil as one picture: a path of the lit cells and one of the unlit, so the page counts two elements for it.
   function sigilSvg(sigil) {
     var NS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'sigil-svg');
-    svg.setAttribute('viewBox', '0 0 8 8');
+    svg.setAttribute('viewBox', '0 0 88 88');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Check sigil');
-    svg.setAttribute('shape-rendering', 'crispEdges');
-    var d = '';
-    sigil.forEach(function (row, y) {
-      for (var x = 0; x < row.length; x++) if (row.charAt(x) === 'E') d += 'M' + x + ' ' + y + 'h1v1h-1z';
-    });
+    svg.setAttribute('aria-label', 'Visual check');
     svg.setAttribute('data-sigil', sigil.join('/'));
-    var path = document.createElementNS(NS, 'path');
-    path.setAttribute('d', d);
-    svg.appendChild(path);
+    // A 7-unit cell with rounded corners at a pitch of 10, so the picture reads as dots and not as pixels.
+    function cells(lit) {
+      var d = '';
+      sigil.forEach(function (row, y) {
+        for (var x = 0; x < row.length; x++) {
+          if ((row.charAt(x) === 'E') !== lit) continue;
+          d += 'M' + (5.5 + x * 10) + ' ' + (4 + y * 10) + 'h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z';
+        }
+      });
+      return d;
+    }
+    [true, false].forEach(function (lit) {
+      var path = document.createElementNS(NS, 'path');
+      if (!lit) path.setAttribute('class', 'sigil-off');
+      path.setAttribute('d', cells(lit));
+      svg.appendChild(path);
+    });
     return svg;
   }
   function sealChips(parent, label, s) {
@@ -3265,32 +3730,80 @@ ${PASSKEY_FAILURES_JS}
     box.appendChild(sigilSvg(s.sigil));
     parent.appendChild(box);
   }
-  // The first signature has no separate review: its choices stay visible even if a value is long.
+  // The first signature has no separate review, so what setup chose is said in words at the top. The words name every
+  // setting that changes; the exact values are the kernel's own rows, under the fold the last line points to.
+  var SETUP_VALUES = 5;
+  var SETUP_CHARS = 160;
+  function clipped(t) { return codePoints(t) <= SETUP_CHARS ? t : Array.from(t).slice(0, SETUP_CHARS).join('') + '…'; }
+  function settingLine(c) {
+    var head = settingHeadline(c.key);
+    if (c.op === 'unset') return head + (typeof c.subject === 'string' ? ' (' + c.subject + ')' : '') + ': back to the default';
+    if (c.op === 'add') return head + ': add ' + settingItemText(c.key, c.value, false);
+    if (c.op === 'remove') return head + ': remove ' + settingItemText(c.key, c.value, false);
+    var v = c.value;
+    if (typeof c.subject === 'string') {
+      v = {};
+      Object.defineProperty(v, c.subject, { value: c.value, enumerable: true, writable: true, configurable: true });
+    }
+    return head + ': ' + settingValueText(c.key, v, false);
+  }
+  function policyLines(changes) {
+    if (changes.length === 0) return ['The defaults'];
+    var lines = changes.slice(0, SETUP_VALUES).map(function (c) { return clipped(settingLine(c)); });
+    var rest = changes.slice(SETUP_VALUES).map(function (c) { return settingHeadline(c.key); })
+      .filter(function (h, i, all) { return all.indexOf(h) === i; });
+    if (rest.length > 0) lines.push('Also changed: ' + swList(rest, '', true));
+    return lines;
+  }
+  function defendLines(d) {
+    var kinds = DATA.kinds['defend.enable'].fields.filter(function (f) { return f.path === 'classes[]'; })[0].words;
+    var lines = [
+      'Kinds of action: ' + swList(d.classes.map(function (c) { return kinds[c]; }), '', true),
+      (d.scope.accounts.length === 1 ? 'Account: ' : 'Accounts: ') + swList(d.scope.accounts, '', false)
+    ];
+    if (d.scope.clusters.length > 0) lines.push((d.scope.clusters.length === 1 ? 'Cluster: ' : 'Clusters: ') +
+      swList(d.scope.clusters.map(function (c) { return c.slice(c.indexOf('/') + 1); }), '', false));
+    var org = d.hold.filter(function (h) { return h.mode === 'organisation'; }).length;
+    if (org > 0) lines.push('Held by organization policy: ' + swPlural(org, 'account', 'accounts'));
+    var set = DATA.kinds['defend.settings'].fields.filter(function (f) { return own(d.settings, f.path); }).map(function (f) {
+      var v = d.settings[f.path];
+      return f.label + (Array.isArray(v) ? ' (' + v.length + ')' : '');
+    });
+    if (set.length > 0) lines.push('Also set: ' + swList(set, '', true));
+    return lines.map(clipped);
+  }
+  var SETUP_WORDS = {
+    'Settings chosen at setup': function (body) { return policyLines(body.policy); },
+    'Defend, turned on now': function (body) { return defendLines(body.defend); }
+  };
+  function setupSummary(dl, label, body, last) {
+    dl.appendChild(el('dt', null, label));
+    var cell = el('dd', 'setup-summary');
+    var list = el('ul');
+    SETUP_WORDS[label](body).forEach(function (line) { list.appendChild(el('li', null, line)); });
+    cell.appendChild(list);
+    if (last) cell.appendChild(el('p', 'muted', 'Exact values are below, under “' + groupOf(label) + '”.'));
+    dl.appendChild(cell);
+  }
   var GLANCE_MAX = 240;
   function inGlance(r, kind) {
-    if (kind === 'genesis' && ['Co-founder invited', 'Settings chosen at setup', 'Defend, turned on now'].indexOf(r.label) >= 0) return true;
+    if (kind === 'genesis' && own(SETUP_WORDS, r.label)) return false;
+    if (kind === 'genesis' && r.label === 'Co-founder invited') return true;
     return GLANCE_ROWS.indexOf(r.label) >= 0 && r.value.length <= GLANCE_MAX;
   }
   function renderEnrol(w, req, paired) {
     var grouped = w.kind === 'genesis' || w.kind === 'regenesis';
-    if (!grouped) {
-      render(w, req);
-      return;
-    }
+    if (!grouped) return render(w, req);
     if (!paired) {
       var seals = el('section', 'seals enrol-seals');
       // A genesis founds the install: there is no install seal yet. A regenesis answers to the install it replaces.
       if (w.kind !== 'genesis') sealChips(seals, 'Install check words', w.install_seal);
       sealChips(seals, w.kind === 'genesis' ? WORDS.draft : 'Check words for this record', w.decision_seal);
       root.appendChild(seals);
-      sealsHost = seals;
     }
     var s = el('section', 'decision warrant enrol');
     s.appendChild(el('h2', null, w.sentence));
-    s.appendChild(el('p', 'class-words', w.class_words));
-    if (w.kind === 'genesis' && !w.body.model && !(Array.isArray(w.body.policy) && w.body.policy.some(function (change) { return change.key === 'agents.model_target'; })))
-      s.appendChild(el('p', 'line', MODEL_CHOICE));
-    if (w.kind === 'genesis'  && Array.isArray(w.body.policy)) w.body.policy.forEach(function (change) {
+    if (w.kind === 'genesis' && Array.isArray(w.body.policy)) w.body.policy.forEach(function (change) {
       if (change.key === 'agents.model_target') showModelChoice(s, change.value);
     });
     var glance = [];
@@ -3307,13 +3820,13 @@ ${PASSKEY_FAILURES_JS}
     glance.forEach(function (r) {
       rowPair(dl, r, GLANCE_HASH.indexOf(r.label) >= 0 ? 'hash' : null);
     });
+    var chosen = w.kind === 'genesis' ? w.rows.filter(function (r) { return own(SETUP_WORDS, r.label); }) : [];
+    chosen.forEach(function (r, i) { setupSummary(dl, r.label, w.body, i === chosen.length - 1); });
     s.appendChild(dl);
     if (w.kind === 'genesis' && !w.rows.some(function (r) { return r.label === 'Defend, turned on now'; })) {
       s.appendChild(el('p', 'glance-off', 'Defend is not turned on in this record.'));
     }
-    [['quorum', w.quorum_line], ['lock', w.lock_line], ['blast', w.blast_line], ['licence', w.license_line], ['key-class', w.key_class_line], ['census', w.census_line]].forEach(function (l) {
-      if (l[1] !== null) s.appendChild(el('p', 'line ' + l[0], l[1]));
-    });
+    consequence(s, w);
     ROW_GROUP.map(function (g) { return g[0]; }).concat([OTHER_ROWS]).forEach(function (name) {
       if (!own(parts, name)) return;
       if (name === 'Install settings') { settingsGroup(s, parts[name]); return; }
@@ -3323,6 +3836,7 @@ ${PASSKEY_FAILURES_JS}
       s.appendChild(d);
     });
     root.appendChild(s);
+    drawn = true;
     if (w.approving !== null) {
       var a = el('section', 'decision approving');
       a.appendChild(el('h2', null, w.approving.heading));
@@ -3336,6 +3850,7 @@ ${PASSKEY_FAILURES_JS}
       c.appendChild(el('p', 'context-text', req.context));
       root.appendChild(c);
     }
+    return null;
   }
   function sigOf(credential) {
     return {
@@ -3380,12 +3895,21 @@ ${PASSKEY_FAILURES_JS}
     var orders = (kind === 'defend.order' || kind === 'defend.order_end') && req.return === '/defend/orders/decide';
     if (own(req, 'return') && !orders && req.return !== '/authority/' + kind + '/decide') throw refusal('the link names a console page for another kind of record');
   }
-  function status(text) {
-    var p = el('p', 'status', text);
+  // The line under the button: what the page waits for, then what signed. It is drawn empty with the page, because a
+  // screen reader reads what changes in a line it already knows.
+  function statusLine() {
+    var p = el('p', 'status', '');
     p.setAttribute('role', 'status');
     root.appendChild(p);
-    return p;
+    return function (text, failed, aside) {
+      p.setAttribute('role', failed ? 'alert' : 'status');
+      p.className = failed ? 'flash error' : 'status';
+      p.textContent = text;
+      if (aside) p.appendChild(el('span', 'muted', aside));
+      if (text !== '' && typeof p.scrollIntoView === 'function') p.scrollIntoView({ block: 'nearest' });
+    };
   }
+  var WAITING = 'Waiting for your passkey…';
 
   // ---- Defend's own bodies: a confirmation and a cancel. They are not authority records:
   // each is signed over its own domain tag, so a Defend signature never verifies as an authority record, nor the
@@ -3462,6 +3986,7 @@ ${PASSKEY_FAILURES_JS}
       return {
         kind: b.kind, heading: '', sentence: sentence, rows: rows, approving: null, body: b,
         body_sha256: digest, install_seal: seal(facts.install_sha256), decision_seal: seal(digest),
+        fixed: true, class_signed: true,
         class_words: mode === 'confirm' ? 'This confirms one Defend act, as its second reading. Sign only if these four words came from the Warden email that describes the act you meant; if you did not just sign an act, sign nothing.' : DATA.class_words.restraint,
         quorum_line: 'Approvals needed: 1, yours.',
         lock_line: DATA.lines.at_once,
@@ -3704,7 +4229,7 @@ ${DEFEND_TARGET_JS}
         rows.push({ label: 'How it is undone', value: DEFEND.inverse[it.binding.inverse_rule] });
         it.info.inverse_preview.forEach(function (s, i) { rows.push({ label: 'Undo step ' + (i + 1) + ', as of ' + dateTime(p.at), value: stepWords(s, i + 1) }); });
         rows.push({ label: 'Recorded before the act, as of ' + dateTime(p.at), value: asciiJson(it.info.prior) });
-        rows.push({ label: 'Class inputs (hash)', value: it.binding.class_inputs_sha256 });
+        rows.push({ label: 'Classification inputs (SHA-256)', value: it.binding.class_inputs_sha256 });
         return {
           heading: 'Item ' + (n + 1) + ' of ' + p.items.length + ': ' + shownWords(DEFEND.action[it.action].name),
           does: shownWords(DEFEND.action[it.action].does),
@@ -3722,7 +4247,7 @@ ${DEFEND_TARGET_JS}
             { label: 'Finding', value: ev.finding_id },
             { label: 'Rule', value: ev.rule_id },
             { label: 'Run', value: ev.run_id },
-            { label: 'Read from', value: ev.checkpoint === 'rules' ? 'the run’s rules checkpoint' : 'the run’s manifest' },
+            { label: 'Read from', value: ev.checkpoint === 'rules' ? 'Rules snapshot' : 'Scan record' },
             { label: 'Chain (hash)', value: ev.chain_hash },
             { label: 'Fingerprint', value: ev.fingerprint },
             { label: 'Subjects', value: ev.subjects.join(' ') },
@@ -3778,11 +4303,26 @@ ${DEFEND_TARGET_JS}
     if (part !== '') p.appendChild(el('span', null, part));
     parent.appendChild(p);
   }
+  // Whether somebody can still administer the account once these actions run. The record does not say, so neither does
+  // this line; a key's line says only what the key itself takes away. Every other action draws nothing.
+  function actAdmin(parent, items) {
+    var accounts = [];
+    items.forEach(function (it) {
+      var id = String(it.target.account);
+      if (DEFEND.stops_identity.indexOf(it.action) >= 0 && accounts.indexOf(id) < 0) accounts.push(id);
+    });
+    if (accounts.length > 0) {
+      parent.appendChild(el('p', 'line admin not_confirmed', DEFEND.admin_action.split('{accounts}').join('account ' + accounts.join(' and '))));
+    } else if (items.some(function (it) { return it.action === 'aws.iam.access_key.deactivate'; })) {
+      parent.appendChild(el('p', 'line admin', DEFEND.admin_action_key));
+    }
+  }
   function renderAct(w, req) {
+    drawn = true;
     var head = el('section', 'defend-act');
     head.appendChild(el('h2', null, 'Runtime defense: this changes your environment'));
-    if (w.body.intent !== 'revert' && !w.body.drill) head.appendChild(el('p', 'flash warn', DEFEND.recovery_warning));
     w.lead.forEach(function (l) { head.appendChild(el('p', 'line lead', l)); });
+    if (w.body.intent !== 'revert' && !w.body.drill) actAdmin(head, w.body.plan.items);
     head.appendChild(el('p', 'line needs', w.needs));
     root.appendChild(head);
     w.items.forEach(function (it) {
@@ -3802,13 +4342,16 @@ ${DEFEND_TARGET_JS}
     root.appendChild(r);
     var t = el('section', 'decision defend-terms');
     t.appendChild(el('h2', null, 'The terms you sign'));
-    rowsList(t, w.terms);
+    var terms = splitRows(w.terms);
+    rowsList(t, terms.shown);
     if (w.key_class_line !== null) t.appendChild(el('p', 'line key-class', w.key_class_line));
-    root.appendChild(t);
+    var fold = exactFold(terms.folded, w.kind);
     var seals = el('section', 'seals');
-    sealBlock(seals, 'Check words for this act', w.decision_seal);
     sealBlock(seals, 'Install check words', w.install_seal);
-    root.appendChild(seals);
+    sigilOnly(seals, 'Visual check for this act', w.decision_seal);
+    fold.appendChild(seals);
+    t.appendChild(fold);
+    root.appendChild(t);
     if (w.title !== null || own(req, 'context')) {
       var c = el('section', 'context muted');
       c.appendChild(el('p', 'context-label', 'As the console describes it'));
@@ -4037,7 +4580,7 @@ __PLAN_WORDS_JS__
       return {
         plan: true, kind: 'defend.plan', body: b, body_sha256: digest, words: words, linked: linked, blocks: planBlocksOf(b, aliases),
         needs: held > 0
-          ? 'One signature runs the now steps at once. The held steps wait for another approver’s signature, or your confirmation by mail and the hold; they can be canceled until they run.'
+          ? 'The waiting steps need another approver’s signature, or your confirmation by mail and a waiting period. You can cancel them until they run.'
           : 'One signature covers the whole plan.',
         terms: [
           { label: 'Class', value: b['class'] === 'critical' ? 'Critical' : 'Standard' },
@@ -4060,16 +4603,32 @@ __PLAN_WORDS_JS__
     }
   }
   var planSealHost = null;
-  // One heading, the steps as blocks, then the exact record behind one disclosure. The typed gate and the button sit in
-  // the sticky bar warrantPage adds, so they are on screen wherever the reader is; the six check words are not on the
-  // page until the first two are typed.
+  // A principal whose name is easy to mistake for another's: both full names, one above the other in one face, so a
+  // changed letter shows as a break between two aligned lines.
+  function lookAlike(step, note) {
+    var box = el('div', 'look-alike');
+    box.setAttribute('role', 'note');
+    box.appendChild(el('p', 'look-head', 'Check this name: another principal looks almost the same'));
+    [['This step acts on', step.target.arn], ['It looks like', step.facts.look_alike_of]].forEach(function (x) {
+      box.appendChild(el('p', 'look-label', x[0]));
+      box.appendChild(el('p', 'look-name', lastSeg(x[1])));
+      box.appendChild(el('p', 'look-arn', x[1]));
+    });
+    box.appendChild(quotedText(el('p', 'note look-note'), note));
+    return box;
+  }
+  // One heading, the card, the steps as blocks, then the exact record behind one disclosure. The typed gate and the button sit in
+  // the bar warrantPage adds after them, so a person reaches it having passed every step; the six check words are not on
+  // the page until the first two are typed.
   function renderPlan(w) {
+    drawn = true;
     var title = document.getElementById('signer-title');
     if (title) title.textContent = 'Sign the response';
     var head = el('section', 'defend-act defend-plan');
-    if (!w.body.drill) head.appendChild(el('p', 'flash warn', DEFEND.recovery_warning));
+    // What breaks if this is signed comes first. A test run changes nothing, so it has only the line that counts steps.
+    if (w.body.drill) head.appendChild(el('p', 'line counts', w.blocks.counts));
+    else head.appendChild(decisionCard(w.blocks.decision, quotedText));
     head.appendChild(el('p', 'line needs', w.needs));
-    head.appendChild(el('p', 'line counts', w.blocks.counts));
     // the server read the verifier's heartbeat; over two minutes old (or unread) it says so, as text.
     var heartbeat = root.getAttribute('data-defend-heartbeat') || '';
     if (heartbeat !== '') head.appendChild(el('p', 'flash warn line heartbeat', heartbeat));
@@ -4077,7 +4636,7 @@ __PLAN_WORDS_JS__
     if (w.blocks.named.length > 0) {
       head.appendChild(el('p', 'line aliases', 'Names from your console, not signed: ' + w.blocks.named.map(function (n) { return n.name + ' (' + n.id + ')'; }).join(', ') + '. The 12-digit ids are what you sign.'));
     }
-    if (w.linked.length > 0) head.appendChild(el('p', 'line linked', 'You add actors linked by behavior, not by lineage: ' + w.linked.join(', ') + '. Their steps are held.'));
+    if (w.linked.length > 0) head.appendChild(quotedText(el('p', 'line linked'), 'You add actors linked by behavior, not by lineage: ' + w.linked.join(', ') + '. Their steps are held.'));
     root.appendChild(head);
     var steps = el('section', 'plan-blocks');
     steps.setAttribute('data-tour', 'plan');
@@ -4089,33 +4648,33 @@ __PLAN_WORDS_JS__
       var head1 = el('p', 'step-head');
       head1.appendChild(el('b', 'verb', b.verb));
       if (b.secure) head1.appendChild(el('span', 'tag', 'closes the way in'));
-      if (b.held) head1.appendChild(el('span', 'tag', 'waits for a second approver'));
+      if (b.held) head1.appendChild(el('span', 'tag', 'waits for one more check'));
       if (b.critical) head1.appendChild(el('span', 'tag tag-critical', 'critical'));
       body.appendChild(head1);
-      body.appendChild(el('p', 'step-target', b.target));
-      body.appendChild(el('p', 'note does', b.does));
-      b.notes.forEach(function (n) { body.appendChild(el('p', 'note', n)); });
-      body.appendChild(el('p', 'note undo', 'For ' + b.box + '. Undo: ' + b.undo));
+      body.appendChild(quotedText(el('p', 'step-target'), b.target));
+      stepCost(body, b, quotedText);
+      var step = w.body.steps.filter(function (x) { return x.n === b.n; })[0];
+      b.notes.forEach(function (n) {
+        if (step !== undefined && own(step.facts, 'look_alike_of') && n.indexOf('Its name looks like ') === 0) body.appendChild(lookAlike(step, n));
+        else body.appendChild(quotedText(el('p', 'note'), n));
+      });
+      body.appendChild(stepHow(b));
       li.appendChild(body);
       ol.appendChild(li);
     });
     steps.appendChild(ol);
-    if (w.blocks.follow !== null) steps.appendChild(el('p', 'line follow', w.blocks.follow + (w.blocks.follow_from === null ? '' : ' ' + w.blocks.follow_from)));
+    if (w.blocks.follow !== null) steps.appendChild(quotedText(el('p', 'line follow'), w.blocks.follow + (w.blocks.follow_from === null ? '' : ' ' + w.blocks.follow_from)));
     if (w.blocks.tasks.length > 0) {
       var tasks = el('div', 'sign-tail');
       tasks.appendChild(el('p', 'tasks-head', 'You do these yourself'));
       var ul = el('ul', null);
-      w.blocks.tasks.forEach(function (t) { ul.appendChild(el('li', null, t)); });
+      w.blocks.tasks.forEach(function (t) { ul.appendChild(quotedText(el('li'), t)); });
       tasks.appendChild(ul);
       steps.appendChild(tasks);
     }
     root.appendChild(steps);
-    var seals = el('section', 'seals');
-    sealBlock(seals, 'Install check words', w.install_seal);
-    root.appendChild(seals);
-    // The exact record: the words you sign, line for line, the terms and the plan's own sigil.
-    var exact = el('details', 'exact-record');
-    exact.appendChild(el('summary', null, 'Show the exact record'));
+    // The exact record: the words you sign, line for line, the terms, the install's check words and the plan's own sigil.
+    var exact = exactFold([], w.kind);
     var s = el('section', 'decision plan-words');
     w.words.forEach(function (l) {
       var cls = /^\([0-9]{1,2}\) /.test(l) ? (l.indexOf('Linked by behaviour') >= 0 ? 'plan-line sub linked' : 'plan-line sub') : (/:$/.test(l) ? 'plan-line tranche' : 'plan-line');
@@ -4128,12 +4687,15 @@ __PLAN_WORDS_JS__
     if (w.key_class_line !== null) t.appendChild(el('p', 'line key-class', w.key_class_line));
     exact.appendChild(t);
     // The plan's own seal is not drawn here: it appears with the six words once the first two typed match (signBar).
+    var seals = el('section', 'seals');
+    sealBlock(seals, 'Install check words', w.install_seal);
+    exact.appendChild(seals);
     planSealHost = el('section', 'seals');
     exact.appendChild(planSealHost);
     root.appendChild(exact);
   }
 
-  // The bar at the foot of the screen: the one button that signs, and for a response plan the gate in front of it. The
+  // The bar at the foot of the page: the one button that signs, and for a response plan the gate in front of it. The
   // plan's id and its six check words are NOT drawn until the person has typed the first two as their console shows
   // them, so the page itself offers nothing to copy: a person who never looked at the console cannot pass. Once the two
   // typed match this page's own plan, all six words and the plan id appear so the other four can be compared with the
@@ -4148,7 +4710,8 @@ __PLAN_WORDS_JS__
     var words = el('div', 'sign-bar-words');
     bar.appendChild(words);
     var button = el('button', 'primary', 'Sign with your passkey');
-    var ready = function () { return true; };
+    // busy from the click until the attempt fails: while the passkey prompt is open nothing turns Sign back on.
+    var gate = { button: button, ready: function () { return true; }, busy: false, input: null };
     if (!gated) {
       words.appendChild(el('p', 'sign-bar-label', 'Check words: the console shows the same six'));
       var chips = el('ol', 'check-words');
@@ -4159,7 +4722,7 @@ __PLAN_WORDS_JS__
       var field = el('div', 'sign-gate');
       var label = el('label', null, 'Type the first two words shown on your console.');
       label.setAttribute('for', 'sign-gate-input');
-      var input = el('input', null);
+      var input = gate.input = el('input', null);
       input.id = 'sign-gate-input';
       input.type = 'text';
       input.setAttribute('autocomplete', 'off');
@@ -4177,7 +4740,7 @@ __PLAN_WORDS_JS__
       field.appendChild(error);
       bar.appendChild(field);
       var typed = function () { return input.value.trim().toLowerCase().split(/\s+/).join(' '); };
-      ready = function () { return typed() === want; };
+      gate.ready = function () { return typed() === want; };
       button.disabled = true;
       // The six words and the plan id exist in the page only while the two typed match: they are built here, on the
       // match, and taken out again when it stops.
@@ -4196,22 +4759,22 @@ __PLAN_WORDS_JS__
         var six = el('ol', 'check-words');
         w.decision_seal.words.forEach(function (x) { six.appendChild(el('li', null, x)); });
         words.appendChild(six);
-        if (planSealHost !== null) sealBlock(planSealHost, 'Check words for this plan', w.decision_seal);
+        if (planSealHost !== null) sigilOnly(planSealHost, 'Visual check for this plan', w.decision_seal);
       };
       var judge = function () {
         // wrong once what is typed can no longer become the two words; empty or still on the way is not an error yet.
         var wrong = typed() !== '' && want.indexOf(typed()) !== 0;
         error.hidden = !wrong;
         input.setAttribute('aria-invalid', wrong ? 'true' : 'false');
-        reveal(ready());
-        button.disabled = !ready();
+        reveal(gate.ready());
+        button.disabled = gate.busy || !gate.ready();
       };
       ['input', 'change', 'keyup'].forEach(function (t) { input.addEventListener(t, judge); });
-      input.addEventListener('keydown', function (e) { if (e && e.key === 'Enter' && ready()) button.click(); });
+      input.addEventListener('keydown', function (e) { if (e && e.key === 'Enter' && gate.ready()) button.click(); });
     }
     bar.appendChild(button);
     root.appendChild(bar);
-    return { button: button, ready: ready };
+    return gate;
   }
 
   // The statement a seal or a publication signs by its hash, read by this page: refused unless its hash, computed
@@ -4275,11 +4838,69 @@ __PLAN_WORDS_JS__
     root.appendChild(s);
   }
 __STATEMENT_LINES_JS__
+  // A record dated ahead of now is refused. Nothing honest drafts one, and a signature over it, handed in after a later
+  // one, would read as a copy of the passkey.
+  function checkDated(body, mode) {
+    var defend = mode !== undefined && mode !== 'authority';
+    // A confirmation carries only its act's deadline, and no act outlives the longest span from its own date.
+    var dated = mode === 'confirm' ? utcMs(body.not_after) - DEFEND.max_span.critical * 1000 : utcMs(body.created);
+    if (dated > Date.now() + (defend ? DEFEND_AHEAD_MS : MAX_AHEAD_MS))
+      throw refusal('the record is dated in the future. Nothing was signed. Check this device’s clock; if it is right, go back to the console and draft the record again');
+  }
+  // The first moment a signature comes too late, as whoever takes it counts: the console's token (its second field) and
+  // a Defend record end on their second, and the ledger writer still takes an authority record with exactly its least
+  // time left. No allowance for this device's clock: past any of these the signature is refused.
+  function endOf(mode, body, req) {
+    var by = utcMs(mode === 'authority' ? body.sign_by : mode === 'plan' ? body.expires_at : body.not_after);
+    if (by === null) return 0;
+    if (mode === 'authority') by = by - SIGN_BY_LEFT_MS + 1;
+    return own(req, 'intent') ? Math.min(by, Number(req.intent.split('.')[1])) : by;
+  }
+  function showEnded(what) {
+    showError(endedWords(what));
+    if (CONSOLE_ORIGIN !== '') lede.appendChild(backToConsole());
+  }
+  // The order a review or an end acts on, read from the link by the hash this record signs, or null when the console
+  // sent none.
+  function orderShown(w, req) {
+    if (ORDER_KINDS.indexOf(w.kind) < 0) {
+      if (own(req, 'order')) throw refusal('the link carries a field this page cannot show');
+      return null;
+    }
+    if (!own(req, 'order')) return null;
+    if (DIGESTS[req.order] !== w.body.ref.body_sha256) throw refusal('the order the link carries is not the one this record names');
+    var read;
+    try { read = part(req.order, null, 1, false, null); } catch (e) { throw refusal(REFUSED.bad_ref_body); }
+    if (read.part.kind !== 'defend.order') throw refusal('the record this names is not a standing order');
+    return {
+      kind: read.part.kind, heading: w.kind === 'defend.order_end' ? 'The order this ends' : 'The order this lets act',
+      sentence: read.part.sentence, rows: read.part.rows, body: read.body
+    };
+  }
+  // An order may start, be approved or be let act only when this page can say what it does.
+  function checkTemplates(w) {
+    var starts = w.kind === 'defend.order' ? w : w.kind === 'approve' ? w.approving : w.kind === 'defend.order_review' ? w.order : null;
+    if (starts !== null && templateOf(starts.kind, starts.body) === false) throw refusal(REFUSED.unknown_template);
+  }
+  // Which of the passkeys the link names can sign this. A cancel never counts from the approver being removed, nor from
+  // a passkey the record revokes (kernel/locks.ts vetoCounts), so the page says so instead of taking the signature.
+  function credentialsFor(w, req) {
+    if (w.kind !== 'veto' || w.approving === null) return req.credentials;
+    var target = w.approving.body;
+    if (target.kind === 'keeper.remove' && target.keeper_id === w.body.actor)
+      throw refusal('it cancels your own removal, and a cancel by the approver being removed does not count. Nothing was signed. Ask another approver to cancel record ' + w.body.ref.seq + ' before it takes effect');
+    if (target.kind !== 'credential.revoke') return req.credentials;
+    var able = req.credentials.filter(function (c) { return c.id !== target.credential_id; });
+    if (able.length === 0)
+      throw refusal('it cancels the revoking of the one passkey this link names, and a cancel signed with that passkey does not count. Nothing was signed. Use another of your passkeys, or ask another approver to cancel record ' + w.body.ref.seq + ' before it takes effect');
+    return able;
+  }
   function warrantPage(req) {
     var mode = modeOf(req.body);
+    planLink = mode === 'plan';
     var ref = mode === 'authority' ? refBodyOf(req.body) : null;
     var prepared = mode === 'authority'
-      ? digestAll((ref === null ? [req.body] : [req.body, ref]).concat(beforeText(req.facts), own(req, 'statement') ? [req.statement] : [], req.proofRecords || [])).then(function () { return describe(req.body, req.facts, false); })
+      ? digestAll((ref === null ? [req.body] : [req.body, ref]).concat(beforeText(req.facts), own(req, 'statement') ? [req.statement] : [], req.proofRecords || [], own(req, 'order') ? [req.order] : [])).then(function () { return describe(req.body, req.facts, false); })
       : signedChallenge(mode, req.body).then(function (c) {
         if (mode === 'plan') return describePlan(req.body, req.facts, hex(c), own(req, 'aliases') ? req.aliases : null);
         return mode === 'act' ? describeAct(req.body, req.facts, hex(c)) : describeDefend(mode, req.body, req.facts, hex(c));
@@ -4290,55 +4911,78 @@ __STATEMENT_LINES_JS__
       else if (mode === 'plan') { if (own(req, 'return') && req.return !== '/defend/plans/' + w.body.plan_id + '/sign') throw refusal('the link names a console page for another kind of record'); }
       else if (own(req, 'return') && req.return !== RETURN_OF[mode]) throw refusal('the link names a console page for another kind of record');
       if (!own(req, 'credentials') || req.credentials.length === 0) throw refusal('the link names no passkey to sign with');
+      if (mode !== 'authority' && own(req, 'order')) throw refusal('the link carries a field this page cannot show');
       var shown = mode === 'authority' ? statementShown(w, req) : null;
+      var credentials = req.credentials;
+      checkDated(w.body, mode);
+      if (mode === 'authority') {
+        w.order = orderShown(w, req);
+        checkTemplates(w);
+        credentials = credentialsFor(w, req);
+      }
       if (mode === 'act') renderAct(w, req);
       else if (mode === 'plan') renderPlan(w);
-      else render(w, req);
-      if (shown !== null) renderStatement(shown);
       // the exact record under the words, in full on request: the text this page signs, byte for byte.
-      if (mode === 'authority') {
-        var exact = el('details', 'exact-record');
-        exact.appendChild(el('summary', null, 'Show the exact record'));
-        exact.appendChild(el('pre', 'exact-text', req.body));
-        root.appendChild(exact);
-      }
+      else render(w, req).appendChild(el('pre', 'exact-text', req.body));
+      if (shown !== null) renderStatement(shown);
       lede.textContent = 'Read this. If it is what you mean, sign with your passkey.';
       var gate = signBar(w, mode === 'plan');
       var button = gate.button;
       // v1.0 has no Witness: the warrant's witness_line (now the ledger line) is not shown here.
-      var said = null;
-      button.addEventListener('click', function () {
-        if (!gate.ready()) return;
-        if (!canUsePasskeys('get')) { showError('This browser cannot use passkeys. Try another browser or device.'); return; }
+      var say = statusLine();
+      wayBack(req, mode === 'plan' ? '/defend/plans/' + w.body.plan_id : null);
+      var asked = false;
+      var time = deadline(endOf(mode, w.body, req), function () {
+        gate.busy = true;
         button.disabled = true;
+        if (gate.input !== null) gate.input.disabled = true;
+        say('');
+        showEnded('sign this ended. ' + (asked ? 'No signature was sent.' : 'Nothing was signed.'));
+      });
+      button.addEventListener('click', function () {
+        if (gate.busy || !gate.ready() || time.ended()) return;
+        clearError();
+        if (!canUsePasskeys('get')) { say('This browser cannot use passkeys. Try another browser or device.', true); return; }
+        gate.busy = true;
+        button.disabled = true;
+        say(WAITING);
         var rendered = req.body;
         signedChallenge(mode, rendered).then(function (challenge) {
+          if (time.ended()) return;
+          asked = true;
           return navigator.credentials.get({
             publicKey: {
               challenge: challenge,
               rpId: location.hostname,
-              allowCredentials: req.credentials.map(function (c) { return { type: 'public-key', id: unb64url(c.id) }; }),
+              allowCredentials: credentials.map(function (c) { return { type: 'public-key', id: unb64url(c.id) }; }),
               userVerification: 'required',
               timeout: 120000
             }
           });
         }).then(function (credential) {
+          if (time.ended()) return;
           var sig = sigOf(credential);
-          var used = req.credentials.filter(function (c) { return c.id === sig.credential_id; })[0];
+          var used = credentials.filter(function (c) { return c.id === sig.credential_id; })[0];
           if (used === undefined) throw refusal('a passkey the link did not name answered');
-          if (said === null) said = status('Signed with: ' + DATA.key_class_words[used.key_class] + '.');
+          say('Signed with: ' + DATA.key_class_words[used.key_class] + '.');
           var one = { kind: 'webauthn', credential_id: sig.credential_id, authenticator_data: sig.authenticator_data, client_data_json: sig.client_data_json, signature: sig.signature };
           // A plan returns its id and the hash this page computed, never the body: the console files the verifier's bytes.
-          if (mode === 'plan') { deliver(req, w.kind, w.body_sha256, { v: 1, plan_id: w.body.plan_id, plan_hash: w.body_sha256, sigs: [one] }); return; }
+          if (mode === 'plan') { deliver(req, w.kind, w.body_sha256, { v: 1, plan_id: w.body.plan_id, plan_hash: w.body_sha256, sigs: [one] }); time.done(); return; }
           var record = mode === 'authority'
             ? { v: 2, body_c14n: rendered, sig: sig }
             : { v: 1, body_c14n: rendered, sigs: [{ kind: 'webauthn', credential_id: sig.credential_id, authenticator_data: sig.authenticator_data, client_data_json: sig.client_data_json, signature: sig.signature }] };
           deliver(req, w.kind, w.body_sha256, record);
+          time.done();
         }).catch(function (e) {
+          asked = false;
+          if (time.ended()) return;
+          gate.busy = false;
           button.disabled = !gate.ready();
-          passkeyFailed(e, 'get');
+          say('');
+          passkeyFailed(e, 'get', say);
         });
       });
+      time.watch();
     }).catch(function (e) { refuse(e); });
   }
 
@@ -4497,6 +5141,8 @@ __STATEMENT_LINES_JS__
     digestAll(ref === null ? [req.body] : [req.body, ref]).then(async function () {
       var w = describe(req.body, req.facts, true);
       if (own(w, 'refused')) throw refusedRecord(w);
+      if (own(req, 'order')) throw refusal('the link carries a field this page cannot show');
+      checkDated(w.body);
       // An acceptance answers one invitation: the one in this link, naming this person, still in force when the
       // acceptance was drafted. Anything else makes no passkeys here, however the link was made.
       if (w.kind === 'keeper.accept') {
@@ -4533,7 +5179,7 @@ __STATEMENT_LINES_JS__
       if (paired || own(w.body, 'defend_deployment')) await checkFoundingDeployment(w.body);
       var single = w.kind === 'credential.add';
       if (single && (!own(req, 'credentials') || req.credentials.length === 0)) throw refusal('the link names no passkey of yours to approve the new one');
-      renderEnrol(w, req, paired);
+      var fold = renderEnrol(w, req, paired);
       // The invitation this answers, by its check words, before any passkey is made: the console's panel showed
       // the invited person the same six words, so a link answering another invitation is seen here.
       if (w.kind === 'keeper.accept') {
@@ -4545,17 +5191,16 @@ __STATEMENT_LINES_JS__
         ? 'Make a passkey. Your setup terminal shows the terms and the passkey being enrolled before they take effect. Add a spare passkey on a separate device. If every approver passkey is lost, ask the account administrator to remove Warden and reinstall it.'
         : first ? WORDS.first_lede : 'Read this. Then make a passkey for it.';
       // The exact record: the canonical text the passkey is made for, as the warrant page shows its own.
-      var exact = el('details', 'exact-record');
-      exact.appendChild(el('summary', null, 'Show the exact record'));
+      var exact = fold === null ? root.appendChild(exactFold([], w.kind)) : fold;
       exact.appendChild(el('pre', 'warrant', req.body));
-      root.appendChild(exact);
       var made = el('div', 'enrol-made');
       root.appendChild(made);
       var hardware = el('input', 'hardware');
       hardware.type = 'checkbox';
       hardware.id = 'hardware';
-      var label = el('label', null, ' I am using a hardware security key');
+      var label = el('label');
       label.appendChild(hardware);
+      label.appendChild(el('span', null, 'I am using a hardware security key'));
       var bar = el('div', 'sign-bar enrol-bar');
       bar.setAttribute('data-tour', 'words');
       var barWords = el('div', 'sign-bar-words');
@@ -4573,28 +5218,37 @@ __STATEMENT_LINES_JS__
       barAct.appendChild(make);
       bar.appendChild(barAct);
       root.appendChild(bar);
-      // On a phone the six words are on screen in the seals above: the bar carries them only once those have scrolled away.
-      if (sealsHost !== null && typeof IntersectionObserver === 'function') {
-        new IntersectionObserver(function (entries) {
-          bar.className = entries[entries.length - 1].isIntersecting ? 'sign-bar enrol-bar seals-in-view' : 'sign-bar enrol-bar';
-        }).observe(sealsHost);
-      }
       // v1.0 has no Witness: the warrant's witness_line (now the ledger line) is not shown here.
+      var say = statusLine();
+      wayBack(req, null);
       var claims = [];
       var ceremonies = [];
       var seen = (own(req, 'exclude') ? req.exclude : []).slice();
       var finish = null;
       var review = null;
       var trap = null;
-      function once() {
-        if (!canUsePasskeys('create')) { showError('This browser cannot use passkeys. Try another browser or device.'); return; }
+      var time = deadline(endOf('authority', w.body, req), function () {
         make.disabled = true;
+        hardware.disabled = true;
+        if (finish !== null) finish.disabled = true;
+        say('');
+        showEnded('make this passkey ended. No passkey was added to Warden.');
+      });
+      function once() {
+        if (time.ended()) return;
+        clearError();
+        if (!canUsePasskeys('create')) { say('This browser cannot use passkeys. Try another browser or device.', true); return; }
+        // One at a time: finishing while a spare is being made would send the record without it.
+        make.disabled = true;
+        if (finish !== null) finish.disabled = true;
+        say(WAITING);
         var rendered = req.body;
         enrolChallenge(rendered).then(function (challenge) {
+          if (time.ended()) return;
           return navigator.credentials.create({
             publicKey: {
               challenge: challenge,
-              rp: { id: location.hostname, name: 'Warden AI' },
+              rp: { id: location.hostname, name: 'Warden' },
               user: { id: utf8(w.body.actor), name: WORDS.name + INSTANCE, displayName: WORDS.name + INSTANCE },
               pubKeyCredParams: ${JSON.stringify([...KEEPER_ALGS].sort((a, b) => Number(b === COSE_ED25519) - Number(a === COSE_ED25519)).map((alg) => ({ type: "public-key", alg })))},
               authenticatorSelection: { residentKey: 'discouraged', userVerification: 'required' },
@@ -4604,8 +5258,11 @@ __STATEMENT_LINES_JS__
             }
           });
         }).then(async function (credential) {
+          if (time.ended()) return;
+          say('');
           var r = credential.response;
           var created = await readCreatedPasskey(credential);
+          if (time.ended()) return;
           var claim = created.claim;
           var id = claim.credential_id;
           if (seen.indexOf(id) >= 0) throw refusal('this passkey is already known to this install');
@@ -4632,11 +5289,15 @@ __STATEMENT_LINES_JS__
           }
           return sha256(unb64url(claim.spki)).then(showPasskey);
         }).catch(function (e) {
+          if (time.ended()) return;
           make.disabled = false;
-          passkeyFailed(e, 'create', single || w.kind === 'keeper.accept' || claims.length > 0);
+          if (finish !== null) finish.disabled = false;
+          say('');
+          passkeyFailed(e, 'create', say, single || w.kind === 'keeper.accept' || claims.length > 0);
         });
       }
       function showPasskey(digest) {
+        if (time.ended()) return;
         var p = el('p', 'fingerprint', grouped(hex(digest)));
         made.appendChild(el('p', 'fingerprint-label', 'Passkey ' + claims.length + ' fingerprint'));
         made.appendChild(p);
@@ -4651,8 +5312,13 @@ __STATEMENT_LINES_JS__
           made.appendChild(finish);
           if (typeof finish.scrollIntoView === 'function') finish.scrollIntoView({ block: 'center' });
         }
+        finish.disabled = false;
       }
       function done() {
+        if (time.ended()) return;
+        clearError();
+        say('');
+        make.disabled = true;
         if (finish !== null) finish.disabled = true;
         var b = w.body;
         var full = {};
@@ -4677,6 +5343,7 @@ __STATEMENT_LINES_JS__
           var candidate = { v: 2, body_c14n: finalText, ceremonies: ceremonies };
           if (paired) {
             sha256(utf8('wardensec.founding.v1\n' + canonical(candidate))).then(function (digest) {
+              if (time.ended()) return;
               var check = seal(hex(digest));
               barWords.appendChild(el('p', 'sign-bar-label', 'Check words for your setup terminal'));
               barWords.appendChild(barChips);
@@ -4690,14 +5357,17 @@ __STATEMENT_LINES_JS__
                 made.appendChild(receipt);
               }
               deliver(req, w.kind, w.body_sha256, candidate);
+              time.done();
             }).catch(function () { showError('The first signature could not be sent. Return to setup and try again.'); });
             return;
           }
           deliver(req, w.kind, w.body_sha256, candidate);
+          time.done();
           return;
         }
         // A credential.add is signed by a key the keeper already holds, over the finished body, shown first.
         digestAll([finalText]).then(function () {
+          if (time.ended()) return;
           var fw = describe(finalText, req.facts, false);
           if (own(fw, 'refused')) throw refusedRecord(fw);
           if (review === null) review = root.appendChild(el('section', 'decision finished'));
@@ -4705,7 +5375,9 @@ __STATEMENT_LINES_JS__
           review.appendChild(el('h2', null, fw.sentence));
           rowsList(review, fw.rows);
           var rendered = finalText;
+          say(WAITING);
           return bodyChallenge(rendered).then(function (challenge) {
+            if (time.ended()) return;
             return navigator.credentials.get({
               publicKey: {
                 challenge: challenge,
@@ -4716,16 +5388,22 @@ __STATEMENT_LINES_JS__
               }
             });
           }).then(function (credential) {
+            if (time.ended()) return;
             var sig = sigOf(credential);
             if (req.credentials.filter(function (c) { return c.id === sig.credential_id; }).length === 0) throw refusal('a passkey the link did not name answered');
+            say('');
             deliver(req, fw.kind, fw.body_sha256, { v: 2, body_c14n: rendered, sig: sig, ceremonies: ceremonies });
+            time.done();
           });
         }).catch(function (e) {
+          if (time.ended()) return;
           finish.disabled = false;
-          passkeyFailed(e, 'get');
+          say('');
+          passkeyFailed(e, 'get', say);
         });
       }
       make.addEventListener('click', once);
+      time.watch();
     }).catch(function (e) { refuse(e); });
   }
 
@@ -4748,7 +5426,9 @@ function scriptJson(v: unknown): string {
 
 // the act reader's closed lists and caps, and Defend's words, as the verifier and src/defend/words.ts hold them.
 const DEFEND_DATA = {
-  recovery_warning: RECOVERY_WARNING,
+  stops_identity: STOPS_IDENTITY,
+  admin_action: ADMIN_WORDS.action,
+  admin_action_key: ADMIN_WORDS.action_key,
   standing_recovery: STANDING_TARGET_WORDS,
   managed_recovery: MANAGED_TARGET_WORDS,
   ctx: DEFEND_CTX,
@@ -4813,6 +5493,20 @@ export const PLAN_DATA = {
   cutoff_workload: SESSION_CUTOFF_WORDS.workload,
   cutoff_policy: SESSION_CUTOFF_WORDS.policy(SLOT),
   action: Object.fromEntries(PLAN_ACTION_IDS.map((a) => [a, actionWords(a)])),
+  impact: IMPACT_WORDS,
+  consumers: CONSUMER_WORDS,
+  stops_identity: STOPS_IDENTITY,
+  not_self_undone: NOT_SELF_UNDONE,
+  admin: ADMIN_WORDS,
+  card: {
+    when: "When you sign",
+    stops: "What stops working",
+    more: " more in the steps below.",
+    admin: "Administrator access",
+    ends: "How it ends",
+    stays: "Does not undo itself.",
+    technical: "Technical details",
+  },
   caveat: Object.fromEntries(
     PLAN_CAVEATS.filter((c) => c !== "last_admin_path").map((c) => [
       c,
@@ -4839,6 +5533,15 @@ export const PLAN_DATA = {
   ),
 };
 
+// Each managed order template with its actions in Defend's words.
+const TEMPLATE_WORDS = MANAGED_TEMPLATES.map((t) => ({
+  ...t,
+  actions: t.actions.map((a) => {
+    const { name, does } = actionWords(a as (typeof PLAN_ACTION_IDS)[number]);
+    return { name, does };
+  }),
+}));
+
 /** The version 2 page script with the kernel's words and seal list in it. */
 // the enrolment page's own words, from the key-class words table.
 const ENROL_WORDS = {
@@ -4864,7 +5567,7 @@ function signerTarget(
   quote: (s: string) => string,
   last: (s: string) => string,
 ): string {
-  const where = account === null ? "" : ` in ${account}`;
+  const where = account === null || account === "" ? "" : ` in ${account}`;
   const region = account === null ? "" : `${where} (${String(t.region)})`;
   switch (kind) {
     case "Node":
@@ -4916,7 +5619,7 @@ function signerTarget(
 
 /**
  * The plan's two renderers in the page's own JavaScript: planWords() line for line (the words signed) and planBlocks()
- * (the reading layer drawn beside them). It runs where `PLAN`, `own`, `utcMs` and `accountOfTarget` are in scope: in
+ * (the reading layer drawn beside them). It runs where `PLAN`, `el`, `own`, `utcMs` and `accountOfTarget` are in scope: in
  * the signer's v2 script, and in the demo's warrant page, which reads the same plan the same way.
  */
 export const PLAN_WORDS_JS = String.raw`  // planWords(), line for line (src/defend/plan-words.ts). plan-page.test.ts holds the two renderers equal.
@@ -5034,33 +5737,136 @@ export const PLAN_WORDS_JS = String.raw`  // planWords(), line for line (src/def
     if (isOrigin(best)) return 'the leaked key';
     return targetHandleOf(best.target);
   }
+  function listed(xs) { return xs.length < 2 ? (xs[0] || '') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; }
+  function onceEach(xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); }
+  function useOf(b, s) {
+    var f = s.facts;
+    var use = function (text, tone, from) { return { line: { text: text, tone: tone }, from: from }; };
+    if (own(f, 'created')) {
+      var mins = Math.floor((utcMs(b.created) - utcMs(f.created.at)) / 60000);
+      return use('Made ' + (mins < 1 ? 'under a minute' : mins + ' min') + ' ago by ' + actorHandleOf(b.steps, f.created.by), 'plain', 'created');
+    }
+    if (own(f, 'consumers')) {
+      return use('In use by ' + listed(onceEach(f.consumers.kinds.map(function (k) { return PLAN.consumers[k]; }))) + '. After release they need a restart', 'amber', 'consumers');
+    }
+    if (own(f, 'outside_use')) {
+      var last = f.outside_use.last_at;
+      return use('Used from ' + pluralOf(f.outside_use.addresses, 'address', 'addresses') + ' outside your network in the last 30 days, last at ' + last.slice(0, 10) + ' ' + clockOf(last), 'amber', 'outside_use');
+    }
+    if (s.caveats.indexOf('role_used_last_hour') >= 0) return use('Used in the last hour', 'amber', 'role_used_last_hour');
+    if (s.caveats.indexOf('workload_sessions_fail') >= 0) return use('Workloads use this target', 'amber', 'workload_sessions_fail');
+    return use('Recent use not read', 'muted', null);
+  }
   function stepBlockOf(b, s, aliases) {
     var w = PLAN.action[s.act];
     var notes = [];
+    var use = useOf(b, s);
     var policy = cutoffPolicy(s);
     if (policy !== null) notes.push(policy);
     var f = s.facts;
     var shown = accountWordsOf(accountOfTarget(s.target), aliases);
-    if (own(f, 'created')) {
-      var mins = Math.floor((utcMs(b.created) - utcMs(f.created.at)) / 60000);
-      notes.push('Created ' + (mins < 1 ? 'under a minute' : mins + ' min') + ' ago by ' + actorHandleOf(b.steps, f.created.by) + '.');
-    }
     if (own(f, 'look_alike_of')) notes.push('Its name looks like ' + qName(lastSeg(f.look_alike_of)) + ' in ' + accountWordsOf(arnAcct(f.look_alike_of), aliases) + ': compare the full name before you sign.');
     if (s.entry === 'linked') notes.push(shownWords('Linked by behaviour, not by lineage: confirm.'));
-    if (s.act === 'aws.iam.role.fence' && own(f, 'consumers')) {
+    if (s.act === 'aws.iam.role.fence' && own(f, 'consumers') && use.from !== 'consumers') {
       notes.push(PLAN.cutoff_workload);
     }
-    if (s.act === 'aws.iam.role.perimeter' && own(f, 'outside_use')) {
-      notes.push('This role was used from ' + pluralOf(f.outside_use.addresses, 'address', 'addresses') + ' outside your network in the last 30 days, most recently at ' + f.outside_use.last_at + '; whoever calls from there loses AWS access while the perimeter lasts.');
-    }
-    s.caveats.forEach(function (c) { notes.push(shownWords(caveatWordsOf(c, s.target, shown))); });
+    s.caveats.forEach(function (c) { if (c !== use.from) notes.push(shownWords(caveatWordsOf(c, s.target, shown))); });
     if (s.effective === 'partial') notes.push('This step takes effect only in part.');
     if (s.dry_run.outcome === 'already') notes.push('The dry run found it already in place.');
     if (own(s.dry_run, 'code')) notes.push(shownWords('The dry run says it would fail: ' + PLAN.refusal[s.dry_run.code]));
     return {
       n: s.n, verb: shownWords(w.name), secure: s.stage === 'secure', target: targetWordsOf(s.target, shown), held: s.tranche === 'held',
-      critical: s['class'] === 'critical', does: shownWords(w.does), notes: notes, box: boxOf(s.time_box_s), undo: shownWords(w.undo)
+      critical: s['class'] === 'critical', does: shownWords(w.does), impact: PLAN.impact[s.act], use: use.line,
+      self_undo: PLAN.not_self_undone.indexOf(s.act) < 0, notes: notes, box: boxOf(s.time_box_s), undo: shownWords(w.undo)
     };
+  }
+  function endsOf(steps) {
+    var back = steps.filter(function (s) { return PLAN.not_self_undone.indexOf(s.act) < 0; }).map(function (s) { return s.time_box_s; });
+    if (back.length === 0) return '';
+    var first = boxOf(Math.min.apply(null, back));
+    var last = boxOf(Math.max.apply(null, back));
+    var what = back.length === steps.length
+      ? (steps.length === 1 ? 'It' : 'Each step')
+      : (back.length === 1 ? 'The other step' : 'Every other step');
+    return first === last ? what + ' undoes itself after ' + first + '.' : what + ' undoes itself: the first after ' + first + ', the last after ' + last + '.';
+  }
+  function notUndoneWords(ns) { return 'Not undone automatically: ' + (ns.length === 1 ? 'step' : 'steps') + ' ' + listed(ns.map(String)) + '.'; }
+  // decisionOf() (src/console/plan/words.ts) without the one paragraph only the case page draws.
+  function decisionOf(b, blocks, aliases) {
+    var steps = b.steps;
+    var idsOf = function (xs) { return onceEach(xs.map(function (s) { return accountOfTarget(s.target); })); };
+    var named = function (xs) { return listed(idsOf(xs).map(function (id) { return accountWordsOf(id, aliases); })); };
+    var now = steps.filter(function (s) { return s.tranche === 'now'; });
+    var held = steps.length - now.length;
+    var waits = (held === 1 ? 'waits' : 'wait') + ' for one more check.';
+    var when = now.length === 0
+      ? 'Nothing runs at once. ' + pluralOf(held, 'step', 'steps') + ' ' + waits
+      : pluralOf(now.length, 'step runs', 'steps run') + ' at once in ' + named(now) + '.' + (held === 0 ? '' : ' ' + held + ' more ' + waits);
+    var shared = idsOf(steps);
+    var rank = function (x) { return x.critical ? 0 : (x.use.tone === 'muted' ? 2 : 1); };
+    var stops = blocks.slice().sort(function (x, y) { return rank(x) - rank(y) || x.n - y.n; }).slice(0, 4).map(function (x) {
+      var s = steps.filter(function (y) { return y.n === x.n; })[0];
+      // One account is named once, in the row above; with more than one, each target names its own.
+      return { n: x.n, target: shared.length === 1 ? targetWordsOf(s.target, '') : x.target, impact: x.impact, use: x.use };
+    });
+    var last = steps.filter(function (s) { return s.caveats.indexOf('last_admin_path') >= 0; });
+    var stopped = steps.filter(function (s) { return PLAN.stops_identity.indexOf(s.act) >= 0; });
+    var fill = function (text, xs) { return text.split('{accounts}').join(named(xs)); };
+    var keys = steps.some(function (s) { return s.act === 'aws.iam.access_key.deactivate'; });
+    var admin = last.length > 0
+      ? { state: 'found', text: fill(PLAN.admin.found, last) }
+      : (stopped.length > 0
+        ? { state: 'not_confirmed', text: fill(PLAN.admin.not_confirmed, stopped) }
+        : { state: 'checked', text: PLAN.admin.checked + (keys ? ' ' + PLAN.admin.keys : '') });
+    return {
+      when: when, stops: stops, more: steps.length - stops.length, admin: admin, ends: endsOf(steps),
+      not_self_undone: steps.filter(function (s) { return PLAN.not_self_undone.indexOf(s.act) >= 0; }).map(function (s) { return s.n; })
+    };
+  }
+  // The console's decision card (src/console/pages/plan.ts decisionHtml), drawn from this plan's own body.
+  // el makes an element; write puts a text with quoted names into one. Each page that carries this has its own.
+  function decisionCard(d, write) {
+    var card = el('section', 'decision-card');
+    var dl = el('dl', 'card');
+    var row = function (term) {
+      var pair = el('div', null);
+      pair.appendChild(el('dt', null, term));
+      var dd = el('dd', null);
+      pair.appendChild(dd);
+      dl.appendChild(pair);
+      return dd;
+    };
+    if (d.admin.state === 'found') card.appendChild(write(el('p', 'flash error admin found'), d.admin.text));
+    row(PLAN.card.when).appendChild(write(el('p', null), d.when));
+    var stops = row(PLAN.card.stops);
+    var ul = el('ul', 'stops');
+    d.stops.forEach(function (x) {
+      var li = el('li', null);
+      li.appendChild(write(el('b', null), x.target));
+      li.appendChild(el('p', 'impact', x.impact));
+      li.appendChild(write(el('p', 'use ' + x.use.tone), x.use.text));
+      ul.appendChild(li);
+    });
+    stops.appendChild(ul);
+    if (d.more > 0) stops.appendChild(el('p', 'more', d.more + PLAN.card.more));
+    if (d.admin.state !== 'found') row(PLAN.card.admin).appendChild(write(el('p', 'admin ' + d.admin.state), d.admin.text));
+    var ends = [d.ends, d.not_self_undone.length === 0 ? '' : notUndoneWords(d.not_self_undone)].filter(function (x) { return x !== ''; });
+    row(PLAN.card.ends).appendChild(el('p', null, ends.join(' ')));
+    card.appendChild(dl);
+    return card;
+  }
+  // What a step costs, how its target was used and when it ends, then how it works behind one fold.
+  function stepCost(body, b, write) {
+    body.appendChild(el('p', 'impact', b.impact));
+    body.appendChild(write(el('p', 'use ' + b.use.tone), b.use.text));
+    body.appendChild(el('p', 'note ends', b.self_undo ? 'Undoes itself after ' + b.box + '.' : PLAN.card.stays));
+  }
+  function stepHow(b) {
+    var how = el('details', 'step-more');
+    how.appendChild(el('summary', null, PLAN.card.technical));
+    how.appendChild(el('p', 'note does', b.does));
+    how.appendChild(el('p', 'note undo', 'Undo: ' + b.undo));
+    return how;
   }
   function followFromOf(src) {
     var users = src.principal_arns.filter(function (a) { return a.indexOf(':user/') >= 0; }).length;
@@ -5072,8 +5878,7 @@ export const PLAN_WORDS_JS = String.raw`  // planWords(), line for line (src/def
     ];
     var said = parts.filter(function (p) { return p[0] > 0; }).map(function (p) { return pluralOf(p[0], p[1], p[2]); });
     if (said.length === 0) return null;
-    var list = said.length === 1 ? said[0] : said.slice(0, -1).join(', ') + ' and ' + said[said.length - 1];
-    return 'It follows ' + list + '.';
+    return 'It follows ' + listed(said) + '.';
   }
   function planBlocksOf(b, aliases) {
     var now = b.steps.filter(function (s) { return s.tranche === 'now'; });
@@ -5084,7 +5889,7 @@ export const PLAN_WORDS_JS = String.raw`  // planWords(), line for line (src/def
       ? (total === 1
         ? 'Signing runs this plan\'s one step now; it can be undone.'
         : 'Signing runs all ' + total + ' steps of this plan now, each one undoable.')
-      : 'Signing runs ' + now.length + ' of this plan\'s ' + total + ' steps now, each one undoable; ' + held.length + ' ' + (held.length === 1 ? 'waits' : 'wait') + ' for a second approver.';
+      : 'Signing runs ' + now.length + ' of this plan\'s ' + total + ' steps now, each one undoable; ' + held.length + ' ' + (held.length === 1 ? 'waits' : 'wait') + ' for one more check.';
     var f = b.follow;
     var origin = b.steps.some(isOrigin) ? 'the leaked key' : 'the attacker';
     // every account the blocks name by a console-chosen name, once, with its id, for the line that says they are not signed.
@@ -5097,10 +5902,12 @@ export const PLAN_WORDS_JS = String.raw`  // planWords(), line for line (src/def
       nameAccount(accountOfTarget(s.target));
       if (own(s.facts, 'look_alike_of')) nameAccount(arnAcct(s.facts.look_alike_of));
     });
+    var blocks = now.concat(held).map(function (s) { return stepBlockOf(b, s, aliases); });
     return {
+      decision: decisionOf(b, blocks, aliases),
       counts: counts,
       named: named,
-      steps: now.concat(held).map(function (s) { return stepBlockOf(b, s, aliases); }),
+      steps: blocks,
       follow: f === null ? null : 'After you sign, anything new ' + origin + ' or what it created makes is contained as it appears (up to ' + pluralOf(f.max_targets, 'thing', 'things') + ', until ' + clockOf(f.until) + ').',
       follow_from: f === null ? null : followFromOf(f.sources),
       tasks: b.keeper_tasks.map(function (t) { return shownWords(taskWordsOf(t)); })
@@ -5121,17 +5928,42 @@ export const SIGNER_V2_JS = SIGNER_V2_JS_TEMPLATE.replace("__PLAN_WORDS_JS__", (
   .replace("__MODEL_APPROVAL_LINES__", () => modelApprovalLines.toString())
   .replace("__MODEL_TARGET_READER__", () => modelTargetReader.toString())
   .replace("__MODEL_TARGET_CONTENT__", () => modelTargetContent.toString())
-  .replace("__MODEL_CHOICE__", () => scriptJson(INSTALLED_MODEL_CHOICE))
+  .replace("__MANAGED_TEMPLATES__", () => scriptJson(TEMPLATE_WORDS))
   .replace("__SEAL_WORDS__", () => scriptJson(SEAL_WORDS))
   .replace("__ENROL_WORDS__", () => scriptJson(ENROL_WORDS))
   .replace("__DEFEND_DATA__", () => scriptJson(DEFEND_DATA))
   .replace("__PLAN_DATA__", () => scriptJson(PLAN_DATA));
 
-// The kit's one-colour mark, drawn in the page and shown only once a record is signed (the script lifts `hidden`). CSS
-// colours it in brass; the markup carries no colour.
-const SEAL_MARK = `<svg class="seal-mark" id="signer-seal-mark" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false" hidden><path d="M2.335 44A32 32 0 1 1 61.665 44H59.495A30 30 0 1 0 4.505 44Z M3.733 47A32 32 0 0 0 60.267 47H57.981A30 30 0 0 1 6.019 47Z M6.702 44A28 28 0 1 1 57.298 44Z M21 44V21A14.6 14.6 0 0 1 43 21V44Z M8.357 47A28 28 0 0 0 55.643 47Z"/></svg>`;
+// The kit's one-colour mark: in the masthead in the text's own colour, and beside a signed record in brass (CSS colours
+// it; the markup carries no colour).
+const MARK =
+  '<path d="M2.335 44A32 32 0 1 1 61.665 44H59.495A30 30 0 1 0 4.505 44Z M3.733 47A32 32 0 0 0 60.267 47H57.981A30 30 0 0 1 6.019 47Z M6.702 44A28 28 0 1 1 57.298 44Z M21 44V21A14.6 14.6 0 0 1 43 21V44Z M8.357 47A28 28 0 0 0 55.643 47Z"/>';
+const SEAL_MARK = `<svg class="seal-mark" id="signer-seal-mark" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false" hidden>${MARK}</svg>`;
+
+// The one shell every signer page is drawn in: the console's look under this page's nonce, and a masthead that names
+// this host, so a person can tell the two apart.
+function signerShell(
+  input: { nonce: string; title: string; signingHostname: string; instanceId?: string },
+  main: string,
+): string {
+  const install =
+    input.instanceId === undefined ? "" : `<span class="install">Install ${escHtml(input.instanceId)}</span>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark">${themeHead(input.nonce)}<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>${escHtml(input.title)} · Warden AI signer</title>${FAVICON_LINK}<style nonce="${input.nonce}">${SIGNER_CSS}</style></head><body><header class="top"><span class="brand"><svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true" focusable="false">${MARK}</svg>Warden signer</span>${install}<span class="who">${escHtml(input.signingHostname)}</span>${THEME_TOGGLE_HTML}</header>${main}</body></html>`;
+}
+
+/** An address on the signing host that signs nothing: the signer's own shell, no form, and no script but the theme. */
+export function signerNotFoundPage(input: { nonce: string; consoleOrigin: string; signingHostname: string }): string {
+  const title = "Nothing to sign here";
+  return signerShell(
+    { nonce: input.nonce, title, signingHostname: input.signingHostname },
+    `<main id="signer"><section class="decision"><h1>${title}</h1><p class="guide">This address does not open a signing page. Open the change in the console and choose Review and sign.</p><p class="back"><a class="button" href="${escHtml(input.consoleOrigin)}/">Back to the console</a></p></section></main>`,
+  );
+}
 
 export function signerPage(input: SignerPageInput): string {
   const title = TITLE[input.page];
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>${escHtml(title)} · Warden AI signer</title>${FAVICON_LINK}<style nonce="${input.nonce}">${SIGNER_CSS}</style></head><body><header class="top"><span class="brand">Warden signer<small>${escHtml(input.instanceId)}</small></span><span class="who">${escHtml(input.signingHostname)}</span></header><main id="signer" data-page="${input.page}" data-console-origin="${escHtml(input.consoleOrigin)}" data-instance="${escHtml(input.instanceId)}"${input.installSha256 === undefined ? "" : ` data-install="${escHtml(input.installSha256)}"`}${input.defendHeartbeat === null || input.defendHeartbeat === undefined ? "" : ` data-defend-heartbeat="${escHtml(input.defendHeartbeat)}"`}><h1 id="signer-title">${escHtml(title)}</h1><p class="lede" id="signer-lede" role="status">This page needs JavaScript: it reads the decision from its own link and asks your passkey to sign it.</p>${SEAL_MARK}</main><script nonce="${input.nonce}">${input.page === "warrant" || input.page === "enrol" ? SIGNER_V2_JS : SIGNER_JS}</script></body></html>`;
+  return signerShell(
+    { nonce: input.nonce, title, signingHostname: input.signingHostname, instanceId: input.instanceId },
+    `<main id="signer" data-page="${input.page}" data-console-origin="${escHtml(input.consoleOrigin)}" data-instance="${escHtml(input.instanceId)}"${input.installSha256 === undefined ? "" : ` data-install="${escHtml(input.installSha256)}"`}${input.defendHeartbeat === null || input.defendHeartbeat === undefined ? "" : ` data-defend-heartbeat="${escHtml(input.defendHeartbeat)}"`}><h1 id="signer-title">${escHtml(title)}</h1><p class="lede" id="signer-lede" role="status">This page needs JavaScript: it reads the decision from its own link and asks your passkey to sign it.</p>${SEAL_MARK}</main><script nonce="${input.nonce}">${input.page === "warrant" || input.page === "enrol" ? SIGNER_V2_JS : SIGNER_JS}</script>`,
+  );
 }

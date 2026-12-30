@@ -23,10 +23,10 @@ import type { AccountId, ApiName, IsoDateTime, JsonValue, KeyedHash, Token } fro
 import { ReceiptBuilder } from "../receipt.js";
 import { deliveryBound, horizonOf } from "./cloudtrail-events.js";
 import type { LogsClientFactory } from "./eks-audit.js";
-import { foldRow, type ResultRow } from "./eks-audit-queries.js";
+import { foldRow, INSIGHTS_ENDED, type ResultRow } from "./eks-audit-queries.js";
 import type { DenialCause } from "./errors.js";
 import { jsonReady, pageBytes, pageDigest } from "./json.js";
-import { outsideAllowSet, STOP_REASON, type StopReason, sendOnce } from "./paginate.js";
+import { noteDenied, pollQuery, STOP_REASON, type StopReason, sendOnce, stopQuery } from "./paginate.js";
 import { type LookedUpEvent, parseTrailEvent, scrubTrailEvent } from "./trail-event.js";
 import {
   EXCEPT_RECORDS_QUERY,
@@ -201,45 +201,55 @@ export async function collectTrailStream(
           )) as StartQueryCommandOutput,
         ),
     });
-    if (!started.ok) return started;
+    if (!started.ok) {
+      noteDenied(receipt, started, "logs:StartQuery");
+      return started;
+    }
     const queryId = started.out.queryId;
     if (queryId === undefined) {
       receipt.error("logs:StartQuery", "QueryIdMissing");
       return { ok: false, stop: "Error", code: "QueryIdMissing" };
     }
     const wall = ctx.clock.now() + STREAM_QUERY_WALL_MS;
-    let running = 0;
-    for (;;) {
-      await ctx.clock.sleep(STREAM_POLL_MS);
-      const now = ctx.clock.now();
-      const pastDeadline = ctx.budget.deadline_ms !== undefined && now >= ctx.budget.deadline_ms;
-      if (pastDeadline || now >= wall) {
-        await sendOnce(ctx, receipt, bucket, {
+    // The most any poll has reported: the last answer may leave the count out.
+    let scanned = 0;
+    // CloudWatch Logs bills the query until it ends, so a poll that leaves before a terminal status stops it, whatever
+    // ended the poll.
+    let running = true;
+    try {
+      for (;;) {
+        const r = await pollQuery<z.infer<typeof ResultsOut>>(ctx, receipt, bucket, {
+          api: STREAM_API,
+          wait_ms: STREAM_POLL_MS,
+          wall_ms: wall,
+          send: async (abortSignal) =>
+            ResultsOut.parse(await client.send(new GetQueryResultsCommand({ queryId }), { abortSignal })),
+        });
+        if (!r.ok) return r;
+        const status = r.out.status ?? "Unknown";
+        scanned = Math.max(scanned, Math.round(r.out.statistics?.bytesScanned ?? 0));
+        if (!INSIGHTS_ENDED.has(status)) {
+          if (status === "Scheduled" || status === "Running") continue;
+          receipt.error(STREAM_API, `Query${status}`);
+          return { ok: false, stop: "Error" };
+        }
+        running = false;
+        bytesScanned += scanned;
+        lastQueryBytes = scanned;
+        if (status === "Complete") return { ok: true, rows: (r.out.results ?? []).map(foldRow), bytes: scanned };
+        receipt.error(STREAM_API, `Query${status}`);
+        return { ok: false, stop: status === "Timeout" ? "Timeout" : "Error" };
+      }
+    } finally {
+      if (running) {
+        await stopQuery(ctx, receipt, bucket, {
           api: "logs:StopQuery",
-          send: () => client.send(new StopQueryCommand({ queryId })),
-          exemptFromDeadline: true,
+          send: async (abortSignal) =>
+            (await client.send(new StopQueryCommand({ queryId }), { abortSignal })).success === true,
         });
         // AWS bills a stopped query for what it scanned: charge at least a full scan at the last known cost.
-        bytesScanned += Math.max(running, lastQueryBytes);
-        receipt.error(STREAM_API, pastDeadline ? "StepDeadline" : "QueryWall");
-        return { ok: false, stop: pastDeadline ? "SecondsBudget" : "Timeout" };
+        bytesScanned += Math.max(scanned, lastQueryBytes);
       }
-      const r = await sendOnce<z.infer<typeof ResultsOut>>(ctx, receipt, bucket, {
-        api: STREAM_API,
-        send: async () => ResultsOut.parse(await client.send(new GetQueryResultsCommand({ queryId }))),
-      });
-      if (!r.ok) return r;
-      const status = r.out.status ?? "Unknown";
-      if (status === "Scheduled" || status === "Running") {
-        running = Math.max(running, Math.round(r.out.statistics?.bytesScanned ?? 0));
-        continue;
-      }
-      const bytes = Math.round(r.out.statistics?.bytesScanned ?? 0);
-      bytesScanned += bytes;
-      lastQueryBytes = bytes;
-      if (status === "Complete") return { ok: true, rows: (r.out.results ?? []).map(foldRow), bytes };
-      receipt.error(STREAM_API, `Query${status}`);
-      return { ok: false, stop: status === "Timeout" ? "Timeout" : "Error" };
     }
   };
 
@@ -247,7 +257,6 @@ export async function collectTrailStream(
   const affordable = (): boolean => bytesScanned + lastQueryBytes <= opts.scan_budget_bytes;
 
   const settle = (r: Exclude<QueryOutcome, { ok: true }>, first: boolean): EventReadStop => {
-    if (r.stop === "AccessDenied" && !outsideAllowSet(r)) receipt.deniedAction("logs:StartQuery");
     if (first && (r.stop === "AccessDenied" || r.stop === "NotFound")) receipt.fail(STOP_REASON[r.stop]);
     else receipt.partial(STOP_REASON[r.stop]);
     return r.stop;
@@ -696,23 +705,24 @@ export async function collectLaneObjects(
         }),
       );
       for (const body of bodies) {
-        let text: string | null = null;
-        try {
-          if (body === TOO_LARGE) throw new LaneObjectTooLarge();
-          text = body === null ? null : gunzipSync(body, { maxOutputLength: LANE_OBJECT_MAX_BYTES }).toString("utf8");
-        } catch (e) {
-          // Larger than any batch the drain writes: not one of ours. Refused by name and counted, and the read goes on.
-          if (e instanceof LaneObjectTooLarge || (e as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE") {
-            dropped = true;
-            receipt.rejectedRow(LANE_API, "ObjectTooLarge");
-            continue;
-          }
-          text = null;
-        }
-        if (text === null) {
+        // A read that failed may answer next time, and what the object holds is unknown: the window stops here.
+        if (body === null) {
           receipt.error(LANE_API, "ObjectUnreadable");
           stop = "Error";
           break;
+        }
+        let text: string;
+        try {
+          if (body === TOO_LARGE) throw new LaneObjectTooLarge();
+          text = gunzipSync(body, { maxOutputLength: LANE_OBJECT_MAX_BYTES }).toString("utf8");
+        } catch (e) {
+          // Larger than any batch the drain writes, or bytes that do not unpack: not one of ours, or one that is
+          // damaged for good. It is refused by name and counted, so the window stays partial, and the read goes on:
+          // one such object must not hide every healthy event beside it on each run until it leaves the window.
+          const tooLarge = e instanceof LaneObjectTooLarge || (e as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE";
+          dropped = true;
+          receipt.rejectedRow(LANE_API, tooLarge ? "ObjectTooLarge" : "ObjectUnreadable");
+          continue;
         }
         bytes += Buffer.byteLength(text, "utf8");
         if (bytes > (opts.max_window_bytes ?? LANE_MAX_WINDOW_BYTES)) {

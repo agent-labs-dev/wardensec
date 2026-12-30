@@ -80,11 +80,13 @@ import { demoSeedPaths, demoVulns } from "../src/console/demo/vulns.js";
 import { MAX_FORM_BYTES } from "../src/console/http.js";
 import { type BlastRadius, estate, type LiveSnapshot, say } from "../src/console/model/cases.js";
 import type { VulnPageModel } from "../src/console/model/vulns.js";
+import { RunbookBook } from "../src/console/pages/runbook.js";
 import { previewLines } from "../src/console/plan/words.js";
 import type { SignHandoff } from "../src/console/review.js";
 import { planKeys } from "../src/console/routes/defend.js";
 import { handleConsoleRequest } from "../src/console/server.js";
 import { ConsoleStore } from "../src/console/store.js";
+import { THEME_COLOR_META, THEME_JS, THEME_TOGGLE_HTML } from "../src/console/theme.js";
 import type { AuthorityConsoleDeps, ConsoleHealthRead, ConsoleLicenseRead, KubeReads } from "../src/console/types.js";
 import { CASE_PAGE_WORDS } from "../src/console/words/case-response.js";
 import { evidence, manifest, RUN_ID } from "../src/model/__fixtures__/samples.js";
@@ -108,6 +110,7 @@ import { planHash, planLabel, planSeal } from "../src/verifier/plan/challenge.js
 import { readResponsePlan } from "../src/verifier/plan/records.js";
 import { SLOTS_PREFIX } from "../src/verifier/store/slots.js";
 import { HEAD_KEY, LEDGER_PREFIX } from "../src/verifier/store.js";
+import { buildRunbooks } from "./build-runbooks.js";
 import { paramsJson } from "./param-class.js";
 
 // `npm run console:local` — the real console, on fixtures, with the sign-in stubbed, so the screens can be opened in a
@@ -710,7 +713,7 @@ const DEMO_SIGNER_JS = `(function () {
 })();`;
 
 export function demoSignerPage(): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>Sign · Warden AI signer</title><style>@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}${SIGNER_CSS}${DEMO_SIGNER_CSS}</style></head><body><header class="top"><span class="brand">Warden signer<small>${INSTANCE}</small></span><span class="demo-mark" title="${DEMO_LABEL}: a fixture passkey signs">${DEMO_LABEL}</span><span class="who">${SIGN_HOST}</span></header><main id="signer" data-page="sign"><h1>Sign</h1><p class="lede" id="signer-lede" role="status">Reading what you are about to sign.</p></main><script>${DEMO_SIGNER_JS}</script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><title>Sign · Warden AI signer</title>${THEME_COLOR_META}<script data-wd-theme>${THEME_JS}</script><style>@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}${SIGNER_CSS}${DEMO_SIGNER_CSS}</style></head><body><header class="top"><span class="brand">Warden signer<small>${INSTANCE}</small></span><span class="demo-mark" title="${DEMO_LABEL}: a fixture passkey signs">${DEMO_LABEL}</span><span class="who">${SIGN_HOST}</span>${THEME_TOGGLE_HTML}</header><main id="signer" data-page="sign"><h1>Sign</h1><p class="lede" id="signer-lede" role="status">Reading what you are about to sign.</p></main><script>${DEMO_SIGNER_JS}</script></body></html>`;
 }
 
 export interface Described {
@@ -822,7 +825,7 @@ const WARRANT_JS = `(function () {
 })();`;
 
 export function warrantPage(who: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign · Warden AI signer</title><style>@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}${SIGNER_CSS}${DEMO_SIGNER_CSS}pre.warrant{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--w-regular) var(--t-13)/1.5 var(--mono);border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:var(--s-3)}</style></head><body><header class="top"><span class="brand">Warden signer<small>${INSTANCE}</small></span><span class="demo-mark" title="${DEMO_LABEL}: a fixture passkey signs">${DEMO_LABEL}</span><span class="who">${SIGN_HOST}</span></header><main id="signer" data-page="warrant"><h1>Sign this record</h1><p class="lede" id="warrant-lede" role="status">You are signing as ${who}. Read this. If it is what you mean, touch your key.</p><section class="decision warrant" id="warrant-said"></section><details class="exact-record"><summary>Show the exact record</summary><pre class="warrant" id="warrant-body"></pre></details><form id="warrant-form" method="post" action="/__local/warrant"><input type="hidden" id="warrant-handoff" name="handoff" value=""><div class="sign-act"><button type="submit" class="primary">Touch your key</button></div></form></main><script>${WARRANT_JS}</script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign · Warden AI signer</title>${THEME_COLOR_META}<script data-wd-theme>${THEME_JS}</script><style>@media (min-width:721px) and (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}${SIGNER_CSS}${DEMO_SIGNER_CSS}pre.warrant{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--w-regular) var(--t-13)/1.5 var(--mono);border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:var(--s-3)}</style></head><body><header class="top"><span class="brand">Warden signer<small>${INSTANCE}</small></span><span class="demo-mark" title="${DEMO_LABEL}: a fixture passkey signs">${DEMO_LABEL}</span><span class="who">${SIGN_HOST}</span>${THEME_TOGGLE_HTML}</header><main id="signer" data-page="warrant"><h1>Sign this record</h1><p class="lede" id="warrant-lede" role="status">You are signing as ${who}. Read this. If it is what you mean, touch your key.</p><section class="decision warrant" id="warrant-said"></section><details class="exact-record"><summary>Show the exact record</summary><pre class="warrant" id="warrant-body"></pre></details><form id="warrant-form" method="post" action="/__local/warrant"><input type="hidden" id="warrant-handoff" name="handoff" value=""><div class="sign-act"><button type="submit" class="primary">Touch your key</button></div></form></main><script>${WARRANT_JS}</script></body></html>`;
 }
 
 export function warrantWords(fragment: string): {
@@ -1400,6 +1403,8 @@ export async function localConsole(
   wireChangeChecks(h, board, async () => (await scenario.snapshot()).now.last_full_read_at, sinceRows);
   h.deps.vulns = () => Promise.resolve(vulns.page);
   h.deps.vulnDetail = vulns.reader;
+  const runbooks = RunbookBook.parse(buildRunbooks(fileURLToPath(new URL("../runbooks", import.meta.url))));
+  h.deps.runbooks = () => runbooks;
   h.deps.chat = demoChatResponder;
   wireDemoInstall(h, scenario, board, defend, singleHead);
   await scenario.snapshot();

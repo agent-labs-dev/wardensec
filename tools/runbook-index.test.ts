@@ -7,6 +7,7 @@ import { standdownLapseSeconds, timing } from "../src/authority/kernel/classes.j
 import { REMOVE_REASONS } from "../src/authority/kernel/keepers.js";
 import { RECOVERY_DOORS } from "../src/authority/kernel/regenesis.js";
 import { soloLockSeconds } from "../src/authority/kernel/solo.js";
+import { usageText } from "../src/cli/words.js";
 import { loadCatalog } from "../src/rules/index.js";
 import { SELF_CODE_LIST, selfCodeArea, selfCodeSpec } from "../src/rules/selfcodes/index.js";
 import { recoverLines } from "../src/setup/recover.js";
@@ -190,9 +191,7 @@ const CODE_LIKE =
 const KIND_NAMESPACES = new Set(AUTHORITY_KINDS.filter((k) => k.includes(".")).map((k) => k.split(".")[0] ?? ""));
 
 const ROOT_SRC = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
-const AUTHORITY_VERBS = new Set(
-  [...ROOT_SRC("src/cli/words.ts").matchAll(/^ {2}authority ([a-z-]+)/gm)].map((m) => m[1] ?? ""),
-);
+const AUTHORITY_VERBS = new Set([...usageText("setup").matchAll(/^ {2}authority ([a-z-]+)/gm)].map((m) => m[1] ?? ""));
 const SETUP_COMMANDS = new Set(
   [
     ...(

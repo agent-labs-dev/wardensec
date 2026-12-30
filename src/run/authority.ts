@@ -14,6 +14,7 @@ import {
   retryEvidence,
   unreadEvidence,
 } from "../authority/evidence.js";
+import type { RunFacts } from "../authority/kernel/caps.js";
 import type { Now } from "../authority/kernel/clock.js";
 import { defendOn } from "../authority/kernel/defend-on.js";
 import type { FoldAlarm, FoldInput, FoldState } from "../authority/kernel/fold.js";
@@ -46,7 +47,13 @@ import {
   readAuthority,
   type TagSource,
 } from "../authority/read.js";
-import { RUN_FACTS_PAGE_SIZE, type RunLedgerPort, readRunFactsOrNone } from "../authority/run-facts.js";
+import {
+  firstRunEvent,
+  NO_RUN_FACTS,
+  RUN_FACTS_PAGE_SIZE,
+  type RunLedgerPort,
+  readRunFactsOrNone,
+} from "../authority/run-facts.js";
 import { straySubject } from "../authority/stray-subject.js";
 import { FoldClock, type FoldTime, foldTime } from "../authority/time.js";
 import {
@@ -122,24 +129,55 @@ export function sdkRunLedger(logs: CloudWatchLogsClient, group: string, signal?:
         next,
       };
     },
-    async first(stream) {
-      const out = await scanReadPass("authority_fold", () =>
-        logs.send(
-          new GetLogEventsCommand({ logGroupName: group, logStreamName: stream, startFromHead: true, limit: 1 }),
-          opts,
-        ),
+    first(stream) {
+      return firstRunEvent(
+        (token) =>
+          scanReadPass("authority_fold", () =>
+            logs.send(
+              new GetLogEventsCommand({
+                logGroupName: group,
+                logStreamName: stream,
+                startFromHead: true,
+                limit: 1,
+                ...(token === null ? {} : { nextToken: token }),
+              }),
+              opts,
+            ),
+          ),
+        signal,
       );
-      const ev = out.events?.[0];
-      if (ev === undefined || typeof ev.message !== "string" || typeof ev.ingestionTime !== "number") return null;
-      return { message: ev.message, ingested_at: ev.ingestionTime };
     },
   };
 }
 
-/** The `runs` reader readAuthority takes, from a folder's sources. */
+/**
+ * What `runsReader` answers for a history it could not read. The tag tells it from a history that proves nothing, and a
+ * copy keeps it. The kernel takes no facts from an object with the tag (`checkRunFacts`).
+ */
+export interface UnreadRunFacts extends RunFacts {
+  readonly unread: true;
+}
+const UNREAD_RUN_FACTS: UnreadRunFacts = Object.freeze({ ...NO_RUN_FACTS, unread: true });
+const isUnread = (facts: RunFacts | null | undefined): boolean =>
+  facts !== null && facts !== undefined && "unread" in facts;
+
+/**
+ * The `runs` reader readAuthority takes, from a folder's sources. readAuthority refuses the whole read for a null, and
+ * an unread run history only takes the first-week wait away, so it goes in as no facts. `settleRunHistory` then takes
+ * them out of the input again and says so in the report.
+ */
 export function runsReader(sources: Pick<AuthoritySources, "runs">, instanceId: string) {
   const port = sources.runs;
-  return port === undefined ? null : () => readRunFactsOrNone(port, instanceId);
+  if (port === undefined) return null;
+  return async (): Promise<RunFacts | UnreadRunFacts> =>
+    (await readRunFactsOrNone(port, instanceId)) ?? UNREAD_RUN_FACTS;
+}
+
+/** A read made with `runsReader`: where the run history was not read, its input has no facts and its report says so. */
+export function settleRunHistory(read: AuthorityRead): AuthorityRead {
+  if (!isUnread(read.input.run_facts)) return read;
+  const { run_facts: _, ...input } = read.input;
+  return { ...read, input, report: { ...read.report, run_facts: "unread" } };
 }
 
 export interface AuthorityRun {
@@ -426,7 +464,7 @@ export async function readAndFold(i: ReadFoldInput): Promise<ReadFold> {
       (async () => {
         // The trust facts are read beside the ledger, under the same deadline; the reader never throws.
         const objects = i.releaseObjects?.(controller.signal) ?? null;
-        const [t, r] = await Promise.all([
+        const [t, listed] = await Promise.all([
           readTrustFacts(objects, i.release),
           readAuthority({
             hub: sources.hub,
@@ -440,6 +478,7 @@ export async function readAndFold(i: ReadFoldInput): Promise<ReadFold> {
             runLogGroup: sources.runs?.logGroup,
           }),
         ]);
+        const r = settleRunHistory(listed);
         facts = t.report;
         gaps = [...(t.report.gaps ?? []), ...(r.report.evidence_gaps ?? [])];
         return { ...r, input: { ...r.input, trust: t.trust } };

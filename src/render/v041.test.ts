@@ -31,7 +31,7 @@ import {
 } from "./layouts.js";
 import { MUTATING, neverPostThread } from "./neverPost.js";
 import { orderItems } from "./order.js";
-import { PR_ONLY, REPLY_COPY } from "./templates.js";
+import { copyFor, PR_ONLY, REPLY_COPY } from "./templates.js";
 import { BoardEntry, boardRemovalWork, DigestInput, type DigestItem, MAX_REPLIES } from "./types.js";
 
 // V-041's copy as the digest carries it: the work order groups a day's removals by runbook, a reply carries its check's
@@ -135,6 +135,7 @@ describe("V-041 in the removal work order", () => {
     const guards: [CheckCode, string][] = [
       ["dormant_by_design_used", "Do not change the identity or its policies"],
       ["quarantined_role_assumed", "Do not delete the role"],
+      ["role_management_access_idle", "Do not delete, quarantine or detach anything from this role"],
       ["policy_version_broader_than_default", "Do not change which version is the default"],
       ["instance_profile_unattached", "do not change, quarantine or delete it"],
       ["user_no_credentials_idle", "Do not add a password or an access key"],
@@ -590,13 +591,71 @@ describe("V-041 remediation prompts keep R-16's delete in a second pull request"
     expect(
       CHECK_COPY["V-041::IAM role with no recorded use in 90 days; no in-scope consumer found"]?.agent,
     ).toBeUndefined();
-    expect(
-      CHECK_COPY["V-041::IAM role with no recorded use in 90 days; consumer status unknown"]?.agent,
-    ).toBeUndefined();
+    const unknown = CHECK_COPY["V-041::IAM role with no recorded use in 90 days; consumer status unknown"]?.agent;
+    expect(unknown).toMatch(/Do not delete the role in it: .*second pull request after 14 days/);
     expect(REPLY_COPY["R-16"]?.agent).toMatch(/Otherwise delete the definition in this pull request/);
     expect(CHECK_COPY["V-041::IAM role quarantined for removal was assumed"]?.agent).toMatch(/Do not delete the role/);
     expect(CHECK_COPY["V-041::IAM role last use unobserved"]?.agent).toMatch(
       /Do not remove, quarantine or edit the role/,
+    );
+  });
+});
+
+describe("V-041 keeps the way into an account", () => {
+  it("tells a reader to keep the management account's role, and to ask before quarantining a role an account trusts", () => {
+    const management = CHECK_COPY[`V-041::${TITLES.role_management_access_idle}`];
+    expect(management?.fix).toMatch(/^Keep it unless you have tested another way in\./);
+    expect(management?.fix).toMatch(/Do not quarantine or delete it first/);
+    const unknown = CHECK_COPY[`V-041::${TITLES.role_idle_consumer_unknown}`]?.fix;
+    expect(unknown).toMatch(/Ask the owner of each account it trusts before you quarantine it/);
+    expect(unknown).toMatch(/If one is your management account, keep the role/);
+  });
+
+  // One finding's fix and the weekly order's task for the same finding, side by side.
+  const both = (code: CheckCode, trust_management: boolean) => {
+    const input = DigestInput.parse(dailyInput());
+    const facts = { check: code, ...(trust_management ? { trust_management } : {}) };
+    const kept = v041("kept", code, "medium", { facts });
+    const order = buildRemovalOrder([v041("idle", "role_idle", "medium"), kept], ctxOf(input), SCOPE, REST);
+    const task = order?.tasks.find((t) => t.findings.some((l) => l.includes(kept.finding.finding_id)));
+    return { fix: copyFor(kept.finding).fix, task, order: order?.tasks ?? [] };
+  };
+
+  it("keeps a role the management account shares with others, in the fix and in the weekly order", () => {
+    const { fix, task, order } = both("role_idle_consumer_unknown", true);
+    expect(fix).toMatch(/^Keep the role: your organization's management account can assume it/);
+    expect(fix).toMatch(/Do not quarantine or delete it first/);
+    expect(order).toHaveLength(2);
+    expect(task?.findings).toHaveLength(1);
+    expect(task?.instruction).toMatch(/^Do not delete, quarantine or detach anything from this role/);
+    expect(task?.instruction).toMatch(/only way back into the account/);
+    expect(task?.instruction).not.toMatch(/denies every action|denying every action|[Dd]elete the definition|14 days/);
+  });
+
+  it("has the weekly order look for the management account before it quarantines any role an account trusts", () => {
+    const { fix, task } = both("role_idle_consumer_unknown", false);
+    expect(fix).toMatch(/If one is your management account, keep the role/);
+    const text = task?.instruction ?? "";
+    const guard = text.indexOf("management account, or you cannot tell, do not quarantine, delete or detach anything");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(text.indexOf("denying every action"));
+  });
+
+  it("puts the same guard ahead of every other role check's own steps", () => {
+    for (const code of ["role_external_trust_idle", "role_trusts_missing_provider", "role_idle"] as const) {
+      const plain = both(code, false);
+      const { fix, task } = both(code, true);
+      expect(fix, code).toBe(
+        `Keep this role and the trust that names your management account: it may be your only way back into this account. Skip any step below that quarantines or deletes the role. ${plain.fix}`,
+      );
+      expect(task?.instruction, code).toMatch(
+        /^The organization's management account can assume this role, and it may be the only way back into the account\. Never delete or quarantine the role/,
+      );
+      expect(task?.findings, code).toHaveLength(1);
+    }
+    // The runbook's shared prompt reaches roles whose trust the finding does not describe.
+    expect(REPLY_COPY["R-16"].agent).toMatch(
+      /names your organization's management account, change nothing on that role/,
     );
   });
 });

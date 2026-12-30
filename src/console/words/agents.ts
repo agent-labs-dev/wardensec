@@ -18,8 +18,8 @@ export const MODEL_HEALTH_WORDS = {
 } as const;
 
 export const AGENTS_RECORD_WORDS = Object.freeze({
-  signed_after_scan: "Signed investigation lanes run after the full scan.",
-  review_lanes: "Review lane status, usage and limits",
+  signed_after_scan: "Signed AI checks run after the full scan.",
+  review_lanes: "Review the state, the use and the limits of each AI check",
   /** A job run's name: when it ran. */
   run_of: (when: string): string => `Run of ${when}`,
   // Every agent run carries a planted instruction the models must ignore: a test that they read what they are given as
@@ -168,12 +168,12 @@ const OPEN_AGENTS = `Run ${shortCommand("status")} to find your console and open
 
 export const LANE_PAUSE_WORDS = {
   pending: `Waiting for the model access check. ${OPEN_AGENTS}`,
-  denied: `Paused. Bedrock denied access to the signed model. ${OPEN_AGENTS} Review the signed choice and its access.`,
+  denied: `Paused. Bedrock denied access to the signed model. ${OPEN_AGENTS} Fix its access, then sign the choice again to run a new check.`,
   "invalid-schema": `Paused. The model did not return the required tool response. ${OPEN_AGENTS} Review the model choice.`,
-  unknown: `Paused. Warden could not confirm the model call's outcome. ${OPEN_AGENTS} Review the access check before approving a new choice.`,
+  unknown: `Paused. Warden could not confirm the model call's outcome. ${OPEN_AGENTS} Review the access check, then sign the choice again to run a new one.`,
   budget: `Paused until the next UTC day. The investigation limit was reached. ${OPEN_AGENTS}`,
   throttled: `Paused until the next UTC day. Bedrock throttled the model twice. ${OPEN_AGENTS}`,
-  transient: `Paused for this run. Repeated provider failures pause the lane until the next UTC day. ${OPEN_AGENTS}`,
+  transient: `Paused for this run. Repeated provider failures pause the AI check until the next UTC day. ${OPEN_AGENTS}`,
   route: `Paused. Warden could not verify the installed permissions for the signed model. Run ${shortCommand("footprint", undefined, ["--plain"])} to inspect the grant.`,
 } as const satisfies Record<LanePause, string>;
 
@@ -185,4 +185,19 @@ export function signedLanePauseSentence(reason: LanePause, onAgentsPage = false)
 /** Recorded activity describes a preview. Keep the qualification in the same element as the claim. */
 export function modelPreview(recorded?: string | boolean | null): string {
   return recorded ? " (preview, not in this release)" : "";
+}
+
+/** The one notice above a list that draws agent roles, and the short tag each role carries under it. */
+export const AGENT_PREVIEW_WORDS = Object.freeze({
+  notice: "AI agents are a preview. This release does not run them.",
+  tag: "Preview",
+  rest: ", not in this release",
+  /** In place of the agents' own state line in Settings, under a heading that already says "preview". */
+  state: "AI agents are a preview, not in this release. This release does not run them.",
+});
+
+/** The tag beside an agent's role: "Preview" on the screen, the whole qualification for a screen reader. */
+export function previewTag(recorded?: string | boolean | null): string {
+  const W = AGENT_PREVIEW_WORDS;
+  return recorded ? ` <span class="tag" title="${W.notice}">${W.tag}<span class="sr-only">${W.rest}</span></span>` : "";
 }

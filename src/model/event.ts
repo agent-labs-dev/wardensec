@@ -78,9 +78,12 @@ export const EVENT_FAMILY_KEYS: Readonly<Record<EventFamily, readonly EventKey[]
       "UpdateFilter",
       "CreateIPSet",
       "UpdateIPSet",
+      "CreateTrustedEntitySet",
+      "UpdateTrustedEntitySet",
       "DeleteThreatIntelSet",
       "DeletePublishingDestination",
       "DisassociateFromAdministratorAccount",
+      "DisassociateFromMasterAccount",
       "ArchiveFindings",
     ]),
   ],
@@ -872,6 +875,14 @@ export const EventRecord = z.strictObject({
     .optional(),
 });
 export type EventRecord = z.infer<typeof EventRecord>;
+
+/**
+ * The network of a call made through a VPC endpoint that is not the estate's own, undefined for every other call. The
+ * endpoint's owner picks the address such a call shows, so the address alone never says two calls share a source.
+ */
+export function foreignNetwork(e: Pick<EventRecord, "vpc_endpoint" | "src">): KeyedHash | undefined {
+  return e.vpc_endpoint === true && e.src.ip_class !== "org_egress" ? e.src.net_h : undefined;
+}
 
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 

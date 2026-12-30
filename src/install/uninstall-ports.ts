@@ -7,6 +7,7 @@ import type { Credentials } from "../awslite/sigv4.js";
 import { isWithheldId } from "../awslite/svc/physical-id.js";
 import { clientOptions } from "../awslite/svc/service.js";
 import { taggingClient } from "../awslite/svc/tagging.js";
+import { elsewhereOwned } from "../footprint/after-uninstall-scope.js";
 import { installTagArns } from "../footprint/install-tags.js";
 import { type InstallInventory, isAwsPlace } from "../footprint/record.js";
 import { inventoryTrail, type TrailFacts } from "../footprint/survivors.js";
@@ -15,12 +16,20 @@ import {
   approvedKubeObjects,
   type FrontDoorScope,
   frontDoorSteps,
+  organizationHandoff,
+  organizationOf,
   type PlanStep,
   stepText,
 } from "../footprint/uninstall-plan.js";
 import { progressKey, readProgress } from "../footprint/uninstall-progress.js";
 import { PROGRESS_BYTES, ProgressWriteError, saveProgress } from "../footprint/uninstall-progress-write.js";
-import { ALB_PROTECTION_UNVERIFIED, KUBE_CLEANUP_PENDING, KUBE_CLEANUP_UNREAD } from "../footprint/uninstall-words.js";
+import {
+  ALB_PROTECTION_UNVERIFIED,
+  EARLIER_ORG_STEP,
+  KUBE_CLEANUP_PENDING,
+  KUBE_CLEANUP_UNREAD,
+  withStoppedWords,
+} from "../footprint/uninstall-words.js";
 import { AttemptRefusal, type FreezeReport } from "../gate/retire/freeze-attempt.js";
 import {
   displayObject,
@@ -34,12 +43,14 @@ import type { RetireUninstallRequest } from "../gate/retire/uninstall.js";
 import { verifyEdgeRemoval } from "../setup/uninstall/edge-firewall.js";
 import { unprotectEdgeForRemoval } from "../setup/uninstall/edge-load-balancer.js";
 import type { StackObservation, StepRun, UninstallPorts } from "../setup/uninstall/execute.js";
+import { memberStackSet, memberStackSetSettled } from "../setup/uninstall/member-stacksets.js";
 import { nodeTraffic } from "../setup/uninstall/node-traffic.js";
+import { afterHubStep, organizationGuards } from "../setup/uninstall/organization-guards.js";
 import { checkSignInLinks, EKS_REMOVAL_READS, PodIdentityStop } from "../setup/uninstall/pod-identity.js";
 import { sharedPrivateDns } from "../setup/uninstall/private-dns.js";
 import { verifyReleaseBucketEmpty } from "../setup/uninstall/release-exit.js";
 import { kubeObservation } from "../setup/uninstall-words.js";
-import { type AwsActionPair, AwsCallError, type AwsCaller, callAllListed, callAllPages } from "./aws-call.js";
+import { type AwsActionPair, AwsCallError, type AwsCaller, callAllPages } from "./aws-call.js";
 import { AwsWriterUnverified, freezeAwsWriters } from "./aws-writer-freeze.js";
 import {
   APPLIER_STACK,
@@ -114,15 +125,12 @@ import {
   stackEventAttributed,
 } from "./stack-removal.js";
 import { tagState } from "./tag-states.js";
-
 import {
   Any,
   clusterProof,
   DELETE_FAILED,
-  OrgTags,
   PINNED_ACTIONS,
   PINNED_KINDS,
-  Policies,
   type RetireAnswer,
   readRetire,
   StackResource,
@@ -132,6 +140,7 @@ import {
   WARDEN_STACK,
   WINDOW_FAILURE,
 } from "./uninstall-ports-model.js";
+import { blockedStacks, RUNTIME_REMOVABLE } from "./uninstall-preflight.js";
 
 // The uninstall tree's ports (and 4.4; wiring audit 2, B5): what `warden uninstall` runs each step of plan with,
 // under the account administrator's own session, never the installer's and never one of Warden's own identities
@@ -247,7 +256,6 @@ export const UNINSTALL_SIGNED_ACTIONS = [
 ] as const;
 
 export const RETIRE_FUNCTION = "wardensec-gate-retire";
-export const INSTALL_GUARD = "Wardensec-Install-Guard";
 
 /** One retire request, `{decommission_ref, step}`, and the function's answer as it sent it. */
 export type RetireInvoke = (request: {
@@ -330,6 +338,8 @@ export interface UninstallPortsInput {
   readonly account: string;
   readonly region: string;
   readonly inventory: InstallInventory;
+  /** Whether this install is in an organization, for a run after the hub, whose OrgId went with it. */
+  readonly organization?: boolean;
   /** The hub stack's outputs and parameters, read before anything starts. */
   readonly hub: {
     readonly outputs: Readonly<Record<string, string>>;
@@ -348,6 +358,8 @@ export interface UninstallPortsInput {
   readonly beforeWrite?: () => void;
   readonly confirmAdminDelete?: () => Promise<void>;
   readonly settleRetirement?: () => Promise<void>;
+  /** Read again before every request to delete the stacks, after any wait: what stops that request, or null. */
+  readonly beforeRetirement?: () => Promise<Extract<RetireAnswer, { ok: false }> | null>;
   readonly startAttempt?: (ref: string) => Promise<void>;
   readonly reportAttempt?: (ref: string, report: FreezeReport | null) => Promise<{ at: number; count: number }>;
   readonly markRemovalStarted?: () => void;
@@ -378,6 +390,9 @@ export interface UninstallPortsInput {
 
 const DELETE_RUNNING_STILL: StepRun = { failed: "DeleteStillRunning" };
 
+/** What of the organization's policies is still attached, for an end that runs no more steps. */
+export const organizationStateOf = (x: Parameters<typeof organizationGuards>[0]) => organizationGuards(x).state();
+
 /** The ports the executor runs the plan with. */
 export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
   Required<Pick<UninstallPorts, "approvalEvidence">> & {
@@ -388,12 +403,17 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
      * null when nothing held the window.
      */
     closeOwnWindow(): Promise<string | null>;
+    /** After the hub: why the organization's guards still hold the rest, or null when none is read attached. */
+    organizationHold(): Promise<string | null>;
   } {
   const at = (region: string | null) => ({ region: region === null || region === "global" ? x.region : region });
   const stateBucket = (x.hub.outputs.StateBucketName ?? "").trim();
   const topic = (x.hub.outputs.NoticeTopicArn ?? "").trim();
   const hubCluster = (x.hub.parameters.ClusterName ?? "").trim();
   const orgEstate = x.inventory.rows.some((r) => r.part === "org");
+  // The plan's own reading, so a first run and a resumed one ask for the same policy read before they finish.
+  const inOrganization =
+    organizationHandoff(x.inventory, x.organization ?? organizationOf(x.hub.parameters).organization) !== undefined;
   const verifiedTerminal = new Set<string>();
   const lastStackStatus = new Map<string, string | undefined>();
   const retireOrder = withRemovalStacks(RETIRE_STACK_ORDER, x.targets);
@@ -406,6 +426,7 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
     // Front-door removal targets only its own stacks. The base already established the role generation.
     ...(x.deployRoleSuffix === "V2" || x.targets?.[RELEASE_FOUNDATION_STACK] ? { deployRoleSuffix: "V2" } : {}),
   };
+  const guards = organizationGuards({ admin: x.admin, scope, inventory: x.inventory });
   const retryFenceFor = async (id: string, region: string) => {
     const approval = typeof x.approvalRun === "function" ? x.approvalRun() : x.approvalRun;
     const credentials = await x.credentials();
@@ -543,6 +564,8 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
         return hold;
       }
     }
+    const held = step === "stacks" ? await x.beforeRetirement?.() : null;
+    if (held) return held;
     const p = step === "stacks" ? invokeRetire(step).then(settleEcs) : invokeRetire(step);
     memo.set(step, p);
     return p;
@@ -866,11 +889,7 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
               failed: left === "remain" ? "EcsNetworkInterfacesRemain" : "EcsNetworkInterfacesNotRead",
               detail: prior.detail,
             };
-        } else if (
-          !["CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE", "ROLLBACK_COMPLETE"].includes(
-            s.StackStatus,
-          )
-        ) {
+        } else if (!RUNTIME_REMOVABLE.has(s.StackStatus)) {
           return failed("RemovalUnattributed");
         } else {
           const drained = await drainTasks(id);
@@ -1000,7 +1019,12 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
             detail: windowNotOpened(run.detail, windowDeployRoleName(x.window)),
           };
       }
-      return run.ok ? observed(run.value) : failed(WINDOW_FAILURE[run.code]);
+      if (run.ok) return observed(run.value);
+      if (scope.deployRoleSuffix !== "V2") return failed(WINDOW_FAILURE[run.code]);
+      return {
+        failed: WINDOW_FAILURE[run.code],
+        detail: windowNotOpened(run.detail, windowDeployRoleName(x.window), run.heldUntilMs),
+      };
     } catch (e) {
       if (e instanceof SetupWindowSessionEnded) throw e;
       if (e instanceof RetryPersistenceUnavailable || e instanceof RetrySubmissionPending)
@@ -1084,38 +1108,12 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
     return failed("ReleaseStoreNotPrepared");
   }
 
-  async function detachGuard(id: string | null): Promise<StepRun> {
-    if (id === null || !/^p-[a-z0-9]{8,128}$/.test(id)) return failed("GuardIdentityNotApproved");
-    try {
-      const listed = await callAllListed(
-        x.admin,
-        "organizations",
-        "ListPoliciesForTarget",
-        { TargetId: x.account, Filter: "SERVICE_CONTROL_POLICY" },
-        Policies,
-        "Policies",
-      );
-      const attached = (listed.Policies ?? []).find((p) => p.Id === id);
-      if (attached === undefined)
-        return (listed.Policies ?? []).some((p) => p.Name === INSTALL_GUARD)
-          ? failed("GuardIdentityChanged")
-          : "absent";
-      const tags = await x.admin.call("organizations", "ListTagsForResource", { ResourceId: id }, OrgTags);
-      const owners = tags.Tags.filter((t) => t.Key === "wardensec:install").map((t) => t.Value);
-      if (tags.NextToken || !removalOwned(scope, [], owners)) return failed("GuardOwnershipUnverified");
-      await x.admin.call("organizations", "DetachPolicy", { PolicyId: id, TargetId: x.account }, Any);
-      return "removed";
-    } catch (e) {
-      return failed(codeOf(e));
-    }
-  }
-
   async function decommissionStep(step: PlanStep): Promise<StepRun> {
     // Without a decommission in force the retire functions refuse every step, so nothing starts.
     if (decommission() === null) return failed("NoDecommissionInForce");
     if (orgEstate) {
-      const g = await detachGuard(step.id);
-      if (typeof g === "object") return failed(`GuardNotDetached.${g.failed}`.slice(0, 64));
+      const g = await guards.detachInstallGuard(step.id);
+      if (typeof g === "object") return g;
     }
     // The retire functions judge the signed decommission in their own fold; this step only confirms it is in force.
     return "removed";
@@ -1141,7 +1139,6 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
       return failed("OutsideRetireReach");
     if (step.action === "remove_namespaced_objects" && step.target !== RETIRE_NAMESPACE)
       return failed("OutsideRetireReach");
-    if (step.action === "delete_quarantine_policy") return failed("OutsideRetireReach");
     const r = await retired("cluster");
     if (!r?.ok) {
       const lines = [...(r?.detail ? [r.detail] : []), ...(await observedKube())];
@@ -1164,8 +1161,9 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
     await pins();
     if (step.phase === "kubernetes") return kubeStep(step);
     if (step.action === "confirm_decommission") return decommissionStep(step);
-    // wardensec-org lives in the management account, where this session holds nothing to delete it with.
-    if (step.action === "delete_stack" && step.target === STACK_NAMES.org) return failed("ManagementAccountAct");
+    // Only v0.1.0's plans have this step: wardensec-org is the management account's, and this session never deletes it.
+    if (step.action === "delete_stack" && step.target === STACK_NAMES.org)
+      return { failed: "ManagementAccountAct", detail: EARLIER_ORG_STEP };
     const region = ours(step);
     if (region === null) return failed("OutsideSessionReach");
     if (PINNED_ACTIONS.has(step.action)) {
@@ -1304,19 +1302,7 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
         }
       case "delete_stackset_instances":
       case "delete_stackset":
-        // The member StackSets are the organisation stack's (wardensec-org) and go with it, in the management account.
-        try {
-          await x.admin.call(
-            "cloudformation",
-            "DescribeStackSet",
-            { StackSetName: step.target, CallAs: "DELEGATED_ADMIN" },
-            Any,
-          );
-        } catch (e) {
-          if (codeOf(e) === "StackSetNotFoundException") return "absent";
-          return failed(codeOf(e));
-        }
-        return failed("ManagementAccountAct");
+        return memberStackSet(x.admin, step);
       default:
         return failed("NoVerbForStep");
     }
@@ -1369,6 +1355,9 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
     }
   }
 
+  let hubRead = x.afterHub === true;
+  const hubGone = async (): Promise<boolean> => (hubRead ||= await stackGone(STACK_NAMES.hub).catch(() => false));
+
   /** A stack of the stacks step not yet removed: deleting under this removal's token, never asked to, or failed. */
   async function unfinished(name: string, id: string): Promise<StackObservation> {
     const status = (await readRemovalStack(x.admin, scope, name, id))?.StackStatus;
@@ -1389,15 +1378,9 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
     if (step.action === "confirm_decommission") {
       if (!decommission() && !(await stackGone(STACK_NAMES.hub))) return false;
       if (!orgEstate) return true;
-      const policies = await callAllListed(
-        x.admin,
-        "organizations",
-        "ListPoliciesForTarget",
-        { TargetId: x.account, Filter: "SERVICE_CONTROL_POLICY" },
-        Policies,
-        "Policies",
-      );
-      return !policies.Policies.some((p) => p.Id === step.id || p.Name === INSTALL_GUARD);
+      // wardensec-org also grants this read, and goes after the hub. The detach this run recorded then lets the rest go
+      // on, AWS refuses what a guard still denies, and organizationState keeps the uninstall from finishing unread.
+      return (await guards.installGuardGone(step.id)) ?? (await hubGone());
     }
     if (step.phase === "kubernetes") {
       if (await stackGone(STACK_NAMES.hub)) return true;
@@ -1422,13 +1405,10 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
       x.report?.(proof?.ok ? KUBE_CLEANUP_PENDING : (proof?.detail ?? KUBE_CLEANUP_UNREAD));
       return false;
     }
-    // These two implementations only read and can complete only when the resource is already absent.
-    if (
-      step.action === "delete_stackset" ||
-      step.action === "delete_stackset_instances" ||
-      step.action === "delete_trail"
-    )
-      return (await run(step)) === "absent";
+    // These only read, and complete only when the resource is already absent.
+    if (step.action === "delete_trail") return (await run(step)) === "absent";
+    if (step.action === "delete_stackset" || step.action === "delete_stackset_instances")
+      return memberStackSetSettled(x.admin, step, x.report);
     const region = ours(step);
     if (!region || !step.id) return false;
     if (step.action === "turn_off_deletion_protection") {
@@ -1541,7 +1521,15 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
   }
 
   return {
-    run,
+    async run(step, deferWait) {
+      const after = inOrganization && afterHubStep(step, x.afterHub === true) && (await hubGone());
+      const held = after ? await guards.hold() : null;
+      if (held !== null) return { failed: "HubGuardsAttached", detail: held };
+      const out = await run(step, deferWait);
+      return withStoppedWords(after ? guards.explain(out) : out);
+    },
+    organizationHold: async () => (inOrganization && (await hubGone()) ? guards.hold() : null),
+    ...(inOrganization ? { organizationState: guards.state } : {}),
     sleep: x.sleep,
     closeOwnWindow,
     ...(x.targets?.[STACK_NAMES.runtime] && (x.afterHub || !x.removalEvidence)
@@ -1551,6 +1539,7 @@ export function uninstallPortsOf(x: UninstallPortsInput): UninstallPorts &
         }
       : {}),
     stackStatus: (name) => lastStackStatus.get(name),
+    blockedStacks: () => blockedStacks(x.admin, scope, x.targets ?? {}),
     groupedStacks: x.afterHub ? [] : retireOrder,
     askMs: MAX_INVOKE_DEADLINE_MS,
     verifyCompleted,
@@ -1915,7 +1904,9 @@ export function afterUninstallSearch(
     const places = new Map<string, { account: string; region: string }>();
     for (const r of [...x.inventory.rows, ...x.inventory.drift.unexpected]) {
       if (!isAwsPlace(r.place)) continue;
-      // A place this session does not reach cannot be searched: the proof is then not read, never passed.
+      // Another administrator's stacks are not this removal's to prove gone: the report names them as not searched.
+      if (elsewhereOwned(r, x.account)) continue;
+      // Any other place this session does not reach leaves the proof not read, never passed.
       if (r.place.account !== x.account) return null;
       const region = r.place.region === "global" ? x.region : r.place.region;
       places.set(region, { account: r.place.account, region });
@@ -1975,7 +1966,10 @@ export function afterUninstallSearch(
           ...l,
           record: { state: state.state, ...(state.until === undefined ? {} : { until: state.until }) },
         });
-      else listed.push(state.is === "unread" ? { ...l, unread: state.read } : l);
+      else
+        listed.push(
+          state.is === "unread" ? { ...l, unread: state.read, ...(state.denied ? { denied: true } : {}) } : l,
+        );
     }
     return listed;
   };

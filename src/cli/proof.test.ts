@@ -323,21 +323,23 @@ describe("cli/proof: the other verbs", () => {
     const h = harness({ records: { orders: [], publishes: [] } });
     expect(await run(h, ["proof", "stop", RUN])).toBe(0);
     expect(h.stopped).toEqual([RUN]);
-    expect(h.out).toEqual([`run ${RUN}: stopped; teardown has started (no signature is needed to stop)`]);
+    expect(h.out).toEqual([`run ${RUN}: stopped. Warden is now removing what the run created.`]);
   });
 
   it("never says stopped when the session cutoff did not finish, or when Proof-Stop stopped nothing", async () => {
     const part = harness({ stopped: { outcome: "stopped", incomplete: ["account 210987654321: AccessDenied"] } });
     expect(await run(part, ["proof", "stop", RUN])).toBe(1);
-    expect(part.out[0]).toMatch(/the session cutoff did not finish/);
+    expect(part.out[0]).toMatch(/some of the run's AWS sessions may still be active/);
     expect(part.out).toContain("  not fenced: account 210987654321: AccessDenied");
-    expect(part.out.join("\n")).not.toContain("stopped; teardown has started");
+    expect(part.out.join("\n")).not.toContain("stopped. Warden is now removing");
     const none = harness({ stopped: { outcome: "no-such-run", incomplete: [] } });
     expect(await run(none, ["proof", "stop", RUN])).toBe(1);
-    expect(none.out).toEqual([`refused: run ${RUN}: Proof-Stop answered no-such-run, not stopped`]);
+    expect(none.out).toEqual([
+      `refused: run ${RUN}: not stopped (the stop service answered no-such-run). Check the run id, then run the stop command again`,
+    ]);
     const ended = harness({ stopped: { outcome: "ended", incomplete: [] } });
     expect(await run(ended, ["proof", "stop", RUN])).toBe(0);
-    expect(ended.out).toEqual([`run ${RUN}: has ended already; there was nothing to stop`]);
+    expect(ended.out).toEqual([`run ${RUN}: already ended, so there was nothing to stop`]);
   });
 
   it("status and score read the run's order and print the runner's lines", async () => {
@@ -502,13 +504,15 @@ describe("cli/proof: publish and withdraw", () => {
       run: RUN,
       reason: "estate_changed",
     });
-    expect(() => parseProof(["publish", RUN, "p.wdproof", "--licence", LIC])).toThrow(/--level public\|shared/);
+    expect(() => parseProof(["publish", RUN, "p.wdproof", "--licence", LIC])).toThrow(
+      /--level public or --level shared/,
+    );
     expect(() => parseProof(["publish", RUN, "p.wdproof", "--level", "secret", "--licence", LIC])).toThrow(
-      /--level public\|shared/,
+      /--level public or --level shared/,
     );
     expect(() => parseProof(["publish", RUN, "p.wdproof", "--level", "public"])).toThrow(/--licence <file>/);
     expect(() => parseProof(["withdraw", RUN])).toThrow(/--reason/);
-    expect(() => parseProof(["withdraw", RUN, "--reason", "bored"])).toThrow(/--reason takes one of/);
+    expect(() => parseProof(["withdraw", RUN, "--reason", "bored"])).toThrow(/--reason with one of/);
     expect(() => parseProof(["score", RUN])).toThrow(/--out <file>/);
     expect(() => parseProof(["stop", RUN, "--level", "public"])).toThrow(/takes no --level/);
   });
@@ -530,15 +534,23 @@ describe("cli/proof: publish and withdraw", () => {
       [
         { orders: [view(signedBody(), { sealed: m.sha })], publishes: [] },
         "public",
-        /no applied proof\.publish of run \w+'s statement at level public/,
+        /No approver has approved publishing the result of run \w+ as public\. Next: /,
       ],
-      [published(m.sha).records, "shared", /applied proof\.publish of this statement is at level public, not shared/],
+      [
+        published(m.sha).records,
+        "shared",
+        /approved for public publication, not shared\. Next: repeat this command with --level public/,
+      ],
       [
         published(m.sha, { withdrawn_at: 5, withdraw_reason: "superseded" }).records,
         "public",
         /was withdrawn \(superseded\)/,
       ],
-      [{ orders: [view(signedBody())], publishes: [] }, "public", /run \w+ is not sealed/],
+      [
+        { orders: [view(signedBody())], publishes: [] },
+        "public",
+        /Run \w+ has no signed result yet.* Next: an approver signs proof\.seal/,
+      ],
       [published("a".repeat(64)).records, "public", /not the statement the ledger sealed for run/],
     ];
     for (const [records, level, why] of cases) {
@@ -573,11 +585,13 @@ describe("cli/proof: publish and withdraw", () => {
     const wrong = harness({ now: m.at, records: done });
     expect(await run(wrong, ["proof", "withdraw", RUN, "--reason", "keeper_choice"])).toBe(1);
     expect(wrong.out).toEqual([
-      `refused: the applied proof.withdraw for run ${RUN} gives the reason estate_changed, not keeper_choice`,
+      `refused: The withdrawal approved for run ${RUN} gives the reason estate_changed, not keeper_choice. Next: repeat this command with --reason estate_changed`,
     ]);
     const live = harness({ now: m.at, records: published(m.sha).records });
     expect(await run(live, ["proof", "withdraw", RUN, "--reason", "keeper_choice"])).toBe(1);
-    expect(live.out).toEqual([`refused: the ledger holds no applied proof.withdraw for run ${RUN}`]);
+    expect(live.out).toEqual([
+      `refused: No approver has approved withdrawing run ${RUN}. Next: an approver signs proof.withdraw for it on the console's Proof page, then repeat this command`,
+    ]);
     const none = harness({ now: m.at, records: { orders: [], publishes: [] } });
     expect(await run(none, ["proof", "withdraw", RUN, "--reason", "keeper_choice"])).toBe(1);
     expect([...wrong.withdrawn, ...live.withdrawn, ...none.withdrawn]).toEqual([]);
@@ -646,7 +660,7 @@ describe("cli/proof: verify --evidence", () => {
       "deep attacker",
     ]);
     for (const l of deep) expect(l).toMatch(/: ok/);
-    expect(h.out.at(-1)).toBe("deep verify: the evidence backs the statement");
+    expect(h.out.at(-1)).toBe("deep verify: the evidence supports this result");
   });
 
   it("exits 1 and names the check when the statement's headline is not what the signed events score", async () => {
@@ -657,7 +671,7 @@ describe("cli/proof: verify --evidence", () => {
     );
     expect(await run(h, ["proof", "verify", "s.wdproof", "--evidence", "pack/", ...at])).toBe(1);
     expect(h.out.find((l) => l.startsWith("deep headline"))).toMatch(/FAILED: seen_not_stopped/);
-    expect(h.out.at(-1)).toBe("deep verify: the evidence does not back the statement");
+    expect(h.out.at(-1)).toBe("deep verify: the evidence does not support this result. Do not rely on it");
   });
 });
 

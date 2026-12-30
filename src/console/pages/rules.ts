@@ -42,7 +42,7 @@ import type { readRulesEventOutcomes } from "../model/read-model.js";
 import { type SkippedCheck, type UnavailableCause, unavailableCause } from "../model/rule-unavailable.js";
 import { type ScanCounts, scanCountsOf, wholeCountsOf } from "../model/scan-counts.js";
 import { eventHistoryReadOf, readRouteGaps } from "../model/scan-read.js";
-import { runningSourceCommit } from "../stocked-releases.js";
+import { runningSourceCommit, stockedFor } from "../stocked-releases.js";
 import type { ConsoleDeps } from "../types.js";
 import {
   BOOK_WORDS,
@@ -1009,11 +1009,13 @@ export function ruleMatches(r: RuleRow, f: RuleFilters): boolean {
 
 export const rulePath = (id: string): string => `/rules/${id}`;
 
-export function severityWords(r: Pick<RuleRow, "severities">): string {
+/** The severities a rule may give. The worst of them takes its severity colour, as on every other page. */
+export function severityRangeHtml(r: Pick<RuleRow, "severities">): string {
   const lo = r.severities[0];
   const hi = r.severities[r.severities.length - 1];
-  if (lo === undefined || hi === undefined) return BOOK_WORDS.varies;
-  return lo === hi ? SEVERITY_LABEL[lo] : BOOK_WORDS.sev_range(SEVERITY_LABEL[lo], SEVERITY_LABEL[hi]);
+  if (lo === undefined || hi === undefined) return escHtml(BOOK_WORDS.varies);
+  const worst = `<span class="sev-${hi}">${escHtml(SEVERITY_LABEL[hi])}</span>`;
+  return lo === hi ? worst : BOOK_WORDS.sev_range(escHtml(SEVERITY_LABEL[lo]), worst);
 }
 
 export function statusWords(
@@ -1409,7 +1411,7 @@ function rowHtml(r: RuleRow, runsRead: boolean, laneRead: boolean, strip: boolea
   const missing = r.source === "lane" ? (r.audit?.missing ?? []) : [];
   const laneGap = missingRegions(missing);
   const rowAction = rowActionHtml(r);
-  return `<tr><th scope="row"><code>${escHtml(r.id)}</code></th><td><a href="${rulePath(r.id)}" title="${escHtml(r.title)}">${escHtml(r.title)}</a></td><td>${escHtml(severityWords(r))}</td><td>${statusCell}</td><td>${fullScanOpenHtml}${escHtml(lastWords(r, r.source === "lane" ? laneRead : runsRead))}${changeCheckHtml}${cause}${coverageUnknown}${laneGap}</td>${strip ? `<td>${stripHtml(r.daily)}</td>` : ""}${showFed ? `<td>${fedHtml(r.fed)}</td>` : ""}<td data-label="${rowAction ? "Action" : ""}">${rowAction}</td></tr>`;
+  return `<tr><th scope="row"><code>${escHtml(r.id)}</code></th><td><a href="${rulePath(r.id)}" title="${escHtml(r.title)}">${escHtml(r.title)}</a></td><td>${severityRangeHtml(r)}</td><td>${statusCell}</td><td>${fullScanOpenHtml}${escHtml(lastWords(r, r.source === "lane" ? laneRead : runsRead))}${changeCheckHtml}${cause}${coverageUnknown}${laneGap}</td>${strip ? `<td>${stripHtml(r.daily)}</td>` : ""}${showFed ? `<td>${fedHtml(r.fed)}</td>` : ""}<td data-label="${rowAction ? "Action" : ""}">${rowAction}</td></tr>`;
 }
 
 /** Auto-submit the Rules filter form whenever any checkbox or dropdown changes. */
@@ -1685,7 +1687,9 @@ export async function loadRuleBook(
       }),
       readLiveAudit(deps, new Date(now_ms)),
       readLive({ deps }),
-      includeSource ? deps.authority?.stocked?.(fold?.trust.adopted?.release_sha256 ?? null).catch(() => null) : null,
+      includeSource && deps.authority?.stocked !== undefined
+        ? (fold === null ? deps.authority.stocked(null) : stockedFor(deps.authority.stocked, fold)).catch(() => null)
+        : null,
       readRouteGaps(deps.regionalAudit, now_ms),
       deps.config.installedScanner ? readCaseLane(deps, now_ms) : null,
       accountReadsOf({ deps }, board),

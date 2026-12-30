@@ -5,21 +5,23 @@
 //
 // - **Which events.** One mail per ledger entry of these kinds: `accepted`, `pending_quorum` (SIGN), `drill_passed`,
 //   `reasserted` and `held_contested`, `revert_held`, `expiring` as ENDING, and `plan_done` as `acted` (one mail
-//   per tranche at rest, with its counts and the outcome of each step not contained). HOLD stays the hold step's (hold.ts
-//   publishes it before the held record exists) and CONFIRM the confirm step's.
+//   per tranche at rest, with its counts and the outcome of each step not contained). A `held_contested` or
+//   `revert_held` whose outcome is in ACT_ALERT_WORDS is worded by it and names the action alone. A plan or a standing
+//   firing has no request body: what happens to its hold is worded by its hash, once the ledger holds what started it.
+//   HOLD stays the hold step's (hold.ts publishes it before the held record exists) and CONFIRM the confirm step's.
 //   Standing notices follow the firing and its recorded result.
 // - **Words.** echo.ts `pagerMail`: fixed words, code references (act12, the plan's first twelve hex digits, the seal)
 //   and counts. No target, account or actor reaches an event mail, because those names are attacker-written;
 //   ENDING, like HOLD and CONFIRM, names the target an approver signed, through the strict reader's patterns.
 // - **Once per event.** A cursor (the last ledger seq handled) moves past an entry only after its mail was published or
-//   found unwordable. A crash between the publish and the cursor write repeats that one mail on the next sweep: one
+//   passed as unwordable. A crash between the publish and the cursor write repeats that one mail on the next sweep: one
 //   repeat is chosen over silence, as the plan terminal notice does. With no cursor yet (a fresh install, or
 //   the first sweep after an upgrade), start at the first standing notice owed, or the head if there is none.
 // - **Failure changes nothing.** A publish that fails is logged (`defend.mail.failed`, the kind and seq only) and the
 //   cursor stays, so the next sweep tries the same event again; no ledger entry, act, hold or step outcome is written
 //   or changed by this module, and it never changes the outcome of the step it runs after. An entry that cannot be
-//   worded (no body, a shape pagerMail refuses) is logged `defend.mail.unworded` and passed, so it never blocks the
-//   mails behind it.
+//   worded (no body, a shape pagerMail refuses) is logged `defend.mail.unworded` and never blocks the mails behind it:
+//   one that needs a person pages with fixed words instead, and any other is passed.
 // - **Bounded.** At most MAILS_PER_SWEEP mails per call, and none once the sweep is within STEP_RESERVE_MS of its
 //   timeout; the rest wait for the next sweep.
 
@@ -33,6 +35,7 @@ import { readAuthority } from "../authority/kernel/read.js";
 import { seqOfKey } from "../authority/kernel/record.js";
 import type { Json } from "../authority/kernel/strictjson.js";
 import type { CounterMark } from "../authority/kernel/webauthn.js";
+import { ACT_ALERT_WORDS } from "../defend/words.js";
 import type { ObsLine } from "../obs/line.js";
 import type { DefendEntryKind, StepOp } from "./actions/table.js";
 import { type AuthorityAnchor, type DefendAuthority, defendAuthority } from "./authority.js";
@@ -73,6 +76,19 @@ export const MAIL_OF_ENTRY: Readonly<Partial<Record<DefendEntryKind, echo.ActMai
   compensated: "standing_notice",
 });
 
+/** The entries that ask for a person: one that cannot be worded still pages, with fixed words. */
+const NEEDS_PERSON: ReadonlySet<DefendEntryKind> = new Set([
+  "revert_failed",
+  "policy_tampered",
+  "held_contested",
+  "revert_held",
+  "keeper_task",
+  "step_failed",
+  "read_back_failed",
+  "compensated",
+  "held_firing",
+] as const);
+
 /** A follow firing's mail outcome; null for a record that pages nobody (a confirmation, a paused match). */
 function followedOutcome(f: Obj): "contained" | "held" | "cap" | "contradicted" | null {
   if (f.outcome === "follow_contradicted") return "contradicted";
@@ -89,6 +105,12 @@ export function mailSilent(entry: DefendEntry): boolean {
   if (entry.kind === "renewed") return entry.bridge !== true;
   const f = obj(entry.follow);
   return entry.kind === "follow_fired" && (f === null || followedOutcome(f) === null);
+}
+
+/** Whether a paging entry asks for a person. A follow firing does, unless it contained its targets. */
+function needsPerson(entry: DefendEntry): boolean {
+  if (entry.kind === "follow_fired") return followedOutcome(obj(entry.follow) ?? {}) !== "contained";
+  return NEEDS_PERSON.has(entry.kind);
 }
 
 /** The steps that write those entries; the mail runs after each, so a mail goes out in the sweep that made it. */
@@ -191,6 +213,19 @@ function bodyOf(entry: DefendEntry, entries: readonly DefendEntry[], act: ActFor
   return null;
 }
 
+/** Whether an entry is the first to end an item of a signed act that made no call and that nobody undid. */
+function neverStarted(entry: DefendEntry, entries: readonly DefendEntry[]): boolean {
+  if (entry.kind !== "compensated") return false;
+  const mine = entries.filter((e) => e.act_hash === entry.act_hash);
+  const begun = new Set(mine.filter((e) => e.kind === "intent").map((e) => obj(e.call)?.item));
+  const ended = mine.find((e) => {
+    const call = obj(e.call);
+    return e.kind === "compensated" && call?.outcome === "NoMutation" && !begun.has(call.item);
+  });
+  const signed = mine.some((e) => e.kind === "accepted") && !mine.some((e) => e.kind === "revert_accepted");
+  return signed && ended?.seq === entry.seq;
+}
+
 /** The mail one ledger entry publishes, or null when the entry does not page or cannot be worded. */
 export async function mailInputFor(
   entry: DefendEntry,
@@ -207,6 +242,7 @@ export async function mailInputFor(
     const ref = entry.act_hash;
     if (typeof ref !== "string") return null;
     const result = results.get(ref);
+    if (!result && neverStarted(entry, entries)) return { kind: "never_started", act_hash: ref };
     if (!result && entry.kind === "read_back_ok" && entries.some((e) => e.kind === "accepted" && e.act_hash === ref))
       return { kind: "verified_item", act_hash: ref };
     if (result?.entry.seq !== entry.seq) return null;
@@ -249,6 +285,9 @@ export async function mailInputFor(
     };
   }
   if (typeof entry.act_hash !== "string") return null;
+  const alert = String(obj(entry.call)?.outcome);
+  if ((kind === "held_contested" || kind === "revert_held") && Object.hasOwn(ACT_ALERT_WORDS, alert))
+    return { kind: "act_alert", act_hash: entry.act_hash, alert: alert as keyof typeof ACT_ALERT_WORDS };
   if (kind === "revert_failed") {
     const call = obj(entry.call);
     return { kind, act_hash: entry.act_hash, op: call?.op as StepOp, reason: String(call?.outcome ?? "") };
@@ -262,7 +301,14 @@ export async function mailInputFor(
   }
   const act = await ports.act(entry.act_hash);
   const body_c14n = bodyOf(entry, entries, act);
-  if (body_c14n === null) return null;
+  if (body_c14n === null) {
+    const from = entries.find(
+      (e) => (e.kind === "plan_accepted" || e.kind === "standing_fired") && e.act_hash === entry.act_hash,
+    );
+    if (from === undefined || !echo.HELD_KINDS.includes(kind)) return null;
+    const plan = from.kind === "plan_accepted";
+    return { kind: "held_ref", ref: entry.act_hash, plan, held: kind as echo.HeldKind };
+  }
   const signers = act?.signers ?? [];
   if ((kind === "accepted" || kind === "ending") && typeof entry.expires_at === "string")
     return { kind, body_c14n, signers, box_end: entry.expires_at };
@@ -297,18 +343,21 @@ export async function publishActMail(ports: ActMailPorts, elapsed: () => number 
       let silent = false;
       try {
         const input = await mailInputFor(entry, entries, ports, results);
-        silent = input === null && kind === "standing_notice";
+        // A step of any other act has no firing to report. An entry that names no act or order cannot be told apart.
+        const named = typeof (entry.kind === "held_firing" ? entry.order : entry.act_hash) === "string";
+        silent = input === null && kind === "standing_notice" && (named || !needsPerson(entry));
         mail = input === null ? null : echo.pagerMail(input, ports.mail);
       } catch (e) {
         if (!(e instanceof echo.EchoError)) throw e;
       }
-      if (mail === null) {
-        if (!silent) {
-          unworded++;
-          ports.log.warn("defend.mail.unworded", { kind, seq: entry.seq });
-        }
-      } else {
-        const result = await ports.cursor.deliver(entry.seq, () => echo.publishMail(ports.topic, mail));
+      if (mail === null && !silent) {
+        unworded++;
+        ports.log.warn("defend.mail.unworded", { kind, seq: entry.seq });
+        if (needsPerson(entry)) mail = echo.unwordedAlert(ports.mail);
+      }
+      const page = mail;
+      if (page !== null) {
+        const result = await ports.cursor.deliver(entry.seq, () => echo.publishMail(ports.topic, page));
         if (result === "busy") break;
         if (result === "failed") {
           failed++;

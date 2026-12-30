@@ -131,7 +131,7 @@ describe("V-005 on normaliser and aggregate output", () => {
       severity: { floor: "high" },
       facts: {
         code: "SIGN_PAIR_NEW",
-        principal_h: keyed(`arn:aws:sts::${ACCOUNT}:assumed-role/ci-runner/run`),
+        principal_h: events[1]?.principal.session_issuer_h,
         baseline_days: WARM_DAYS + 1,
         learning: false,
         calls: 1,

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { type LocalConsole, localConsole } from "../../../tools/console-local.js";
 import { alertDelivery } from "../../notify/alert-delivery.js";
 import { healthVerdict, iso, T0 } from "../../obs/__fixtures__/telemetry.js";
 import { healthFailureCode } from "../../obs/health.js";
@@ -6,23 +7,24 @@ import { HEALTH_CHECK_IDS } from "../../obs/labels.js";
 import type { HealthVerdict } from "../../obs/telemetry.js";
 import { dashboardInput, emptyDashboardInput } from "../../render/__fixtures__/dashboard.js";
 import { SELF_CODE_LIST, selfCodeSpec } from "../../rules/selfcodes/index.js";
+import { OWN_ALARMS } from "../../run/self.js";
 import { DemoScenario } from "../__fixtures__/scenarios.js";
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { recordsChat } from "../code-chat.js";
 import { CONSOLE_CSS } from "../css.js";
 import { fillChrome, healthPill, shell } from "../html.js";
 import { type Case, type LiveSnapshot, type NeedsYou, say } from "../model/cases.js";
-import { liveAudit } from "../model/live-audit.js";
+import { STATE_ALARMS } from "../model/verdict.js";
 import type { ConsoleHealthRead } from "../types.js";
 import { EXAMPLES } from "../words/code-chat.js";
 import { CHAT_FORM } from "./chat.js";
 import { afterNeeds, firstHealthCheck, healthChrome, needsPerson } from "./health.js";
 import { installAnchorOwners, type NeedRow } from "./health-links.js";
-import { healthHref, homeNotices, liveHead, liveSections, needsSection } from "./now.js";
+import { liveSections, needsSection } from "./now.js";
 
-// Home's first screen: the case leads with its own action, every card keeps one, the containment count is visible,
-// urgency is said once per group, a count of none never reads as quiet beside a gap, and the console's own status
-// words and colours keep each state apart.
+// Home's first screen: what is wrong in the account comes first and has a name, the case leads with its own action,
+// every card keeps one, the containment count is visible, a count of none never reads as quiet beside a gap, and Warden
+// says its own state once.
 
 const START = Date.parse("2026-10-19T14:00:00Z");
 
@@ -48,6 +50,73 @@ function task(c: Case, i: number, urgency: NeedsYou["urgency"] = "now"): NeedsYo
     href: `/c/${c.case_id}#exposed`,
   };
 }
+
+/** What a person reads: the tags, and everything the page hides, left out. */
+const wordsOf = (html: string): string[] =>
+  html
+    .replace(/<(script|style|svg)[\s\S]*?<\/\1>/g, " ")
+    .replace(/<([a-z]+)[^>]* hidden(?:=""|)[^>]*>[^<]*<\/\1>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .trim()
+    .split(/\s+/);
+
+describe("the first scan of an install on ECS", () => {
+  let demo: LocalConsole;
+  beforeAll(async () => {
+    demo = await localConsole({ WARDEN_LOCAL_SCENARIO: "ecs" }, { wall: () => START });
+  }, 60_000);
+
+  async function home(ringing: string | null) {
+    demo.harness.deps.installAlarms = async () => ({
+      at: new Date(START).toISOString(),
+      alarms: OWN_ALARMS.map((name) => ({
+        name,
+        state: name === ringing ? ("ALARM" as const) : ("OK" as const),
+        pages: true,
+        condition: null,
+        since: new Date(START - 60_000).toISOString(),
+      })),
+    });
+    const res = await demo.serve({
+      method: "GET",
+      url: "/",
+      headers: { cookie: "wardensec_local_as=alice" },
+      body: "",
+    });
+    expect(res.status).toBe(200);
+    const page = res.body.toString();
+    const main = page.slice(page.indexOf("<main"), page.indexOf("</main>"));
+    const from = page.indexOf('class="sidebar-foot"');
+    const foot = page.slice(from, page.indexOf("</nav>", from));
+    return { page, main, foot };
+  }
+
+  it("names the first problem in the first 40 words, and says Warden's state once there and once in the menu", async () => {
+    const { page, main, foot } = await home(null);
+    const first = main.indexOf('class="item fix"');
+    expect(first).toBeGreaterThan(-1);
+    const name = wordsOf(main.slice(first, main.indexOf("</li>", first)));
+    expect(name.length).toBeGreaterThan(4);
+    expect(wordsOf(main.slice(0, first)).length).toBeLessThan(40);
+    expect(main.match(/data-warden-state="/g)).toHaveLength(1);
+    expect(main.match(/data-warden-alert="/g)).toBeNull();
+    expect(foot.match(/data-rail-checks/g)).toHaveLength(1);
+    expect(wordsOf(foot).filter((w) => w === "Warden:")).toHaveLength(1);
+    // The title counts the rows below it, and the menu counts them once more.
+    const rows = main.match(/class="item fix"/g)?.length ?? 0;
+    expect(Number(/<h1>[^<\d]*(\d+)/.exec(main)?.[1])).toBe(rows);
+    expect(page).toMatch(new RegExp(`href="/needs"[^>]*>Needs you<span class="count">${rows}</span>`));
+  });
+
+  it("reads the same while any alarm of Warden's own rings that asks nobody to act", async () => {
+    const calm = await home(null);
+    for (const name of OWN_ALARMS.filter((a) => !Object.hasOwn(STATE_ALARMS, a))) {
+      const { main, foot } = await home(name);
+      expect(wordsOf(main), name).toEqual(wordsOf(calm.main));
+      expect(wordsOf(foot), name).toEqual(wordsOf(calm.foot));
+    }
+  });
+});
 
 describe("an active case on Home", () => {
   it("leads a quiet case's card with its action, and says Not watching after it", async () => {
@@ -153,21 +222,20 @@ describe("an active case on Home", () => {
 });
 
 describe("Needs you", () => {
-  it("says each urgency once above its group, never in a column on each row, with one list or several", async () => {
+  it("lists the most urgent first and what is open from setup last, and is not drawn when nothing waits", async () => {
     const { s, c } = await attack();
+    const setup =
+      '<li class="item need" data-key="setup"><div class="what"><p>Make yourself the approver.</p></div></li>';
     const mixed = needsSection(
       { ...s, needs_you: [task(c, 0, "today"), task(c, 1, "now"), task(c, 2, "now")] },
       START,
-      [
-        '<li class="item need urgency-today" data-key="setup"><span class="when cap">Today</span><div class="what"><p>Setup is still open.</p></div></li>',
-      ],
+      [setup],
     );
-    expect(mixed).not.toContain('class="when cap"');
-    expect([...mixed.matchAll(/<p class="cap">([^<]*)<\/p>/g)].map((m) => m[1])).toEqual(["Now", "Today"]);
-    const today = mixed.slice(mixed.indexOf('<p class="cap">Today</p>'));
-    expect(today).toContain('data-key="setup"');
-    expect(today).toContain('data-key="n/manual-0"');
-    expect(mixed).toContain('<span class="cnt" data-count="needs_you">4</span>');
+    const keys = [...mixed.matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(keys.slice(0, 2))).toEqual(new Set(["n/manual-1", "n/manual-2"]));
+    expect(keys.slice(2)).toEqual(["n/manual-0", "setup"]);
+    expect(needsSection({ ...s, needs_you: [] }, START)).toBe("");
+    expect(needsSection(null, START)).toBe("");
   });
 });
 
@@ -192,44 +260,22 @@ describe("a finished scan with nothing critical", () => {
     ...cleanReceipts,
     { collector: "s3", account: "111122223333", region: "us-east-1", status: "PARTIAL", reason: "Throttled" },
   ];
-  const pagingWatch = {
-    at: START,
-    tickMs: 60 * 60_000,
-    lastCompleteAt: new Date(START - 60_000).toISOString(),
-    alarms: [
-      {
-        name: "wardensec-deadman",
-        readAt: new Date(START).toISOString(),
-        since: new Date(START - 600_000).toISOString(),
-        starting: false,
-      },
-    ],
-  };
-
-  it("never leads with a quiet count beside coverage gaps, paging alarms, denied accounts, or partial reads, with or without a live record", async () => {
+  it("says that nothing was found only when everything was read, with or without a live record", async () => {
     const { s } = await attack();
     const watching: LiveSnapshot = { ...s, cases: [], needs_you: [] };
-    const h1 = (snapshot: LiveSnapshot | null, extra: Partial<Parameters<typeof liveSections>[0]> = {}) =>
+    const h1 = (snapshot: LiveSnapshot | null, b = board(cleanReceipts)) =>
       /<h1>([^<]*)<\/h1>/.exec(
-        liveSections({
-          page: "now",
-          snapshot,
-          board: board(cleanReceipts),
-          boardNotice: "",
-          now: new Date(START),
-          ...extra,
-        }),
-      )?.[1] ?? "";
-    const unsettled = /scan found no critical problem, but did not settle everything: see below\.$/;
+        liveSections({ page: "now", snapshot, board: b, boardNotice: "", now: new Date(START) }),
+      )?.[1];
     for (const snapshot of [null, watching]) {
       const tag = snapshot === null ? "no-snapshot" : "snapshot";
-      expect(h1(snapshot), `${tag}:clean`).toMatch(/scan found 0 critical problems\.$/);
-      expect(h1(snapshot, { board: board(failedEvents) }), `${tag}:events-gap`).toMatch(unsettled);
-      expect(h1(snapshot, { openSevereGuardDuty: true }), `${tag}:guardduty`).toMatch(unsettled);
-      expect(h1(snapshot, { watch: pagingWatch }), `${tag}:paging`).toMatch(unsettled);
-      expect(h1(snapshot, { deniedAccounts: [1, 3] }), `${tag}:denied`).toMatch(unsettled);
-      expect(h1(snapshot, { board: board(partialS3) }), `${tag}:partial-s3`).toMatch(unsettled);
-      expect(h1(snapshot, { board: board(cleanReceipts, "PARTIAL") }), `${tag}:partial-run`).toMatch(unsettled);
+      expect(h1(snapshot), `${tag}:clean`).toBe("No problems found.");
+      for (const [why, b] of [
+        ["events-gap", board(failedEvents)],
+        ["partial-s3", board(partialS3)],
+        ["partial-run", board(cleanReceipts, "PARTIAL")],
+      ] as const)
+        expect(h1(snapshot, b), `${tag}:${why}`).toBe("No critical problems in what Warden could read.");
     }
   });
 });
@@ -260,55 +306,22 @@ describe("Risks", () => {
   });
 });
 
-describe("the header beside the newest event", () => {
-  it("names Warden's own health in every liveHead state, including audit and null snapshot", async () => {
+describe("the page head", () => {
+  it("holds the clock alone, with a live record and without one, while a check of Warden's own fails", async () => {
     const { s } = await attack();
-    const at = Date.parse(s.at);
-    const head = liveHead(s, at, false, undefined, null, undefined, "Failing");
-    const event = head.indexOf("Last AWS event");
-    expect(event).toBeGreaterThan(-1);
-    expect(head.indexOf('<a class="head-health" href="/install#health">Health Failing</a>')).toBeGreaterThan(event);
-    const separator = '<span class="sep" aria-hidden="true"></span>';
-    expect(head).toContain(`${separator}<a class="head-health"`);
-    expect(liveHead(null, at, false, "running")).toContain("livehead-wait");
-    expect(liveHead(null, at, false, "due", null, undefined, "OK")).not.toContain(separator);
-    const targeted = liveHead(s, at, false, undefined, null, undefined, "Failing", "cadence.log");
-    expect(targeted).toContain('<a class="head-health" href="/install#check-cadence.log">Health Failing</a>');
-    expect(liveHead(s, at)).not.toContain("head-health");
-    const audit = liveAudit({ now_ms: at, receipts: [], latency: [] }, at);
-    expect(liveHead(s, at, false, undefined, null, audit, "Failing", "cadence.log")).toContain(
-      '<a class="head-health" href="/install#check-cadence.log">Health Failing</a>',
-    );
-    expect(liveHead(s, at, false, undefined, null, audit, "OK")).toContain(`${separator}<a class="head-health"`);
-    for (const rendered of [
-      liveHead(null, at, false, "running", null, undefined, "Failing", "cadence.log"),
-      liveHead(null, at, false, "due", null, undefined, "Failing", "cadence.log"),
-      liveHead(null, at, true, undefined, null, undefined, "Failing", "cadence.log"),
-      liveHead(null, at, false, undefined, "14:00 UTC", undefined, "Failing", "cadence.log"),
-      liveHead(null, at, false, undefined, null, undefined, "Failing", "cadence.log"),
-    ]) {
-      expect(rendered).toContain('<a class="head-health" href="/install#check-cadence.log">Health Failing</a>');
+    for (const live of [true, false]) {
+      const h = await consoleHarness();
+      h.deps.health = async () => healthRead();
+      h.deps.laneHealth = async () => ({ now_ms: Date.parse(s.at), receipts: [], latency: [] });
+      if (live) h.deps.live = { snapshot: async () => s, version: async () => s.version };
+      const { body } = await h.get(ALICE, "/");
+      const head = body.slice(body.indexOf('<header class="pagehead"'), body.indexOf("</header>"));
+      expect(head).toMatch(
+        /<span class="livehead[^"]*" data-livehead><time class="clock" data-clock>[^<]+<\/time><\/span>/,
+      );
+      const shown = body.slice(body.indexOf("<header"), body.indexOf("</main>"));
+      expect(shown).not.toMatch(/head-health|Last AWS event|Reader cycle|Queue wait/);
     }
-    expect(liveHead(null, at, false, "due", null, undefined, "Failing", "cadence.log")).not.toContain("livehead-wait");
-  });
-
-  it("renders the header Health link on GET / with laneHealth wired and with no live snapshot", async () => {
-    const { s } = await attack();
-    const liveHeadOf = (body: string) =>
-      /<span class="livehead[^"]*" data-livehead>[\s\S]*?<\/time><\/span>/.exec(body)?.[0] ?? "";
-    const withLane = await consoleHarness();
-    withLane.deps.health = async () => healthRead();
-    withLane.deps.laneHealth = async () => ({ now_ms: Date.parse(s.at), receipts: [], latency: [] });
-    withLane.deps.live = { snapshot: async () => s, version: async () => s.version };
-    expect(liveHeadOf((await withLane.get(ALICE, "/")).body)).toContain(
-      '<a class="head-health" href="/install#check-cadence.log">Health Failing</a>',
-    );
-    const noSnap = await consoleHarness();
-    noSnap.deps.health = async () => healthRead();
-    noSnap.deps.laneHealth = async () => ({ now_ms: Date.parse(s.at), receipts: [], latency: [] });
-    expect(liveHeadOf((await noSnap.get(ALICE, "/")).body)).toContain(
-      '<a class="head-health" href="/install#check-cadence.log">Health Failing</a>',
-    );
   });
 });
 
@@ -337,21 +350,8 @@ function healthRead(
   };
 }
 
-describe("Home's Health notice", () => {
-  it("opens the row of the check it counts, uses urgency-now, and anchors duplicate check rows once", async () => {
-    expect(healthHref("cadence.log")).toBe("/install#check-cadence.log");
-    expect(healthHref(undefined)).toBe("/install#needs");
-    expect(healthHref('x"><b')).toBe("/install#needs");
-    const notice = homeNotices({ health: "Failing", healthCheck: "cadence.log" }).join("");
-    expect(notice).toContain('href="/install#check-cadence.log"');
-    expect(notice).toContain('<li class="item need urgency-now" data-key="health">');
-    expect(notice).not.toContain("urgency-today");
-    expect(homeNotices({ setupOpen: true }).join("")).toContain(
-      '<li class="item need urgency-today" data-key="setup">',
-    );
-    // The ledger-rules turn-on is not a Home notice: it lives on Install > Version and in the needs list only.
-    expect(homeNotices({}).join("")).not.toContain("ledger-rules");
-    expect(homeNotices({ health: "Failing", setupOpen: true }).join("")).not.toContain("ledger rules");
+describe("the rows of Warden's own checks", () => {
+  it("stand on Health alone, each anchor once", async () => {
     const dup = needsPerson(
       healthRead("self.critical", {
         self_codes: [
@@ -364,12 +364,12 @@ describe("Home's Health notice", () => {
     expect(dup.match(/id="check-self\.critical"/g)).toHaveLength(1);
     const h = await consoleHarness();
     h.deps.health = async () => healthRead();
-    const home = (await h.get(ALICE, "/")).body;
-    expect(home).toContain('data-key="health"');
-    expect(home).toContain('href="/install#check-cadence.log">Review Health checks</a>');
+    for (const path of ["/", "/needs"])
+      expect((await h.get(ALICE, path)).body, path).not.toContain("check-cadence.log");
+    expect((await h.get(ALICE, "/install")).body.match(/id="check-cadence\.log"/g)).toHaveLength(1);
   });
 
-  it("keeps a failing steps.budget row in Needs a person on Install and aims the rail pill at the first failing check", async () => {
+  it("keeps a failing steps.budget row in Needs a person on Install", async () => {
     const budgetFail = healthRead("steps.budget");
     expect(healthPill("Failing", "steps.budget")).toContain('href="/install#check-steps.budget"');
     expect(healthPill("OK", "steps.budget")).toContain('href="/install#health"');
@@ -382,32 +382,21 @@ describe("Home's Health notice", () => {
       /<ol class="needs">[\s\S]*<li class="need need-fail" data-check="steps\.budget" id="check-steps\.budget">/,
     );
     expect(rest).not.toContain('id="own-limits"');
-    const settings = (await h.get(ALICE, "/settings")).body;
-    const foot = settings.slice(settings.indexOf('class="sidebar-foot"'));
-    expect(foot).toContain('href="/install#check-steps.budget">Failing</a>');
   });
 
-  it("keeps the failing check link and pill in the rail when a collect_aws overrun sets railFailure", async () => {
+  it("keeps the row when collect_aws ran over, and says nothing of a slow step elsewhere", async () => {
     const base = healthRead("steps.budget");
     const overrunFail: ConsoleHealthRead = {
       ...base,
       full: { ...base.full, slots: { ...base.full.slots, check: "steps.budget" } },
       overruns: [{ step: "collect_aws", duration_ms: 905_200, wall_ms: 900_000, cut: true, missing: 3 }],
     };
-    const chrome = healthChrome(overrunFail);
-    expect(chrome.railFailure).toBeDefined();
-    expect(chrome.healthPill).toContain('href="/install#check-steps.budget">Failing</a>');
     const h = await consoleHarness();
     h.deps.health = async () => overrunFail;
     for (const path of ["/", "/needs", "/settings"]) {
-      const body = (await h.get(ALICE, path)).body;
-      const foot = body.slice(body.indexOf('class="sidebar-foot"'));
-      const more = foot.slice(foot.indexOf('class="rail-more"'), foot.indexOf("</details>"));
-      expect(more, path).toContain('href="/install#check-steps.budget"');
-      expect(more, path).toContain(
-        '<a class="pill health health-failing" href="/install#check-steps.budget">Failing</a>',
-      );
-      expect(more, path).not.toContain('href="/install#needs"');
+      const { body } = await h.get(ALICE, path);
+      expect(body, path).not.toContain("check-steps.budget");
+      expect(body, path).toMatch(/data-rail-checks href="\/install#health">Warden: working</);
     }
     const install = (await h.get(ALICE, "/install")).body;
     const [needs, rest] = afterNeeds(install);
@@ -417,7 +406,7 @@ describe("Home's Health notice", () => {
     expect(rest).not.toContain('id="own-limits"');
   });
 
-  it("anchors an attention-only own limit to #own-limits from the rail and Home, and a failing one to #needs", async () => {
+  it("anchors an attention-only own limit to #own-limits, and a failing one to #needs", async () => {
     const base = healthVerdict("full");
     const memLook: ConsoleHealthRead = {
       full: {
@@ -438,10 +427,6 @@ describe("Home's Health notice", () => {
     expect(firstHealthCheck(memLook)).toBe("memory");
     const h = await consoleHarness();
     h.deps.health = async () => memLook;
-    const homeLook = (await h.get(ALICE, "/")).body;
-    expect(homeLook).toContain('<a class="head-health" href="/install#check-memory">Health Look</a>');
-    expect(homeLook).toContain('href="/install#check-memory">Review Health checks</a>');
-    expect(homeLook.slice(homeLook.indexOf('class="sidebar-foot"'))).toContain('href="/install#check-memory">Look</a>');
     const installLook = (await h.get(ALICE, "/install")).body;
     const [lookNeeds, lookRest] = afterNeeds(installLook);
     expect(lookNeeds).not.toContain('id="check-memory"');
@@ -453,12 +438,6 @@ describe("Home's Health notice", () => {
     const budgetFail = healthRead("steps.budget");
     expect(firstHealthCheck(budgetFail)).toBe("steps.budget");
     h.deps.health = async () => budgetFail;
-    const homeFail = (await h.get(ALICE, "/")).body;
-    expect(homeFail).toContain('<a class="head-health" href="/install#check-steps.budget">Health Failing</a>');
-    expect(homeFail).toContain('href="/install#check-steps.budget">Review Health checks</a>');
-    expect(homeFail.slice(homeFail.indexOf('class="sidebar-foot"'))).toContain(
-      'href="/install#check-steps.budget">Failing</a>',
-    );
     const installFail = (await h.get(ALICE, "/install")).body;
     const [failNeeds, failRest] = afterNeeds(installFail);
     expect(failNeeds).toMatch(
@@ -522,10 +501,6 @@ describe("Home's Health notice", () => {
       if (wantAnchor !== undefined) expect(anchor, label).toBe(wantAnchor);
       const href = `/install#check-${anchor}`;
       expect(healthChrome(read, undefined, null, null, delivery).healthPill, label).toContain(`href="${href}"`);
-      expect(liveHead(null, T0, false, undefined, null, undefined, "Failing", anchor), label).toContain(
-        `href="${href}"`,
-      );
-      expect(homeNotices({ health: "Failing", healthCheck: anchor }).join(""), label).toContain(`href="${href}"`);
       const block = needsPerson(read, null, [], [], delivery);
       const escaped = `check-${anchor}`.replace(/\./g, "\\.");
       expect(block.match(new RegExp(`id="${escaped}"`, "g")), label).toHaveLength(1);
@@ -611,7 +586,7 @@ describe("Home's Health notice", () => {
       );
     }
 
-    // End-to-end across Home header, Home notice, /needs, rail, and /install for a fresh install with no pager.
+    // On the pages: nobody can be reached, so that is the state everywhere, and Health holds the row once.
     const deadmanOnly = healthRead("self.critical", {
       self_codes: [{ code: "DEADMAN_UNSUBSCRIBED", band: "high" }],
     });
@@ -622,17 +597,8 @@ describe("Home's Health notice", () => {
       pager: { confirmed: 0, pending: 0 },
       notice: { confirmed: 0, pending: 0 },
     });
-    const home = (await h.get(ALICE, "/")).body;
-    expect(home).toContain('<a class="head-health" href="/install#check-alarms.pager">Health Failing</a>');
-    expect(home).toContain('href="/install#check-alarms.pager">Review Health checks</a>');
-    expect(home.slice(home.indexOf('class="sidebar-foot"'))).toContain(
-      'href="/install#check-alarms.pager">Failing</a>',
-    );
-    const needs = (await h.get(ALICE, "/needs")).body;
-    expect(needs).toContain('href="/install#check-alarms.pager">Review Health checks</a>');
-    expect(needs.slice(needs.indexOf('class="sidebar-foot"'))).toContain(
-      'href="/install#check-alarms.pager">Failing</a>',
-    );
+    for (const path of ["/", "/needs"])
+      expect((await h.get(ALICE, path)).body, path).toContain(">Warden: alerts reach nobody</a>");
     const install = (await h.get(ALICE, "/install")).body;
     expect(install.match(/id="check-alarms\.pager"/g)).toHaveLength(1);
     expect(install).toMatch(
@@ -698,22 +664,20 @@ describe("an installed scanner, which runs no model", () => {
 describe("the rail's fold", () => {
   const page = () =>
     shell({ title: "Findings", nonce: "n0nce", instance: "wardensec", role: "keeper", active: "findings", body: "" });
-  it("adds no second status sentence to a healthy line that already gives the scan's age", () => {
+  it("holds the scan's age and what could not be read, and never a second word on Warden's state", () => {
     const chrome = {
       signOut: false,
       setupOpenSince: null,
       now: new Date(0),
-      healthScanHtml: "· full scan 4 hours ago",
+      healthScanHtml: "Last full scan 4 hours ago",
+      healthPill: healthPill("Failing"),
+      healthHeadline: "1 failing",
     };
-    const ok = fillChrome(page(), {
-      ...chrome,
-      healthPill: healthPill("OK"),
-      healthHeadline: "Watching · full scan 4 hours ago",
-    });
-    expect(ok).not.toContain('class="health-line"');
-    expect(ok.match(/full scan 4 hours ago/g)).toHaveLength(1);
-    const failing = fillChrome(page(), { ...chrome, healthPill: healthPill("Failing"), healthHeadline: "1 failing" });
-    expect(failing).toContain('<span class="health-line">1 failing</span>');
+    const calm = fillChrome(page(), chrome);
+    expect(calm.match(/full scan 4 hours ago/g)).toHaveLength(1);
+    expect(calm).not.toMatch(/health-line|1 failing/);
+    const unread = fillChrome(page(), { ...chrome, healthHeadlineHtml: "Scan health read failed." });
+    expect(unread).toContain('<span class="health-line">Scan health read failed.</span>');
   });
 });
 
@@ -734,7 +698,7 @@ describe("the console's state colours", () => {
     return resolve(value);
   };
 
-  it("draws Failing, Look and Cannot tell each in its own colouring, on the pill, the tile and the row", () => {
+  it("draws Failing, Look and Not checked each in its own colouring, on the pill, the tile and the row", () => {
     const pill = ["failing", "look", "unknown"].map((s) => {
       const sel = `.health-${s},.rail-badge .health-${s}`;
       return `${decl(sel, "color")} ${decl(sel, "border") || decl(sel, "border-color")}`;

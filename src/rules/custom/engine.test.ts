@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { sha256Hex } from "../../model/index.js";
+import { type EvidenceRecord, sha256Hex } from "../../model/index.js";
+import { normaliseEvidence } from "../../normalise/evidence.js";
+import { type GlobRegistries, newGlobRegistries } from "../../normalise/globs.js";
 import { protectedInputs } from "../__fixtures__/finding-admission.js";
 import { runDetectStep, runEngine } from "../engine.js";
 import { RULES } from "../index.js";
 import { ctxWith, entry } from "./__fixtures__/ctx.js";
-import { accessKey, bucket, instance, keyed, norm, role, rule, user } from "./__fixtures__/estate.js";
+import {
+  accessKey,
+  bucket,
+  ctxFor,
+  instance,
+  keyed,
+  norm,
+  role,
+  rule,
+  securityGroup,
+  user,
+} from "./__fixtures__/estate.js";
 import { customBoardFinding } from "./effective.js";
 import { type CustomEntry, runCustomRules } from "./engine.js";
 import type { Wdc1Rule } from "./types.js";
@@ -134,6 +147,100 @@ describe("written rules in the rules step", () => {
     expect(r.findings.map((f) => f.rule_id)).toEqual(["CR-002"]);
     expect(r.custom.evaluated).toEqual(["CR-002"]);
     expect(r.unobserved).toEqual([{ rule_id: "CR-001", provenance: "custom", need: "ec2.instance", status: "FAILED" }]);
+  });
+
+  describe("a rule over none of the joined records", () => {
+    const LONELY_GROUP = rule({
+      over: "asset",
+      kind: "ec2.security_group",
+      where: { exists: "GroupId" },
+      join: { via: "security_group_instances", where: { exists: "id" }, mode: "none" },
+    } as Wdc1Rule["match"]);
+    const LONELY_KEY = rule({
+      over: "asset",
+      kind: "iam.access_key",
+      where: { exists: "UserId" },
+      join: { via: "access_key_user", where: { exists: "id" }, mode: "none" },
+    } as Wdc1Rule["match"]);
+    const UNKEYED = rule({
+      over: "asset",
+      kind: "s3.bucket",
+      where: { exists: "Encryption.Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID" },
+      join: { via: "bucket_kms_key", where: { exists: "Arn" }, mode: "none" },
+    } as Wdc1Rule["match"]);
+    type Receipts = Parameters<typeof ctxWith>[1];
+    const at = <T extends { source: object }>(r: T, region: string): T => ({ ...r, source: { ...r.source, region } });
+    const over = (body: Wdc1Rule, records: Parameters<typeof ctxWith>[0], receipts?: Receipts) => {
+      const ctx = ctxWith(records, receipts);
+      return runCustomRules({
+        snapshot: ctx.snapshot,
+        coverage: ctx.coverage,
+        now: ctx.clock.now,
+        hub_account: ctx.run.hub_account,
+        keyed,
+        pack: [],
+        custom: [entry(body)],
+      });
+    };
+    const has =
+      (collector: string, region: string, change: Record<string, unknown>): Receipts =>
+      (rs) =>
+        rs.flatMap((r) => (r.collector === collector ? [r, { ...r, region, ...change }] : [r]));
+
+    it("fires where the joined kind was read whole, whichever scope it is read in", () => {
+      expect(over(LONELY_GROUP, [securityGroup(1)]).findings).toHaveLength(1);
+      // Users are read account-wide, beside a key of any Region.
+      expect(over(LONELY_KEY, [accessKey(1, { user: 1 })]).findings).toHaveLength(1);
+      expect(over(LONELY_KEY, [accessKey(1, { user: 1 }), user(1)]).findings).toEqual([]);
+      expect(over(UNKEYED, [bucket(1, { key: 1 })]).findings).toHaveLength(1);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["PARTIAL", { status: "PARTIAL", reason: "Throttled", next_token_exhausted: false }],
+      ["FAILED", { status: "FAILED", reason: "AccessDenied" }],
+    ])("holds a record whose own Region was read %s, and still judges the others", (status, change) => {
+      const far = at(securityGroup(2), "eu-west-1");
+      const r = over(LONELY_GROUP, [securityGroup(1), far], has("ec2", "eu-west-1", change));
+      expect(r.findings.map((f) => f.eid)).toEqual([securityGroup(1).eid]);
+      expect(r.unobserved.filter((u) => u.need === "ec2.instance")).toEqual([
+        expect.objectContaining({ scope: { account: far.source.account, region: "eu-west-1" }, status }),
+      ]);
+    });
+
+    it("holds a record whose Region has no receipt, and names the scope once", () => {
+      const far = [at(securityGroup(2), "eu-west-1"), at(securityGroup(3), "eu-west-1")];
+      const r = over(LONELY_GROUP, far);
+      expect(r.findings).toEqual([]);
+      expect(r.unobserved).toEqual([
+        {
+          rule_id: "CR-001",
+          provenance: "custom",
+          need: "ec2.instance",
+          scope: { account: far[0]?.source.account, region: "eu-west-1" },
+          status: "ABSENT",
+        },
+      ]);
+    });
+
+    it("holds a bucket whose keys, read in the bucket's own Region, were not", () => {
+      const b = bucket(1, { key: 1 });
+      const abroad = { ...b, material: { ...b.material, Location: "eu-west-1" } };
+      const r = over(UNKEYED, [abroad]);
+      expect(r.findings).toEqual([]);
+      // Named where the bucket's row stands on the board, so the row is held.
+      expect(r.unobserved).toEqual([
+        expect.objectContaining({ need: "kms.key", scope: { account: b.source.account, region: b.source.region } }),
+      ]);
+      expect(over(UNKEYED, [abroad], has("kms", "eu-west-1", {})).findings).toHaveLength(1);
+    });
+
+    it("holds a record while a declared gap leaves the joined kind unread", () => {
+      const gap = { code: "KeyPolicyRefusedRead", subject: "keys", counted: 1, total: 1, members_hash: "0".repeat(64) };
+      const declared: Receipts = (rs) => rs.map((r) => (r.collector === "kms" ? { ...r, declared: [gap] } : r));
+      const r = over(UNKEYED, [bucket(1, { key: 1 })], declared);
+      expect(r.findings).toEqual([]);
+      expect(r.unobserved).toEqual([expect.objectContaining({ need: "kms.key", status: "PARTIAL" })]);
+    });
   });
 
   it("caps a rule at 200 new findings and raises one grouped CUSTOM_RULE_NOISY with the rest counted", () => {
@@ -298,5 +405,146 @@ describe("written rules in the rules step", () => {
     expect(withCustom.custom?.pack.evaluated).toEqual(["P-001"]);
     expect(withCustom.custom?.signals.some((s) => s.code === "CUSTOM_RULE_BUDGET")).toBe(true);
     expect(runDetectStep(RULES, ctxWith(records), undefined).custom).toBeNull();
+  });
+});
+
+describe("a network inside another", () => {
+  const V4 = "IpPermissions[].IpRanges[].CidrIp";
+  const V6 = "IpPermissions[].Ipv6Ranges[].CidrIpv6";
+  const inside = (field: string, ...nets: string[]) =>
+    rule({ over: "asset", kind: "ec2.security_group", where: { cidr_in: [field, nets] } });
+  // One group whose ranges are these, read by this run: its registry holds what each stored hash stands for.
+  const read = (globs: GlobRegistries, ...ranges: string[]) => {
+    const v6 = ranges.filter((r) => r.includes(":"));
+    const v4 = ranges.filter((r) => !r.includes(":"));
+    const r = normaliseEvidence(
+      "ec2.security_group",
+      {
+        GroupId: "sg-0000000000000000a",
+        VpcId: "vpc-0000000000000000a",
+        OwnerId: "123456789012",
+        GroupName: "group-a",
+        IpPermissions: [
+          {
+            IpProtocol: "tcp",
+            FromPort: 443,
+            ToPort: 443,
+            IpRanges: v4.map((CidrIp) => ({ CidrIp })),
+            Ipv6Ranges: v6.map((CidrIpv6) => ({ CidrIpv6 })),
+          },
+        ],
+      },
+      { ...ctxFor(), globs },
+    );
+    if (!r.ok) throw new Error(r.reason);
+    return r.record;
+  };
+  const run = (body: Wdc1Rule, ...ranges: string[]) => {
+    const globs = newGlobRegistries();
+    const record = read(globs, ...ranges);
+    return step({ custom: [entry(body)], networkOf: (h) => globs.networks.networkOf(h) }, [record]);
+  };
+
+  it.each([
+    // The network itself, its first and last addresses, and a narrower network in it.
+    ["10.20.0.0/16", "10.20.0.0/16", true],
+    ["10.20.0.0/16", "10.20.0.0/32", true],
+    ["10.20.0.0/16", "10.20.255.255/32", true],
+    ["10.20.0.0/16", "10.20.128.0/17", true],
+    // The address before, the address after, a network that holds it, and one that only shares its start.
+    ["10.20.0.0/16", "10.19.255.255/32", false],
+    ["10.20.0.0/16", "10.21.0.0/32", false],
+    ["10.20.0.0/16", "10.0.0.0/8", false],
+    ["10.20.0.0/16", "10.20.0.0/15", false],
+    // The any-address is stored as text, and everything of its family is inside it.
+    ["10.20.0.0/16", "0.0.0.0/0", false],
+    ["0.0.0.0/0", "10.20.0.0/16", true],
+    ["0.0.0.0/0", "0.0.0.0/0", true],
+    // A literal of one address.
+    ["192.0.2.7", "192.0.2.7/32", true],
+    ["192.0.2.7", "192.0.2.6/31", false],
+  ])("IPv4: of %s, a group open to %s is %s", (net, range, held) => {
+    const r = run(inside(V4, net), range);
+    expect(r.findings).toHaveLength(held ? 1 : 0);
+    expect(r.unobserved).toEqual([]);
+  });
+
+  it.each([
+    ["2001:db8::/32", "2001:db8::/32", true],
+    ["2001:db8::/32", "2001:db8:1::/48", true],
+    ["2001:db8::/32", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff/128", true],
+    // The same network written out in full.
+    ["2001:db8::/32", "2001:0db8:0000:0000:0000:0000:0000:0000/32", true],
+    ["2001:db8::/32", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff/128", false],
+    ["2001:db8::/32", "2001:db9::/128", false],
+    ["2001:db8::/32", "2001:d00::/24", false],
+    ["2001:db8::/32", "::/0", false],
+    ["::/0", "2001:db8::/32", true],
+  ])("IPv6: of %s, a group open to %s is %s", (net, range, held) => {
+    expect(run(inside(V6, net), range).findings).toHaveLength(held ? 1 : 0);
+  });
+
+  it("never puts one family inside the other", () => {
+    expect(run(inside(V6, "0.0.0.0/0"), "2001:db8::/32").findings).toEqual([]);
+    expect(run(inside(V4, "::/0"), "10.0.0.0/8").findings).toEqual([]);
+  });
+
+  it("holds when any range of the record is inside any network of the rule", () => {
+    expect(run(inside(V4, "192.0.2.0/24", "10.0.0.0/8"), "198.51.100.0/24", "10.1.2.0/24").findings).toHaveLength(1);
+    expect(run(inside(V4, "192.0.2.0/24", "10.0.0.0/8"), "198.51.100.0/24").findings).toEqual([]);
+  });
+
+  it("refuses a network it cannot read, and a rule that lists none", () => {
+    for (const nets of [["10.0.0.0/33"], ["10.0.0/8"], ["10.0.0.0/-1"], ["2001:db8::/129"], ["office"], [""], []]) {
+      const r = run({ ...inside(V4, "10.0.0.0/8"), ...{ match: inside(V4, ...nets).match } }, "10.1.0.0/16");
+      expect(r.findings, String(nets)).toEqual([]);
+      expect(
+        r.signals.map((s) => s.code),
+        String(nets),
+      ).toEqual(["CUSTOM_RULE_INVALID"]);
+    }
+  });
+
+  // A record of an earlier run carries only the hash of its networks.
+  describe("whose record this run did not read", () => {
+    const old = (...ranges: string[]) => read(newGlobRegistries(), ...ranges);
+    const held = (body: Wdc1Rule, record: EvidenceRecord) =>
+      step({ custom: [entry(body)], networkOf: () => undefined }, [record]);
+    const PLACE = { need: "ec2.security_group", status: "PARTIAL" };
+
+    it("still finds the network the rule names itself", () => {
+      const r = held(inside(V4, "10.1.0.0/16"), old("10.1.0.0/16"));
+      expect(r.findings).toHaveLength(1);
+      expect(r.unobserved).toEqual([]);
+    });
+
+    it("says it cannot tell, so the row standing on the board is held", () => {
+      const r = held(inside(V4, "10.0.0.0/8"), old("10.1.0.0/16"));
+      expect(r.findings).toEqual([]);
+      expect(r.unobserved).toMatchObject([PLACE]);
+    });
+
+    it("never takes what it cannot tell for a no, under a not either", () => {
+      const not = rule({
+        over: "asset",
+        kind: "ec2.security_group",
+        where: { not: { cidr_in: [V4, ["10.0.0.0/8"]] } },
+      });
+      const r = held(not, old("10.1.0.0/16"));
+      expect(r.findings).toEqual([]);
+      expect(r.unobserved).toMatchObject([PLACE]);
+      expect(held(not, old("0.0.0.0/0")).findings).toHaveLength(1);
+    });
+
+    it("answers no when another condition settles it", () => {
+      const both = rule({
+        over: "asset",
+        kind: "ec2.security_group",
+        where: { all: [{ cidr_in: [V4, ["10.0.0.0/8"]] }, { eq: ["IpPermissions[].FromPort", 22] }] },
+      });
+      const r = held(both, old("10.1.0.0/16"));
+      expect(r.findings).toEqual([]);
+      expect(r.unobserved).toEqual([]);
+    });
   });
 });

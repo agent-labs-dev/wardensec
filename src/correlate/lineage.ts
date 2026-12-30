@@ -8,7 +8,7 @@ import type {
   KeyedHash,
   Tid,
 } from "../model/index.js";
-import { sha256Hex } from "../model/index.js";
+import { foreignNetwork, sha256Hex } from "../model/index.js";
 
 // correlator keys, computed from keyed hashes and enums only. Every key is (kind, 32-hex hash); composite keys hash
 // their parts so a group key never widens back into its inputs.
@@ -81,7 +81,11 @@ export function eventKeys(e: EventRecord): LineageKey[] {
       h: compositeHash(p.session_issuer_h, p.source_identity_h ?? "-", p.access_key_h ?? "-"),
     });
   }
-  keys.push({ kind: "source_tuple", h: compositeHash(e.src.ip_h, e.ua_class) });
+  const behind = foreignNetwork(e);
+  keys.push({
+    kind: "source_tuple",
+    h: compositeHash(e.src.ip_h, ...(behind === undefined ? [] : [behind]), e.ua_class),
+  });
   // The network the address sits in, with the tool: what joins several identities driven from one place.
   if (e.src.net_h !== undefined) keys.push({ kind: "network_tuple", h: compositeHash(e.src.net_h, e.ua_class) });
   return dedupe(keys);

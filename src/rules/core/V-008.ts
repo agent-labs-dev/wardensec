@@ -578,6 +578,9 @@ interface AddShape {
   public: boolean;
   count: number;
   accounts: string[];
+  // The recipients came as the flat lists of users and groups. Other kinds of recipient have flat lists of their own,
+  // which the normaliser does not keep, so the count is not known to be whole.
+  flat: boolean;
 }
 
 // Position zero uses the original scalar key. Later recipients have indexed keys in the same request.
@@ -601,8 +604,8 @@ function addShapeOf(e: EventRecord): AddShape | null {
         ? "launchPermission.add"
         : "valuesToAdd";
   const ec2 = prefix !== "valuesToAdd";
-  const count =
-    (num(r[`${prefix}.count`]) ?? 0) + (ec2 ? (num(r["userIds.count"]) ?? 0) + (num(r["groupNames.count"]) ?? 0) : 0);
+  const flat = ec2 ? (num(r["userIds.count"]) ?? 0) + (num(r["groupNames.count"]) ?? 0) : 0;
+  const count = (num(r[`${prefix}.count`]) ?? 0) + flat;
   const isPublic = bool(r[`${prefix}.public`]) === true || (ec2 && bool(r["groupNames.public"]) === true);
   const first = accountToken(
     r[`${prefix}.userId`] ?? r[`${prefix}.account`] ?? (ec2 ? r["userIds.account"] : undefined),
@@ -611,7 +614,7 @@ function addShapeOf(e: EventRecord): AddShape | null {
   if (op === "remove") return null;
   const accounts = count === 1 && first !== undefined ? [first] : shareAccounts(e, prefix);
   const add = op === "add" || count > 0 || isPublic || accounts.length > 0;
-  return add ? { add, public: isPublic, count, accounts } : null;
+  return add ? { add, public: isPublic, count, accounts, flat: flat > 0 } : null;
 }
 
 interface LogGroup {
@@ -710,7 +713,9 @@ function shareEvents(rule: Rule, ctx: RuleCtx, org: OrgSet): Finding[] {
       build(rule, ctx, {
         check: "share_event",
         ...(!isPublic &&
-        shapes.every((s) => s.count === 1 && s.accounts.length === 1) &&
+        // Every recipient the request counted is an account it named, and each is in the organization. A recipient that is
+        // a group, an organization or a unit is counted without an account, and stays Critical.
+        shapes.every((s) => s.count > 0 && s.count === s.accounts.length && (!s.flat || s.count === 1)) &&
         memberships.every((m) => m === "org") &&
         callerOut.value === false
           ? ({ floor: "low", ceiling: "high" } as const)

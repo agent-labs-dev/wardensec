@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { stateKeys } from "../model/index.js";
 import { attackedEstate, LIVE_INSTANCE } from "../run/__fixtures__/live-runs.js";
-import { BUCKET, silentLog } from "../state/__fixtures__/fakes.js";
+import { snapshotBytes } from "../run/live-snapshot-store.js";
+import { BUCKET, fakeBucket, silentLog } from "../state/__fixtures__/fakes.js";
+import { JSON_WRITE_VERSION_BYTES } from "../state/conditional-json.js";
 import { StateStore } from "../state/s3.js";
+import { DemoScenario } from "./__fixtures__/scenarios.js";
 import { readLive } from "./live-read.js";
 import { codeOnlyChat, liveSourceOf, snapshotTrip, stateLiveSource } from "./live-source.js";
-import { ChatAnswer, type LiveSnapshot, readSnapshot, sentenceText } from "./model/cases.js";
+import {
+  ChatAnswer,
+  LIVE_SNAPSHOT_READ_MAX_BYTES,
+  type LiveSnapshot,
+  readSnapshot,
+  sentenceText,
+} from "./model/cases.js";
 
 // the production live source over the state bucket's live/snapshot.json (written by the scanner), and the code-only
 // chat over it. Fixture runs through the production stages write the bucket the source reads.
@@ -72,6 +81,51 @@ describe("the console's live source", () => {
     expect((await readLive({ deps })).kind).toBe("none");
     expect(await source.version()).toBe("none");
   }, 60_000);
+
+  // `added` is what the store itself appends to the bytes a writer hands it.
+  it.each([
+    ["a run's snapshot", JSON_WRITE_VERSION_BYTES, (s: StateStore, b: Uint8Array) => s.putLiveSnapshotBytes(b)],
+    [
+      "a merged snapshot",
+      0,
+      async (s: StateStore, b: Uint8Array) => {
+        const ifMatch = (await s.headEtag(s.liveSnapshotKey())) ?? "";
+        await s.putBytesConditional(s.liveSnapshotKey(), b, "application/json", { ifMatch });
+      },
+    ],
+  ])(
+    "lands %s at the size it reads to, and keeps the one before when the next is a byte over",
+    async (_n, added, put) => {
+      const bucket = fakeBucket();
+      const state = new StateStore({ s3: bucket.client, bucket: BUCKET, instance_id: LIVE_INSTANCE, log: silentLog });
+      const source = liveSourceOf(state);
+      const key = state.liveSnapshotKey();
+      const wall = Date.parse("2026-01-01T00:00:00Z");
+      const first = await new DemoScenario("suspected", { wall: () => wall }).snapshot();
+      await state.putLiveSnapshotBytes(snapshotBytes({ ...first, version: "before" }));
+      expect((await source.snapshot())?.version).toBe("before");
+
+      const sized = (version: string, bytes: number) => {
+        const body = snapshotBytes({ ...first, version });
+        return Buffer.concat([body, Buffer.alloc(bytes - added - body.length, " ")]);
+      };
+      await put(state, sized("whole", LIVE_SNAPSHOT_READ_MAX_BYTES));
+      expect(bucket.objects.get(key)?.byteLength).toBe(LIVE_SNAPSHOT_READ_MAX_BYTES);
+      expect((await source.snapshot())?.version).toBe("whole");
+      expect(state.runWrites.unproven()).toEqual([]);
+
+      const etag = await state.headEtag(key);
+      await expect(put(state, sized("over", LIVE_SNAPSHOT_READ_MAX_BYTES + 1))).rejects.toMatchObject({
+        name: "UnreadableWrite",
+        code: "STATE_OBJECT_INVALID",
+        bytes: LIVE_SNAPSHOT_READ_MAX_BYTES + 1,
+      });
+      expect(await state.headEtag(key)).toBe(etag);
+      expect((await liveSourceOf(state).snapshot())?.version).toBe("whole");
+      expect(state.runWrites.unproven()).toEqual([key]);
+      expect(await state.runWrites.allLanded()).toBe(false);
+    },
+  );
 
   // The case pages poll version every 2.5 s per open tab. It is a HEAD; the snapshot's body is fetched only when its
   // ETag moved, never on a poll.

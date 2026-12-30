@@ -78,10 +78,8 @@ describe("copy", () => {
     expect(PAGE.header("console.wardensec.example.com", "111111111111", 9, 14)).toBe(
       "Warden setup · console.wardensec.example.com · account 111111111111 · 9 of 14 done",
     );
-    expect(PAGE.refreshing(15)).toBe("Rows marked Waiting are checked again every 15 seconds.");
-    expect(PAGE.refreshing(300)).toBe(
-      "Rows marked Waiting are checked again every 5 min. A row that is close to an answer asks for a shorter interval.",
-    );
+    expect(PAGE.refreshing(15)).toBe("Waiting steps are checked again every 15 seconds.");
+    expect(PAGE.refreshing(300)).toBe("Waiting steps are checked again every 5 min.");
   });
 
   it("labels links by where they go", () => {

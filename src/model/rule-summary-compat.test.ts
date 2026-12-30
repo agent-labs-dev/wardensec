@@ -20,7 +20,7 @@ function written() {
     run_id: RUN,
     vulnKnowledgeMissing: true,
     rules: RULES,
-    engine: { needs: [], skipped, evaluated: [], errors: [] },
+    engine: { needs: [], skipped, unobserved: [], evaluated: [], errors: [] },
     findings: [],
     ms: new Map(),
   });

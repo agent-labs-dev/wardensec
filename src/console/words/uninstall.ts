@@ -29,7 +29,7 @@ export const UNINSTALL_WORDS = Object.freeze({
   pre_signature_after: "After the first signature, removal needs approval and must wait for any signed lock to end.",
   close_pending:
     "The install service's setup window is still open. It closes after the first signature, and Warden checks that close before it trusts the install.",
-  close_unread: failureCopy`Warden could not read whether the install service's setup window has closed. The gate stack check failed. Check Gate bootstrap in Install › Parameters before removal.`,
+  close_unread: failureCopy`Warden could not read whether the install service's setup window has closed. The check of its stack failed. Check Setup window in Install › Parameters before removal.`,
   founded_unread: failureCopy`Warden could not read whether the first signature has been made, so it offers neither removal path here. The signed history check failed. Reload this page to read it again.`,
   // The preview-first card: one command, what it proves, and how long its receipt lasts.
   preview_title: "First, verify the stacks removal would delete",
@@ -62,6 +62,6 @@ export const ADMINISTRATOR_REMOVAL_PROCEDURE: readonly string[] = Object.freeze(
   "Use an AWS administrator session for the account Warden is installed in, on the setup machine (or CloudShell in the install's home Region). Warden's own identities never hold the deploy role, so this step is always the account owner's.",
   "Before the first signature, run the release's uninstall command: it removes Warden at once with no signature. After the first signature, if a signed decommission is already in force, run that command to remove the exact stacks it names; it prints the install id and asks you to type it back before deleting anything.",
   "If required approvers cannot sign (for example, every passkey is lost, or one of two enrolled approvers loses access when both must sign) and no signed decommission is in force, skip the uninstall command: it refuses without a signed decommission, and waiting for a signature cannot complete when the required approvers cannot sign. Remove Warden directly as the AWS account administrator using your setup record (deleting the account stacks in reverse order); Warden records any unsigned removal as tampering.",
-  "For an organization install, the command does not reach other accounts. In the management account, with administrator credentials, delete the wardensec member StackSets first (which removes their member-account stacks), then the wardensec-org stack. Named stacks only: nothing else in that account is Warden's.",
+  "For an organization install, the command does not reach other accounts. Leave wardensec-org in place until wardensec-hub is deleted: its policies guard it. Then, in the management account with administrator credentials, set HubGuards to lifted on wardensec-org, finish the removal here, and delete wardensec-org, which removes its member StackSet and member-account stacks. If the account Warden runs in is inside a target OU, delete wardensec-org as soon as wardensec-hub is gone. Named stacks only: nothing else in that account is Warden's.",
   "What the command keeps is named at the end of its plan, with the exact command that deletes each kept item. Nothing is deleted that the plan did not name.",
 ]);

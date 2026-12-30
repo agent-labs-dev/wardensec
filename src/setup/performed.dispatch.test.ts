@@ -24,7 +24,7 @@ import { bootstrapTemplateFile } from "./bootstrap/index.js";
 import { bindCatalogue, CatalogueFile, catalogueSha256 } from "./catalogue.js";
 import { CONTROLLER_IDENTITY_SHA256, controllerIdentityDigest } from "./controller-identity.js";
 import { BOOTSTRAP_MFA_ENV, CREDENTIALS_PKG, SESSION_EXPIRES_ENV } from "./credentials.js";
-import { type SetupDeps, setupDispatch } from "./dispatch.js";
+import { releaseSetupCommand, type SetupDeps, setupDispatch } from "./dispatch.js";
 import { catalogueFor } from "./hosting-view.js";
 import { JOURNAL_NDJSON, type JournalLine, lineHash } from "./journal.js";
 import { TRUST_ROOT_ENV } from "./launcher-trust.js";
@@ -161,6 +161,7 @@ function run(o: {
   loader: (pkg: string) => Promise<unknown>;
   over?: Partial<SetupDeps>;
   verbose?: boolean;
+  dispatch?: typeof setupDispatch;
 }) {
   const out: string[] = [];
   const err: string[] = [];
@@ -185,7 +186,8 @@ function run(o: {
         ? ["--capabilities", "tools/__fixtures__/capabilities.golden.json"]
         : [];
     const verbose = rest[0] === "go" && o.verbose !== false ? ["--verbose"] : [];
-    return setupDispatch(["setup", ...rest, ...verbose, ...bundle, "--journal", o.dir, "--steps", o.acts], deps);
+    const dispatch = o.dispatch ?? setupDispatch;
+    return dispatch(["setup", ...rest, ...verbose, ...bundle, "--journal", o.dir, "--steps", o.acts], deps);
   };
   return { cmd, text: () => out.join(""), errors: () => err.join("") };
 }
@@ -806,6 +808,9 @@ describe("warden setup go", () => {
         `approve it:\\s+${PINNED("setup go")} --plan-sha [0-9a-f]{64}\\s+If you approve now,\\s+you can continue this plan until\\s+2026-10-31T09:00:00\\.000Z\\.$`,
       ),
     );
+    const check = text.indexOf("Check before you approve");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(text.indexOf("approve it:"));
     expect(text.match(/^ *approve it:/gm)).toHaveLength(1);
     expect(text.match(/Your setup words are saved privately/g)).toHaveLength(1);
     for (const id of ["A02", "A03", "A05", "A06", "A06c", "A07", "A08", "A09", "A10", "A11", "A11 close"]) {
@@ -919,6 +924,46 @@ describe("warden setup go", () => {
       firstOperatorEmail: ANSWERS.firstOperatorEmail,
     });
   });
+
+  it.each([setupDispatch, releaseSetupCommand])(
+    "takes an EKS zone typed with its trailing dot at the first question, through $name",
+    async (dispatch) => {
+      const entry = async (...answers: string[]) => {
+        const a = account([], [], () => member);
+        const file = join(a.dir, "answers.json");
+        unlinkSync(file);
+        const t = typing(answers);
+        const tty = run({
+          dir: a.dir,
+          acts: a.acts,
+          loader: a.adminLoader,
+          dispatch,
+          over: {
+            ...a.ports,
+            isTTY: true,
+            stdoutIsTTY: true,
+            releaseDir: () => ({ ...RELEASE_DIR, release: withEksHosting(RELEASE_DIR.release) }),
+            prompt: t.prompt,
+          },
+        });
+        const code = await tty.cmd("--hosting", "eks", "--launcher-placement-only");
+        return { code, asked: t.asked, errors: tty.errors(), file };
+      };
+      for (const typed of ["security.example.com.", " Security.Example.COM. "]) {
+        const r = await entry(typed, ANSWERS.firstOperatorEmail);
+        expect(r.code, r.errors).toBe(0);
+        expect(r.asked).toEqual([expect.stringContaining("Subdomain for Warden"), "Your email: "]);
+        expect(r.errors).not.toContain("Enter a console name");
+        expect(JSON.parse(readFileSync(r.file, "utf8")).zone).toBe("security.example.com");
+      }
+      // One trailing dot is dropped, never two.
+      const twice = await entry(...Array<string>(3).fill("security.example.com.."));
+      expect(twice.code, twice.errors).toBe(65);
+      expect(twice.asked).toHaveLength(3);
+      expect(twice.errors).toContain("No answers were saved.");
+      expect(existsSync(twice.file)).toBe(false);
+    },
+  );
 
   it.each(["management", "member", "standalone", "denied"])(
     "asks for scope on a first run in a %s account before a plan or approval",
@@ -1583,6 +1628,7 @@ describe("warden setup go", () => {
     "unchanged",
     "unchanged long role paths",
     "unchanged generated role names",
+    "unchanged role names the journal masks",
     "approval without digest",
     "annotation changed",
     "association added",
@@ -1596,9 +1642,11 @@ describe("warden setup go", () => {
     async (scenario) => {
       const a = account();
       const longPaths = scenario === "unchanged long role paths";
-      // Names the way eksctl and CloudFormation generate them: mixed case and digits after the stack name, which the
-      // journal's high-entropy detector rewrites wherever the ARN is stored as plain evidence.
+      // The names eksctl and CloudFormation generate, which the journal keeps, and names with a random segment, which it
+      // masks wherever the ARN is stored as plain evidence.
       const generated = scenario === "unchanged generated role names";
+      const masked = scenario === "unchanged role names the journal masks";
+      const associated = longPaths || generated || masked;
       const namespace = longPaths ? "controller-namespace-".padEnd(63, "x") : "kube-system";
       const name = "aws-load-balancer-controller";
       const subject = `system:serviceaccount:${namespace}:${name}`;
@@ -1606,12 +1654,16 @@ describe("warden setup go", () => {
         ? "controller".padEnd(64, "x")
         : generated
           ? "eksctl-prod-addon-iamserviceaccount-kube-sys-Role1-Ab3dEf9GhJ2k"
-          : "controller";
+          : masked
+            ? "prod-controller-Hn5cT8bV1mX4zL7qJ0gF3dS6aP9wK2rY"
+            : "controller";
       const rolePath = longPaths ? `${"p".repeat(510)}/` : "";
       const roleArn = `arn:aws:iam::${ACCOUNT}:role/${rolePath}${roleName}`;
       const targetRoleArn = generated
         ? "arn:aws:iam::222222222222:role/wardensec-base-ScannerPodRole-7HqLm2XvB9cT"
-        : roleArn.replace(ACCOUNT, "222222222222");
+        : masked
+          ? "arn:aws:iam::222222222222:role/wardensec-scanner-Wd7kR3yN9pT2vB6xM1cQ8hF5jL0sG4zE"
+          : roleArn.replace(ACCOUNT, "222222222222");
       const issuer = "oidc.eks.eu-west-1.amazonaws.com/id/test";
       const originalCluster = a.reads["eks:DescribeCluster"];
       if (originalCluster === undefined) throw new Error("missing EKS fixture");
@@ -1717,8 +1769,7 @@ describe("warden setup go", () => {
         expect(input.nextToken).toBe("second");
         if (resumed && scenario === "list denied") throw new SdkError("AccessDeniedException", 403);
         const present =
-          longPaths ||
-          generated ||
+          associated ||
           scenario === "describe denied" ||
           (scenario === "association removed" && !resumed) ||
           (scenario === "association added" && resumed);
@@ -1731,7 +1782,7 @@ describe("warden setup go", () => {
           association: {
             ...association,
             roleArn,
-            ...(longPaths || generated ? { targetRoleArn } : {}),
+            ...(associated ? { targetRoleArn } : {}),
           },
         };
       };
@@ -1784,7 +1835,7 @@ describe("warden setup go", () => {
         irsa: roleArn,
         podIdentity: ["describe denied", "association removed"].includes(scenario)
           ? { roleArn, targetRoleArn: null }
-          : longPaths || generated
+          : associated
             ? { roleArn, targetRoleArn }
             : null,
       };
@@ -1793,11 +1844,14 @@ describe("warden setup go", () => {
         noEcho: true,
         sha256: controllerIdentityDigest(identity),
       });
-      if (generated) {
-        // The real journal sweep rewrote every readable copy of the generated role ARNs; only the digest is exact.
-        expect(evidence("controller role")).toBe(`arn:aws:iam::${ACCOUNT}:role/[REDACTED:high_entropy]`);
-        expect(evidence("controller sources")).not.toContain(roleName);
-        expect(evidence("controller association")).not.toContain("ScannerPodRole-7HqLm2XvB9cT");
+      if (generated || masked) {
+        // The real journal sweep. Where it masked the readable copies, only the digest is exact.
+        const swept = (arn: string) => (masked ? arn.replace(/[^/]+$/, "[REDACTED:high_entropy]") : arn);
+        expect(evidence("controller role")).toBe(swept(roleArn));
+        expect(evidence("controller sources")).toContain(`"irsa":"${swept(roleArn)}"`);
+        expect(evidence("controller association")).toBe(
+          JSON.stringify({ roleArn: swept(roleArn), targetRoleArn: swept(targetRoleArn) }),
+        );
       }
       if (scenario === "approval without digest") approvalWithoutDigest(a.dir);
       // The approving administrator's next go compares the live controller with the approval before anything else runs.

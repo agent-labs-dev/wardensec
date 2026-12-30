@@ -98,6 +98,7 @@ export const CFN_SEND_WRAPPERS = {
   applyMemberInstances: "UpdateStackInstances",
   resendSavedProposal: "CreateChangeSet",
   submitBootstrapChange: "CreateChangeSet",
+  submitProposal: "CreateChangeSet",
   deleteReceiptedChangeSet: "DeleteChangeSet",
   deleteStack: "DeleteStack",
 } as const;

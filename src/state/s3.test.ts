@@ -1,10 +1,18 @@
-import { gzipSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type { NodeHttpHandler } from "@smithy/node-http-handler";
 import { describe, expect, it } from "vitest";
+import { s3ClientOf } from "../aws/s3-client.js";
 import { ConsoleStore } from "../console/store.js";
-import { EID, evidence, llmCache, manifest, receipt, SHA_A, SHA_B } from "../model/__fixtures__/samples.js";
+import { aggregates, EID, evidence, llmCache, manifest, receipt, SHA_A, SHA_B } from "../model/__fixtures__/samples.js";
+import type { SweepState } from "../model/blast-sweep.js";
+import type { CaseIndexEntry } from "../model/case-index.js";
 import { type LoadedConfig, WardenConfig } from "../model/config.js";
 import { type SnapshotManifest, stateKeys } from "../model/manifest.js";
 import { CollectorReceipt, ReadObservation } from "../model/receipt.js";
+import { ResolvedIndex, RevocationHistory } from "../model/resolved.js";
+import { ScopedHistory } from "../model/scoped-history.js";
+import { RoutingHttpHandler } from "../net/http.js";
 import { latestEnrolmentAnchor } from "../policy/enrolments.js";
 import {
   BUCKET,
@@ -19,7 +27,7 @@ import {
   snapshotFor,
 } from "./__fixtures__/fakes.js";
 import { isStateError } from "./errors.js";
-import { FindingsBoard, PostRecord, StateStore } from "./s3.js";
+import { FindingsBoard, OBJECTS_LIST_MAX_BYTES, objectBytes, PostRecord, StateStore } from "./s3.js";
 import { BundleReader } from "./show.js";
 import { walkChain } from "./verify.js";
 
@@ -29,6 +37,336 @@ function storeOn(bucket = fakeBucket()) {
     store: new StateStore({ s3: bucket.client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog }),
   };
 }
+
+describe("writes the store's own reads would refuse", () => {
+  const sized = (over: { max_object_bytes?: number; max_inflated_bytes?: number }) => {
+    const bucket = fakeBucket();
+    const opts = { s3: bucket.client, bucket: BUCKET, instance_id: INSTANCE, log: silentLog, ...over };
+    return { bucket, store: new StateStore(opts) };
+  };
+  const refusal = (key: string, measure: "stored" | "inflated", bytes: number, maxBytes: number) => ({
+    name: "UnreadableWrite",
+    code: "STATE_OBJECT_INVALID",
+    key,
+    measure,
+    bytes,
+    maxBytes,
+  });
+
+  it("writes a manifest at the read ceiling and refuses one a byte over it, its observations included", async () => {
+    const key = stateKeys.manifest(INSTANCE, RUN_A);
+    const base = manifestFor(RUN_A);
+    const m: SnapshotManifest = {
+      ...base,
+      coverage: {
+        ...base.coverage,
+        receipts: [{ ...receipt(), read_observations: [{ subject: "defend_inventory", status: "absent" }] }],
+      },
+    };
+    const free = sized({});
+    await free.store.putManifest(m);
+    const size = free.bucket.objects.get(key)?.byteLength ?? 0;
+    const at = sized({ max_object_bytes: size });
+    await at.store.putManifest(m);
+    await expect(at.store.getManifest(RUN_A)).resolves.toMatchObject({ run_id: RUN_A });
+    for (const [over, measure] of [
+      [{ max_object_bytes: size - 1 }, "stored"],
+      [{ max_inflated_bytes: size - 1 }, "inflated"],
+    ] as const) {
+      const { bucket, store } = sized(over);
+      await expect(store.putManifest(m)).rejects.toMatchObject(refusal(key, measure, size, size - 1));
+      expect(bucket.objects.size).toBe(0);
+    }
+  });
+
+  it("refuses observations past either ceiling before it writes them or their manifest", async () => {
+    const key = stateKeys.readObservations(INSTANCE, RUN_A);
+    const base = manifestFor(RUN_A);
+    const read_observations = Array.from({ length: 64 }, (_, i) => ({
+      subject: `subject_${i}_${"x".repeat(40)}`,
+      status: "absent" as const,
+    }));
+    const m: SnapshotManifest = {
+      ...base,
+      coverage: { ...base.coverage, receipts: [{ ...receipt(), read_observations }] },
+    };
+    const free = sized({});
+    await free.store.putManifest(m);
+    const size = free.bucket.objects.get(key)?.byteLength ?? 0;
+    expect(size).toBeGreaterThan(free.bucket.objects.get(stateKeys.manifest(INSTANCE, RUN_A))?.byteLength ?? size);
+    const at = sized({ max_object_bytes: size, max_inflated_bytes: size });
+    await at.store.putManifest(m);
+    await expect(at.store.getManifest(RUN_A)).resolves.toMatchObject({
+      coverage: { receipts: [{ read_observations }] },
+    });
+    for (const [over, measure] of [
+      [{ max_object_bytes: size - 1 }, "stored"],
+      [{ max_inflated_bytes: size - 1 }, "inflated"],
+    ] as const) {
+      const { bucket, store } = sized(over);
+      await expect(store.putManifest(m)).rejects.toMatchObject(refusal(key, measure, size, size - 1));
+      expect(bucket.objects.size).toBe(0);
+    }
+  });
+
+  it("holds a snapshot to both the stored and the inflated ceiling", async () => {
+    const key = stateKeys.snapshot(INSTANCE, RUN_A);
+    const snapshot = snapshotFor(RUN_A);
+    const free = sized({});
+    await free.store.putSnapshot(snapshot);
+    const gz = free.bucket.objects.get(key) ?? new Uint8Array();
+    const inflated = gunzipSync(gz).byteLength;
+    const at = sized({ max_object_bytes: gz.byteLength, max_inflated_bytes: inflated });
+    await at.store.putSnapshot(snapshot);
+    await expect(at.store.getSnapshot(RUN_A)).resolves.toMatchObject({ run_id: RUN_A });
+
+    const stored = sized({ max_object_bytes: gz.byteLength - 1 });
+    await expect(stored.store.putSnapshot(snapshot)).rejects.toMatchObject(
+      refusal(key, "stored", gz.byteLength, gz.byteLength - 1),
+    );
+    const wide = sized({ max_inflated_bytes: inflated - 1 });
+    await expect(wide.store.putSnapshot(snapshot)).rejects.toMatchObject(
+      refusal(key, "inflated", inflated, inflated - 1),
+    );
+    expect(stored.bucket.objects.size + wide.bucket.objects.size).toBe(0);
+  });
+
+  it("refuses a case index past the 4 MiB its read stops at, and writes one under it", async () => {
+    const entry: CaseIndexEntry = {
+      case_id: SHA_A,
+      merged_from: Array.from({ length: 32 }, () => SHA_A),
+      opened_at: "2026-10-19T14:00:00.000Z",
+      updated_at: "2026-10-19T14:00:00.000Z",
+      seed_fingerprints: Array.from({ length: 64 }, () => SHA_B),
+      status: "suspected",
+      phase: "quiet",
+      severity: "high",
+      case_sha256: SHA_B,
+      history: {
+        changes: Array.from({ length: 24 }, () => ({
+          at: "2026-10-19T14:00:00.000Z",
+          case_id: SHA_A,
+          kind: "merge" as const,
+          absorbed: SHA_B,
+        })),
+      },
+    };
+    const index = (n: number) => ({
+      v: 1 as const,
+      run_id: RUN_A,
+      at: "2026-10-19T14:00:00.000Z",
+      cases: Array.from({ length: n }, () => entry),
+    });
+    const { bucket, store } = sized({});
+    const key = stateKeys.runCases(INSTANCE, RUN_A);
+    await expect(store.putRunCases(index(500))).rejects.toMatchObject({
+      code: "STATE_OBJECT_INVALID",
+      key,
+      measure: "stored",
+      maxBytes: 4 * 1024 * 1024,
+    });
+    expect(bucket.objects.size).toBe(0);
+    await store.putRunCases(index(300));
+    expect(bucket.objects.has(key)).toBe(true);
+  });
+
+  const resolved = { v: 1 as const, run_id: RUN_A, entries: { [SHA_A]: "2026-09-20T06:00:00Z" } };
+  const scoped = { "123456789012|us-east-1": aggregates() };
+  const resolvedKey = stateKeys.resolvedIndex(INSTANCE);
+  const scopedKey = stateKeys.scopedHistory(INSTANCE, RUN_A);
+  const revocationsKey = stateKeys.revocations(INSTANCE, RUN_A);
+  type Io = (s: StateStore) => Promise<unknown>;
+  const writers: [name: string, key: string, write: Io, read: Io][] = [
+    [
+      "findings board",
+      stateKeys.findings(INSTANCE, RUN_A),
+      (s) => s.putFindings(boardFor(RUN_A)),
+      (s) => s.getFindings(RUN_A),
+    ],
+    ["aggregates", stateKeys.aggregates(INSTANCE), (s) => s.putAggregates(aggregates()), (s) => s.getAggregates()],
+    ["resolved index", resolvedKey, (s) => s.putResolvedIndex(resolved), (s) => s.getResolvedIndex()],
+    [
+      "scoped history",
+      scopedKey,
+      (s) => s.putGzJsonOnce(ScopedHistory, scopedKey, scoped),
+      (s) => s.getGzJson(ScopedHistory, scopedKey),
+    ],
+    [
+      "revocations",
+      revocationsKey,
+      (s) => s.putGzJsonOnce(RevocationHistory, revocationsKey, []),
+      (s) => s.getGzJson(RevocationHistory, revocationsKey),
+    ],
+    [
+      "plain JSON",
+      stateKeys.llmCache(INSTANCE, SHA_A),
+      (s) => s.putLlmCache(llmCache()),
+      (s) => s.getLlmCache(SHA_A, new Date("2026-09-20T00:00:00Z")),
+    ],
+    [
+      "write-once JSON",
+      stateKeys.evidence(INSTANCE, RUN_A, EID),
+      (s) => s.putEvidence(RUN_A, [evidence()]),
+      (s) => s.getEvidence(RUN_A, EID),
+    ],
+    [
+      "overwritable gzip",
+      resolvedKey,
+      (s) => s.putGzJson(ResolvedIndex, resolvedKey, resolved),
+      (s) => s.getGzJson(ResolvedIndex, resolvedKey),
+    ],
+    [
+      "merged JSON, its write version included",
+      resolvedKey,
+      (s) => s.putVersionedJsonForMerge(ResolvedIndex, resolvedKey, resolved, null),
+      async (s) => (await s.readVersionedJsonForMerge(ResolvedIndex, resolvedKey)).value,
+    ],
+    [
+      "dashboard history, its write version included",
+      stateKeys.dashboardHistory(INSTANCE),
+      (s) => s.putDashboardHistory({ schema_version: 1, runs: [] }, null),
+      (s) => s.getDashboardHistory(),
+    ],
+  ];
+
+  it.each(writers)(
+    "writes the %s at the read ceiling and sends nothing a byte over it",
+    async (_, key, write, read) => {
+      const free = sized({});
+      await write(free.store);
+      const bytes = free.bucket.objects.get(key) ?? new Uint8Array();
+      const stored = bytes.byteLength;
+      const inflated = bytes[0] === 0x1f ? gunzipSync(bytes).byteLength : stored;
+      expect(stored).toBeGreaterThan(0);
+
+      const at = sized({ max_object_bytes: stored, max_inflated_bytes: inflated });
+      await write(at.store);
+      expect(at.bucket.objects.get(key)?.byteLength).toBe(stored);
+      await expect(read(at.store)).resolves.toEqual(await read(free.store));
+
+      for (const [over, measure, size] of [
+        [{ max_object_bytes: stored - 1 }, "stored", stored],
+        [{ max_inflated_bytes: inflated - 1 }, "inflated", inflated],
+      ] as const) {
+        const { bucket, store } = sized(over);
+        await expect(write(store)).rejects.toMatchObject(refusal(key, measure, size, size - 1));
+        expect(bucket.trace).toEqual([]);
+      }
+    },
+  );
+
+  it("holds a sweep cache and an objects list to the smaller ceilings their reads stop at", async () => {
+    const { bucket, store } = sized({});
+    const sweep: SweepState = {
+      v: 1,
+      last_sweep_at: null,
+      entries: Array.from({ length: 6 }, (_, i) => ({
+        principal_arn: `arn:aws:iam::123456789012:role/r${i}`,
+        at: "2026-10-19T14:00:00.000Z",
+        ok: true,
+        sim_ref: null,
+        pairs: [],
+        checked: Array.from({ length: 400 }, () => "x".repeat(2048)),
+        gaps: [],
+      })),
+    };
+    await expect(store.putBlastSweep(sweep, null)).rejects.toMatchObject({
+      name: "UnreadableWrite",
+      key: stateKeys.blastSweep(INSTANCE),
+      maxBytes: 4 * 1024 * 1024,
+    });
+    const list = Array.from({ length: 16_500 }, (_, i) => ({
+      key: `wardensec/${INSTANCE}/evidence/${"x".repeat(960)}${String(i).padStart(6, "0")}`,
+      sha256: SHA_A,
+      bytes: 1,
+      bucket: "state",
+    }));
+    await expect(store.putObjectsList(RUN_A, objectBytes(JSON.stringify(list)))).rejects.toMatchObject({
+      name: "UnreadableWrite",
+      key: stateKeys.objects(INSTANCE, RUN_A),
+      maxBytes: OBJECTS_LIST_MAX_BYTES,
+    });
+    expect(bucket.trace).toEqual([]);
+  });
+});
+
+describe("an object past the limit of its read", () => {
+  const key = `wardensec/${INSTANCE}/runs/notes.txt`;
+  const reads: [name: string, read: (s: StateStore) => Promise<{ bytes: Uint8Array } | null>][] = [
+    ["the current object", (s) => s.getBytesWithEtag(key, 8)],
+    ["one version", (s) => s.getBytesVersion(key, "v1", 8)],
+  ];
+  const cases = reads.flatMap(([name, read]) => [undefined, 4].map((stated) => [name, stated, read] as const));
+
+  it.each(cases)("ends the stream of %s when its stated length is %s", async (_, stated, read) => {
+    const stream = (length: number) => {
+      const sent = { bytes: 0 };
+      const body = Readable.from(
+        (function* () {
+          for (; sent.bytes < length; sent.bytes += 1) yield Buffer.from("x");
+        })(),
+      );
+      // The whole stream at once, as the SDK's own body offers it.
+      const Body = Object.assign(body, { transformToByteArray: async () => Buffer.concat(await body.toArray()) });
+      const s3 = { send: () => Promise.resolve({ Body, ContentLength: stated, ETag: '"e"' }) };
+      const store = new StateStore({ s3: s3 as never, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
+      return { sent, body, store };
+    };
+    const over = stream(64);
+    await expect(read(over.store)).rejects.toMatchObject({ code: "STATE_OBJECT_INVALID", key });
+    expect(over.body.destroyed).toBe(true);
+    // The byte past the limit, and what the stream had already read ahead.
+    expect(over.sent.bytes).toBeLessThan(16);
+    const at = await read(stream(8).store);
+    expect(Buffer.from(at?.bytes ?? []).toString()).toBe("xxxxxxxx");
+  });
+
+  // The run's own client and request handler, over a wire that counts what is taken from it.
+  const wired = (length: number, stated: number | undefined, statusCode = 200, text?: string) => {
+    const wire = { requests: 0, bytes: 0 };
+    const direct = {
+      handle: () => {
+        wire.requests += 1;
+        const body = Readable.from(
+          (function* () {
+            for (let i = 0; i < length; i += 1) {
+              wire.bytes += 1;
+              yield Buffer.from(text?.[i] ?? "x");
+            }
+          })(),
+        );
+        const headers = { etag: '"e"', ...(stated === undefined ? {} : { "content-length": String(stated) }) };
+        return Promise.resolve({ response: { statusCode, headers, body } });
+      },
+    } as unknown as NodeHttpHandler;
+    const s3 = s3ClientOf({
+      region: "us-east-1",
+      credentials: { accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "example-secret-not-a-real-key" },
+      requestHandler: new RoutingHttpHandler(direct, null, {}),
+    });
+    return { wire, store: new StateStore({ s3, bucket: BUCKET, instance_id: INSTANCE, log: silentLog }) };
+  };
+
+  it.each(cases)("stops %s in the request handler when its stated length is %s", async (name, stated, read) => {
+    const over = wired(64, stated);
+    await expect(read(over.store)).rejects.toMatchObject({
+      code: "STATE_OBJECT_INVALID",
+      key,
+      message: expect.stringContaining("object exceeds 8 bytes"),
+      // What lets a writer replace the object it could not read.
+      ...(name === "the current object" ? { etag: '"e"' } : {}),
+    });
+    expect(over.wire.requests).toBe(1);
+    expect(over.wire.bytes).toBeLessThan(32);
+    const at = await read(wired(8, stated).store);
+    expect(Buffer.from(at?.bytes ?? []).toString()).toBe("xxxxxxxx");
+  });
+
+  it.each(reads)("still reads S3's own error past the limit: %s", async (_, read) => {
+    const text = "<Error><Code>NoSuchKey</Code><Message>gone</Message></Error>";
+    await expect(read(wired(text.length, undefined, 404, text).store)).resolves.toBeNull();
+  });
+});
 
 describe("manifest read observations across consumers", () => {
   const observations: ReadObservation[] = [

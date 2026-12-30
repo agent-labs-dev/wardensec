@@ -1,7 +1,8 @@
+import type { EnabledRegionsRead } from "./account-regions.js";
 import type { ApprovedReadGuard } from "./approved-reads.js";
-import { type EnabledRegionsRead, resolveWatcherZones } from "./global-watcher-zones.js";
+import { resolveWatcherZones } from "./global-watcher-zones.js";
 
-export { type EnabledRegionsRead, enabledRegionsReader } from "./global-watcher-zones.js";
+export { type EnabledRegionsRead, enabledRegionsReader } from "./account-regions.js";
 
 import { z } from "zod";
 import { isIamEntityAbsent } from "../install/aws.js";
@@ -2939,7 +2940,20 @@ export function chooseTrailGroup(
   selected?: string,
   partition = "aws",
 ): { group: string; trail: string } | null {
-  const candidates = trails
+  return (
+    trailGroupCandidates(trails, account, region, partition, selected).find(({ group }) => LOG_GROUP.test(group)) ??
+    null
+  );
+}
+
+function trailGroupCandidates(
+  trails: readonly Trail[],
+  account: string,
+  region: string,
+  partition: string,
+  selected?: string,
+): { group: string; trail: string }[] {
+  return trails
     .map((t) => ({ t, parts: TRAIL_LOG_GROUP_ARN.exec((t.CloudWatchLogsLogGroupArn ?? "").trim()) }))
     .filter(
       (c): c is { t: Trail; parts: RegExpExecArray } =>
@@ -2959,9 +2973,8 @@ export function chooseTrailGroup(
         Number(b.org) - Number(a.org) ||
         Number(b.multi) - Number(a.multi) ||
         (a.trail < b.trail ? -1 : a.trail > b.trail ? 1 : 0),
-    );
-  const best = candidates[0];
-  return best === undefined ? null : { group: best.group, trail: best.trail };
+    )
+    .map(({ group, trail }) => ({ group, trail }));
 }
 
 const readTrails = (deps: ResolveDeps) =>
@@ -2983,9 +2996,10 @@ async function resolveTrailParameters(
     return;
   }
   const read = await readTrails(deps);
-  const match = read.ok
-    ? chooseTrailGroup(read.value.trailList, deps.account, deps.region, selected, deps.partition)
-    : null;
+  const candidates = read.ok
+    ? trailGroupCandidates(read.value.trailList, deps.account, deps.region, deps.partition ?? "aws", selected)
+    : [];
+  const match = candidates.find(({ group }) => LOG_GROUP.test(group)) ?? null;
   const local = match !== null;
   const hiddenDestination =
     read.ok &&
@@ -3007,6 +3021,9 @@ async function resolveTrailParameters(
     }
   } else if (match !== null) {
     why = `The trail ${/^[\w.-]{1,128}$/.test(match.trail) ? match.trail : "(name withheld)"} is configured to deliver to ${match.group} in this account and ${deps.region}. Warden creates its two trail alarms. Setup did not check logging status.`;
+  } else if (candidates.length > 0) {
+    why =
+      "The trail delivers to a log group whose name exceeds Warden's 58-character limit. Setup will leave both trail alarms off. To enable them, configure the trail to deliver to a log group in this account and Region with a shorter name, then plan setup again.";
   } else if (
     read.value.trailList.some((trail) => {
       if (trail.IsOrganizationTrail !== true) return false;

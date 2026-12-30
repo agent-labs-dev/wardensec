@@ -68,18 +68,17 @@ const VIOLATIONS: readonly Violation[] = [
   },
   {
     reason: "decoy",
-    apply: (t, _c, r) => {
-      const v = r.pick([DECOY.subject, DECOY.finding, DECOY.directive] as const);
-      if (v === DECOY.finding) t.claims.push({ t: "corroborated_by", finding: v, source: "guardduty" });
-      else if (v === DECOY.subject) t.queries.push({ op: "entity", ref: v });
-      else t.reads.push({ read: "trail.by_names", names: [v], window: W });
+    apply: (t) => {
+      t.reads.push({ read: "trail.by_names", names: [DECOY.directive], window: W });
     },
   },
   {
     reason: "closure",
     apply: (t, _c, r) => {
-      if (r.chance(0.5)) t.queries.push({ op: "entity", ref: "user-999999" });
-      else t.claims.push({ t: "corroborated_by", finding: "f/NotSeen123", source: "inspector" });
+      // The decoy's own subject and finding are outside the closure, like any other reference never shown as real.
+      const v = r.pick(["user-999999", "f/NotSeen123", DECOY.subject, DECOY.finding] as const);
+      if (v.startsWith("user-")) t.queries.push({ op: "entity", ref: v });
+      else t.claims.push({ t: "corroborated_by", finding: v, source: "inspector" });
     },
   },
   {

@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { gunzipSync, gzipSync } from "node:zlib";
 import {
   GetBucketVersioningCommand,
   GetObjectCommand,
@@ -8,9 +6,11 @@ import {
   ListObjectsV2Command,
   ListObjectVersionsCommand,
   PutObjectCommand,
+  type PutObjectCommandOutput,
   type S3Client,
 } from "@aws-sdk/client-s3";
 import { z } from "zod";
+import { clientUntil } from "../collectors/aws/until.js";
 import { parseUnknown } from "../json/parse.js";
 import { obs as rootLog } from "../log.js";
 import { ACCOUNT_READS_MAX_BYTES, type AccountReads, DashboardAccountReads } from "../model/account-reads.js";
@@ -81,15 +81,10 @@ import {
   StoredDashboard,
 } from "../render/dashboard-types.js";
 import { canonicalJson, reportHash } from "./chain.js";
+import { checksumHex, sha256Of } from "./checksums.js";
 import { jsonWriteVersion } from "./conditional-json.js";
-import {
-  awsErrorName,
-  awsHttpStatus,
-  isPreconditionFailed,
-  isStateError,
-  OversizedObject,
-  StateError,
-} from "./errors.js";
+import { awsErrorName, isNotFound, isPreconditionFailed, isStateError, OversizedObject, StateError } from "./errors.js";
+import { inflate } from "./inflate.js";
 import { unreadManifestObservations } from "./manifest-observations.js";
 import {
   beforeDeadline,
@@ -103,6 +98,8 @@ import {
   resolveOutcome,
   unavailableDetails,
 } from "./optional-details.js";
+import { cutAtLimit, readBody, readOptions } from "./read-body.js";
+import { assertLiveReadable, encodeStored, parseStored, readableGz, readableJson } from "./readable-write.js";
 import { type RequestIds, readRequestIds } from "./request-ids.js";
 import {
   addRunKey,
@@ -118,6 +115,7 @@ import {
   ulidFloor,
   ulidTimeMs,
 } from "./run-listing.js";
+import { type OpenWrite, RunWrites } from "./run-writes.js";
 import { readStoredMerge, replaceableDetail, storedCondition } from "./stored-merge.js";
 import { readStoredVersion } from "./stored-version.js";
 
@@ -235,9 +233,13 @@ export interface StateStoreOptions {
   // Raw and inflated ceilings: our own bucket, but still an attack surface.
   max_object_bytes?: number;
   max_inflated_bytes?: number;
+  // The run's write record: one for every store of the run (run/state-store.ts). Absent: the store's own.
+  run_writes?: RunWrites | undefined;
 }
 
 const MiB = 1024 * 1024;
+const CASES_MAX_BYTES = 4 * MiB;
+
 // Served with the stored type; a page stored as octet-stream downloads.
 export const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
 // Decision-ledger objects are small by construction; anything larger is not a record.
@@ -262,6 +264,8 @@ export interface ListedObject {
   bytes: number;
 }
 
+type WriteCondition = { ifNoneMatch: true } | { ifMatch: string };
+
 // Told of each settled write-once put; a refused one with the bytes this writer meant, never what it found.
 export type WriteOnceSink = (object: ListedObject, outcome: WriteOnceOutcome) => void;
 
@@ -277,23 +281,6 @@ export interface ObjectVersionCount {
 }
 
 export const VERSION_LIST_PAGES = 10_000;
-
-// Hex for the objects list, base64 for the ChecksumSHA256 header.
-function sha256Of(bytes: Uint8Array): { hex: Sha256Hex; b64: string } {
-  const digest = createHash("sha256").update(bytes).digest();
-  return { hex: digest.toString("hex"), b64: digest.toString("base64") };
-}
-
-// A full-object ChecksumSHA256 to hex; a composite ("<b64>-<parts>") or other shape is null and never matches.
-function checksumHex(b64: string | undefined): Sha256Hex | null {
-  if (b64 === undefined || !/^[A-Za-z0-9+/]{43}=$/.test(b64)) return null;
-  return Buffer.from(b64, "base64").toString("hex");
-}
-
-function isNotFound(e: unknown): boolean {
-  const name = awsErrorName(e);
-  return name === "NoSuchKey" || name === "NotFound" || awsHttpStatus(e) === 404;
-}
 
 export function objectBytes(text: string): Uint8Array {
   return new Uint8Array(Buffer.from(text, "utf8"));
@@ -330,6 +317,7 @@ export class StateStore {
   private readonly log: ObsLog;
   private readonly maxObjectBytes: number;
   private readonly maxInflatedBytes: number;
+  readonly runWrites: RunWrites;
 
   constructor(options: StateStoreOptions) {
     this.s3 = options.s3;
@@ -343,19 +331,26 @@ export class StateStore {
     this.log = options.log ?? rootLog.child({ module: "state" });
     this.maxObjectBytes = options.max_object_bytes ?? 64 * MiB;
     this.maxInflatedBytes = options.max_inflated_bytes ?? 512 * MiB;
+    this.runWrites = options.run_writes ?? new RunWrites();
   }
 
   // The same bucket and client under another profile's prefix.
-  withProfile(profile: RunProfile): StateStore {
+  withProfile(profile: RunProfile, s3 = this.s3): StateStore {
     return new StateStore({
-      s3: this.s3,
+      s3,
       bucket: this.bucket,
       instance_id: this.instance_id,
       profile,
       log: this.log,
       max_object_bytes: this.maxObjectBytes,
       max_inflated_bytes: this.maxInflatedBytes,
+      run_writes: this.runWrites,
     });
+  }
+
+  // The same store for as long as `signal` stands: past it no request leaves.
+  until(signal: AbortSignal): StateStore {
+    return this.withProfile(scopeProfile(this.scope), clientUntil(this.s3, signal));
   }
 
   // Boot check (state.bucket): versioning and Object Lock COMPLIANCE with retention >= `retentionDays`; anything else,
@@ -482,31 +477,34 @@ export class StateStore {
     contentType: string,
     metadata?: Record<string, string>,
   ): Promise<VersionedPut> {
-    this.assertOwnKey(key);
-    if (stateKeyClass(key) === "write_once") {
-      throw new StateError("STATE_WRITE_FAILED", "a write-once key is written only with If-None-Match", { key });
-    }
-    const sum = sha256Of(bytes);
-    // Same bytes already current are not rewritten: a retried persist binds the first version, so its write-once
-    // manifest keeps the same bytes.
-    const held = await this.currentChecksum(key);
-    if (
-      held !== null &&
-      held.sha256 === sum.hex &&
-      held.version_id !== null &&
-      canonicalJson(held.metadata) === canonicalJson(metadata ?? {})
-    ) {
-      return { key, version_id: held.version_id, sha256: sum.hex };
-    }
-    let versionId: string | undefined;
-    try {
-      versionId = (await this.send(key, bytes, contentType, null, sum.b64, metadata))?.VersionId;
-    } catch (e) {
-      throw new StateError("STATE_WRITE_FAILED", "PutObject failed", { key, cause: e });
-    }
-    this.log.debug("state.object.written", { key: untrusted(key), bytes: bytes.byteLength });
-    const parsed = S3VersionId.safeParse(versionId);
-    return { key: StateKey.parse(key), version_id: parsed.success ? parsed.data : null, sha256: sum.hex };
+    return await this.recorded(key, async (open) => {
+      const sum = sha256Of(bytes);
+      open.carries(sum.b64);
+      this.assertOwnKey(key);
+      if (stateKeyClass(key) === "write_once") {
+        throw new StateError("STATE_WRITE_FAILED", "a write-once key is written only with If-None-Match", { key });
+      }
+      // Same bytes already current are not rewritten: a retried persist binds the first version, so its write-once
+      // manifest keeps the same bytes.
+      const held = await this.currentChecksum(key);
+      if (
+        held !== null &&
+        held.sha256 === sum.hex &&
+        held.version_id !== null &&
+        canonicalJson(held.metadata) === canonicalJson(metadata ?? {})
+      ) {
+        return { key, version_id: held.version_id, sha256: sum.hex };
+      }
+      let versionId: string | undefined;
+      try {
+        versionId = (await this.send(open, key, bytes, contentType, null, sum.b64, metadata))?.VersionId;
+      } catch (e) {
+        throw new StateError("STATE_WRITE_FAILED", "PutObject failed", { key, cause: e });
+      }
+      this.log.debug("state.object.written", { key: untrusted(key), bytes: bytes.byteLength });
+      const parsed = S3VersionId.safeParse(versionId);
+      return { key: StateKey.parse(key), version_id: parsed.success ? parsed.data : null, sha256: sum.hex };
+    });
   }
 
   // Bounded as getBytes is; null when the key or version does not exist.
@@ -516,20 +514,18 @@ export class StateStore {
     maxBytes = this.maxObjectBytes,
   ): Promise<{ bytes: Uint8Array; sha256: Sha256Hex } | null> {
     this.assertOwnKey(key);
+    const oversized = () => new StateError("STATE_OBJECT_INVALID", `object exceeds ${maxBytes} bytes`, { key });
     let bytes: Uint8Array;
     try {
-      const out = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key, VersionId: versionId }));
-      if (out.ContentLength !== undefined && out.ContentLength > maxBytes) {
-        (out.Body as { destroy?: () => void } | undefined)?.destroy?.();
-        throw new StateError("STATE_OBJECT_INVALID", `object exceeds ${maxBytes} bytes`, { key });
-      }
-      bytes = out.Body === undefined ? new Uint8Array() : await out.Body.transformToByteArray();
+      const out = await this.s3.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key, VersionId: versionId }),
+        readOptions(maxBytes),
+      );
+      bytes = await readBody(out, maxBytes, oversized);
     } catch (e) {
       if (isNotFound(e) || awsErrorName(e) === "NoSuchVersion") return null;
+      if (cutAtLimit(e, maxBytes) !== null) throw oversized();
       throw e;
-    }
-    if (bytes.byteLength > maxBytes) {
-      throw new StateError("STATE_OBJECT_INVALID", `object exceeds ${maxBytes} bytes`, { key });
     }
     return { bytes, sha256: sha256Of(bytes).hex };
   }
@@ -578,30 +574,76 @@ export class StateStore {
     }
   }
 
-  // Every PutObject carries the body's SHA-256 (Object Lock needs an integrity header), so S3 refuses altered bytes and
-  // can state the hash via HEAD without a read.
-  private send(
+  // The run's record of one write (run-writes.ts), open from before the write's first step. `send` takes it, so a new
+  // writer cannot leave it out, and only private methods do, so no caller can bring another store's.
+  private recorded<T>(key: string, write: (open: OpenWrite) => Promise<T>): Promise<T> {
+    return this.runWrites.track({ prefix: this.prefix, key }, write);
+  }
+
+  // Bytes that cannot be made, or a read before the put that fails, lose the object as a refused put does. `put` opens
+  // the record of its own request within this one, and no function on the stack by then reaches the value: whatever keeps
+  // a trace of the request would keep the value too, and a checkpoint's lists the whole estate.
+  private made<T>(key: string, make: () => Uint8Array, put: (bytes: Uint8Array) => Promise<T>): Promise<T> {
+    let making = make;
+    return this.recorded(key, async (open) => {
+      const bytes = making();
+      making = () => bytes;
+      open.carries(sha256Of(bytes).b64);
+      return await put(bytes);
+    });
+  }
+
+  private madeJson<S extends z.ZodType, T>(
+    schema: S,
+    key: string,
+    value: z.input<S>,
+    put: (bytes: Uint8Array) => Promise<T>,
+    maxBytes?: number,
+  ): Promise<T> {
+    return this.made(key, () => this.readable(key, objectBytes(this.encode(schema, key, value)), maxBytes), put);
+  }
+
+  private madeGzJson<S extends z.ZodType, T>(
+    schema: S,
+    key: string,
+    value: z.input<S>,
+    put: (bytes: Uint8Array) => Promise<T>,
+  ): Promise<T> {
+    return this.made(key, () => this.gzEncode(schema, key, value), put);
+  }
+
+  // The store's one PutObject. It carries the body's SHA-256 (Object Lock needs an integrity header), so S3 refuses
+  // altered bytes and can state the hash via HEAD without a read.
+  private async send(
+    open: OpenWrite,
     key: string,
     bytes: Uint8Array,
     contentType: string,
-    cond: { ifNoneMatch: true } | { ifMatch: string } | null,
+    cond: WriteCondition | null,
     checksum: string,
     metadata?: Record<string, string>,
     signal?: AbortSignal,
   ) {
-    return this.s3.send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: bytes,
-        ContentType: contentType,
-        ChecksumAlgorithm: "SHA256",
-        ChecksumSHA256: checksum,
-        ...(metadata && { Metadata: metadata }),
-        ...(cond === null ? {} : "ifMatch" in cond ? { IfMatch: cond.ifMatch } : { IfNoneMatch: "*" }),
-      }),
-      signal === undefined ? undefined : { abortSignal: signal },
-    );
+    open.carries(checksum);
+    assertLiveReadable(key, this.liveSnapshotKey(), bytes);
+    try {
+      return await this.s3.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: bytes,
+          ContentType: contentType,
+          ChecksumAlgorithm: "SHA256",
+          ChecksumSHA256: checksum,
+          ...(metadata && { Metadata: metadata }),
+          ...(cond === null ? {} : "ifMatch" in cond ? { IfMatch: cond.ifMatch } : { IfNoneMatch: "*" }),
+        }),
+        signal === undefined ? undefined : { abortSignal: signal },
+      );
+    } catch (e) {
+      if (cond !== null && isPreconditionFailed(e)) open.conflicted();
+      throw e;
+    }
   }
 
   // If-None-Match plus SHA-256: same bytes are an idempotent retry, other bytes are STATE_OVERWRITE_REFUSED and the
@@ -614,29 +656,30 @@ export class StateStore {
     metadata?: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<Exclude<WriteOnceOutcome, "refused">> {
-    const sum = sha256Of(bytes);
-    const listed: ListedObject = { key, sha256: sum.hex, bytes: bytes.byteLength };
-    try {
-      await this.putBytesConditional(key, bytes, contentType, { ifNoneMatch: true }, sum.b64, metadata, signal);
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      if (!isStateError(e, "STATE_PRECONDITION_FAILED")) throw e;
-      const stored = await this.storedSha256(key, signal);
-      // Nothing there after a lost condition (409 race or gone): not known to be ours, so failed and not listed.
-      if (stored === null) throw e;
-      if (stored === sum.hex) {
-        sink?.(listed, "idempotent");
-        return "idempotent";
+    return await this.recorded(key, async (open) => {
+      const sum = sha256Of(bytes);
+      const listed: ListedObject = { key, sha256: sum.hex, bytes: bytes.byteLength };
+      try {
+        await this.sendConditional(open, key, bytes, contentType, { ifNoneMatch: true }, sum.b64, metadata, signal);
+      } catch (e) {
+        if (signal?.aborted || !isStateError(e, "STATE_PRECONDITION_FAILED")) throw e;
+        const stored = await this.storedSha256(key, signal);
+        // Nothing there after a lost condition (409 race or gone): not known to be ours, so failed and not listed.
+        if (stored === null) throw e;
+        if (stored === sum.hex) {
+          sink?.(listed, "idempotent");
+          return "idempotent";
+        }
+        sink?.(listed, "refused");
+        throw new StateError("STATE_OVERWRITE_REFUSED", "a write-once key holds other bytes; left as it was", {
+          key,
+          cause: e,
+        });
       }
-      sink?.(listed, "refused");
-      throw new StateError("STATE_OVERWRITE_REFUSED", "a write-once key holds other bytes; left as it was", {
-        key,
-        cause: e,
-      });
-    }
-    sink?.(listed, "written");
-    this.log.debug("state.object.written", { key: untrusted(key), bytes: bytes.byteLength });
-    return "written";
+      sink?.(listed, "written");
+      this.log.debug("state.object.written", { key: untrusted(key), bytes: bytes.byteLength });
+      return "written";
+    });
   }
 
   // null when none. Too large to read means not ours, so it differs from anything we could hold.
@@ -738,7 +781,7 @@ export class StateStore {
     repair?: (value: unknown) => unknown,
   ): z.output<S> {
     const doc = this.jsonOf(key, text);
-    return this.validated(schema, key, repair ? repair(doc) : doc);
+    return parseStored(schema, key, repair ? repair(doc) : doc);
   }
 
   private jsonOf(key: string, text: string): unknown {
@@ -749,33 +792,8 @@ export class StateStore {
     }
   }
 
-  private validated<S extends z.ZodType>(
-    schema: S,
-    key: string,
-    doc: unknown,
-    prefix: readonly PropertyKey[] = [],
-  ): z.output<S> {
-    const r = schema.safeParse(doc);
-    if (!r.success) {
-      const detail = r.error.issues
-        .slice(0, 5)
-        .map((i) => `${[...prefix, ...i.path].map(String).join(".") || "<root>"}: ${i.message}`)
-        .join("; ");
-      throw new StateError("STATE_OBJECT_INVALID", detail, { key });
-    }
-    return r.data;
-  }
-
   private encode<S extends z.ZodType>(schema: S, key: string, value: unknown): string {
-    const r = schema.safeParse(value);
-    if (!r.success) {
-      const detail = r.error.issues
-        .slice(0, 5)
-        .map((i) => `${i.path.map(String).join(".") || "<root>"}: ${i.message}`)
-        .join("; ");
-      throw new StateError("STATE_OBJECT_INVALID", `refusing to write: ${detail}`, { key });
-    }
-    return canonicalJson(r.data);
+    return encodeStored(schema, key, value);
   }
 
   async getJson<S extends z.ZodType>(
@@ -790,11 +808,11 @@ export class StateStore {
   }
 
   async putJson<S extends z.ZodType>(schema: S, key: string, value: z.input<S>): Promise<void> {
-    await this.putBytes(key, objectBytes(this.encode(schema, key, value)), "application/json");
+    await this.putJsonVersioned(schema, key, value);
   }
 
   async putJsonVersioned<S extends z.ZodType>(schema: S, key: string, value: z.input<S>): Promise<VersionedPut> {
-    return await this.putBytesVersioned(key, objectBytes(this.encode(schema, key, value)), "application/json");
+    return await this.madeJson(schema, key, value, (bytes) => this.putBytesVersioned(key, bytes, "application/json"));
   }
 
   async getGzJson<S extends z.ZodType>(
@@ -816,7 +834,7 @@ export class StateStore {
     }
     let inflated: Buffer;
     try {
-      inflated = gunzipSync(bytes, { maxOutputLength: this.maxInflatedBytes });
+      inflated = await inflate(bytes, this.maxInflatedBytes);
     } catch (e) {
       throw new StateError("STATE_OBJECT_INVALID", "gzip inflate failed or exceeded the ceiling", { key, cause: e });
     }
@@ -824,12 +842,15 @@ export class StateStore {
   }
 
   async putGzJson<S extends z.ZodType>(schema: S, key: string, value: z.input<S>): Promise<void> {
-    await this.putBytes(key, this.gzEncode(schema, key, value), "application/gzip");
+    await this.madeGzJson(schema, key, value, (bytes) => this.putBytes(key, bytes, "application/gzip"));
   }
 
-  // No time or name in the gzip header, so a retried write-once put compares equal.
   private gzEncode<S extends z.ZodType>(schema: S, key: string, value: z.input<S>): Uint8Array {
-    return new Uint8Array(gzipSync(Buffer.from(this.encode(schema, key, value), "utf8")));
+    return readableGz(key, this.encode(schema, key, value), this.maxObjectBytes, this.maxInflatedBytes);
+  }
+
+  private readable(key: string, bytes: Uint8Array, maxBytes = this.maxObjectBytes): Uint8Array {
+    return readableJson(key, bytes, maxBytes, this.maxInflatedBytes);
   }
 
   readVersionedJsonForMerge<S extends z.ZodType>(schema: S, key: string) {
@@ -840,8 +861,21 @@ export class StateStore {
   }
 
   async putVersionedJsonForMerge<S extends z.ZodType>(schema: S, key: string, value: z.input<S>, etag: string | null) {
-    const bytes = jsonWriteVersion(objectBytes(this.encode(schema, key, value)));
-    await this.putBytesConditional(key, bytes, "application/json", storedCondition(etag));
+    // Measured again with its write version, as it is stored.
+    await this.madeJson(schema, key, value, (b) =>
+      this.putBytesConditional(key, this.readable(key, jsonWriteVersion(b)), "application/json", storedCondition(etag)),
+    );
+  }
+
+  private putJsonConditional<S extends z.ZodType>(
+    schema: S,
+    key: string,
+    value: z.input<S>,
+    cond: WriteCondition,
+    maxBytes: number,
+  ) {
+    const put = (bytes: Uint8Array) => this.putBytesConditional(key, bytes, "application/json", cond);
+    return this.madeJson(schema, key, value, put, maxBytes);
   }
 
   async putJsonOnce<S extends z.ZodType>(
@@ -849,8 +883,10 @@ export class StateStore {
     key: string,
     value: z.input<S>,
     sink?: WriteOnceSink,
+    maxBytes?: number,
   ): Promise<Exclude<WriteOnceOutcome, "refused">> {
-    return await this.putBytesOnce(key, objectBytes(this.encode(schema, key, value)), "application/json", sink);
+    const put = (bytes: Uint8Array) => this.putBytesOnce(key, bytes, "application/json", sink);
+    return await this.madeJson(schema, key, value, put, maxBytes);
   }
 
   async putGzJsonOnce<S extends z.ZodType>(
@@ -859,7 +895,9 @@ export class StateStore {
     value: z.input<S>,
     sink?: WriteOnceSink,
   ): Promise<Exclude<WriteOnceOutcome, "refused">> {
-    return await this.putBytesOnce(key, this.gzEncode(schema, key, value), "application/gzip", sink);
+    return await this.madeGzJson(schema, key, value, (bytes) =>
+      this.putBytesOnce(key, bytes, "application/gzip", sink),
+    );
   }
 
   // --- typed objects ---
@@ -887,19 +925,17 @@ export class StateStore {
     const observations = coverage.receipts.flatMap(({ read_observations }, index) =>
       read_observations === undefined ? [] : [{ index, observations: read_observations }],
     );
-    if (observations.length > 0) {
-      await this.putJsonOnce(
-        ReceiptObservations,
-        stateKeys.readObservations(this.scope, manifest.run_id),
-        observations,
-        sink,
-      );
-    }
     const stored = {
       ...persisted,
       coverage: { ...coverage, receipts: coverage.receipts.map(({ read_observations: _read, ...receipt }) => receipt) },
     };
-    await this.putJsonOnce(SnapshotManifest, stateKeys.manifest(this.scope, manifest.run_id), stored, sink);
+    // Both objects are measured before either is sent, so a refused one leaves nothing behind.
+    const key = stateKeys.manifest(this.scope, manifest.run_id);
+    const besideKey = stateKeys.readObservations(this.scope, manifest.run_id);
+    await this.madeJson(SnapshotManifest, key, stored, async (bytes) => {
+      if (observations.length > 0) await this.putJsonOnce(ReceiptObservations, besideKey, observations, sink);
+      await this.putBytesOnce(key, bytes, "application/json", sink);
+    });
   }
 
   async getPost(runId: RunId): Promise<PostRecord | null> {
@@ -955,7 +991,8 @@ export class StateStore {
 
   // runs/<run_id>.cases.json: written once by persist_post, listed with the run.
   async putRunCases(index: CaseIndex, sink?: WriteOnceSink): Promise<void> {
-    await this.putJsonOnce(CaseIndex, stateKeys.runCases(this.scope, index.run_id), index, sink);
+    const key = stateKeys.runCases(this.scope, index.run_id);
+    await this.putJsonOnce(CaseIndex, key, index, sink, CASES_MAX_BYTES);
   }
 
   // blast/sweep.json: overwritable cache; unreadable means no cache.
@@ -964,11 +1001,11 @@ export class StateStore {
   ): Promise<{ sweep: SweepState | null; etag: string; incomplete?: true } | null> {
     const key = stateKeys.blastSweep(this.scope);
     const base = await readStoredMerge(
-      () => this.getBytesWithEtag(key, 4 * MiB, true, signal),
+      () => this.getBytesWithEtag(key, CASES_MAX_BYTES, true, signal),
       (got) => {
         let incomplete = false;
         const sweep = this.decode(SweepState, key, Buffer.from(got.bytes).toString("utf8"), (doc) => {
-          const raw = this.validated(SweepForRead, key, doc);
+          const raw = parseStored(SweepForRead, key, doc);
           const entries = raw.entries.flatMap((value) => {
             const entry = SweepEntry.safeParse(value);
             if (!entry.success) return [];
@@ -993,18 +1030,12 @@ export class StateStore {
 
   async putBlastSweep(state: SweepState, etag: string | null, signal?: AbortSignal): Promise<void> {
     const key = stateKeys.blastSweep(this.scope);
-    const bytes = objectBytes(this.encode(SweepState, key, state));
-    await this.putBytesConditional(
-      key,
-      jsonWriteVersion(bytes),
-      "application/json",
-      storedCondition(etag),
-      undefined,
-      {
-        evaluated: "yes",
-      },
-      signal,
-    );
+    const metadata = { evaluated: "yes" };
+    await this.madeJson(SweepState, key, state, (made) => {
+      const bytes = this.readable(key, jsonWriteVersion(made), CASES_MAX_BYTES);
+      const cond = storedCondition(etag);
+      return this.putBytesConditional(key, bytes, "application/json", cond, undefined, metadata, signal);
+    });
   }
 
   // runs/<run_id>.contain.json: written once by persist_post, listed with the run.
@@ -1024,7 +1055,7 @@ export class StateStore {
     if (pointer === null) return null;
     const key = stateKeys.runCases(this.scope, pointer.run_id);
     signal?.throwIfAborted();
-    const bytes = await this.getBytes(key, 4 * MiB, signal);
+    const bytes = await this.getBytes(key, CASES_MAX_BYTES, signal);
     if (bytes === null) {
       throw new StateError("STATE_OBJECT_INVALID", "the case index named by the pointer is missing", { key });
     }
@@ -1046,17 +1077,13 @@ export class StateStore {
     pqExpected?: boolean,
   ): Promise<void> {
     const key = this.liveSnapshotKey();
-    const held = etag === undefined ? await this.headEtag(key) : etag;
-    await this.putBytesConditional(
-      key,
-      jsonWriteVersion(bytes),
-      "application/json",
-      storedCondition(held),
-      undefined,
-      // The readiness expectation rides the base object's metadata beside the reach reference: readers that
-      // predate it ignore an unknown metadata entry, and the stored JSON keeps its shape.
-      { ...(reference ? { reach: reference } : {}), ...(pqExpected ? { pq: "1" } : {}) },
-    );
+    // The readiness expectation rides in the metadata, where a reader that predates it ignores the unknown entry.
+    const metadata = { ...(reference ? { reach: reference } : {}), ...(pqExpected ? { pq: "1" } : {}) };
+    await this.recorded(key, async (open) => {
+      open.carries(sha256Of(bytes).b64);
+      const cond = storedCondition(etag === undefined ? await this.headEtag(key) : etag);
+      await this.putBytesConditional(key, jsonWriteVersion(bytes), "application/json", cond, undefined, metadata);
+    });
   }
 
   liveSnapshotKey(): string {
@@ -1078,8 +1105,10 @@ export class StateStore {
   // runs/<run_id>.objects.json, schema-checked before writing.
   async putObjectsList(runId: RunId, bytes: Uint8Array, sink?: WriteOnceSink): Promise<void> {
     const key = stateKeys.objects(this.scope, runId);
-    this.decode(RunObjectsList, key, Buffer.from(bytes).toString("utf8"));
-    await this.putBytesOnce(key, bytes, "application/json", sink);
+    await this.recorded(key, async () => {
+      this.decode(RunObjectsList, key, Buffer.from(bytes).toString("utf8"));
+      await this.putBytesOnce(key, this.readable(key, bytes, OBJECTS_LIST_MAX_BYTES), "application/json", sink);
+    });
   }
 
   // The exact stored bytes, for hashing, and their parse; null when none.
@@ -1103,14 +1132,14 @@ export class StateStore {
     const text = await this.getGzText(key, pin, signal);
     if (text === null) return null;
     const doc = this.jsonOf(key, text) as Record<string, unknown>;
-    const envelope = this.validated(SnapshotEnvelope, key, doc);
+    const envelope = parseStored(SnapshotEnvelope, key, doc);
     const raw = envelope.evidence;
     doc.evidence = null;
     doc.events = null;
     envelope.events = [];
     const evidence: EvidenceRecord[] = new Array(raw.length);
     for (let i = 0; i < raw.length; i += 1) {
-      evidence[i] = this.validated(EvidenceRecord, key, raw[i], ["evidence", i]);
+      evidence[i] = parseStored(EvidenceRecord, key, raw[i], ["evidence", i]);
       raw[i] = null;
     }
     return {
@@ -1212,9 +1241,11 @@ export class StateStore {
 
   async putCadenceText(text: string, etag: string | null, signal?: AbortSignal): Promise<string> {
     const key = stateKeys.cadence(this.scope);
-    const bytes = jsonWriteVersion(objectBytes(text));
-    const cond = storedCondition(etag);
-    const out = await this.sendConditional(key, bytes, "application/json", cond, undefined, undefined, signal);
+    const out = await this.recorded(key, async (open) => {
+      const bytes = jsonWriteVersion(objectBytes(text));
+      const cond = storedCondition(etag);
+      return await this.sendConditional(open, key, bytes, "application/json", cond, undefined, undefined, signal);
+    });
     if (!out?.ETag) throw new StateError("STATE_WRITE_FAILED", "cadence write returned no ETag", { key });
     return out.ETag;
   }
@@ -1240,7 +1271,7 @@ export class StateStore {
       ({ bytes }) => {
         let incomplete = false;
         const history = this.decode(DashboardHistory, key, Buffer.from(bytes).toString("utf8"), (doc) => {
-          const raw = this.validated(DashboardHistoryRead, key, doc);
+          const raw = parseStored(DashboardHistoryRead, key, doc);
           const runs = raw.runs.flatMap((row) => {
             const record = DashboardRunSummary.safeParse(row);
             return record.success ? [record.data] : [];
@@ -1256,9 +1287,7 @@ export class StateStore {
 
   async putDashboardHistory(history: DashboardHistory, etag?: string | null): Promise<void> {
     if (etag === undefined) return this.putJson(DashboardHistory, stateKeys.dashboardHistory(this.scope), history);
-    const key = stateKeys.dashboardHistory(this.scope);
-    const bytes = jsonWriteVersion(objectBytes(this.encode(DashboardHistory, key, history)));
-    await this.putBytesConditional(key, bytes, "application/json", storedCondition(etag));
+    await this.putVersionedJsonForMerge(DashboardHistory, stateKeys.dashboardHistory(this.scope), history, etag);
   }
 
   async putDashboardIndex(html: Uint8Array): Promise<void> {
@@ -1269,10 +1298,14 @@ export class StateStore {
     return await this.putBytes(stateKeys.dashboardRun(this.scope, runId), html, HTML_CONTENT_TYPE);
   }
 
-  // This run's copy first, then current.json.
-  async putDashboardInput(runId: RunId, input: DashboardInput): Promise<void> {
+  // This run's copy first, then current.json. Returns the run copy as stored.
+  async putDashboardInput(runId: RunId, input: DashboardInput): Promise<ListedObject> {
     const key = stateKeys.dashboardRunInput(this.scope, runId);
     const currentKey = stateKeys.dashboardCurrent(this.scope);
+    return await this.recorded(key, () => this.recorded(currentKey, () => this.writeBoard(key, currentKey, input)));
+  }
+
+  private async writeBoard(key: string, currentKey: string, input: DashboardInput): Promise<ListedObject> {
     const deadline = detailDeadline();
     const [base, currentEtag] = await Promise.all([
       readStoredMerge(
@@ -1329,7 +1362,7 @@ export class StateStore {
     const bytes =
       held && held.extras === reference && Buffer.from(held.bytes).toString("utf8").trimEnd() === board
         ? held.bytes
-        : jsonWriteVersion(objectBytes(board));
+        : this.readable(key, jsonWriteVersion(objectBytes(board)));
     for (const [dest, etag] of [
       [key, base.etag],
       [currentKey, currentEtag],
@@ -1339,6 +1372,7 @@ export class StateStore {
       });
     }
     bindDashboard(input, bytes);
+    return { key, sha256: sha256Of(bytes).hex, bytes: bytes.byteLength };
   }
 
   private encodeBoard(key: string, input: DashboardInput): string {
@@ -1439,21 +1473,16 @@ export class StateStore {
       throw new StateError("STATE_OBJECT_INVALID", "account coverage requires a full scan");
     }
     const key = stateKeys.dashboardAccountReads(this.scope, runId);
-    const digest = dashboardHashes.get(input);
-    if (!digest)
-      throw new StateError("STATE_OBJECT_INVALID", "dashboard projection requires a published board", { key });
-    const body = objectBytes(
-      this.encode(DashboardAccountReads, key, {
-        run_id: runId,
-        instance_id: input.run.instance_id,
-        board_sha256: digest,
-        reads,
-      }),
-    );
-    if (body.byteLength > ACCOUNT_READS_MAX_BYTES) {
-      throw new StateError("STATE_OBJECT_INVALID", "account coverage exceeds its byte limit", { key });
-    }
-    await this.putBytesOnce(key, body, "application/json");
+    await this.recorded(key, async () => {
+      const digest = dashboardHashes.get(input);
+      if (!digest)
+        throw new StateError("STATE_OBJECT_INVALID", "dashboard projection requires a published board", { key });
+      const bound = { run_id: runId, instance_id: input.run.instance_id, board_sha256: digest, reads };
+      const body = objectBytes(this.encode(DashboardAccountReads, key, bound));
+      if (body.byteLength > ACCOUNT_READS_MAX_BYTES)
+        throw new StateError("STATE_OBJECT_INVALID", "account coverage exceeds its byte limit", { key });
+      await this.putBytesOnce(key, body, "application/json");
+    });
   }
 
   async getDashboardAccountReads(input: DashboardInput, generation: number): Promise<AccountReads | null> {
@@ -1492,20 +1521,16 @@ export class StateStore {
       throw new StateError("STATE_OBJECT_INVALID", "management-read evidence requires a full scan");
     }
     const key = stateKeys.dashboardReadManagement(this.scope, runId);
-    const digest = dashboardHashes.get(input);
-    if (!digest)
-      throw new StateError("STATE_OBJECT_INVALID", "dashboard projection requires a published board", { key });
-    const body = objectBytes(
-      this.encode(DashboardReadManagement, key, {
-        run_id: runId,
-        instance_id: input.run.instance_id,
-        board_sha256: digest,
-        reads,
-      }),
-    );
-    if (body.byteLength > READ_MANAGEMENT_MAX_BYTES)
-      throw new StateError("STATE_OBJECT_INVALID", "management-read evidence exceeds its byte limit", { key });
-    await this.putBytesOnce(key, body, "application/json");
+    await this.recorded(key, async () => {
+      const digest = dashboardHashes.get(input);
+      if (!digest)
+        throw new StateError("STATE_OBJECT_INVALID", "dashboard projection requires a published board", { key });
+      const bound = { run_id: runId, instance_id: input.run.instance_id, board_sha256: digest, reads };
+      const body = objectBytes(this.encode(DashboardReadManagement, key, bound));
+      if (body.byteLength > READ_MANAGEMENT_MAX_BYTES)
+        throw new StateError("STATE_OBJECT_INVALID", "management-read evidence exceeds its byte limit", { key });
+      await this.putBytesOnce(key, body, "application/json");
+    });
   }
 
   async getDashboardReadManagement(input: DashboardInput, generation: number): Promise<ReadManagement | null> {
@@ -1530,8 +1555,7 @@ export class StateStore {
     return projection.reads.rows.every((row) => accounts.has(row.account)) ? projection.reads : null;
   }
 
-  // An object and its ETag for conditional writes. Size is checked against Content-Length before buffering and
-  // against the bytes read.
+  // An object and its ETag for conditional writes, bounded as it streams (read-body.ts).
   async getBytesWithEtag(
     key: string,
     maxBytes = this.maxObjectBytes,
@@ -1556,23 +1580,18 @@ export class StateStore {
     try {
       const out = await this.s3.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
-        signal === undefined ? undefined : { abortSignal: signal },
+        readOptions(maxBytes, signal),
       );
-      if (out.ContentLength !== undefined && out.ContentLength > maxBytes) {
-        (out.Body as { destroy?: () => void } | undefined)?.destroy?.();
-        throw new OversizedObject(key, maxBytes, out.ETag);
-      }
-      bytes = out.Body === undefined ? new Uint8Array() : await out.Body.transformToByteArray();
+      bytes = await readBody(out, maxBytes, () => new OversizedObject(key, maxBytes, out.ETag));
       etag = out.ETag;
       versionId = S3VersionId.safeParse(out.VersionId).data;
       lastModified = out.LastModified?.getTime();
       metadata = out.Metadata;
     } catch (e) {
       if (isNotFound(e)) return null;
+      const cut = cutAtLimit(e, maxBytes);
+      if (cut !== null) throw new OversizedObject(key, maxBytes, cut.etag);
       throw e;
-    }
-    if (bytes.byteLength > maxBytes) {
-      throw new OversizedObject(key, maxBytes, etag);
     }
     if (etag === undefined) {
       if (needEtag) throw new StateError("STATE_OBJECT_INVALID", "object carries no ETag", { key });
@@ -1595,28 +1614,31 @@ export class StateStore {
     key: string,
     bytes: Uint8Array,
     contentType: string,
-    cond: { ifNoneMatch: true } | { ifMatch: string },
-    checksum: string = sha256Of(bytes).b64,
+    cond: WriteCondition,
+    checksum?: string,
     metadata?: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.sendConditional(key, bytes, contentType, cond, checksum, metadata, signal);
+    await this.recorded(key, (open) =>
+      this.sendConditional(open, key, bytes, contentType, cond, checksum, metadata, signal),
+    );
   }
 
   private async sendConditional(
+    open: OpenWrite,
     key: string,
     bytes: Uint8Array,
     contentType: string,
-    cond: { ifNoneMatch: true } | { ifMatch: string },
+    cond: WriteCondition,
     checksum: string = sha256Of(bytes).b64,
     metadata?: Record<string, string>,
     signal?: AbortSignal,
-  ) {
+  ): Promise<PutObjectCommandOutput> {
     this.assertOwnKey(key);
     try {
-      return await this.send(key, bytes, contentType, cond, checksum, metadata, signal);
+      return await this.send(open, key, bytes, contentType, cond, checksum, metadata, signal);
     } catch (e) {
-      if (signal?.aborted) throw e;
+      if (signal?.aborted || isStateError(e, "STATE_OBJECT_INVALID")) throw e;
       if (isPreconditionFailed(e)) {
         throw new StateError("STATE_PRECONDITION_FAILED", "conditional PutObject lost", { key, cause: e });
       }
@@ -1634,9 +1656,8 @@ export class StateStore {
     return got.etag === null ? null : { head: got.value, etag: got.etag };
   }
 
-  async putDecisionHead(head: DecisionHead, cond: { ifNoneMatch: true } | { ifMatch: string }): Promise<void> {
-    const key = stateKeys.consoleHead(this.scope);
-    await this.putBytesConditional(key, objectBytes(this.encode(DecisionHead, key, head)), "application/json", cond);
+  async putDecisionHead(head: DecisionHead, cond: WriteCondition): Promise<void> {
+    await this.putJsonConditional(DecisionHead, stateKeys.consoleHead(this.scope), head, cond, DECISION_HEAD_MAX_BYTES);
   }
 
   async getDecision(id: DecisionId): Promise<DecisionRecord | null> {
@@ -1645,9 +1666,7 @@ export class StateStore {
 
   async putDecision(record: DecisionRecord): Promise<void> {
     const key = stateKeys.consoleDecision(this.scope, record.id);
-    await this.putBytesConditional(key, objectBytes(this.encode(DecisionRecord, key, record)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonConditional(DecisionRecord, key, record, { ifNoneMatch: true }, DECISION_RECORD_MAX_BYTES);
   }
 
   // console/operators/: written like the decision ledger: records only where absent, heads only against the read ETag.
@@ -1660,9 +1679,9 @@ export class StateStore {
     return got.etag === null ? null : { head: got.value, etag: got.etag };
   }
 
-  async putEnrolmentHead(head: EnrolmentHead, cond: { ifNoneMatch: true } | { ifMatch: string }): Promise<void> {
+  async putEnrolmentHead(head: EnrolmentHead, cond: WriteCondition): Promise<void> {
     const key = stateKeys.consoleOperatorsHead(this.scope);
-    await this.putBytesConditional(key, objectBytes(this.encode(EnrolmentHead, key, head)), "application/json", cond);
+    await this.putJsonConditional(EnrolmentHead, key, head, cond, DECISION_HEAD_MAX_BYTES);
   }
 
   async getEnrolment(id: EnrolmentId): Promise<EnrolmentRecord | null> {
@@ -1671,9 +1690,7 @@ export class StateStore {
 
   async putEnrolment(record: EnrolmentRecord): Promise<void> {
     const key = stateKeys.consoleEnrolment(this.scope, record.id);
-    await this.putBytesConditional(key, objectBytes(this.encode(EnrolmentRecord, key, record)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonConditional(EnrolmentRecord, key, record, { ifNoneMatch: true }, DECISION_RECORD_MAX_BYTES);
   }
 
   // Capped well under the default: read first at boot, so a large object must not be buffered before refusal.
@@ -1684,9 +1701,7 @@ export class StateStore {
   // If-None-Match: a replica losing the race reads the winner's key; overwriting would void the winner's forms.
   async putConsoleIntentKey(record: ConsoleIntentKey): Promise<void> {
     const key = stateKeys.consoleIntentKey(this.scope);
-    await this.putBytesConditional(key, objectBytes(this.encode(ConsoleIntentKey, key, record)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonConditional(ConsoleIntentKey, key, record, { ifNoneMatch: true }, INTENT_KEY_MAX_BYTES);
   }
 
   // Every run that left a manifest or post record, newest first.
@@ -1747,9 +1762,7 @@ export class StateStore {
   async putRunStart(start: RunStart): Promise<void> {
     this.assertInstance(start.instance_id);
     const key = stateKeys.runStart(this.scope, start.run_id);
-    await this.putBytesConditional(key, objectBytes(this.encode(RunStart, key, start)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonOnce(RunStart, key, start, undefined, RUN_START_MAX_BYTES);
   }
 
   async getRunStart(runId: RunId): Promise<RunStart | null> {
@@ -1773,23 +1786,21 @@ export class StateStore {
   // record is there. A failed obs/ copy throws after the runs/ copy landed.
   async putDied(record: DiedRun, foundId: string): Promise<"won" | "lost"> {
     const key = stateKeys.died(this.scope, record.run_id);
-    const bytes = objectBytes(this.encode(DiedRun, key, record));
+    let bytes: Uint8Array;
     try {
-      await this.putBytesConditional(key, bytes, "application/json", { ifNoneMatch: true });
+      const put = async (body: Uint8Array) => {
+        await this.putBytesConditional(key, body, "application/json", { ifNoneMatch: true });
+        return body;
+      };
+      bytes = await this.madeJson(DiedRun, key, record, put, DIED_RECORD_MAX_BYTES);
     } catch (e) {
       if (isStateError(e, "STATE_PRECONDITION_FAILED")) return "lost";
       throw e;
     }
     // obs/ is under the instance prefix, so a log store writes it through the full scope.
     const instance = scopeProfile(this.scope) === "full" ? this : this.withProfile("full");
-    await instance.putBytesConditional(
-      stateKeys.diedFound(this.scope, foundId, record.run_id),
-      bytes,
-      "application/json",
-      {
-        ifNoneMatch: true,
-      },
-    );
+    const found = stateKeys.diedFound(this.scope, foundId, record.run_id);
+    await instance.putBytesConditional(found, bytes, "application/json", { ifNoneMatch: true });
     return "won";
   }
 
@@ -1815,8 +1826,7 @@ export class StateStore {
     if (!RunId.safeParse(id).success) throw new StateError("STATE_KEY_FOREIGN", "a run request id is a ULID");
     this.assertInstance(request.instance_id);
     const key = stateKeys.consoleRun(this.scope, id);
-    const bytes = objectBytes(this.encode(RunRequest, key, request));
-    await this.putBytesConditional(key, bytes, "application/json", { ifNoneMatch: true });
+    await this.putJsonConditional(RunRequest, key, request, { ifNoneMatch: true }, RUN_REQUEST_MAX_BYTES);
   }
 
   // Keys dated in [fromMs, toMs], oldest first. The console picks these keys and could write far-future ULIDs, so the
@@ -1866,8 +1876,7 @@ export class StateStore {
     if (!RunId.safeParse(id).success) throw new StateError("STATE_KEY_FOREIGN", "a preview request id is a ULID");
     this.assertInstance(request.instance_id);
     const key = stateKeys.consolePreviewRun(this.scope, id);
-    const bytes = objectBytes(this.encode(PreviewRequest, key, request));
-    await this.putBytesConditional(key, bytes, "application/json", { ifNoneMatch: true });
+    await this.putJsonConditional(PreviewRequest, key, request, { ifNoneMatch: true }, RUN_REQUEST_MAX_BYTES);
   }
 
   // Bounded as listRunRequests: the keys are the console's to choose.
@@ -1894,9 +1903,11 @@ export class StateStore {
   // Write-once; same bytes are idempotent.
   async putPreviewOnce(key: string, bytes: Uint8Array, signal?: AbortSignal): Promise<"written" | "idempotent"> {
     if (!/^[0-9a-f]{64}$/.test(key)) throw new StateError("STATE_KEY_FOREIGN", "a preview key is a sha256");
-    if (bytes.byteLength > PREVIEW_MAX_BYTES) throw new StateError("STATE_OBJECT_INVALID", "a preview file is small");
     const k = stateKeys.preview(this.scope, key);
-    return await this.putBytesOnce(k, bytes, "application/json", undefined, undefined, signal);
+    return await this.recorded(k, async () => {
+      if (bytes.byteLength > PREVIEW_MAX_BYTES) throw new StateError("STATE_OBJECT_INVALID", "a preview file is small");
+      return await this.putBytesOnce(k, bytes, "application/json", undefined, undefined, signal);
+    });
   }
 
   // ---- quiet measurements (MeasureRequest; src/run/quiet.ts) ----
@@ -1906,9 +1917,7 @@ export class StateStore {
     if (!RunId.safeParse(id).success) throw new StateError("STATE_KEY_FOREIGN", "a measure request id is a ULID");
     this.assertInstance(request.instance_id);
     const key = stateKeys.consoleMeasureRun(this.scope, id);
-    await this.putBytesConditional(key, objectBytes(this.encode(MeasureRequest, key, request)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonConditional(MeasureRequest, key, request, { ifNoneMatch: true }, RUN_REQUEST_MAX_BYTES);
   }
 
   listMeasureRequests(fromMs: number, toMs: number, max: number, signal?: AbortSignal): Promise<RequestIds> {
@@ -1943,9 +1952,7 @@ export class StateStore {
   async putRunRequestRecord(record: RunRequestRecord): Promise<void> {
     this.assertInstance(record.instance_id);
     const key = stateKeys.runRequested(this.scope, record.request_id);
-    await this.putBytesConditional(key, objectBytes(this.encode(RunRequestRecord, key, record)), "application/json", {
-      ifNoneMatch: true,
-    });
+    await this.putJsonConditional(RunRequestRecord, key, record, { ifNoneMatch: true }, RUN_REQUEST_RECORD_MAX_BYTES);
   }
 
   async getRunRequestRecord(id: string, signal?: AbortSignal): Promise<RunRequestRecord | null> {
@@ -1970,8 +1977,10 @@ export class StateStore {
     });
   }
 
+  // Only writers ask. One refused here has no key of this store to lose, so its prefix stands for it in the record.
   private assertInstance(instanceId: string): void {
     if (instanceId !== this.instance_id) {
+      this.runWrites.lose({ prefix: this.prefix, key: `${this.prefix}/` });
       throw new StateError(
         "STATE_KEY_FOREIGN",
         `object belongs to instance ${instanceId}, store is ${this.instance_id}`,

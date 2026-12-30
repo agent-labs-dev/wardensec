@@ -113,9 +113,10 @@ const records = (install: string) =>
     // stoppedApproval and expired locked storage (retained.ts), which is this install's two buckets and no other's.
     `uninstall-stopped-approval(?:-freeze|-kube-${H})?|uninstall-stopped-approval-left/${H}/record`,
     `uninstall-stopped-expired-wardensec-(?:authority-\\d{12}-${install}-g\\d\\d|state-\\d{12}-${install})`,
-    // writerFence, endingNoticeReceipt, and a signed removal run's attempt, bucket version, namespaces and steps.
+    // writerFence, endingNoticeReceipt, and a signed removal run's attempt, organization, bucket version, namespaces
+    // and steps.
     `uninstall-(?:writer|notice)-${H}${SWAP}`,
-    `uninstall-${ULID}-(?:attempt${SWAP}|state-version|namespace(?:\\.${UUID})?|step-\\d+)`,
+    `uninstall-${ULID}-(?:attempt${SWAP}|organization${SWAP}|state-version|namespace(?:\\.${UUID})?|step-\\d+)`,
     // window-freeze.ts: the freeze intent and its serial proof, an orphan cleanup, the release versions approved.
     `uninstall-window-freeze-(?:stopped|${ULID})(?:-serial)?|uninstall-window-cleanup-${UUID}`,
     `uninstall-release-versions-${ULID}`,

@@ -21,8 +21,10 @@ const next = (does: string, at: string | null): string =>
 export const VULN_STATE_WORDS = Object.freeze({
   not_clean: NOT_CLEAN,
   unmatched: Object.freeze({
+    matching_now: (when: string | null, at: string | null): string =>
+      `${NOT_CLEAN} Warden is matching it now: your first signature named the release you approved, and with it the advisory list to trust. ${scanAt(when)} already recorded what runs, so the results show here within minutes. ${next("matches it again", at)}`,
     before_first_signature: (when: string | null, at: string | null): string =>
-      `${NOT_CLEAN} ${scanAt(when)} ran before your first signature, and Warden matches software only against the advisory list of the release you approved. The first full scan after your first signature fills this in${at === null ? "" : `; the next one starts at ${at}`}.`,
+      `${NOT_CLEAN} ${scanAt(when)} ran before your first signature, and Warden matches software only against the advisory list of the release you approved. After that signature Warden matches what this scan recorded within minutes, and every full scan matches again${at === null ? "" : `; the next one starts at ${at}`}.`,
     release_unverified: (when: string | null, at: string | null): string =>
       `${NOT_CLEAN} ${scanAt(when)} could not confirm which Warden release you approved, and it matches only against that release's advisory list. Install shows the release. ${next("tries again", at)}`,
     feed_not_fetched: (when: string | null, at: string | null): string =>

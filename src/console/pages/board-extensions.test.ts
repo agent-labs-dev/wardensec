@@ -197,7 +197,7 @@ function minimalBoard(
   });
 }
 
-describe("unadopted pack inputs on Home", () => {
+describe("unadopted pack inputs", () => {
   it("counts customer-managed KMS signing keys in the board and shows the unadopted pack gap until adopted", async () => {
     const ev = [
       kmsEvidence("k1", "CUSTOMER", "SIGN_VERIFY"),
@@ -390,12 +390,13 @@ describe("known-good external account candidates from the scan", () => {
     expect(row?.check({ id: OUTSIDE_A, reason: "Vendor", expires: `${expiresDay}T00:00:00Z` })).toBe(true);
   });
 
-  it("wires unadopted pack inputs through the Home route and hides them once the ledger adopts the pack", async () => {
+  it("names on Install a signing-key pack that is off, until the signed record adopts it", async () => {
     const ev = [kmsEvidence("k1", "CUSTOMER", "SIGN_VERIFY"), kmsEvidence("k2", "CUSTOMER", "SIGN_VERIFY")];
     const board = DashboardInput.parse(minimalBoard([], ev));
-
+    const { L } = licensedLedger();
     const h = await consoleHarness([], { empty: true });
-    h.clock.now = new Date(NOW_MS);
+    h.clock.now = new Date(L.t);
+    h.deps.live = new DemoScenario("quiet", { wall: () => L.t });
     await h.state.putBytes(
       stateKeys.dashboardCurrent(h.state.scope),
       Buffer.from(JSON.stringify(board), "utf8"),
@@ -405,36 +406,30 @@ describe("known-good external account candidates from the scan", () => {
     let unread = false;
     let packs: readonly string[] = ["core"];
     h.deps.authority = {
-      fold: () =>
-        unread
+      fold: () => {
+        const state = fold(L.input(), L.now());
+        return unread
           ? Promise.reject(new Error("unavailable"))
-          : Promise.resolve({
-              policy: { "rules.packs": [...packs] },
-              exceptions: [],
-              roster: { keepers: [], invites: [] },
-              people: [],
-              channels: [],
-            } as unknown as FoldState),
+          : Promise.resolve({ ...state, policy: { ...state.policy, "rules.packs": [...packs] } });
+      },
       invoke: () => Promise.reject(new Error("unused")),
       keeperOf: () => null,
       outcomes: new SignOutcomes(),
     };
+    const install = async (): Promise<string> => {
+      const page = await h.get(VIEWER, "/install/reference/footprint");
+      expect(page.status).toBe(200);
+      return String(page.body);
+    };
 
-    const beforeAdopt = await h.get(VIEWER, "/");
-    expect(beforeAdopt.status).toBe(200);
-    expect(beforeAdopt.body).toContain('data-sect="pack-inputs"');
-    expect(beforeAdopt.body).toContain(
-      "2 KMS signing keys were found; the signing-key pack that watches their use is not adopted.",
-    );
-
+    const off = "2 KMS signing keys were found; the signing-key pack that watches their use is not adopted.";
+    expect(await install()).toContain(off);
     packs = ["core", "crypto-signing"];
-    const afterAdopt = await h.get(VIEWER, "/");
-    expect(afterAdopt.status).toBe(200);
-    expect(afterAdopt.body).not.toContain("pack-crypto-signing");
+    expect(await install()).not.toContain("pack-crypto-signing");
     unread = true;
-    const failed = await h.get(VIEWER, "/");
-    expect(failed.body).toContain("Signing-key pack adoption could not be read from the ledger.");
-    expect(failed.body).not.toContain("the signing-key pack that watches their use is not adopted");
+    const failed = await install();
+    expect(failed).toContain("Signing-key pack adoption could not be read from the signed record.");
+    expect(failed).not.toContain(off);
   });
 
   it("excludes accounts in run coverage when orgs is skipped and counts only pull-permitting Allow statements for V-023", () => {

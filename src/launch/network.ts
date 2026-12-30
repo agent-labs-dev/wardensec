@@ -49,6 +49,33 @@ export function isPrivate(c: Ipv4Cidr): boolean {
   return RFC1918.some((r) => contains(parseCidr(r) as Ipv4Cidr, c));
 }
 
+// Whether AWS could still associate a /25, room for both edge subnets, from `range` beside the VPC's own blocks.
+function roomFor(range: Ipv4Cidr, blocks: readonly Ipv4Cidr[]): boolean {
+  const step = 2 ** (32 - EDGE_PREFIX + 1);
+  const end = network(range) + 2 ** (32 - range.prefix);
+  for (let base = network(range); base < end; base += step) {
+    if (!blocks.some((b) => overlaps(b, { base, prefix: EDGE_PREFIX - 1 }))) return true;
+  }
+  return false;
+}
+
+/**
+ * What to do when the VPC has no room for the two edge subnets. They take only RFC 1918 addresses, and AWS adds an
+ * RFC 1918 block to a VPC only from the private range the VPC already uses, where no block of the VPC overlaps it.
+ */
+export function moreEdgeRoom(vpcCidrs: readonly string[]): string {
+  const elsewhere =
+    "Use a cluster in another VPC with free private addresses, or choose Fargate hosting, which watches this one AWS account only.";
+  const blocks = vpcCidrs.map(parseCidr).filter((c): c is Ipv4Cidr => c !== null);
+  const used = RFC1918.filter((r) => blocks.some((b) => contains(parseCidr(r) as Ipv4Cidr, b)));
+  if (used.length === 0)
+    return `The console's subnets need a private range (10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16), and AWS does not add one to a VPC that has none. ${elsewhere}`;
+  const ranges = used.filter((r) => roomFor(parseCidr(r) as Ipv4Cidr, blocks));
+  return ranges.length === 0
+    ? `The VPC already holds all of ${used.join(" and ")}, the only private range AWS lets it add a block from. ${elsewhere}`
+    : `Add a secondary CIDR block from ${ranges.join(" or ")} to the VPC, then launch again. A /25 is enough. It must not overlap ${blocks.map(formatCidr).join(", ")} or a network this VPC connects to. A block from 100.64.0.0/10 does not help: the console's subnets take only private (RFC 1918) addresses.`;
+}
+
 // The first `count` aligned /26 blocks, lowest address first, inside the VPC's private CIDR blocks that overlap none of
 // `taken`.
 export function freeEdgeCidrs(vpcCidrs: readonly string[], taken: readonly string[], count = 2): string[] {

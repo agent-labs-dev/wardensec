@@ -31,8 +31,8 @@ The [rule catalog](../docs/reference/CATALOG.md) lists the rule IDs.
 | [`R-17`](R-17.md) | V-041 | an idle IAM user's access key or console password nobody has used |
 | [`R-18`](R-18.md) | V-017a, V-017, V-043, V-052 | a sign-in probe, a known identity on a new network, an outside caller refused, instance credentials used off their host, a principal off its own routine, or a numbered marker in a recorded name |
 | [`R-19`](R-19.md) | V-014b | a public host lets the internet in on a non-web port, or an internet-facing ingress serves plain HTTP |
-| [`R-21`](R-21.md) | V-019a | GuardDuty saw something one of Warden's own sensors did not: a product gap to file, or telemetry Warden does not read by decision |
 | [`R-20`](R-20.md) | V-020a, V-020 | the customer user pool was touched outside its normal path: accounts minted by hand, the pool walked, sign-ups at volume, the pool changed |
+| [`R-21`](R-21.md) | V-019a | GuardDuty saw something one of Warden's own sensors did not: a product gap to file, or telemetry Warden does not read by decision |
 | [`R-22`](R-22.md) | V-044 | someone wrote text meant to steer an AI reviewer into a tag, a description, a policy or a name |
 | [`R-23`](R-23.md) | V-025, V-045 | the decoy list differs from its signed registration or someone used, read, looked up or changed a decoy |
 | [`R-24`](R-24.md) | V-046 | software in the environment has a known vulnerability, ranked by whether it is exploited, reachable and powerful |

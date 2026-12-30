@@ -33,6 +33,7 @@ type Workflow = { on: Record<string, { types?: string[]; branches?: string[] } |
 const ASSUMED_SELECTION: Record<string, string> = {
   run: "true",
   policy: "false",
+  console_layout: "false",
   affected_all: "false",
   affected_parts: '["1/1"]',
 };
@@ -141,14 +142,17 @@ export function evaluateSchedule(workflow: Workflow): Record<string, string[]> {
       const selection =
         branch === "wall-time"
           ? { ...ASSUMED_SELECTION, run: "false", wall_time: "true" }
-          : branch === "selection-fallback" || branch === "alb-workflow"
-            ? {
-                ...ASSUMED_SELECTION,
-                policy: String(branch === "selection-fallback"),
-                affected_all: "true",
-                wall_time: "true",
-              }
-            : ASSUMED_SELECTION;
+          : branch === "console"
+            ? { ...ASSUMED_SELECTION, console_layout: "true" }
+            : branch === "selection-fallback" || branch === "alb-workflow"
+              ? {
+                  ...ASSUMED_SELECTION,
+                  policy: String(branch === "selection-fallback"),
+                  console_layout: String(branch === "selection-fallback"),
+                  affected_all: "true",
+                  wall_time: "true",
+                }
+              : ASSUMED_SELECTION;
       for (const other of changesSteps) {
         if (!other.id || other === step) continue;
         const cond = /^steps\.([\w-]+)\.outputs\.(\w+) == '(true|false)'$/.exec(other.if ?? "");
@@ -232,6 +236,7 @@ export function evaluateSchedule(workflow: Workflow): Record<string, string[]> {
       ["alb-workflow", ".github/workflows/alb-policy-groups.yml"],
       ["alb-tests", "src/collectors/aws/pq-alb.test.ts"],
       ["wall-time", wallTimeFixture],
+      ["console", "src/console/css-now.ts"],
       ["selection-fallback", "infra/fixture.txt"],
     ] as const) {
       fixtureBranch(branch, path);

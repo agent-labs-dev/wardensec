@@ -2,16 +2,19 @@ import { createHash } from "node:crypto";
 import { releaseObjectKey } from "../install/contract.js";
 import { releaseCommand } from "../release/command.js";
 import {
+  extendStoredRun,
   INDEX_NAMESPACE,
   type IndexCode,
   type IndexFile,
   type IndexRecord,
   type IndexRelease,
+  linkStoredIndexes,
   parseIndex,
   releaseInIndex,
+  resetOf,
+  type StoredRun,
   type VerifiedIndex,
   verifyIndex,
-  verifyIndexChain,
 } from "../release/index.js";
 import { pqSigner, RELEASE_APPLICATION, type RootFile, type RootState, verifyRootChain } from "../release/root.js";
 import { verifySshsig } from "../release/sshsig.js";
@@ -24,7 +27,10 @@ import type { GateCode } from "./api.js";
 // addresses the manifest lists. The manifest is unsigned and carries no authority: every object it names is read by its
 // `sha256/<hex>` key and hashed on read, and every one is verified on use. The root chain is verified from the root
 // built into the gate's own code; the release by `verifyRelease`; the caller's index chain (the stocked index files, by
-// hash) on top of the newest index the gate itself stored under `index/`. Each newer index is stored write-once, with
+// hash) on top of the newest index the gate itself stored under `index/`. Indexes are judged under one root state: the
+// longest chain the root files of every stocked manifest prove, so a release stocked before a root is judged by that
+// root too. The newest index must be signed to its threshold under it; an older one is held by the hash the next names,
+// so a root that distrusts a lost key never makes the gate refuse its own history. Each newer index is stored write-once, with
 // the bytes of its counted signatures beside it, before the release is judged against it, so a later call cannot be
 // handed an older one (GATE_INDEX_ROLLBACK).
 //
@@ -35,7 +41,8 @@ import type { GateCode } from "./api.js";
 // the verified index does not name, or names differently (GATE_RELEASE_UNSIGNED: an adoption of it would be void,
 // 3.16.1); a revoked release (GATE_RELEASE_REVOKED); a release below the index `minimum` or an index older than the one
 // stored (GATE_INDEX_ROLLBACK); an expired index when the caller asks freshness (GATE_INDEX_EXPIRED); any other index
-// that does not verify (GATE_INDEX_UNWITNESSED); a candidate without AllowCandidate (GATE_RELEASE_CANDIDATE).
+// that does not verify, and a stocked one newer than every verified one whose root no stocked root file proves, since it
+// may carry a revocation (GATE_INDEX_UNWITNESSED); a candidate without AllowCandidate (GATE_RELEASE_CANDIDATE).
 //
 // Every detail is built from values this file derived and validated itself; nothing a stocked object says is echoed.
 
@@ -83,6 +90,8 @@ const STOCK_MANIFEST = /^stock\/[0-9a-f]{64}\.txt$/;
 export { stockKey };
 
 const storedKey = (serial: number, ext: "txt" | "sigs") => `index/${String(serial).padStart(8, "0")}.${ext}`;
+/** Where the gate keeps the index a reset points back to, when its own run does not hold it. */
+const resetKey = (sha256: string) => `index/reset/${sha256}.txt`;
 const sha256Hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 type Held = { readonly bytes: Uint8Array; readonly sigs: Uint8Array[] };
@@ -123,14 +132,15 @@ function indexRefusal(code: IndexCode, what: string): Fail {
 }
 
 /**
- * The newest index the gate stored, re-verified from its stored bytes and signatures under the verified roots. Null
- * when it has stored none. Only the gate writes `index/` (bucket policy GatePrefixByGate), so one that does not
- * verify is a fault or tampering, and is refused.
+ * The run of indexes the gate stored, joined by hash from its stored bytes under the verified roots. Null when it has
+ * stored none. Only the gate writes `index/` (bucket policy GatePrefixByGate), so a run that does not join is a fault or
+ * tampering, and is refused. `extendStoredRun` holds the newest index of all to its signatures.
  */
-export async function loadStoredIndex(
+async function loadStoredRun(
   store: Pick<ReleaseStore, "get" | "list">,
   roots: RootState,
-): Promise<VerifiedIndex | null> {
+  targets: readonly Uint8Array[],
+): Promise<StoredRun | null> {
   const serials: number[] = [];
   for (const key of await store.list("index/")) {
     const m = STORED_INDEX.exec(key);
@@ -148,9 +158,94 @@ export async function loadStoredIndex(
     }
     files.push({ bytes, sigs });
   }
-  const r = verifyIndexChain(null, files, roots, null);
+  const r = linkStoredIndexes(files, roots, targets);
   if (!r.ok) throw new Refused(indexRefusal(r.code, "stored index"));
-  return r.index;
+  return r.stored;
+}
+
+/**
+ * The indexes the proved roots' resets name, from the gate's own copy or the stocked object. The root keys signed each
+ * hash, so the bytes that hash to it are the target whoever put them there.
+ */
+async function resetTargets(store: Pick<ReleaseStore, "get">, roots: RootState): Promise<Uint8Array[]> {
+  const out: Uint8Array[] = [];
+  for (const { reset } of roots.roots.values()) {
+    if (reset === null) continue;
+    const own = await store.get(resetKey(reset.sha256));
+    const bytes = own !== null && sha256Hex(own) === reset.sha256 ? own : await tryHash(store, reset.sha256);
+    if (bytes !== null) out.push(bytes);
+  }
+  return out;
+}
+
+type Manifest = { readonly key: string; readonly stock: Stock };
+
+/** Every well-formed stock manifest and index offer in the bucket, the loaded release's own first. */
+async function stockedManifests(store: Pick<ReleaseStore, "get" | "list">, own: Manifest): Promise<Manifest[]> {
+  const out = [own];
+  for (const key of await store.list("stock/")) {
+    if (key === own.key) continue;
+    const offered = INDEX_OFFER.exec(key);
+    const bytes = offered !== null || STOCK_MANIFEST.test(key) ? await store.get(key) : null;
+    const stock = bytes === null || (offered !== null && sha256Hex(bytes) !== offered[1]) ? null : parseStock(bytes);
+    if (stock !== null) out.push({ key, stock });
+  }
+  return out;
+}
+
+/** An object another manifest names: null when absent or not its hash, so one bad manifest stops no other release. */
+async function tryHash(store: Pick<ReleaseStore, "get">, hex: string): Promise<Uint8Array | null> {
+  const bytes = await store.get(releaseObjectKey(hex));
+  return bytes !== null && bytes.length <= MAX_OBJECT_BYTES && sha256Hex(bytes) === hex ? bytes : null;
+}
+
+/**
+ * The one root state: the longest chain that verifies from the built-in root over the root files of every manifest. A
+ * file that does not verify extends nothing. Two that do at one serial are a fork signed by the root keys, and neither
+ * is followed.
+ */
+async function stockedRoots(
+  store: Pick<ReleaseStore, "get">,
+  manifests: readonly Manifest[],
+  builtInRoot: Uint8Array,
+  allowTestRoots: boolean,
+): Promise<RootState | Fail> {
+  const offered = new Map<number, Set<string>>();
+  const signatures = new Set<string>();
+  for (const { stock } of manifests) {
+    for (const [serial, h] of stock.roots) offered.set(serial, (offered.get(serial) ?? new Set<string>()).add(h));
+    for (const h of stock.sigs.root) signatures.add(h);
+  }
+  const sigs: Uint8Array[] = [];
+  for (const h of signatures) {
+    const sig = await tryHash(store, h);
+    if (sig !== null) sigs.push(sig);
+  }
+  const files: RootFile[] = [];
+  const first = verifyRootChain(builtInRoot, files, { allowTestRoots });
+  if (!first.ok) return fail("GATE_ROOT_CHAIN", `root chain: ${first.code}`);
+  let state = first.state;
+  for (let serial = 2; offered.has(serial); serial++) {
+    const proved: { file: RootFile; state: RootState }[] = [];
+    for (const h of offered.get(serial) ?? []) {
+      const bytes = await tryHash(store, h);
+      if (bytes === null) continue;
+      const chain = verifyRootChain(builtInRoot, [...files, { bytes, sigs }], { allowTestRoots });
+      if (chain.ok) proved.push({ file: { bytes, sigs }, state: chain.state });
+    }
+    const [next, other] = proved;
+    if (next === undefined) break;
+    if (other !== undefined) {
+      const texts = [next, other].map((p) => p.state.current.sha256.slice(0, 12)).sort();
+      return fail(
+        "GATE_ROOT_CHAIN",
+        `root chain: the release bucket holds two different signed root ${serial} files (${texts.join(" and ")}); a root history has one file per serial, so the install service follows neither`,
+      );
+    }
+    files.push(next.file);
+    state = next.state;
+  }
+  return state;
 }
 
 const MAX_STORED_SIGS = 64;
@@ -282,20 +377,35 @@ export async function releaseBundle(
   }
 }
 
+type Text = Held & Pick<IndexRecord, "serial" | "sha256" | "prev" | "root">;
+
 /**
  * The chain a caller naming none is held to, oldest first: the verified index texts the bucket holds, followed back
- * by `prev` from the newest serial to the newest stored. Two texts at one serial, or a chain not joined, is refused.
+ * by `prev`, and by a reset to the index it names, from the newest serial to the newest stored. A chain not joined, or
+ * two verified texts at one serial that no reset chose between, is refused. A text too few keys still sign is followed
+ * only where a newer one names its hash. One newer than every verified text, under a root nothing here proves, is
+ * refused by name: skipped, it could hide a revocation.
  */
 async function stockedChain(
   store: Pick<ReleaseStore, "get" | "list">,
+  manifests: readonly Manifest[],
   roots: RootState,
-  stored: VerifiedIndex | null,
+  stored: number | null,
 ): Promise<Held[] | Fail> {
-  const held = new Map<number, Map<string, Held & { prev: string | null }>>();
+  const held = new Map<number, Map<string, Text>>();
+  const linked = new Map<string, Text>();
+  const unproved: { serial: number; root: number; key: string }[] = [];
   const keysOf = new Map<string, Set<string>>();
+  const textOf = (index: IndexRecord, file: Held): Text => ({
+    ...file,
+    serial: index.serial,
+    sha256: index.sha256,
+    prev: index.prev,
+    root: index.root,
+  });
   const hold = (index: IndexRecord, file: Held, key: string) => {
-    const at = held.get(index.serial) ?? new Map<string, Held & { prev: string | null }>();
-    if (!at.has(index.sha256)) at.set(index.sha256, { ...file, prev: index.prev });
+    const at = held.get(index.serial) ?? new Map<string, Text>();
+    if (!at.has(index.sha256)) at.set(index.sha256, textOf(index, file));
     held.set(index.serial, at);
     keysOf.set(index.sha256, (keysOf.get(index.sha256) ?? new Set<string>()).add(key));
   };
@@ -304,28 +414,37 @@ async function stockedChain(
     const parsed = bytes === null ? null : parseIndex(bytes);
     if (bytes !== null && parsed?.ok === true) hold(parsed.index, { bytes, sigs: [] }, key);
   }
-  const read = async (hex: string) => {
-    const bytes = await store.get(releaseObjectKey(hex));
-    return bytes !== null && bytes.length <= MAX_OBJECT_BYTES && sha256Hex(bytes) === hex ? bytes : null;
-  };
-  for (const key of await store.list("stock/")) {
-    const offered = INDEX_OFFER.exec(key);
-    const bytes = offered !== null || STOCK_MANIFEST.test(key) ? await store.get(key) : null;
-    const stock = bytes === null || (offered !== null && sha256Hex(bytes) !== offered[1]) ? null : parseStock(bytes);
-    if (stock === null) continue;
+  for (const { key, stock } of manifests) {
     const sigs: Uint8Array[] = [];
     for (const h of stock.sigs["index.txt"]) {
-      const sig = await read(h);
+      const sig = await tryHash(store, h);
       if (sig !== null) sigs.push(sig);
     }
     for (const h of stock.indexes.values()) {
-      const text = await read(h);
-      const v = text === null ? null : verifyIndex(null, { bytes: text, sigs }, roots, null);
-      if (text !== null && v?.ok === true)
-        hold(v.index, { bytes: text, sigs: indexSigsFor({ bytes: text, sigs }, sigs, roots) }, key);
+      const text = await tryHash(store, h);
+      const parsed = text === null ? null : parseIndex(text);
+      if (text === null || parsed?.ok !== true) continue;
+      const file = { bytes: text, sigs: indexSigsFor({ bytes: text, sigs }, sigs, roots) };
+      const v = verifyIndex(null, { bytes: text, sigs }, roots, null);
+      if (v.ok) hold(v.index, file, key);
+      else if (v.code === "INDEX_ROOT_UNKNOWN")
+        unproved.push({ serial: parsed.index.serial, root: parsed.index.root, key });
+      else linked.set(parsed.index.sha256, textOf(parsed.index, file));
     }
   }
   const serials = [...held.keys()].sort((a, b) => a - b);
+  const newest = serials.at(-1) ?? 0;
+  const ahead = unproved.sort((a, b) => b.serial - a.serial)[0];
+  if (ahead !== undefined && ahead.serial > newest) {
+    return fail(
+      "GATE_INDEX_UNWITNESSED",
+      `index chain: ${ahead.key} loads index ${ahead.serial} under root ${ahead.root}, and no root file loaded here proves root ${ahead.root} (INDEX_ROOT_UNKNOWN). A newer index can revoke a release, so the install service passes over none. Fetch the newest release with the current launcher (\`${releaseCommand("setup", undefined, [], "<release>")}\`) and run A03 for it: it stocks that root`,
+    );
+  }
+  for (const { reset } of roots.roots.values()) {
+    const chosen = reset === null ? undefined : held.get(reset.serial)?.get(reset.sha256);
+    if (chosen !== undefined) held.set(chosen.serial, new Map([[chosen.sha256, chosen]]));
+  }
   for (const serial of serials) {
     const texts = [...(held.get(serial)?.keys() ?? [])].sort();
     if (texts.length > 1) {
@@ -336,27 +455,32 @@ async function stockedChain(
       );
     }
   }
-  const one = (serial: number) => [...(held.get(serial)?.entries() ?? [])][0];
+  const one = (serial: number) => [...(held.get(serial)?.values() ?? [])][0];
   const chain: Held[] = [];
-  for (let serial = serials.at(-1) ?? 0; serial > (stored?.serial ?? 0); serial--) {
-    const at = one(serial)?.[1];
-    if (at === undefined) break;
+  let at = one(newest);
+  while (at !== undefined && at.serial > (stored ?? 0)) {
     chain.unshift({ bytes: at.bytes, sigs: at.sigs });
-    const below = one(serial - 1);
-    if (at.prev === null || (below === undefined && stored === null)) break;
-    if (below?.[0] !== at.prev && at.prev === roots.current.reset?.sha256) break;
+    const { serial, prev }: Text = at;
+    const reset = resetOf(at, roots);
+    const from = reset?.serial ?? serial - 1;
+    // At or below the stored index, the stored run's own rules judge the reset.
+    if (prev === null || (reset !== null && from <= (stored ?? 0))) break;
+    const named = linked.get(prev);
+    const below = named?.serial === from ? named : one(from);
+    if (stored === null && (below === undefined || (reset !== null && below.sha256 !== prev))) break;
     if (below === undefined) {
       return fail(
         "GATE_INDEX_FORKED",
-        `index chain: the release bucket holds index ${serial} and the stored index ${stored?.serial}, but not the index ${serial - 1} between them; its indexes do not form one chain. A loaded manifest cannot change, so fetch a newer release with the current launcher (\`${releaseCommand("setup", undefined, [], "<release>")}\`, or \`${releaseCommand("bundle", "fetch", [], "<release>")}\` for the whole log) and run A03 for it: it stocks index ${serial - 1} onward`,
+        `index chain: the release bucket holds index ${serial} and the stored index ${stored}, but not the index ${from} between them; its indexes do not form one chain. A loaded manifest cannot change, so fetch a newer release with the current launcher (\`${releaseCommand("setup", undefined, [], "<release>")}\`, or \`${releaseCommand("bundle", "fetch", [], "<release>")}\` for the whole log) and run A03 for it: it stocks index ${from} onward`,
       );
     }
-    if (below[0] !== at.prev) {
+    if (below.sha256 !== prev) {
       return fail(
         "GATE_INDEX_FORKED",
-        `index chain: the release bucket's index ${serial} follows an index ${serial - 1} (${at.prev.slice(0, 12)}) other than the one it holds (${below[0].slice(0, 12)}); its indexes do not form one chain`,
+        `index chain: the release bucket's index ${serial} follows an index ${from} (${prev.slice(0, 12)}) other than the one it holds (${below.sha256.slice(0, 12)}); its indexes do not form one chain`,
       );
     }
+    at = below;
   }
   return chain;
 }
@@ -420,17 +544,25 @@ async function load(
 
   const head = await verifyStockedIn(store, sha, input.builtInRoot, input.allowTestRoots === true);
   if (!head.ok) return head;
-  const { stock, roots, release } = head;
+  const { stock, release } = head;
+  // The release's signatures were judged under the roots stocked with it: they were made under those. The index below is
+  // judged under every root the bucket proves and names this release's hash, so a key distrusted since vouches for
+  // nothing alone.
   const verified = { release };
+  const manifests = await stockedManifests(store, { key: stockKey(sha), stock });
+  const roots = await stockedRoots(store, manifests, input.builtInRoot, input.allowTestRoots === true);
+  if ("ok" in roots) return roots;
 
   // The caller's index chain on top of the newest stored index.
-  const stored = await loadStoredIndex(store, roots);
+  const targets = await resetTargets(store, roots);
+  const run = await loadStoredRun(store, roots, targets);
+  const stored = run?.link ?? null;
   if (storedIndexOnly && (stored === null || input.index_chain.length !== 0)) {
     return fail("GATE_INDEX_UNWITNESSED", "the installation's stored release index is required");
   }
   const files: IndexFile[] = [];
   if (!storedIndexOnly && input.index_chain.length === 0) {
-    const picked = await stockedChain(store, roots, stored);
+    const picked = await stockedChain(store, manifests, roots, stored?.serial ?? null);
     if (!Array.isArray(picked)) return picked;
     files.push(...picked);
   }
@@ -448,7 +580,7 @@ async function load(
     for (const h of stock.sigs["index.txt"]) indexSigs.push(await byHash(store, h, "index signature"));
   }
   for (const h of input.index_chain) files.push({ bytes: await byHash(store, h, "index"), sigs: indexSigs });
-  const idx = verifyIndexChain(stored, files, roots, input.now);
+  const idx = extendStoredRun(run, files, roots, input.now, targets);
   if (!idx.ok) return indexRefusal(idx.code, "index chain");
   const index = idx.index;
 
@@ -459,6 +591,16 @@ async function load(
     if (!parsed.ok) continue;
     const serial = parsed.index.serial;
     if (stored !== null && serial <= stored.serial) continue;
+    // A reset past the stored index is read back against its target, so the gate keeps its own copy of one first.
+    const back = stored === null ? null : resetOf(parsed.index, roots);
+    const target = back === null ? undefined : targets.find((bytes) => sha256Hex(bytes) === back.sha256);
+    if (back !== null && target !== undefined) {
+      const key = resetKey(back.sha256);
+      const there = (await put?.(key, target)) === "exists" ? await store.get(key) : target;
+      if (there === null || !sameBytes(there, target)) {
+        return fail("GATE_INDEX_ROLLBACK", `index ${serial}: another object is stored as its reset target`);
+      }
+    }
     // The signatures first, then the index: `index/<serial>.txt` is what marks an index stored, so an interrupted
     // store leaves at most an unlisted `.sigs`, and the retry completes it. An existing `.sigs` is an earlier attempt's,
     // written after the same verification; it is used only if its signatures verify over this file.
@@ -469,9 +611,9 @@ async function load(
       const held = there === null ? null : storedSigs(there);
       if (
         held === null ||
-        held.length === 0 ||
         indexSigsFor(file, held, roots).length !== held.length ||
-        !verifyIndex(null, { bytes: file.bytes, sigs: held }, roots, null).ok
+        // An older one is held by its successor's hash, so only the newest needs a quorum here.
+        (serial === index.serial && !verifyIndex(null, { bytes: file.bytes, sigs: held }, roots, null).ok)
       ) {
         return fail("GATE_INDEX_ROLLBACK", `index ${serial}: the stored signatures are for another index`);
       }

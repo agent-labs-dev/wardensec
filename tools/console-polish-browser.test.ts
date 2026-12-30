@@ -192,7 +192,7 @@ describe.skipIf(!CAN_RUN && !REQUIRED)("console polish in a real browser", () =>
         const ys = Array.from(head.children).filter((e) => !e.classList.contains('beat') && !e.classList.contains('sep')).map((e) => Math.round(e.getBoundingClientRect().top));
         return { ys, headerH: Math.round(head.getBoundingClientRect().height) };
       })()`);
-      expect(heads.ys.length).toBeGreaterThan(2);
+      expect(heads.ys.length).toBeGreaterThan(0);
       expect(Math.max(...heads.ys) - Math.min(...heads.ys)).toBeLessThanOrEqual(2);
       const opened = await page.evaluate<boolean>(`(() => {
         const all = Array.from(document.querySelectorAll('details'));

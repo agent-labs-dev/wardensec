@@ -40,6 +40,14 @@ describe("the resource page", () => {
     expect(html).not.toContain('<a href="/posture">');
   });
 
+  it("says a function is reachable, and that the packages of the version its API runs were not confirmed", () => {
+    const text = screenText(body(resourceModel({ exposure: { kind: "internet", reason: "targets_unread" } })));
+    expect(text).toContain(
+      "It can be reached from the internet. Its API may run a published version of the function, directly or through an alias. Warden did not confirm which packages that version holds, so the function counts as reachable.",
+    );
+    expect(text).not.toContain("What the load balancers point at");
+  });
+
   it("lists the units it is in and its matches, linked to the advisory page", () => {
     const html = body();
     expect(html).toContain('href="/vulnerabilities?unit=0123abcd#u-0123abcd"');

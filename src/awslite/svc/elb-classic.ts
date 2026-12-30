@@ -6,6 +6,8 @@ const NAME = /^[A-Za-z0-9-]{1,32}$/;
 const PAGE = 400;
 const TOKEN = 1024;
 
+export type ClassicElbClient = ReturnType<typeof classicElbClient>;
+
 export function classicElbClient(options: ServiceOptions) {
   const client = queryClient({
     ...clientOptions("elasticloadbalancing", options),

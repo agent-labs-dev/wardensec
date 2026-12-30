@@ -69,7 +69,7 @@ describe("isolation readback before credential delivery", () => {
     ["a capability", "permissions", () => changed({ capabilities: [0n, 0n, 1n, 0n, 0n] })],
     ["new privileges", "permissions", () => changed({ noNewPrivileges: false })],
     ["seccomp off", "permissions", () => changed({ seccomp: 0 })],
-    ["custom seccomp", "permissions", () => ({ ...observation(), seccomp: "custom" })],
+    ["custom seccomp", "seccomp", () => ({ ...observation(), seccomp: "custom" })],
     ["privileged", "permissions", () => changed({ privileged: true })],
     ["writable root", "filesystem", () => changed({ readOnlyRoot: false })],
     [

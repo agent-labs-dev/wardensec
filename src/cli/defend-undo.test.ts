@@ -32,11 +32,18 @@ const held =
 
 async function print(w: { store: unknown; roster: unknown }, act12: string, judge?: AnchorJudge) {
   const out: string[] = [];
+  const err: string[] = [];
   const res = await defendUndoCommand(
-    { command: { name: "defend", action: "undo", act12 }, config: CONFIG, log, stdout: (t) => void out.push(t) },
+    {
+      command: { name: "defend", action: "undo", act12 },
+      config: CONFIG,
+      log,
+      stdout: (t) => void out.push(t),
+      stderr: (t) => void err.push(t),
+    },
     { store: () => w.store as never, anchors: () => Promise.resolve(judge ?? held(w.roster as Roster)) },
   );
-  return { code: res.kind === "exit" ? res.code : -1, text: out.join("") };
+  return { code: res.kind === "exit" ? res.code : -1, text: out.join(""), err: err.join("") };
 }
 
 const draft = (op: string, arn: string, params: Record<string, unknown>, prior?: unknown): CallDraft =>
@@ -56,7 +63,7 @@ describe("defend undo --print", () => {
     const w = await defendLedger();
     const calls = w.bucket.objects.length;
     const res = await print(w, w.act12);
-    expect(res.code).toBe(ExitCode.OK);
+    expect([res.code, res.err]).toEqual([ExitCode.OK, ""]);
     const lines = res.text.trim().split("\n");
     const cmds = lines.filter((l) => !l.startsWith("#"));
     expect(cmds).toEqual([
@@ -76,7 +83,7 @@ describe("defend undo --print", () => {
     await w.revert();
     expect(w.role.boundary).toBe(DEV_BOUNDARY);
     const res = await print(w, w.act12);
-    expect(res.code).toBe(ExitCode.OK);
+    expect([res.code, res.err]).toEqual([ExitCode.OK, ""]);
     expect(res.text).toContain("nothing left to undo");
     expect(res.text).toMatch(/# [^\s]+ undone \(item 0\)/);
     const d = await defendLedger({ drill: true });
@@ -99,23 +106,23 @@ describe("defend undo --print", () => {
       },
       "abc123abc123",
     );
-    expect(res.code).toBe(ExitCode.FAILED);
-    expect(res.text).toContain("wardensec-analyst");
-    expect(res.text).not.toContain("aws iam");
+    expect([res.code, res.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(res.err).toContain("wardensec-analyst");
+    expect(res.err).not.toContain("aws iam");
   });
 
   it("exits 1 for an act the ledger never accepted, and for a ledger that does not verify", async () => {
     const w = await defendLedger();
     const none = await print(w, "0123456789ab");
-    expect(none.code).toBe(ExitCode.FAILED);
-    expect(none.text).toContain("No act 0123456789ab");
+    expect([none.code, none.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(none.err).toContain("No act 0123456789ab");
     const entry = w.bucket.objects.find((o) => o.key.endsWith("/defend/ledger/000000000001.json"));
     if (entry === undefined) throw new Error("no entry");
     w.bucket.objects.push({ ...entry, versionId: "v-extra" } as never);
     const tampered = await print(w, w.act12);
-    expect(tampered.code).toBe(ExitCode.FAILED);
-    expect(tampered.text).toContain("does not verify");
-    expect(tampered.text).not.toContain("aws iam");
+    expect([tampered.code, tampered.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(tampered.err).toContain("does not verify");
+    expect(tampered.err).not.toContain("aws iam");
   });
 
   it("prints nothing for an act whose chain links but whose signatures do not verify", async () => {
@@ -123,20 +130,20 @@ describe("defend undo --print", () => {
     // A keeper set that does not hold the key that signed: what a forged accepted entry looks like to the walk.
     const impostor = passkey("k_alice", { credential_id: w.key.cred.credential_id });
     const forged = await print(w, w.act12, held(roster([keeper("k_alice", [impostor])])));
-    expect(forged.code).toBe(ExitCode.FAILED);
-    expect(forged.text).toContain("do not verify");
-    expect(forged.text).not.toContain("aws iam");
+    expect([forged.code, forged.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(forged.err).toContain("do not verify");
+    expect(forged.err).not.toContain("aws iam");
     const unknown = await print(w, w.act12, held(roster([keeper("k_alice", [passkey("k_alice")])])));
-    expect(unknown.code).toBe(ExitCode.FAILED);
-    expect(unknown.text).not.toContain("aws iam");
+    expect([unknown.code, unknown.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(unknown.err).not.toContain("aws iam");
     const noKeepers = await print(w, w.act12, held(null));
-    expect(noKeepers.code).toBe(ExitCode.FAILED);
-    expect(noKeepers.text).toBe(`${APPROVAL_RECORDS_UNREAD}\n`);
-    expect(noKeepers.text).not.toContain("aws iam");
+    expect([noKeepers.code, noKeepers.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(noKeepers.err).toBe(`${APPROVAL_RECORDS_UNREAD}\n`);
+    expect(noKeepers.err).not.toContain("aws iam");
     const absentUnread = await print(w, "0123456789ab", held(null));
-    expect(absentUnread.code).toBe(ExitCode.FAILED);
-    expect(absentUnread.text).toBe(`${APPROVAL_RECORDS_UNREAD}\n`);
-    expect(absentUnread.text).not.toContain("No act");
+    expect([absentUnread.code, absentUnread.text]).toEqual([ExitCode.FAILED, ""]);
+    expect(absentUnread.err).toBe(`${APPROVAL_RECORDS_UNREAD}\n`);
+    expect(absentUnread.err).not.toContain("No act");
   });
 
   it("prints the EC2, access-key and Auto Scaling undo, and says so when there is nothing to put back", () => {

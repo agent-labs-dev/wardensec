@@ -330,3 +330,60 @@ describe("a lane object larger than any batch the drain writes", () => {
     expect(r.receipt.errors).toEqual([expect.objectContaining({ code: "ObjectTooLarge", count: 1 })]);
   });
 });
+
+describe("a lane object that does not unpack", () => {
+  const K3 = "events/2026/10/20/08/20261020T081000Z-0a0b0c0f-0002.ndjson.gz";
+  const before = line("StopLogging", "cloudtrail.amazonaws.com", "2026-10-20T08:01:00Z");
+  const after = line("CreateTags", "ec2.amazonaws.com", "2026-10-20T08:11:00Z");
+  const whole = object([line("CreateTags", "ec2.amazonaws.com", "2026-10-20T08:06:00Z")]);
+  const flipped = Buffer.from(whole);
+  flipped.writeUInt8((flipped.at(-6) ?? 0) ^ 0xff, flipped.length - 6);
+
+  it.each([
+    ["not gzip at all", Buffer.from("not a gzip stream")],
+    ["empty", Buffer.alloc(0)],
+    ["cut short", Buffer.from(whole.subarray(0, whole.length - 12))],
+    ["damaged, so its checksum is wrong", flipped],
+  ])("is counted and passed over when it is %s, and the healthy events beside it are kept", async (_, corrupt) => {
+    const lane = reader({ [K1]: object([before]), [K2]: corrupt, [K3]: object([after]) });
+    const { ctx, sink, pages } = makeCtx({ region: REGION });
+    const r = await collectLaneObjects(ctx, { lane }, sink, {
+      now: NOW,
+      window_hours: 2,
+      families: ["tamper", "write_sample"],
+    });
+    expect(r.objects).toBe(2);
+    expect(r.lane_ids).toHaveLength(2);
+    expect(r.rows).toEqual({ tamper: 1, write_sample: 1 });
+    const names = pages.flatMap((p) =>
+      ((p.body as { Events?: { EventName: string }[] }).Events ?? []).map((e) => e.EventName),
+    );
+    expect(names).toEqual(["StopLogging", "CreateTags"]);
+    expect(r.newest).toBe("2026-10-20T08:11:00Z");
+    // The gap is on the receipt, and the window vouches for no absence.
+    expect(r.receipt.errors).toEqual([expect.objectContaining({ code: "ObjectUnreadable", count: 1 })]);
+    expect(r.receipt.status).toBe("PARTIAL");
+    expect(r.complete).toBe(false);
+    for (const f of r.families) {
+      expect(f.coverage.status).toBe("PARTIAL");
+      expect(f.coverage.names.every((x) => !x.exhausted)).toBe(true);
+    }
+  });
+
+  it("counts every one of them", async () => {
+    const bad = Buffer.from("x");
+    const lane = reader({ [K1]: bad, [K2]: object([before]), [K3]: bad });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectLaneObjects(ctx, { lane }, sink, { now: NOW, window_hours: 2, families: ["tamper"] });
+    expect(r.rows).toEqual({ tamper: 1 });
+    expect(r.receipt.errors).toEqual([expect.objectContaining({ code: "ObjectUnreadable", count: 2 })]);
+  });
+
+  it("still stops the window on a read that failed, which may answer on the next run", async () => {
+    const lane = reader({ [K1]: object([before]), [K2]: object([after]) }, { get: K2 });
+    const { ctx, sink } = makeCtx({ region: REGION });
+    const r = await collectLaneObjects(ctx, { lane }, sink, { now: NOW, window_hours: 2, families: ["tamper"] });
+    expect(r.rows).toEqual({});
+    expect(r.receipt).toMatchObject({ status: "PARTIAL", reason: "ReadFailed" });
+  });
+});

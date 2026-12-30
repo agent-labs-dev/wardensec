@@ -111,7 +111,7 @@ describe("the walk on a release that is not adopted", () => {
     expect(page.replace(/\s+/g, " ")).toContain(
       "your console's Install › Version page, where approvers sign release.adopt for v0.0.0-beta.49",
     );
-    expect(page).toMatch(/A04 +act A04 +queued/);
+    expect(page).toMatch(/A04 +act A04 +to adopt/);
     expect(page).toContain("A04 waits on release adoption");
     expect(page).toContain("NEXT: release adoption — v0.0.0-beta.49 (5a10b8fc) waits for approvers");
     expect(page).not.toContain("NEXT: A04");
@@ -197,7 +197,7 @@ describe("the walk after adoption, with the scanner still on the earlier release
     expect(walk.cursor).toBe("A16");
     expect(walk.upgrade).toBe(true);
     const page = planLines(walk, catalogue, null).join("\n");
-    expect(page).toMatch(/A11 +act A11 +queued/);
+    expect(page).toMatch(/A11 +act A11 +to upgrade/);
     // A line too long for the terminal puts each command on its own copyable row, without the backticks.
     expect(page).toMatch(new RegExp(`moves by\\n +${PINNED("upgrade")}$`, "m"));
     expect(page).toContain("NEXT: A16");

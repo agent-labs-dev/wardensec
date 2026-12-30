@@ -45,7 +45,20 @@ it("publishes only cited Kubernetes request groups with stable review evidence a
     audit_classes: [
       { ...common, verb: "get", workload_names: "2", workload_name: "only-one-of-two", last: insights(at + 60_000) },
       { ...common, "user.username": bait, workload_name: secret },
-      { ...common, "objectRef.subresource": "portforward", workload_name: "uncited-pod" },
+      // A refused request is recorded, and no finding cites it.
+      {
+        ...common,
+        "objectRef.subresource": "portforward",
+        "annotations.authorization.k8s.io/decision": "forbid",
+        "responseStatus.code": "403",
+        workload_name: "uncited-pod",
+      },
+      {
+        ...common,
+        "user.username": "tunnel-operator",
+        "objectRef.subresource": "portforward",
+        workload_name: "tunnel-pod",
+      },
       {
         ...common,
         "user.username": "markup-reader",
@@ -93,7 +106,12 @@ it("publishes only cited Kubernetes request groups with stable review evidence a
   expect(multi?.says).toContain(
     "The Kubernetes audit log recorded this group of requests. Command arguments were withheld. This group has no single pod name to show.",
   );
-  expect(scan.artifacts.evidence.some((e) => e.material.subresource === "portforward")).toBe(true);
+  const refused = scan.artifacts.evidence.filter(
+    (e) => e.material.subresource === "portforward" && e.material.decision === "forbid",
+  );
+  expect(refused.length).toBeGreaterThan(0);
+  const everyCitation = new Set(scan.artifacts.findings.flatMap((f) => f.evidence.map((c) => c.ref)));
+  expect(refused.some((e) => everyCitation.has(e.eid))).toBe(false);
   const cited = new Set(
     scan.artifacts.findings
       .filter((f) => view.findings.includes(f.finding_id))
@@ -115,6 +133,10 @@ it("publishes only cited Kubernetes request groups with stable review evidence a
   const byActor = (actor: string) =>
     groups.find((e) => e.fields.some((f) => f.field === "actor" && f.value.estate === actor));
   expect(byActor("future-read")).toBeUndefined();
+  const tunnel = byActor("tunnel-operator");
+  expect(tunnel?.says).toEqual(["The Kubernetes audit log recorded this group of requests."]);
+  expect(tunnel?.fields.find((f) => f.field === "action")?.value.estate).toBe("portforward");
+  expect(tunnel?.fields.find((f) => f.field === "pod")?.value.estate).toBe("tunnel-pod");
   for (const field of ["namespace", "pod"]) {
     expect(byActor("mapped-fence")?.fields.find((f) => f.field === field)?.value.estate).toMatch(
       /^wd-withheld-instruction-/,

@@ -66,6 +66,7 @@ function world(
 ) {
   const send = vi.fn(async (_command: PutObjectCommand) => ({}));
   const ready = vi.fn(() => Promise.resolve());
+  const warn = vi.fn();
   const ctx = {
     clients: {
       client: () => ({ send }),
@@ -73,6 +74,7 @@ function world(
     },
     signal: new AbortController().signal,
     deadline: { remaining: () => 60000 },
+    log: { warn },
     run: { time: { trusted: { reading: () => ({ aws_ms: Date.parse(T1), now: { late: Date.parse(T1) } }) } } },
   } as unknown as StepContext;
   const input: FindingExportInput = {
@@ -81,9 +83,10 @@ function world(
     targets,
     findings,
     stop: () => null,
+    wait: () => Promise.resolve(),
     ports: vi.fn(() => liveExportPorts(ctx, scope)),
   };
-  return { input, send, ctx, ready };
+  return { input, send, ctx, ready, warn };
 }
 
 describe("finding exports", () => {
@@ -298,21 +301,191 @@ describe("finding exports", () => {
     expect(JSON.parse(event.Detail).class_uid).toBe(2004);
   });
 
-  it("does not count an ambiguous batch, leak error text, retry it or starve independent sinks", async () => {
-    const fake = new Fake(() => {
+  it("tries every batch of a sink that never answers, never repeats an event, and starves no other sink", async () => {
+    const order: string[] = [];
+    const fake = new Fake((request) => {
+      order.push(request.path === "/findings/import" ? "hub" : "bus");
       throw new Error("hidden failure");
     });
     const { input, send } = world([security, events, files], fake);
-    send.mockRejectedValueOnce(new Error("hidden bucket"));
+    send.mockImplementation(() => {
+      order.push("file");
+      return Promise.resolve({});
+    });
+    send.mockRejectedValueOnce(new Error("hidden bucket")).mockRejectedValueOnce(new Error("hidden bucket"));
     const receipts = await deliverFindingExports(input);
     expect(receipts.slice(0, 3)).toMatchObject([
-      { outcome: "failed", unconfirmed: 100, skipped: 1 },
-      { outcome: "failed", unconfirmed: 10, skipped: 91 },
-      { outcome: "failed", unconfirmed: 101 },
+      { outcome: "failed", sent: 0, unconfirmed: 101, skipped: 0 },
+      { outcome: "failed", sent: 0, unconfirmed: 101, skipped: 0 },
+      { outcome: "failed", sent: 0, unconfirmed: 101, skipped: 0 },
     ]);
-    expect(receipts.at(-1)?.sent).toBe(101);
+    expect(receipts.slice(3).map((r) => r.sent)).toEqual([101, 101, 101]);
     expect(JSON.stringify(receipts)).not.toContain("hidden");
-    expect(fake.requests).toHaveLength(2);
+    // Security Hub drops a repeat, so each of its 2 batches is tried twice. Each of the 11 event batches goes out once.
+    expect(order.filter((o) => o === "hub")).toHaveLength(4);
+    const bus = fake.requests.filter((r) => r.path !== "/findings/import");
+    expect(bus).toHaveLength(11);
+    expect(new Set(bus.map((r) => r.body.toString())).size).toBe(11);
+    // After three unanswered event batches the files go first.
+    expect(order.lastIndexOf("file")).toBeLessThan(order.lastIndexOf("bus"));
+  });
+
+  it("sends batch 3 when batch 2 of 3 fails, and counts only batch 2 as not confirmed", async () => {
+    const rows = findings.slice(0, 30);
+    const fake = new Fake((request, n) => {
+      if (n === 1) return jsonAnswer({ __type: "InternalFailure" }, 500);
+      const { Entries } = JSON.parse(request.body.toString());
+      return jsonAnswer({ FailedEntryCount: 0, Entries: Entries.map(() => ({ EventId: "id" })) });
+    });
+    const { input } = world([events], fake);
+    expect(await deliverFindingExports({ ...input, findings: rows })).toMatchObject([
+      { outcome: "partial", sent: 20, refused: 0, unconfirmed: 10, skipped: 0, reason: "delivery" },
+    ]);
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it("sends a throttled batch again once, for both services", async () => {
+    let calls = 0;
+    const wait = vi.fn(() => Promise.resolve());
+    const fake = new Fake((request) => {
+      calls += 1;
+      if (calls % 2 === 1) return jsonAnswer({ __type: "ThrottlingException" }, 429);
+      const body = JSON.parse(request.body.toString());
+      return jsonAnswer(
+        body.Findings !== undefined
+          ? { SuccessCount: body.Findings.length, FailedCount: 0 }
+          : { FailedEntryCount: 0, Entries: body.Entries.map(() => ({ EventId: "id" })) },
+      );
+    });
+    const { input } = world([security, events], fake);
+    const receipts = await deliverFindingExports({ ...input, findings: findings.slice(0, 10), wait });
+    expect(receipts).toMatchObject([
+      { outcome: "sent", sent: 10, refused: 0, unconfirmed: 0 },
+      { outcome: "sent", sent: 10, refused: 0, unconfirmed: 0 },
+    ]);
+    expect(wait).toHaveBeenCalledTimes(2);
+  });
+
+  it("splits a rejected batch to the one bad record, sends every other one, and names it", async () => {
+    const bad = [...findings].sort((a, b) => (a.finding_id < b.finding_id ? -1 : 1))[37]?.finding_id ?? "";
+    const fake = new Fake((request) => {
+      const text = request.body.toString();
+      if (text.includes(bad)) return jsonAnswer({ __type: "InvalidInputException" }, 400);
+      const body = JSON.parse(text);
+      return jsonAnswer(
+        body.Findings !== undefined
+          ? { SuccessCount: body.Findings.length, FailedCount: 0 }
+          : { FailedEntryCount: 0, Entries: body.Entries.map(() => ({ EventId: "id" })) },
+      );
+    });
+    const { input, ctx, warn } = world([security, events], fake);
+    expect(await exportCommittedFindings(ctx, signed([security, events]), input)).toMatchObject([
+      { outcome: "partial", sent: 100, refused: 1, unconfirmed: 0, skipped: 0 },
+      { outcome: "partial", sent: 100, refused: 1, unconfirmed: 0, skipped: 0 },
+    ]);
+    expect(warn.mock.calls).toEqual([
+      ["export.refused", { slot: 2, sink: "securityhub", format: "asff", finding_id: bad }],
+      ["export.refused", { slot: 3, sink: "eventbridge", format: "ocsf", finding_id: bad }],
+    ]);
+    // Finding one record in 100 takes about two requests a halving, never one per record.
+    expect(fake.requests.filter((r) => r.path === "/findings/import").length).toBeLessThan(20);
+  });
+
+  it("names the records a partial answer refused for their content, and not those a service fault refused", async () => {
+    const rows = findings.slice(0, 5);
+    const fake = new Fake((request) => {
+      const { Findings, Entries } = JSON.parse(request.body.toString());
+      if (Findings !== undefined)
+        return jsonAnswer({
+          SuccessCount: 3,
+          FailedCount: 2,
+          FailedFindings: [
+            { Id: Findings[1].Id, ErrorCode: "InvalidInput" },
+            { Id: Findings[2].Id, ErrorCode: "InternalError" },
+          ],
+        });
+      return jsonAnswer({
+        FailedEntryCount: 2,
+        Entries: Entries.map((_: unknown, i: number) =>
+          i === 0
+            ? { ErrorCode: "MalformedDetail" }
+            : i === 1
+              ? { ErrorCode: "ThrottlingException" }
+              : { EventId: "id" },
+        ),
+      });
+    });
+    const sorted = rows.map((f) => f.finding_id).sort();
+    const { input } = world([security, events], fake);
+    const named: string[][] = [];
+    const receipts = await deliverFindingExports({
+      ...input,
+      findings: rows,
+      onRefused: (receipt, id) => named.push([receipt.sink, id]),
+    });
+    expect(receipts).toMatchObject([
+      { sent: 3, refused: 2 },
+      { sent: 3, refused: 2 },
+    ]);
+    expect(named).toEqual([
+      ["securityhub", sorted[1]],
+      ["eventbridge", sorted[0]],
+    ]);
+  });
+
+  it("blames no record when the destination refuses everything, and stops at a denied one", async () => {
+    const onRefused = vi.fn();
+    const off = new Fake(() => jsonAnswer({ __type: "InvalidAccessException" }, 401));
+    const { input } = world([security], off);
+    expect(await deliverFindingExports({ ...input, onRefused })).toMatchObject([
+      { outcome: "failed", sent: 0, refused: 101, unconfirmed: 0, skipped: 0 },
+    ]);
+    expect(onRefused).not.toHaveBeenCalled();
+    expect(off.requests.length).toBeLessThan(25);
+
+    const denied = new Fake(() => jsonAnswer({ __type: "AccessDeniedException" }, 403));
+    const w = world([security], denied);
+    expect(await deliverFindingExports(w.input)).toMatchObject([{ outcome: "failed", refused: 100, skipped: 1 }]);
+    expect(denied.requests).toHaveLength(1);
+  });
+
+  it("counts a file whose first answer was lost as sent when the retry finds it written, and goes on to later parts", async () => {
+    const written = Object.assign(new Error("exists"), { name: "PreconditionFailed" });
+    const { input, send } = world([{ ...files, formats: ["jsonl"] }]);
+    send.mockRejectedValueOnce(new Error("socket hang up")).mockRejectedValueOnce(written);
+    const many = Array.from({ length: 1001 }, (_, i) => sample(i));
+    expect(await deliverFindingExports({ ...input, findings: many })).toMatchObject([{ outcome: "sent", sent: 1001 }]);
+    expect(send.mock.calls.map(([c]) => c.input.Key?.slice(-12))).toEqual([
+      "000001.jsonl",
+      "000001.jsonl",
+      "000002.jsonl",
+    ]);
+  });
+
+  it("keeps each event batch under the request size limit", async () => {
+    const long = findings.slice(0, 10).map((f) => ({ ...f, rule_id: "V".repeat(30_000) }));
+    const sizes: number[] = [];
+    const fake = new Fake((request) => {
+      const { Entries } = JSON.parse(request.body.toString()) as { Entries: { Detail: string }[] };
+      sizes.push(Entries.reduce((n, e) => n + Buffer.byteLength(e.Detail), 0));
+      return jsonAnswer({ FailedEntryCount: 0, Entries: Entries.map(() => ({ EventId: "id" })) });
+    });
+    const { input } = world([events], fake);
+    expect(await deliverFindingExports({ ...input, findings: long })).toMatchObject([{ outcome: "sent", sent: 10 }]);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(Math.max(...sizes)).toBeLessThan(262_144);
+  });
+
+  it("stops between a failed batch and its retry when the deadline arrives", async () => {
+    let calls = 0;
+    const fake = new Fake(() => {
+      calls += 1;
+      return jsonAnswer({ __type: "ThrottlingException" }, 429);
+    });
+    const { input } = world([security], fake);
+    const receipts = await deliverFindingExports({ ...input, stop: () => (calls > 0 ? "deadline" : null) });
+    expect(receipts).toMatchObject([{ outcome: "failed", refused: 100, skipped: 1, reason: "deadline" }]);
+    expect(calls).toBe(1);
   });
 
   it("rejects inconsistent or unrelated Security Hub acknowledgements", async () => {

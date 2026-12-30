@@ -37,7 +37,7 @@ export {
 } from "./lr-shared.js";
 
 export const LANE_RULES: Readonly<Record<LaneRuleId, LaneRule>> = Object.freeze({
-  "LR-01": (e, _w, c) => lr01(e, c.trailProof),
+  "LR-01": (e, _w, c) => lr01(e, c.trailProof, c.installDeploy),
   "LR-02": (e, _w, c) => lr02(e, c),
   "LR-03": (e) => lr03(e),
   "LR-04": lr04,
@@ -72,14 +72,15 @@ export const LANE_SEVERITY_BANDS = {
 // what each lane rule checks, one plain sentence the Rules page shows as written.
 export const LANE_RULE_WHAT: Readonly<Record<LaneRuleId, string>> = Object.freeze({
   "LR-01":
-    "Catches anyone stopping or changing a trail, a detector, a config recorder or flow logs, even when the attempt is refused.",
-  "LR-02": "Catches any touch of one of your decoys, even when the attempt is refused.",
+    "Catches anyone stopping or changing a trail, detector, config recorder or flow logs, or cutting a finding feed or cluster audit log, even when refused.",
+  "LR-02":
+    "Catches any write with a decoy, and in the home Region a decoy secret or parameter read, role assumption or key identity check, even when refused.",
   "LR-03":
     "Checks successful IAM key or login profile creation and profile updates, and excludes creation for the caller's own user.",
   "LR-04":
     "Catches one line of identities creating three or more users, roles, keys or console passwords within 10 minutes.",
   "LR-05":
-    "Catches administrator rights being granted, and role trust being opened to an account outside your accounts.",
+    "Catches administrator rights granted, rights to rewrite one's own policy, and role trust opened outside your accounts or to a public identity provider.",
   "LR-06":
     "Flags external snapshot and image shares, public grants, bucket policy or block changes requiring verification and unauthenticated function URLs.",
   "LR-07":

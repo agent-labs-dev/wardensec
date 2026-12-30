@@ -10,7 +10,15 @@ import {
   WINDOW_TAG_KEY,
 } from "../../rules/shared/deploy-window.js";
 import type { TrailEvent } from "../event.js";
-import { callerIn, hit, type InstallDeploy, type LaneHit, type LaneRuleContext, succeeded } from "./lr-shared.js";
+import {
+  attested,
+  callerIn,
+  hit,
+  type InstallDeploy,
+  type LaneHit,
+  type LaneRuleContext,
+  succeeded,
+} from "./lr-shared.js";
 
 const PUT_POLICY: ReadonlySet<string> = new Set(["PutRolePolicy", "PutUserPolicy", "PutGroupPolicy"]);
 
@@ -81,6 +89,100 @@ function queueTarget(value: Json | undefined, region: string, account: string, n
   );
 }
 
+// The request fields that name a network, load balancer or certificate target. A refused call may carry no `resources`
+// list, so its request has to be enough.
+const NAMED: Readonly<Record<string, readonly string[]>> = {
+  ec2: [
+    "groupId",
+    "vpcEndpointId",
+    "routeTableId",
+    "associationId",
+    "securityGroupRuleIds.items.securityGroupRuleId",
+    // A rule edited in place: one rule or a list, bare or under item(s), as src/verifier/trail-confirm.ts reads it. On
+    // EKS the group is the customer's, and the rule's own id is all that says it is Warden's.
+    ...["securityGroupRule", "securityGroupRules"].flatMap((list) =>
+      ["", ".item", ".items"].map((wrapper) => `${list}${wrapper}.securityGroupRuleId`),
+    ),
+  ],
+  elasticloadbalancing: ["loadBalancerArn", "listenerArn", "ruleArn", "rulePriorities.ruleArn", "targetGroupArn"],
+  acm: ["certificateArn"],
+};
+const RECORD_FIELD = "changeBatch.changes.resourceRecordSet.name";
+// Ordinary callers use these on Warden's own resources: a task start opens an interface in a subnet, a controller
+// registers a target, an install points the console's service at its targets, a tagger tags, setup writes a record. Only a
+// call AWS denied is news here.
+const NAMED_DENIED: Readonly<Record<string, readonly string[]>> = {
+  ec2: ["vpcId", "subnetId", "resourcesSet.items.resourceId"],
+  // A service's target group, and the one a blue/green deployment of it moves to. wardensec-edge-w2-registrations mails
+  // the calls that worked.
+  ecs: ["loadBalancers.targetGroupArn", "loadBalancers.advancedConfiguration.alternateTargetGroupArn"],
+  elasticloadbalancing: ["resourceArns"],
+  route53: ["hostedZoneId", "id", RECORD_FIELD],
+};
+// The group the ledger is echoed to. The inventory lists a log group by its name alone, and Warden's own services write
+// to such groups in ordinary work, so these two calls are matched by the name. wardensec-watch-ledger mails the calls
+// that worked and leaves the denied ones to this rule.
+const LEDGER_CALLS: ReadonlySet<string> = new Set(["DeleteLogGroup", "PutLogGroupDeletionProtection"]);
+const LEDGER_GROUP = /^(?:arn:aws[a-z-]*:logs:[a-z0-9-]+:\d{12}:log-group:)?\/wardensec\/ledger\/[a-z2-7]{8}(?::\*)?$/;
+const REGISTRATIONS: ReadonlySet<string> = new Set(["RegisterTargets", "DeregisterTargets"]);
+const DENIED = /^(?:Client\.)?(?:AccessDenied(?:Exception)?|UnauthorizedOperation)$/;
+
+/** A field's path as a newer EC2 call writes it: the API's own case, with a list's item wrapper left as it is. */
+const apiPath = (field: string): readonly string[] =>
+  field.split(".").map((key) => (/^items?$/.test(key) ? key : key.charAt(0).toUpperCase() + key.slice(1)));
+
+/** The strings at `path`, through every list on the way, as an EventBridge pattern reads them. */
+function textsAt(value: Json | undefined, path: readonly string[]): readonly string[] {
+  let at: readonly (Json | undefined)[] = [value];
+  const step = (key: string) => {
+    at = at.flat().map((v) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined));
+  };
+  for (const key of path) step(key);
+  const found = at.flat();
+  // EC2 writes a list of one as { content, tag }.
+  at = found;
+  step("content");
+  return [...found, ...at].filter((v) => typeof v === "string");
+}
+
+const isObject = (v: Json | undefined): v is { readonly [k: string]: Json } =>
+  v !== undefined && v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** A DNS name as the inventory holds it: a call may write a last dot, capitals or Route 53's octal escapes (\143). */
+export const dnsName = (name: string): string =>
+  name
+    .replace(/\.$/, "")
+    .replace(/\\([0-3][0-7]{2})/g, (_, code: string) => String.fromCharCode(Number.parseInt(code, 8)))
+    .toLowerCase();
+
+const HOSTED_ZONE = /^Z[A-Z0-9]+$/;
+
+function namesOwnTarget(e: TrailEvent, ctx: LaneRuleContext, owned: (id: string) => boolean | undefined): boolean {
+  const service = e.eventSource.split(".")[0] as string;
+  const denied = DENIED.test(e.errorCode ?? "");
+  if (REGISTRATIONS.has(e.eventName) && !denied) return false;
+  if (service === "logs" && denied && LEDGER_CALLS.has(e.eventName)) {
+    const rp = e.requestParameters;
+    if ((rp?.shaped(LEDGER_GROUP, "logGroupName") ?? rp?.shaped(LEDGER_GROUP, "logGroupIdentifier") ?? null) !== null)
+      return true;
+  }
+  // Any zone can hold a record of the console's name. Where Warden made the zone, only that zone's records are its own,
+  // and the zone's id names them. In a customer's zone, which the inventory does not hold, the name is all there is.
+  const zoneKnown = service === "route53" && [...ctx.ownResourceArns].some((id) => HOSTED_ZONE.test(id));
+  const fields = [NAMED, ...(denied ? [NAMED_DENIED] : [])]
+    .flatMap((by) => (Object.hasOwn(by, service) ? (by[service] as readonly string[]) : []))
+    .filter((field) => !(zoneKnown && field === RECORD_FIELD));
+  if (fields.length === 0) return false;
+  const request = e.requestParameters?.structure();
+  // Newer EC2 calls sit one level down, in the API's own case: ModifySecurityGroupRulesRequest.GroupId.
+  const wrapped = e.requestParameters?.structure(`${e.eventName}Request`);
+  return fields.some((field) =>
+    [...textsAt(request, field.split(".")), ...textsAt(wrapped, apiPath(field))].some(
+      (id) => owned(id) || (service === "route53" && (owned(id.replace("/hostedzone/", "")) || owned(dnsName(id)))),
+    ),
+  );
+}
+
 function touchesOwn(e: TrailEvent, ctx: LaneRuleContext): boolean {
   if (protectedTags(e)) return true;
   const rp = e.requestParameters;
@@ -116,6 +218,7 @@ function touchesOwn(e: TrailEvent, ctx: LaneRuleContext): boolean {
     const arn = rp.structure(field);
     if (typeof arn === "string" && owned(arn)) return true;
   }
+  if (namesOwnTarget(e, ctx, owned)) return true;
   const service = e.eventSource.split(".")[0];
   if (service === "iam") {
     if (/^(?:Put|Delete)RolePolicy$/.test(e.eventName) && rp.shaped(/^WardensecFence-[a-f0-9]{12}$/, "policyName"))
@@ -209,14 +312,6 @@ function touchesOwn(e: TrailEvent, ctx: LaneRuleContext): boolean {
       return true;
   }
   return false;
-}
-
-const CLOUDFORMATION = "cloudformation.amazonaws.com";
-
-// CloudFormation's own session of the install's deploy role: the install's deployment (normalise/events.ts
-// isInstallDeploy). The same role's session used directly is judged.
-function attested(e: TrailEvent, d: InstallDeploy): boolean {
-  return e.userIdentity.type === "AssumedRole" && e.userIdentity.invokedBy === CLOUDFORMATION && callerIn(e, d.role);
 }
 
 const tagKeysOf = (v: Json | undefined, key: (x: Json) => Json | undefined): readonly Json[] | null =>

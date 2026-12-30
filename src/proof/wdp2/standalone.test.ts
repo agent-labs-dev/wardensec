@@ -24,11 +24,21 @@ const read = (p: string): Uint8Array => {
 const AT = Date.parse(valid.at);
 
 describe("the stand-alone verifier file", () => {
-  it("imports nothing and names no module but Node's own file and URL modules, reached only from the command", () => {
+  it("imports nothing and names no module but Node's own file, URL, path and module lookups, reached only from the command", () => {
     expect(SOURCE).not.toMatch(/^\s*import\s/m);
     expect(SOURCE).not.toMatch(/\bimport\s*\(/);
     expect(SOURCE).not.toMatch(/\brequire\s*\(/);
-    expect([...SOURCE.matchAll(/getBuiltinModule\("([^"]+)"\)/g)].map((m) => m[1])).toEqual(["node:fs", "node:url"]);
+    expect([...SOURCE.matchAll(/getBuiltinModule\("([^"]+)"\)/g)].map((m) => m[1])).toEqual([
+      "node:fs",
+      "node:url",
+      "node:path",
+      "node:module",
+    ]);
+    // The module built-in only looks a name up: nothing it could load is called.
+    expect(SOURCE.match(/createRequire\S*/g)).toEqual([
+      "createRequire",
+      "createRequire(import.meta.url).resolve(file);",
+    ]);
     // Nothing reaches the network or a clock: the instant is the caller's.
     expect(SOURCE).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket|new Date\(\)/);
     const clock = SOURCE.split("\n").filter((l) => l.includes("Date.now()") && !l.trim().startsWith("//"));

@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { productionArtifacts, productionAuthorities, productionManifest } from "./artifacts.js";
-import { partitionOf } from "./broker.js";
+import { productionArtifacts, productionManifest, regionPartition } from "./artifacts.js";
 import { readWorkerBinding } from "./worker-schema.js";
 
 const context = z.strictObject({
@@ -14,10 +13,9 @@ export function captureBinding(raw: unknown) {
   const { release, scope, command } = worker;
   const { manifest, authorities } = productionArtifacts();
   if (
-    scope.partition !== partitionOf(scope.region) ||
+    scope.partition !== regionPartition(scope.region) ||
     release.manifestSha256 !== manifest.sha256 ||
     release.authoritySha256 !== authorities.sha256 ||
-    !productionAuthorities.authorities.some((row) => row.id === "sts" && row.region === scope.region) ||
     !productionManifest.operations.some((op) => op.phase === "inventory" && op.commands.includes(command))
   )
     throw new Error("TRIAL_CAPTURE_CONTRACT");

@@ -306,7 +306,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#132",
@@ -320,7 +321,7 @@
       {
         "eid": "e/F93XNFbXrWeB",
         "ahash": "815a5bd1a1f689c268acebc293d78aebf69d0bd50a8d9780661a09064448d5d5",
-        "vhash": "a40054bd0f2b7837f2d89067fb2d9e2ad69d6937911cb1b6a34773c202672518",
+        "vhash": "fc5a15a6fdaf78a6a68a5a0fb85f32ca4a27b6e3f442fe4ef988a4ee2e8814d6",
         "kind": "iam.policy",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -370,7 +371,10 @@
             }
           ]
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true,
+          "PolicyEntriesRead": true
+        },
         "untrusted": {
           "material.PolicyName": "STR#135",
           "material.Path": "STR#136"
@@ -432,7 +436,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#137",
@@ -445,7 +450,7 @@
       {
         "eid": "e/GvQdmCDxNuoP",
         "ahash": "d2cb131c0f65701d2129bef95757ff6b0c58e7734755b4392887cfb9f634a9ce",
-        "vhash": "2a58457aec7600b54e47b3b98226d2d38702b759aa368d3cc1260fb83fac135b",
+        "vhash": "8892b7a6217a246040c279fb2fa6cb4ce462fd9c31dec326fcc5b6caf432867e",
         "kind": "iam.policy",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -494,7 +499,10 @@
             }
           ]
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true,
+          "PolicyEntriesRead": true
+        },
         "untrusted": {
           "material.PolicyName": "STR#139",
           "material.Path": "STR#140"
@@ -608,7 +616,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#142",
@@ -709,7 +718,8 @@
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-07T00:00:00Z",
             "Region": "us-east-1"
-          }
+          },
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.RoleName": "STR#145",
@@ -722,7 +732,7 @@
       {
         "eid": "e/Bs8z4RQ4vAGu",
         "ahash": "7e8606a068da913b22d44056509b14e4e26a1b683da3eada083e96f434ae54d5",
-        "vhash": "a3d1c9622ce8cb26c9cf7e5103c85b24d2478d554f418e1c6e7c317420cf7c19",
+        "vhash": "ec74cd4acfbdcd28ff986165701cca013525b13646accdd47acd91cb771321d8",
         "kind": "iam.policy",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -783,7 +793,10 @@
             }
           ]
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true,
+          "PolicyEntriesRead": true
+        },
         "untrusted": {
           "material.PolicyName": "STR#147",
           "material.Path": "STR#148"

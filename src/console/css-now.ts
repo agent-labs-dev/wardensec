@@ -2,10 +2,11 @@
 export const NOW_CSS = `
 /* An attack anywhere is on every page: one full-width red line under the header, linking to the case. */
 .attack-strip{overflow-wrap:anywhere;display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) var(--s-3);margin:0;max-width:none;padding:var(--s-2) var(--s-6);
-background:var(--attack-fill);color:var(--fg-1);border-left:6px solid var(--attack-line);font-size:var(--t-13);line-height:var(--lh-row)}
+background:var(--attack-fill);color:var(--fg-1);border-left:6px solid var(--attack-line);font-size:var(--t-15);line-height:var(--lh-row)}
 .attack-strip[hidden]{display:none}
+@media (max-width:720px){.attack-strip{row-gap:0;padding-block:var(--s-1)}}
 .attack-strip.strip-unread{background:var(--bg-2);color:var(--fg-1);border-left:3px solid var(--fg-1)}
-.attack-strip b{font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);color:var(--attack)}
+.attack-strip b{font:var(--w-semibold) var(--t-15)/var(--lh-tight) var(--sans);color:var(--attack)}
 .attack-strip.strip-unread b{color:inherit}
 .attack-strip a{color:inherit;font-weight:var(--w-semibold);text-decoration-color:currentColor}
 .pill.demo{color:var(--fg-2);border-color:var(--line-3);font-size:var(--t-13)}
@@ -13,7 +14,50 @@ background:var(--attack-fill);color:var(--fg-1);border-left:6px solid var(--atta
 .now p.muted{font-size:var(--t-13)}
 .now .label{font-size:var(--t-13)}
 .now-ember .label{color:inherit}
-.now-state{margin:0 0 var(--s-6)}
+.now-state{margin:0 0 var(--s-5)}
+/* With no problem to list, the state is the page: it stands in a card, and its way on is a button. */
+.now-now>.now-state:first-child:not(:has(~.fix-first,>.cards,>.attack-card)){padding:var(--s-5);border:var(--hairline) solid var(--line-1);border-radius:var(--r);background:var(--bg-1)}
+.now-state .page-head{margin:0 0 var(--s-3)}
+.now-state h1{text-wrap:balance}
+.needs-page>ul.needs>.need{padding:0 0 var(--s-3);border-bottom:0}
+.now-state>.state-line+.cards{margin-top:var(--s-5)}
+.now-state>.state-line+.warn{margin-top:var(--s-3)}
+.now-state>.cards:last-child{margin-bottom:0}
+/* The first scan runs and nothing else is on the page: the one way on is the button. */
+.now-state:not(:has(.button)) .state-line[data-warden-state=starting]>a{display:flex;align-items:center;width:fit-content;min-height:var(--h-button);margin-top:var(--s-4);padding:0 var(--s-4);border-radius:var(--r);background:var(--wd-action);color:var(--wd-on-action);font-weight:var(--w-semibold);text-decoration:none}
+.now-state:not(:has(.button)) .state-line[data-warden-state=starting]>a:hover{background:var(--wd-action-hover)}
+.now-now .all-findings{margin:0 0 var(--s-4)}
+.now-now>.now-state:first-child+.all-findings>.button{background:var(--wd-action);border-color:var(--wd-action);color:var(--wd-on-action)}
+.now-now>.now-state:first-child+.all-findings>.button:hover{background:var(--wd-action-hover);border-color:var(--wd-action-hover)}
+.gap-list{display:grid;gap:var(--s-2);margin:0;padding:0;list-style:none}
+main .gap-list{max-width:none}
+main .gap-list>li{position:relative;margin:0;max-width:88ch;line-height:var(--lh-row)}
+.gap-list:has(>[data-gap])>li{padding-left:var(--s-5)}
+.gap-list>li[data-gap]::before{position:absolute;left:0;content:var(--mark-look);color:var(--warn)}
+.gap-list>li[data-choice]{color:var(--fg-2)}
+.gap-list>li[data-gap]+li[data-choice]{margin-top:var(--s-2);padding-top:var(--s-3);border-top:var(--hairline) solid var(--line-1)}
+/* Health's head: the state, what is not checked, and four lines that each hold a mark, a name, what it does and a time. */
+.install-status{margin:0 0 var(--s-5)}
+:is(#not-checked,#is-warden-running){margin:0 0 var(--s-5)}
+.parts{display:grid;margin:0;padding:0;list-style:none}
+main .parts{max-width:none}
+main .parts>li{display:grid;grid-template-columns:var(--s-5) 8.5rem minmax(0,1fr) auto;align-items:baseline;gap:0;margin:0;padding:var(--s-2) 0;max-width:none;border-top:var(--hairline) solid var(--line-1);line-height:var(--lh-row)}
+.parts>li::before{content:var(--mark-ok);color:var(--good)}
+.parts>li[data-tone=warn]::before{content:var(--mark-look);color:var(--warn)}
+.parts>li[data-tone=bad]::before{content:var(--mark-failing);color:var(--warn)}
+.parts>li[data-tone=neutral]::before{content:var(--mark-look);color:var(--fg-3)}
+.parts b{font-weight:var(--w-semibold)}
+.parts a{white-space:nowrap}
+.parts .when{padding-left:var(--s-4);color:var(--fg-3);font-size:var(--t-13);font-variant-numeric:tabular-nums}
+.parts+p{margin:var(--s-3) 0 0}
+@media (max-width:640px){
+main .parts>li{grid-template-columns:var(--s-5) minmax(0,1fr)}
+.parts>li>span{grid-column:2}
+.parts>li>.when{padding-left:0}
+main .gap-list a{display:block;width:fit-content}
+}
+details.support{margin:0 0 var(--s-4)}
+details.support[open]>summary{margin-bottom:var(--s-3)}
 /* The attack band is a dark red card: its thick left rule and its eyebrow are the attack colours, and the words sit
    Paper on the attack ground at full contrast. Blinded is not an attack, so that band keeps the Surface ground and a
    caution rule. */
@@ -23,8 +67,6 @@ background:var(--attack-fill);color:var(--fg-1);border-left:6px solid var(--atta
 .now-ember a{text-decoration-color:currentColor}
 /* Waiting for the first scan: nothing is wrong, so no alarm ground and no caution rule. */
 .now-wait{background:var(--bg-1);color:var(--fg-1);border:var(--hairline) solid var(--line-3);border-radius:var(--r);padding:var(--s-5) var(--s-6);margin:0 0 var(--s-4)}
-.now-wait .band-top{margin:0 0 var(--s-2)}
-.now-wait .band-word{color:var(--fg-2)}
 .now-wait .band-lede{margin:0 0 var(--s-3);max-width:var(--w-prose);font-size:var(--t-15);line-height:var(--lh-row);color:var(--fg-2)}
 .now-wait .band-facts{margin:0 0 var(--s-4);max-width:var(--w-prose);font-size:var(--t-13);line-height:var(--lh-row);color:var(--fg-3)}
 .chat.chat-wait{margin:0 0 var(--s-4);padding:0;background:none;border:0}
@@ -37,7 +79,7 @@ background:var(--attack-fill);color:var(--fg-1);border-left:6px solid var(--atta
 .pagehead:has(.livehead-wait) .head-right>.livehead-wait{flex:0 0 auto}
 }
 .health-waiting,.rail-badge .health-waiting{color:var(--fg-3);border-color:var(--line-3)}
-.health-waiting::before{content:var(--mark-wait)}
+.health-waiting::before{content:var(--mark-look)}
 .now-ember .band+.band{margin-top:var(--s-5);padding-top:var(--s-5);border-top:var(--hairline) solid var(--line-3)}
 .now-ember .band-eyebrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-3);margin:0 0 var(--s-2);max-width:none;
 font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);color:var(--attack)}
@@ -59,9 +101,12 @@ h1.band-count{margin:0 0 var(--s-4)}
 .band-related li,.blind-lines li{margin:0 0 var(--s-1);font-size:var(--t-15);line-height:var(--lh-row);overflow-wrap:anywhere}
 .blind-lines{margin:0 0 var(--s-3)}
 .band-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-4) var(--s-5);margin:0 0 var(--s-4)}
-.now-ember .band-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:var(--s-5) 0 var(--s-4);padding-top:var(--s-4);border-top:var(--hairline) solid var(--line-1)}
+.now-ember .band-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin:var(--s-5) 0 var(--s-4);padding-top:var(--s-4);border-top:var(--hairline) solid var(--attack-line)}
 .band-grid dt{font:var(--w-semibold) var(--t-13)/var(--lh-tight) var(--sans);margin:0 0 var(--s-1);color:var(--fg-3)}
 .band-grid dd{margin:0;font-size:var(--t-15);line-height:var(--lh-row);overflow-wrap:anywhere}
+.band-grid dd>details:not([open]){margin:0}
+.band-grid dd>p{margin:var(--s-1) 0 0}
+@media (max-width:860px){.now-ember .band-grid .fold>summary{padding-block:var(--s-3);margin-block:calc(-1*var(--s-2))}}
 .now-ember .band-grid dt{color:var(--fg-3)}
 .band-grid .big{display:block;font:var(--w-semibold) var(--t-20)/1.2 var(--sans);font-variant-numeric:tabular-nums;margin:0 0 var(--s-1)}
 main .band ol.items{margin-top:var(--s-3)}
@@ -72,7 +117,8 @@ main ul.also li{margin:0 0 var(--s-1);font-size:var(--t-13)}
 .contain-lead{font-size:var(--t-15);color:var(--fg-1)}
 /* The rolling figures are a column of numbers: right-aligned, tabular, and clear of the line under the table. */
 #contain-rolling table{margin:0 0 var(--s-3)}
-#contain-rolling td,#contain-rolling thead th[scope=col]{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#contain-rolling td{font-variant-numeric:tabular-nums}
+@media (min-width:641px){#contain-rolling td,#contain-rolling thead th[scope=col]{text-align:right;white-space:nowrap}}
 main ul.reach li{margin:0 0 var(--s-1);font-size:var(--t-15);line-height:var(--lh-row)}
 /* Now's reach line is one sentence whose names are chips, so it flows as text rather than stacking its parts. */
 main .band-grid ul.reach li,main .reach-line ul.reach li{display:block}
@@ -83,11 +129,8 @@ main .band-grid ul.reach li,main .reach-line ul.reach li{display:block}
 /* Each case has one filled action. */
 .now-ember .button.sign{min-height:var(--h-action);padding:var(--s-1) var(--s-5);font-size:var(--t-15)}
 .now-ember .button.sign[data-coached]{outline:2px solid var(--wd-focus);outline-offset:3px}
-/* After a quiet spell with a plan ready, one line points at the action (client.ts); it moves only if motion is welcome. */
-.now-ember .coach{flex-basis:100%;margin:0;max-width:var(--w-prose);padding:var(--s-2) var(--s-3);border-left:3px solid var(--fg-1);background:var(--bg-2);font-size:var(--t-15);line-height:var(--lh-row);color:var(--fg-1)}
-.now-ember .coach[hidden]{display:none}
-@keyframes coachIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:no-preference){.now-ember .coach{animation:coachIn var(--t-dialog) var(--ease)}}
+/* What the action does, in one small line. After a quiet spell only the ring above is new, so nothing on the page moves. */
+.now-ember .coach{flex-basis:100%;margin:0;max-width:none;font-size:var(--t-13);line-height:var(--lh-row);color:var(--fg-2)}
 .button.ghost{background:transparent;border-color:currentColor;color:inherit}
 .button.ghost:hover{background:transparent;color:inherit;text-decoration:underline}
 .growing{font-weight:var(--w-semibold);color:var(--fg-1)}
@@ -99,18 +142,9 @@ main .band-grid ul.reach li,main .reach-line ul.reach li{display:block}
 .band-grid .segs:not(.steps){gap:var(--s-05);width:100%;max-width:240px;height:10px}
 .band-grid .segs:not(.steps) i{min-width:0;border:var(--hairline) solid var(--line-3);border-radius:var(--r);background:transparent}
 .band-grid .segs:not(.steps) i.on{background:var(--fg-1);border-color:var(--fg-1)}
-.now-ember .band-grid{background:var(--bg-inset);border:var(--hairline) solid var(--line-1);border-radius:var(--r);padding:var(--s-3)}
 .band-grid dd:has(>.segs-n){display:flex;flex-direction:column;align-items:flex-start}
-.band-grid .segs-n{display:block;order:-1;font:var(--w-semibold) var(--t-20)/1.2 var(--sans);font-variant-numeric:tabular-nums;color:var(--fg-1)}
-.now-sect.needs .items.shared-urgency{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3)}
-.now-sect.needs .shared-urgency>.item.need{min-width:0;grid-template-columns:minmax(0,1fr);gap:var(--s-2);padding:var(--s-3);background:var(--bg-inset);border:var(--hairline) solid var(--line-1);border-radius:var(--r)}
-.now-sect.needs .item.need .act{justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
-.now-sect.needs .shared-urgency>.item.need:has(>.act:only-child){padding:0}
-.now-sect.needs .shared-urgency>.item.need>.act:only-child{justify-self:stretch;min-height:var(--h-action);border:0;justify-content:space-between}
-.now-sect.needs .shared-urgency>.item.need>.act:only-child::after{content:"›";font-weight:var(--w-semibold);color:var(--fg-1)}
-.now-sect.needs .shared-urgency>.item.need:only-child{grid-column:1/-1}
-@media(min-width:761px){.now-sect.needs .shared-urgency>.item.need:only-child:has(>.what+.act){grid-template-columns:minmax(0,1fr) fit-content(35%);align-items:center}}
-@media(max-width:760px){.now-sect.needs .items.shared-urgency{grid-template-columns:minmax(0,1fr)}}
+.band-grid .segs-n{display:block;order:-1;margin-left:0;font:var(--w-semibold) var(--t-20)/1.2 var(--sans);font-variant-numeric:tabular-nums;color:var(--fg-1)}
+.todo .act{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media (max-width:1100px){.now-ember .band-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.now-ember .band-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.now-ember .band-grid>div:first-child{grid-column:1/-1}}
 @media(max-width:359px){.now-ember .band-grid{grid-template-columns:minmax(0,1fr)}.now-ember .band-grid>div:first-child{grid-column:auto}}
@@ -122,25 +156,12 @@ main .swarm li{display:flex;flex-direction:column;gap:var(--s-1);margin:0}
 .node{display:inline-block;width:12px;height:12px;border-radius:var(--r);border:var(--hairline) solid currentColor;background:transparent}
 .node.acting{background:var(--fg-1)}
 .quiet-link{font-size:var(--t-13)}
-.now-off{border:var(--hairline) solid var(--line-3);border-radius:var(--r);padding:var(--s-5) var(--s-6);margin:0 0 var(--s-6);background:var(--bg-1)}
-.now-off .off-head{font:var(--w-semibold) var(--t-20)/1.25 var(--sans);letter-spacing:var(--ls-22);color:var(--fg-1);margin:0 0 var(--s-2)}
-.now-quiet{font:var(--w-semibold) var(--t-20)/1.25 var(--sans);letter-spacing:var(--ls-22);color:var(--fg-1);margin:0 0 var(--s-2)}
-h1.now-quiet{font-size:var(--t-28)}
-.watching{margin:0 0 var(--s-4)}
-.watching.look{background:var(--bg-1);border:var(--hairline) solid var(--line-3);border-left:6px solid var(--wd-caution);border-radius:var(--r);padding:var(--s-5) var(--s-6)}
 .scope{margin:0 0 var(--s-2)}
-.watch-scope-cells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-3);margin:0 0 var(--s-3)}
-.watch-scope-cell{display:flex;flex-direction:column;gap:var(--s-1);padding:var(--s-3);background:var(--bg-inset);border:var(--hairline) solid var(--line-1);border-radius:var(--r);font-size:var(--t-13);line-height:var(--lh-row)}
-.watch-scope-cell .cap{font-weight:var(--w-semibold);color:var(--fg-1)}
-@media(max-width:640px){.watch-scope-cells{grid-template-columns:minmax(0,1fr)}}
 .agent-line{font-size:var(--t-15);max-width:var(--w-prose);line-height:var(--lh-prose);margin:var(--s-2) 0 0}
 /* What is not ready yet, under the card's action: small type, one line each, below a hairline. */
 .now-notes{margin:var(--s-4) 0 0;padding:var(--s-3) 0 0;border-top:var(--hairline) solid var(--line-1)}
 .now-notes .now-note,.now-notes .agent-line{font-size:var(--t-13);line-height:var(--lh-row);color:var(--fg-3);max-width:var(--w-prose);margin:0 0 var(--s-1)}
-.need[data-delivery] .what>p:first-child{color:var(--warn)}
-.watching .delivery-line{margin:var(--s-2) 0 var(--s-3)}
 .agent-line>a{font-weight:var(--w-semibold)}
-.now-off .off-line{margin:0 0 var(--s-2);max-width:var(--w-prose);line-height:var(--lh-prose);color:var(--fg-2)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-4);margin:0 0 var(--s-4)}
 .case-card{padding:var(--s-5);border:var(--hairline) solid var(--line-3);border-radius:var(--r);background:var(--bg-1)}
 .case-card.suspected{border-color:var(--fg-1)}
@@ -149,13 +170,9 @@ h1.now-quiet{font-size:var(--t-28)}
 .card-head a:hover{text-decoration:none}
 .reach-line{display:flex;gap:var(--s-3);align-items:baseline;margin:0 0 var(--s-3)}
 @media (max-width:640px){
-.now-ember .band-grid{margin:var(--s-2) 0 0;gap:var(--s-2);padding:var(--s-1) var(--s-2)}
+.now-ember .band-grid{margin:var(--s-3) 0 0;gap:var(--s-3);padding:var(--s-3) 0 0}
 .now-ember{padding:var(--s-3)}
-.watching.look{padding:var(--s-2) var(--s-3)}
 .now-ember .band-sev{margin-bottom:var(--s-2)}
-.now-sect.needs .shared-urgency>.item.need{padding:var(--s-1) var(--s-2);gap:var(--s-1)}
-@media(max-width:400px){.now-sect.needs .shared-urgency>.item.need{background:var(--bg-inset);border:var(--hairline) solid var(--line-1);padding:var(--s-1) var(--s-2)}}
-.now-sect.needs .items.shared-urgency{gap:var(--s-2)}
 }
 /* Under attack, everything that can wait sits under one divider. */
 /* Under attack Ask is its input line: no suggestions, no empty-state sentence. */

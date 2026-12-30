@@ -206,6 +206,67 @@ const shown = (value: string): string => displayName(displayNameOf(value));
 const arnText = (arn: string): string => (PLAIN_ARN.test(arn) ? `‹${arn}›` : shown(arn));
 const installText = (id: string): string => (/^[a-z2-7]{8}$/.test(id) ? id : shown(id));
 
+/** What the priced resources come to a month, and how many of them that leaves out. */
+function subtotalOf(items: readonly EarlierRetainedResource[]): string {
+  const unread = items.filter((item) => item.stateUnread).length;
+  const unpriced = items.filter((item) => !item.stateUnread && item.usd_month === null).length;
+  const cents = items.reduce((n, item) => n + (item.stateUnread ? 0 : Math.round((item.usd_month ?? 0) * 100)), 0);
+  const subtotal =
+    unpriced + unread === items.length
+      ? "no fixed monthly estimate available"
+      : cents === 0
+        ? "no fixed monthly charge plus usage"
+        : `about ${usd(cents / 100)} a month plus usage`;
+  const extra = unpriced === 0 ? "" : `; ${unpriced} without a fixed monthly estimate`;
+  return `${subtotal}${extra}${unread === 0 ? "" : `; left out ${unread} whose state could not be read`}`;
+}
+
+/** What the search read as standing, apart from what it found by tag and could not read. */
+export function earlierCounts(read: EarlierRetainedRead) {
+  return {
+    standing: read.items.filter((item) => !item.stateUnread),
+    unchecked: read.items.filter((item) => item.stateUnread),
+  };
+}
+
+/** The same on a crowded approval screen: how many and what they cost. The saved plan names each one. */
+export function earlierRetainedBrief(read: EarlierRetainedRead | undefined): string[] {
+  if (read === undefined || (read.items.length === 0 && read.unread === undefined)) return [];
+  const { standing, unchecked } = earlierCounts(read);
+  const found = [
+    ...(standing.length === 0
+      ? []
+      : [`${standing.length} still ${standing.length === 1 ? "stands" : "stand"}, ${subtotalOf(standing)}`]),
+    ...(unchecked.length === 0
+      ? []
+      : [
+          `${unchecked.length} could not be checked, so ${unchecked.length === 1 ? "its" : "their"} state and cost are not known`,
+        ]),
+  ];
+  return [
+    ...(found.length === 0
+      ? []
+      : [`Earlier installation resources: ${found.join("; ")}. Names, prices and locks are in the full plan.`]),
+    ...(read.unread === undefined
+      ? []
+      : ["The search for earlier installation resources did not finish (see the full plan)."]),
+  ];
+}
+
+/** The brief on a screen with no room to spare: the same counts and whether the search finished. */
+export function earlierRetainedCounts(read: EarlierRetainedRead | undefined): string[] {
+  if (read === undefined || (read.items.length === 0 && read.unread === undefined)) return [];
+  const { standing, unchecked } = earlierCounts(read);
+  const found = [
+    ...(standing.length === 0
+      ? []
+      : [`${standing.length} still ${standing.length === 1 ? "stands" : "stand"}, ${subtotalOf(standing)}`]),
+    ...(unchecked.length === 0 ? [] : [`${unchecked.length} could not be checked`]),
+    ...(read.unread === undefined ? [] : ["the search did not finish"]),
+  ];
+  return [`Earlier installs: ${found.join("; ")} (see the full plan).`];
+}
+
 /** The plan's lines for what earlier installs left: each resource with its price line, then the subtotal. */
 export function earlierRetainedLines(read: EarlierRetainedRead | undefined, width?: number): string[] {
   if (read === undefined || (read.items.length === 0 && read.unread === undefined)) return [];
@@ -218,32 +279,17 @@ export function earlierRetainedLines(read: EarlierRetainedRead | undefined, widt
       ? `Resources tagged ${keys.join(" or ")}, read with your own session`
       : "Install tag search, read with your own session",
   ];
-  let cents = 0;
-  let unpriced = 0;
-  let unreadStates = 0;
   for (const item of read.items) {
     const install = item.installId === undefined ? " (install unknown)" : ` (install ${installText(item.installId)})`;
     lines.push(...wrap(`  ${item.kind} ${arnText(item.arn)}${install} · ${item.priceLine}`));
     if (item.kind === "AWS::S3::Bucket") lines.push(...wrap(`    Object Lock: ${item.lock ?? "lock end unknown"}.`));
     if (item.kind === "AWS::KMS::Key")
       lines.push(...wrap("    No Object Lock deadline. Check ledger log use before scheduling key deletion."));
-    if (item.stateUnread) unreadStates += 1;
-    else if (item.usd_month === null) unpriced += 1;
-    else cents += Math.round(item.usd_month * 100);
   }
-  if (read.items.length > 0) {
-    const subtotal =
-      unpriced + unreadStates === read.items.length
-        ? "no fixed monthly estimate available"
-        : cents === 0
-          ? "no fixed monthly charge plus usage"
-          : `about ${usd(cents / 100)} a month plus usage`;
-    const extra = unpriced === 0 ? "" : `; ${unpriced} without a fixed monthly estimate`;
-    const omitted = unreadStates === 0 ? "" : `; left out ${unreadStates} whose state could not be read`;
+  if (read.items.length > 0)
     lines.push(
-      ...wrap(`  Tagged resource subtotal: ${subtotal}${extra}${omitted}. ${regionalPriceSource(read.region)}.`, "  "),
+      ...wrap(`  Tagged resource subtotal: ${subtotalOf(read.items)}. ${regionalPriceSource(read.region)}.`, "  "),
     );
-  }
   if (read.unread !== undefined) lines.push(...wrap(`  Not read: ${read.unread}.`, "  "));
   lines.push(...wrap(REINSTALL_RETENTION));
   return lines;

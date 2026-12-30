@@ -17,12 +17,14 @@ import { OBJECTS } from "../advisories/store.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../config/load.js";
 import { createObsLogger } from "../log.js";
-import type { Finding } from "../model/finding.js";
+import { Facts, type Finding } from "../model/finding.js";
 import { KnowledgeRecord } from "../model/knowledge.js";
 import type { RunLedgerRecord } from "../model/ledger.js";
 import { SnapshotManifest, stateKeys } from "../model/manifest.js";
 import type { AccountId } from "../model/primitives.js";
-import type { PlatformRaw } from "../vulns/inventory.js";
+import type { PackageRaw, PlatformRaw } from "../vulns/inventory.js";
+import { indexFeed, matchAll, type VulnMatch } from "../vulns/match/index.js";
+import { InventoryResource } from "../vulns/read.js";
 import {
   CONSOLE_ONLY_ESTATE_CONFIG_YAML,
   deterministicRandom,
@@ -37,11 +39,13 @@ import { buildStages } from "./stages.js";
 import {
   type AdvisorySources,
   advisoriesBucketOf,
+  expiredFacts,
   inventoryOf,
   KnowledgeState,
   runVulnChain,
   STATUS_OBJECT,
 } from "./vuln-chain.js";
+import { packageKeyOf } from "./vulns-view.js";
 
 // the vulnerability chain in the run. wantedIdentities -> loadKnowledge -> indexFeed -> matchAll over the platform rows
 // the collectors returned, the knowledge watermark in the manifest and the ledger, and ADVISORIES_STALE when the
@@ -77,6 +81,11 @@ const PG: PlatformRaw = {
 function sources(files: Map<string, Buffer>, root: AdvisorySources["root"] = trust.state): AdvisorySources {
   return { objects: memoryObjects(files), root, baseline: null };
 }
+
+const unreadableObjects: AdvisorySources["objects"] = {
+  bytes: () => Promise.reject(new Error("socket hang up")),
+  stream: () => Promise.reject(new Error("socket hang up")),
+};
 
 const chain = (o: Partial<Parameters<typeof runVulnChain>[0]>) =>
   runVulnChain({
@@ -361,6 +370,119 @@ describe("runVulnChain", () => {
     ]);
   });
 
+  it("recovers onto the feed after a gap longer than the bucket keeps a snapshot, and says the comparison was skipped", async () => {
+    const first = await chain({
+      sources: sources(bucket({ shards: { "osv-aws": [engineLine("CVE-2026-1001", "16.5")] } })),
+    });
+    const now = new Date(NOW.getTime() + 40 * 86_400_000);
+    const files = bucket({
+      serial: 4,
+      anchor: 92,
+      shards: { "osv-aws": [engineLine("CVE-2026-1002", "16.6")] },
+      issued: now.toISOString().replace(".000Z", "Z"),
+      delegation: 2,
+    });
+    const r = await chain({
+      sources: sources(files),
+      prior: KnowledgeState.parse(first.next),
+      sealed: first.record.watermark,
+      mode: "on_request",
+      now,
+    });
+    expect(r.record).toMatchObject({ source: "feed", fallback: null, matches: 1, held: 0 });
+    expect(r.matches.map((m) => m.advisory)).toEqual(["CVE-2026-1002"]);
+    expect(r.signals.map((s) => [s.code, s.facts])).toEqual([
+      [
+        "ADVISORIES_DIFF_HELD",
+        { held: 0, volume: false, exploited: 0, expired_snapshots: 1, expired_snapshot_serials: "3" },
+      ],
+    ]);
+    expect(KnowledgeState.parse(r.next).held).toMatchObject({ feedSeq: 92, snapshotSerial: 4 });
+  });
+
+  it("lists every expired snapshot in one signal, and counts those past a fact's length", () => {
+    expect(expiredFacts([])).toEqual({});
+    const notice = (...expired_snapshots: number[]) => ({
+      code: "ADVISORIES_DIFF_HELD" as const,
+      held: 0,
+      volume: false,
+      exploited: 0,
+      expired_snapshots,
+    });
+    const held = { code: "ADVISORIES_DIFF_HELD" as const, held: 2, volume: true, exploited: 0 };
+    expect(expiredFacts([held])).toEqual({});
+    expect(expiredFacts([notice(5, 12), held, notice(3, 5)])).toEqual({
+      expired_snapshots: 3,
+      expired_snapshot_serials: "3+5+12",
+    });
+    const many = Array.from({ length: 60 }, (_, i) => 1000 + i);
+    const facts = expiredFacts([notice(...many)]);
+    expect(facts.expired_snapshots).toBe(60);
+    expect(Facts.safeParse(facts).success).toBe(true);
+    // Whole serials only, the newest ones when not all fit.
+    const listed = String(facts.expired_snapshot_serials).split("+").map(Number);
+    expect(listed).toEqual(many.slice(-listed.length));
+    expect(listed.length).toBeGreaterThan(20);
+  });
+
+  it("raises a snapshot the head names and the bucket does not hold: only an absent head or delegation is no feed", async () => {
+    const full = () => bucket({ shards: { "osv-aws": [engineLine("CVE-2026-1001", "16.5")] } });
+    const without = async (name: string) => {
+      const files = full();
+      files.delete(name);
+      const r = await chain({ sources: sources(files) });
+      return [
+        r.record.none_reason,
+        r.signals.filter((s) => s.code === "ADVISORIES_REJECTED").map((s) => s.facts),
+      ] as const;
+    };
+    expect(await without(OBJECTS.head)).toEqual(["no_feed", []]);
+    expect(await without(OBJECTS.delegation)).toEqual(["no_feed", []]);
+    expect(await without(OBJECTS.manifest(3))).toEqual(["rejected", [{ kind: "manifest", check: "empty" }]]);
+    expect(await without(OBJECTS.shard(3, "osv-aws"))).toEqual(["rejected", [{ kind: "shard", check: "empty" }]]);
+  });
+
+  it("raises the split view the fetch function refused, once a run, for as long as its status names it", async () => {
+    const status = (rejected?: { kind: string; check: string }) => {
+      const files = bucket({ shards: { "osv-aws": [engineLine("CVE-2026-1001", "16.5")] } });
+      const body = {
+        v: 1,
+        mode: "live",
+        last_success: "2026-10-22T12:00:00.000Z",
+        failing_since: "2026-10-22T12:04:00.000Z",
+        failed: [],
+        last_error: "rejected",
+        ...(rejected === undefined ? {} : { rejected: { ...rejected, since: "2026-10-22T12:04:00.000Z" } }),
+      };
+      files.set(STATUS_OBJECT, Buffer.from(JSON.stringify(body)));
+      return files;
+    };
+    const split = {
+      code: "ADVISORIES_SPLIT_VIEW",
+      account: HUB,
+      subject: "advisories",
+      facts: { kind: "head", since: "2026-10-22T12:04:00.000Z" },
+    };
+    const r = await chain({ sources: sources(status({ kind: "head", check: "split_view" })) });
+    // The head accepted earlier stays in use.
+    expect(r.record).toMatchObject({ source: "feed", matches: 1 });
+    expect(r.signals).toEqual([split]);
+    // A feed the run cannot read does not hide it.
+    const files = status({ kind: "head", check: "split_view" });
+    const broken = { ...memoryObjects(files), stream: () => Promise.reject(new Error("socket hang up")) };
+    const unread = await chain({ sources: { objects: broken, root: trust.state, baseline: null } });
+    expect(unread.record.none_reason).toBe("unread");
+    expect(unread.signals).toContainEqual(split);
+    // Neither does a release root the run cannot verify.
+    const rootless = await chain({ sources: sources(files, null) });
+    expect(rootless.record.none_reason).toBe("no_root");
+    expect(rootless.signals).toEqual([split, expect.objectContaining({ code: "ADVISORIES_STALE" })]);
+    const unreadable = await chain({ sources: { objects: unreadableObjects, root: null, baseline: null } });
+    expect(unreadable.signals.map((s) => s.code)).toEqual(["ADVISORIES_STALE"]);
+    for (const other of [undefined, { kind: "head", check: "seq_jump" }])
+      expect((await chain({ sources: sources(status(other)) })).signals).toEqual([]);
+  });
+
   it("says why there is no knowledge when nothing could verify, or no source was wired", async () => {
     const files = bucket({ shards: { "osv-aws": [engineLine("CVE-2026-1001", "16.5")] } });
     expect((await chain({ sources: sources(files, null) })).record).toMatchObject({
@@ -370,12 +492,21 @@ describe("runVulnChain", () => {
     expect((await chain({ sources: null })).record).toMatchObject({ source: "none", none_reason: "no_source" });
   });
 
+  it("matches nothing while a higher floor may be on record unread, and keeps the last state", async () => {
+    const files = bucket({ shards: { "osv-aws": [engineLine("CVE-2026-1001", "16.5")] } });
+    const prior = KnowledgeState.parse((await chain({ sources: sources(files) })).next);
+    for (const from of [sources(files), sources(files, null), null]) {
+      const r = await chain({ sources: from, prior, sealed: { feed_seq: 40 }, floor_unread: true });
+      expect(r.record).toMatchObject({ source: "none", none_reason: "unread", matches: 0 });
+      expect(r.matches).toEqual([]);
+      expect(r.next).toEqual(prior);
+    }
+    expect((await chain({ sources: sources(files), sealed: { feed_seq: 40 } })).matches).toHaveLength(1);
+  });
+
   it("records a bucket that throws as unread and keeps the last state", async () => {
     const broken: AdvisorySources = {
-      objects: {
-        bytes: () => Promise.reject(new Error("socket hang up")),
-        stream: () => Promise.reject(new Error("socket hang up")),
-      },
+      objects: unreadableObjects,
       root: trust.state,
       baseline: null,
     };
@@ -403,6 +534,106 @@ describe("inventoryOf", () => {
       [PG.resource, 1],
     ]);
     expect(a[0]?.receipt).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("carries where a language package is installed, so the distro's own copy is unconfirmed and no other is", () => {
+    const row = (
+      resource: string,
+      ecosystem: "pypi" | "golang",
+      name: string,
+      version: string,
+      path?: string,
+    ): PackageRaw => ({
+      key: `${resource}|${name}`,
+      resource,
+      purl: { ecosystem, name, version },
+      ...(path === undefined ? {} : { path }),
+      source: "inspector",
+      captured_at: "2026-10-22T00:00:00Z" as PackageRaw["captured_at"],
+      reported_by: "scanner",
+    });
+    const inventory = inventoryOf(
+      [],
+      [
+        row("distro-copy", "pypi", "urllib3", "1.26.5", "/usr/lib/python3/dist-packages/urllib3"),
+        // The collector gives no path where the version is also in a virtualenv, and none for a Go program.
+        row("both-copies", "pypi", "urllib3", "1.26.5"),
+        row("go-program", "golang", "golang.org/x/net", "0.1.0"),
+      ],
+    );
+    const fixes = (purl: string, id: string, fixed: string) => ({
+      identity: identityOf({ purl }),
+      advisory: advisory({
+        id,
+        affects: [{ target: { purl }, ranges: [{ introduced: "0", fixed }], fixed_sources: [] }],
+      }),
+      cite: { file_sha256: "a".repeat(64), index: 0 },
+    });
+    const matches = matchAll(
+      inventory,
+      indexFeed([
+        fixes("pkg:pypi/urllib3", "CVE-2023-43804", "1.26.17"),
+        fixes("pkg:golang/golang.org/x/net", "CVE-2023-39325", "0.17.0"),
+      ]),
+    );
+    expect(Object.fromEntries(matches.map((m) => [m.resource, [m.confidence, m.basis]]))).toEqual({
+      "distro-copy": ["unconfirmed", "distro_path_upstream_only"],
+      "both-copies": ["confirmed", "ecosystem_advisory"],
+      "go-program": ["confirmed", "ecosystem_advisory"],
+    });
+  });
+
+  it("keeps a match on the row it came from: a binary's by its source, and a version not in canonical form", () => {
+    const row = (ecosystem: "deb" | "rpm", distro: string, name: string, version: string): PackageRaw => ({
+      key: `i-1|${name}`,
+      resource: "i-1",
+      purl: { ecosystem, distro, name, version },
+      source: "ssm",
+      captured_at: "2026-10-22T00:00:00Z" as PackageRaw["captured_at"],
+      reported_by: "instance",
+    });
+    const packages = [
+      row("deb", "ubuntu-22.04", "libssl3", "3.0.2-0ubuntu1.10"),
+      row("rpm", "rhel-9.3", "openssh", "0:8.7p1-34.el9_3.3"),
+    ];
+    const fixes = (purl: string, id: string, fixed: string) => ({
+      identity: identityOf({ purl }),
+      advisory: advisory({
+        id,
+        affects: [{ target: { purl }, ranges: [{ introduced: "0", fixed }], fixed_sources: [] }],
+      }),
+      cite: { file_sha256: "a".repeat(64), index: 0 },
+    });
+    const matches = matchAll(
+      inventoryOf([], packages),
+      indexFeed([
+        fixes("pkg:deb/ubuntu/openssl?distro=ubuntu-22.04", "CVE-2026-1001", "3.0.2-0ubuntu1.20"),
+        fixes("pkg:rpm/redhat/openssh?distro=rhel-9", "CVE-2026-1002", "8.7p1-38.el9_4.1"),
+      ]),
+    );
+    expect(matches.map((m) => [m.advisory, m.installed, packageKeyOf(m, packages)])).toEqual([
+      ["CVE-2026-1001", "3.0.2-0ubuntu1.10", "i-1|libssl3"],
+      ["CVE-2026-1002", "8.7p1-34.el9_3.3", "i-1|openssh"],
+    ]);
+    // The run's list grows while its sources are read.
+    const growing = packages.slice(0, 1);
+    expect(packageKeyOf(matches[1] as VulnMatch, growing)).toBeUndefined();
+    growing.push(packages[1] as PackageRaw);
+    expect(packageKeyOf(matches[1] as VulnMatch, growing)).toBe("i-1|openssh");
+  });
+
+  it("writes an inventory the last release reads: a path is a field it already has", () => {
+    const pkg: PackageRaw = {
+      key: "k",
+      resource: "i-1",
+      purl: { ecosystem: "pypi", name: "urllib3", version: "1.26.5" },
+      path: "/usr/lib/python3/dist-packages/urllib3",
+      source: "inspector",
+      captured_at: "2026-10-22T00:00:00Z" as PackageRaw["captured_at"],
+      reported_by: "scanner",
+    };
+    const written = JSON.parse(JSON.stringify(inventoryOf([], [pkg]))) as unknown[];
+    expect(InventoryResource.parse(written[0]).packages[0]).toMatchObject({ path: pkg.path });
   });
 
   it("names the advisories bucket beside the state bucket, and nothing for another name", () => {

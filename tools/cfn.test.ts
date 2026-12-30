@@ -1114,6 +1114,9 @@ describe("the hub-bound forwarder reaches the hub bus from every account and reg
         MemberAccounts: listed,
         // The org template's conditions read every parameter they name, the flow-log bucket's too.
         FlowLogBucket: "",
+        MemberRegions: ["none"],
+        ExistingResourcePolicy: "no",
+        HubGuards: "attached",
       };
       const conditions = evaluateConditions(org, { refs, getAtts: {} });
       const g = normalise({ g: set.StackInstancesGroup as CfnValue }, { refs, getAtts: {}, conditions }) as CfnObject;
@@ -1136,15 +1139,23 @@ describe("the hub-bound forwarder reaches the hub bus from every account and reg
     // The group itself, as the template writes it when the filter is not NONE.
     const branches = (set.StackInstancesGroup as { "Fn::If": CfnValue[] })["Fn::If"];
     const group = (branches[2] as CfnObject[])[0] as CfnObject;
-    const map = (one: boolean) => ({
-      refs: { HubRegion: HOME, GlobalRegion: one ? HOME : GLOBAL },
+    const map = (one: boolean, others = ["none"]) => ({
+      refs: { HubRegion: HOME, GlobalRegion: one ? HOME : GLOBAL, MemberRegions: others },
       getAtts: {},
-      conditions: { OneRegion: one },
+      conditions: { OneRegion: one, MemberRegionsNone: others[0] === "none" },
     });
     expect(normalise(group.Regions as CfnObject, map(false))).toEqual([GLOBAL, HOME]);
     expect(normalise(group.Regions as CfnObject, map(true))).toEqual([HOME]);
     const prefs = set.OperationPreferences as CfnObject;
     expect(prefs.RegionConcurrencyType).toBe("SEQUENTIAL");
     expect(normalise(prefs.RegionOrder as CfnObject, map(false))).toEqual([GLOBAL, HOME]);
+    // The other watched regions follow, so the role exists before any rule names it there too.
+    for (const at of [group.Regions, prefs.RegionOrder])
+      expect(normalise(at as CfnObject, map(false, ["ap-southeast-2", "sa-east-1"]))).toEqual([
+        GLOBAL,
+        HOME,
+        "ap-southeast-2",
+        "sa-east-1",
+      ]);
   });
 });

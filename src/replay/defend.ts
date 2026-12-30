@@ -58,7 +58,6 @@ const IAM_REGION = "us-east-1";
 const ACT_ROLE = `arn:aws:iam::${DEFEND_ACCOUNT}:role/Wardensec-Defend-Act`;
 const OTHER_ROLE = `arn:aws:iam::${DEFEND_ACCOUNT}:role/ci-runner`;
 const DENY_ALL = `arn:aws:iam::${DEFEND_ACCOUNT}:policy/wardensec/Wardensec-Defend-DenyAll`;
-const ORIGIN = "https://console.wd.example.test";
 /** The keepers' ids, in the kernel's alphabet (mail names its signers). */
 export const KEEPERS = Object.freeze(["k_01J9ZK4A1B2C3D4E5F6G7H8J9K", "k_01J9ZK4A1B2C3D4E5F6G7H8J9M"] as const);
 const MIN = 60_000;
@@ -362,11 +361,11 @@ export async function replayDefend(s: DefendScenario): Promise<DefendReplayResul
       out.push("pending_quorum");
       if (!mailedSign) {
         mailedSign = true;
-        await send(pagerMail({ kind: "pending_quorum", body_c14n: c14n, signers }, { console_origin: ORIGIN }));
+        await send(pagerMail({ kind: "pending_quorum", body_c14n: c14n, signers }, {}));
       }
       if (!mailedConfirm) {
         const sent = await sendConfirm(
-          { key: CONFIRM_KEY, topic, console_origin: ORIGIN },
+          { key: CONFIRM_KEY, topic },
           { body_c14n: c14n, signers, valid_until: String(body.not_after), signed_ms: filed, sent_ms: t },
         );
         mailedConfirm = sent.outcome === "sent";
@@ -377,7 +376,7 @@ export async function replayDefend(s: DefendScenario): Promise<DefendReplayResul
       out.push("held");
       if (held === null) {
         const a = await announceHold(
-          { store, topic, mail: { console_origin: ORIGIN } },
+          { store, topic, mail: {} },
           { body_c14n: c14n, act_hash: hash, signers: j.signers, until_ms: j.until_ms, hold_s: j.hold_s ?? 0, now },
         );
         if (a.state === "announced") held = a.record;
@@ -413,17 +412,12 @@ export async function replayDefend(s: DefendScenario): Promise<DefendReplayResul
     if (!acc.ok) throw new Error("accepted entry");
     accepted = acc.entry;
     decided = true;
-    await send(
-      pagerMail(
-        { kind: "accepted", body_c14n: c14n, signers, box_end: String(acc.entry.expires_at) },
-        { console_origin: ORIGIN },
-      ),
-    );
+    await send(pagerMail({ kind: "accepted", body_c14n: c14n, signers, box_end: String(acc.entry.expires_at) }, {}));
     await executeAccepted({ ledger: L, hands, now: clock.now, mayStartEffect: () => true }, acc.entry);
     attachedLive = [...role.attached];
     for (const e of entries().filter((row) => row.kind === "read_back_ok" && row.act_hash === hash)) {
       const input = await mailInputFor(e as DefendEntry, entries() as DefendEntry[], { act: async () => null });
-      if (input) await send(pagerMail(input, { console_origin: ORIGIN }));
+      if (input) await send(pagerMail(input, {}));
     }
   }
 
@@ -443,8 +437,7 @@ export async function replayDefend(s: DefendScenario): Promise<DefendReplayResul
       },
       entries() as never,
     );
-    if (rep.reverted > 0)
-      await send(pagerMail({ kind: "reverted", body_c14n: c14n, signers }, { console_origin: ORIGIN }));
+    if (rep.reverted > 0) await send(pagerMail({ kind: "reverted", body_c14n: c14n, signers }, {}));
   }
 
   // ---- the attacker's moves on the cloud

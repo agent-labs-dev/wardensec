@@ -11,6 +11,7 @@ import { DELEGATION_TTL_SECONDS } from "../install/dns-records.js";
 import { hostedZone } from "../launch/address.js";
 import { normaliseName } from "../launch/dns.js";
 import { formatSetupRefusal, raiseSetupRefusal } from "./refusal.js";
+import { laterAnswer } from "./zone-answer.js";
 
 export const VPC_QUOTA_SERVICE_CODE = "vpc";
 export const VPC_QUOTA_CODE = "L-F678F1CE";
@@ -441,6 +442,7 @@ export type DnsAnswersMutationResult =
 
 const normText = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
 
+/** Which DNS answers differ. Both sides are normalized already, so a zone's trailing dot is a difference here. */
 export function changedDnsAnswerKeys(
   current: DnsAnswerValues | null | undefined,
   proposed: DnsAnswerValues,
@@ -449,7 +451,7 @@ export function changedDnsAnswerKeys(
   const changed: DnsAnswerKey[] = [];
   const curZone = normText(current.zone ?? current.domain);
   const nextZone = normText(proposed.zone ?? proposed.domain);
-  if (curZone !== undefined && nextZone !== undefined && normaliseName(curZone) !== normaliseName(nextZone)) {
+  if (curZone !== undefined && nextZone !== undefined && curZone.toLowerCase() !== nextZone.toLowerCase()) {
     changed.push(proposed.zone !== undefined ? "zone" : "domain");
   }
   const curWhere = normText(current.whereDnsLives ?? current.dnsLocation);
@@ -474,8 +476,9 @@ export function extractProposedDnsAnswers(
     if (answers[key] !== undefined) out[key] = answers[key];
   }
   for (const { key, value } of sets) {
-    if ((DNS_ANSWER_KEYS as readonly string[]).includes(key)) out[key] = value;
+    if ((DNS_ANSWER_KEYS as readonly string[]).includes(key)) out[key] = laterAnswer(key, out[key], value);
   }
+  if (typeof out.zone === "string") out.zone = normaliseName(out.zone);
   return out;
 }
 

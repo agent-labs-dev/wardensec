@@ -74,6 +74,7 @@ export async function actLedger(
   let keys = 0;
   const hands: Hands = {
     ...hand,
+    host: async (h, item) => (await hand.host?.(h, item, entries() as never)) ?? null,
     session: (_h, _c, mode) => {
       keys++;
       return Promise.resolve({ ...o.session, mode, access_key_id: `ASIA${String(keys).padStart(16, "0")}` });

@@ -210,7 +210,7 @@
       {
         "eid": "e/raymbta4mznp",
         "ahash": "3de6f29a1776a432c6fabb125be61df2915466e116767d06161c6a2e5888df28",
-        "vhash": "08d380f6a91ef95921c0f83ccde4bfc54d091973dffb0739eb4d551de9a1f4e7",
+        "vhash": "a131440a91b1faefc2444c09406bfc61b643359603b6791fab7b0f731bdd5930",
         "kind": "iam.user",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -248,7 +248,9 @@
           }
         },
         "volatile": {
-          "PasswordLastUsed": "2026-09-07T00:00:00Z"
+          "AtRootPath": true,
+          "PasswordLastUsed": "2026-09-07T00:00:00Z",
+          "PolicyEntriesRead": true
         },
         "untrusted": {
           "material.UserName": "STR#149",

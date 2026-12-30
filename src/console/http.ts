@@ -20,7 +20,12 @@ export function loginOriginOf(cfg: ConsoleConfig): string | null {
 }
 
 export function consoleHeaderOptions(cfg: ConsoleConfig): HeaderOptions {
-  return { referrerPolicy: "same-origin", loginOrigin: loginOriginOf(cfg) };
+  const signOut = signOutLocation(cfg);
+  return {
+    referrerPolicy: "same-origin",
+    loginOrigin: loginOriginOf(cfg),
+    signOutOrigin: signOut === null ? null : new URL(signOut).origin,
+  };
 }
 
 export function html(status: number, body: string): ConsoleResponse {

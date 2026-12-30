@@ -15,8 +15,8 @@ const NAMES_A_PERSON = /names who|person named|beside who|identity's owner|ask t
 
 describe("the words on a row told by its direction", () => {
   it("covers every switched-on and not-read-in-full title of both rules", () => {
-    expect(ON).toHaveLength(5);
-    expect(OPEN).toHaveLength(6);
+    expect(ON).toHaveLength(6);
+    expect(OPEN).toHaveLength(7);
     for (const key of [...ON, ...OPEN]) expect({ key, has: CHECK_COPY[key] !== undefined }).toEqual({ key, has: true });
   });
 

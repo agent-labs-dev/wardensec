@@ -36,8 +36,9 @@ import { connOf } from "./conn.js";
 import type { HandleTable, KeyedHasher } from "./handles.js";
 import { identityCenterKey } from "./identity-center.js";
 import { intentIdFacts } from "./intent-id.js";
-import { type IpClassifier, inheritOrigins, isPrivateAddress, netPrefix, parseIp } from "./ipclass.js";
+import { type IpClassifier, inheritOrigins, isPrivateAddress, netPrefix, networkBehind, parseIp } from "./ipclass.js";
 import { lineageFactsOf, principalNames, serviceOnlyRoleTrust } from "./lineage.js";
+import { endpointFacts, secretNameFacts } from "./named-secrets.js";
 import { nameFormOf } from "./nameform.js";
 import { EKS_ISSUER } from "./oidc.js";
 import { parsePolicyJson, policyDocumentKey } from "./policy-json.js";
@@ -69,6 +70,8 @@ export interface EventContext {
 export interface EventObservation {
   readonly address: string;
   readonly endpoint: boolean;
+  /** The endpoint is not the estate's own, so the address is one its owner picked. */
+  readonly foreign: boolean;
   readonly invokerPresent: boolean;
   readonly actor: string | undefined;
   readonly issuer: string | undefined;
@@ -1256,7 +1259,13 @@ export function normaliseCloudTrailRecord(raw: unknown, ctx: EventContext): Even
   const accessKeyId = str(identity.accessKeyId);
   const sourceIp = str(raw.sourceIPAddress) ?? "";
   const eventType = typeof raw.eventType === "string" && EVENT_TYPE.test(raw.eventType) ? raw.eventType : undefined;
-  const net = netPrefix(sourceIp);
+  const endpointId = str(raw.vpcEndpointId);
+  const endpointOwner = str(raw.vpcEndpointAccountId);
+  const prefix = netPrefix(sourceIp);
+  const net =
+    prefix !== null && endpointId && !ctx.ipClass.watchesOwner(endpointOwner)
+      ? networkBehind(endpointId, prefix)
+      : prefix;
   const parsedIp = parseIp(sourceIp.trim());
   const addr =
     parsedIp === null ? undefined : parsedIp.v === 6 ? "v6" : isPrivateAddress(sourceIp) ? "private" : undefined;
@@ -1301,6 +1310,8 @@ export function normaliseCloudTrailRecord(raw: unknown, ctx: EventContext): Even
   const request = {
     ...normaliseRequest(raw, ctx, dropped),
     ...intentIdFacts(raw),
+    ...secretNameFacts(raw, ctx.keyed),
+    ...endpointFacts(raw, ctx.ipClass),
     ...secretSyncEvidence(raw, identity, issuer, account, ctx),
     ...deployWindowFacts(raw, ctx, account, type, identity, issuer),
     ...installAccessEntry(raw, account, ctx),
@@ -1429,13 +1440,7 @@ export function normaliseCloudTrailRecord(raw: unknown, ctx: EventContext): Even
       ...(isInstallDeploy(str(identity.arn), invokedBy, type, ctx.installDeploy) ? { wd_own: true as const } : {}),
     },
     src: {
-      ip_class: ctx.ipClass.classify(
-        sourceIp,
-        invokedBy,
-        str(raw.vpcEndpointId),
-        str(raw.vpcEndpointAccountId),
-        ctx.observe === undefined,
-      ),
+      ip_class: ctx.ipClass.classify(sourceIp, invokedBy, endpointId, endpointOwner, ctx.observe === undefined),
       ip_h: ctx.keyed(sourceIp),
       ...(net === null ? {} : { net_h: ctx.keyed(net) }),
       ...(addr === undefined ? {} : { addr }),
@@ -1463,6 +1468,7 @@ export function normaliseCloudTrailRecord(raw: unknown, ctx: EventContext): Even
     ctx.observe(tid, {
       address: bounded(sourceIp) ?? "",
       endpoint: raw.vpcEndpointId !== undefined && raw.vpcEndpointId !== null,
+      foreign: ctx.ipClass.foreignEndpoint(endpointId, endpointOwner),
       invokerPresent: Object.hasOwn(identity, "invokedBy"),
       actor: bounded(str(identity.arn)),
       issuer: issuerType === "Role" ? bounded(issuerArn) : undefined,

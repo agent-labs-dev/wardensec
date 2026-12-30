@@ -48,6 +48,7 @@ import {
   type SerialHead,
   SWEEP_PAGE_RECEIPT,
 } from "../install/window-journal.js";
+import { noSendProofApplies, type StackOutcome, savedStackSend, stackSendSettled } from "../install/window-no-send.js";
 import { readWindowStatus, serialWindowForDiagnostic, settleReceiptClear } from "./window-status.js";
 import { TERMINAL_STACK_STATUS, verifySerialTerminal } from "./window-terminal.js";
 
@@ -190,6 +191,7 @@ export async function recoverInstallerWindow(
     const pinned = journal.expectedSerial ? { ...active, read: () => active.current(head) } : active;
     await recoverSerialWindow(port, pinned, {
       execution,
+      attachFuse: true,
       verify: estate.verify,
       async terminal(seen, tags, proven) {
         if (close) {
@@ -219,8 +221,7 @@ export async function recoverInstallerWindow(
           const after = close.journal.clock(await close.journal.current(seen));
           if (visible > after.lower) throw new WindowSettling(visible + 1000);
         }
-        for (const claim of seen.state.claims) {
-          if (claim.state === "granted" || claim.state === "reconciled") continue;
+        const verifyOperation = async (claim: (typeof seen.state.claims)[number]) => {
           const markers = Object.keys(tags).filter((key) => key.startsWith("wardensec:window:stack:"));
           const refs = markers
             .map((key) => markerRef(key, tags[key] ?? ""))
@@ -308,7 +309,28 @@ export async function recoverInstallerWindow(
             history ?? [ref.token],
             journal.deletedStackHistory,
           );
-          proven?.(claim.id);
+        };
+        for (const claim of seen.state.claims) {
+          if (claim.state === "granted" || claim.state === "reconciled") continue;
+          let outcome: StackOutcome | null = "a completed operation";
+          try {
+            await verifyOperation(claim);
+          } catch (error) {
+            // No operation ended under this claim. It is settled only if its own saved request never started one.
+            if (
+              !(error instanceof WindowDiagnostic) ||
+              claim.state !== "submitting" ||
+              !close ||
+              !knownTags ||
+              !port.stackSends
+            )
+              throw error;
+            const sent = savedStackSend(await close.blobs.get(claim.request), claim);
+            if (!sent || !noSendProofApplies(sent, knownTags, tags)) throw error;
+            outcome = await stackSendSettled(port.stackSends, (ref) => port.stackStatus(ref), sent);
+            if (outcome === null) throw error;
+          }
+          proven?.(claim.id, outcome);
         }
       },
       receipt(seen, first, second) {

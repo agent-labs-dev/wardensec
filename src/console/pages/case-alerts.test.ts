@@ -16,6 +16,7 @@ function status(notices: CaseNoticeView[]): CaseNoticeStatus {
     waitingForCommit: 0,
     failed: 0,
     accepted: 0,
+    fixedAccepted: 0,
     withheld: 0,
     unreadProof: 0,
     compatibilityHeld: 0,
@@ -65,10 +66,10 @@ describe("a case's own alerts", () => {
     );
     const text = screenText(html);
     expect(text).toContain(
-      "Under attack · Email via the Notice topic · Not sent yet: 1 of 8 tries failed, next try after",
+      "Under attack · Email via the Notice topic · Not sent yet: 1 of 8 tries failed, next try at the first scan after",
     );
     expect(text).toContain("Blinded · Email via the Notice topic · Failed: no acceptance recorded after 8 tries");
-    expect(text).toContain("Under attack · Slack C-0000000c · Accepted by Slack");
+    expect(text).toContain("Under attack · Channel C-0000000c · Accepted by the channel");
     expect(text).toContain(`recorded ${at}`);
     expect(text).toContain("ask the recipient to check their inbox");
     expect(text).not.toMatch(/\bsent\b(?! yet)/i);

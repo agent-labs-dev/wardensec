@@ -2,6 +2,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sevRank } from "../../src/model/index.js";
+import type { VariantFinding } from "../../src/selfplay/play.js";
 import { play, type RatchetEntry, readScore, renderScore, type Score } from "../../src/selfplay/score.js";
 
 export const SCORE_PATH = "tools/selfplay-score.json";
@@ -29,6 +31,18 @@ export function drops(parent: Score, current: Score): Drop[] {
     const now = current.variants[v];
     if (now === undefined) out.push({ technique: owner(v), what: `variant ${v} removed` });
     else for (const h of hits) if (!now.includes(h)) out.push({ technique: owner(v), what: `${v} no longer: ${h}` });
+  }
+  // A check that still fires at a lower severity than it did: the best it reaches on the variant is what counts.
+  const best = (findings: readonly VariantFinding[], check: string): number =>
+    Math.max(-1, ...findings.filter((f) => f.check === check).map((f) => sevRank(f.severity)));
+  for (const [v, findings] of Object.entries(parent.variant_findings ?? {})) {
+    const now = current.variant_findings?.[v];
+    for (const check of new Set(findings.map((f) => f.check))) {
+      const held = best(now ?? [], check);
+      // One that is gone altogether is named above.
+      if (now === undefined || (held >= 0 && held < best(findings, check)))
+        out.push({ technique: owner(v), what: `${v} severity fell: ${check}` });
+    }
   }
   for (const [b, fps] of Object.entries(parent.benign)) {
     const now = current.benign[b];

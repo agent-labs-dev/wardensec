@@ -7,8 +7,9 @@
 // - **Before reverting**, live state is compared with the post-state the act produced (each forward step's effect,
 //   read in `observe` mode), and CloudTrail is searched for writes on the target since the act by any principal whose
 //   session issuer is not a Defend role (`foreignWrites`):
-//   - unchanged (no foreign write): every inverse, newest step first, write-ahead under `revert` credentials, then
-//     `reverted`. An inverse whose effect is already gone is the hands' `already`.
+//   - unchanged (no foreign write): every inverse, newest step first but an instance's return to service (reconcile.ts
+//     `serviceLast`), write-ahead under `revert` credentials, then `reverted`. An inverse whose effect is already gone
+//     is the hands' `already`.
 //   - no effect of ours remains, or the target is gone: `moot`.
 //   - someone changed it, and every inverse still needed undoes only Warden's own part (an `owned` op: detach
 //     DenyAll, our tag, label or annotation, our boundary, our groups): those inverses, then `reverted`.
@@ -17,12 +18,24 @@
 //     anyway" as a fresh critical act. A held item is bounded like any other: still held 60 minutes after expiry, it is
 //     stuck (below), so an effect left past its box always ends in an alarm.
 // - **A revert once started is finished**: its open inverses are re-issued and the rest run, without deciding again.
+// - **A changed restore.** If a host loses the network or metadata we restored, keep it in
+//   Standby and record a stuck undo immediately. A person must check the host and sign a retry.
 // - **Stuck.** An item not reverted (or decided moot) within 60 minutes of its expiry, for any reason (a failing
 //   inverse, an unreadable target, a throttled trail, a renewal that never lands), gets `revert_failed` once and
 //   `DEFEND_REVERT_STUCK` (critical), with the exact remaining inverse for the act page and the e-mail. It is not
-//   retried after that: the remaining inverse is a person's to run (`defend undo --print`).
+//   retried after that unless a person signs an undo, which runs with its own 60 minutes: until then the remaining
+//   inverse is a person's to run (`defend undo --print`). An inverse never tried is tried once first, however late: a
+//   box that ended while nothing could run is undone by the first sweep that can, not given up.
+// - **Late.** Past the 60 minutes, an undo that could not start (no time left in the sweep, or no session), or one never
+//   tried whose checks could not be read, is not given up: `revert_held` with a late outcome pages once
+//   (DEFEND_REVERT_STUCK). The checks get UNREAD_RETRY_MS from the first sweep that could work; then the item is stuck
+//   like any other. What an inverse's run came to decides which, never what the sweep could have done.
+// - **One dispatcher.** An inverse is sent at most once per propagation window, whichever path comes to it. Past the box
+//   only this engine sends one; before it, reconciliation and a deviation's revert honour each other's intent.
+// - **A gone host.** Its item closes only once every interface it had reads as gone or released. Until then it stays
+//   live, pages once as late, and is stuck in the end.
 // - **At once.** `revertNow` reverts every live item of an act regardless of its box (a CloudTrail deviation, S29):
-//   every inverse, then `reverted`.
+//   every inverse, then `reverted`. An item given up on is left alone unless a person signed the undo.
 // - **Never re-shares by itself**. An inverse marked `signed_only` (re-sharing a
 //   snapshot or an image with outside accounts) runs only from a keeper's signed early revert (`revertNow` with
 //   `signed: true`, the judge's critical early-revert class). At the box's end, and on any revert Defend starts itself,
@@ -35,23 +48,31 @@ import type { Json } from "../authority/kernel/strictjson.js";
 import { ENDING_MIN_MS, endingLeadMs } from "../defend/ending.js";
 import { type DefendFinding, STEP_OPS, type StepOp } from "./actions/table.js";
 import { RESHARE_TASK } from "./actions/unshare.js";
+import { RETAINED } from "./hands/common.js";
 import type { DefendEntry } from "./ledger.js";
 import {
+  boxEnd,
   type CallDraft,
   IDENTITY_REFUSALS,
   type ItemView,
   itemViews,
+  lateUndo,
   type ReconcileContext,
   recordKeeperTasks,
+  recordLate,
   runStep,
+  type StepResult,
+  serviceLast,
   signedOnly,
-  standaloneEnd,
+  windowOf,
 } from "./reconcile.js";
 
 type Obj = { readonly [key: string]: Json };
 
 /** A revert not finished this long after expiry is `revert_failed`. */
 export const STUCK_AFTER_MS = 60 * 60_000;
+/** How long an overdue undo never tried may wait for checks that did not read, from the first sweep that could work. */
+export const UNREAD_RETRY_MS = 10 * 60_000;
 
 export type RevertFinding = Extract<DefendFinding, "DEFEND_REVERT_HELD" | "DEFEND_REVERT_STUCK">;
 
@@ -116,7 +137,7 @@ function withoutPrior(c: Obj): Obj {
 const forwardCalls = (v: ItemView): Obj[] =>
   v.forward.map((d) => v.fwd.get(d.step)?.first).filter((c): c is Obj => c !== undefined);
 
-/** The inverse drafts still to run, newest step first but a fence's tag (an inverse already applied, or none, is skipped). */
+/** The inverse drafts still to run, in the order they run (an inverse already applied, or none, is skipped). */
 function remaining(ctx: RevertContext, v: ItemView): { step: number; draft: CallDraft }[] {
   const out: { step: number; draft: CallDraft }[] = [];
   for (const f of [...forwardCalls(v)].reverse()) {
@@ -125,47 +146,56 @@ function remaining(ctx: RevertContext, v: ItemView): { step: number; draft: Call
     const draft = ctx.hands.inverse(v.act_hash, f);
     if (draft !== null) out.push({ step, draft });
   }
-  return out;
+  return serviceLast(out);
 }
 
-/** Runs the given inverses write-ahead, then ends the item with `reverted`. False when it must continue later. */
+/**
+ * Runs the given inverses write-ahead, then ends the item with `reverted` (`done`) or `moot`. Anything else is what the
+ * first inverse that did not land came to; `sent` is one whose last intent is still inside its propagation window.
+ */
 async function runInverses(
   ctx: RevertContext,
   v: ItemView,
   todo: { step: number; draft: CallDraft }[],
-): Promise<boolean | "moot"> {
+): Promise<StepResult | "moot" | "sent"> {
   let last: Obj | null = v.last;
+  let groupMissing = false;
   for (const { step, draft } of todo) {
+    // An interface left isolated keeps its host out of service and held; its other interfaces are still restored.
+    if (groupMissing && draft.op !== "restore_eni_groups") return "error";
     const pending = v.inv.get(step);
     if (signedOnly(draft) && pending?.state === "open") {
       if (v.cleanupReason || !(await ctx.hands.readBack?.(v.act_hash, [pending.first]).catch(() => false)))
-        return false;
+        return "error";
       last = withoutPrior(pending.first);
       if (
         !(await ctx.ledger.append({ kind: "applied", act_hash: v.act_hash, call: { ...last, outcome: "already" } })).ok
       )
-        return false;
+        return "unwritten";
       continue;
     }
+    if (pending?.state === "open" && ctx.now() - pending.at < windowOf(pending.first)) return "sent";
     const mode = v.undoAt !== undefined ? "signed" : v.warrantEnd !== undefined;
     const run = await runStep(ctx, v.act_hash, draft, "revert", undefined, mode);
     if (run.call !== null) last = withoutPrior(run.call);
     if (run.result === "done" && run.outcome === "TargetIdentityMissing") {
       v.cleanupReason = run.outcome;
-      return (await moot(ctx, v)) && "moot";
+      return (await moot(ctx, v)) ? "moot" : "unread";
     }
     if (run.result !== "done") {
       if (run.outcome !== undefined) v.cleanupReason = run.outcome;
+      groupMissing ||= run.outcome === "RecordedGroupMissing";
+      if (run.outcome === "RecordedGroupMissing") continue;
       // A signed or resumed undo skips the expiry observation. Never restore rules after the task is gone.
       if (run.result === "error" && draft.op === "restore_task_rules" && run.outcome === "TargetIdentityMissing")
-        return (await moot(ctx, v)) && "moot";
-      return false;
+        return (await moot(ctx, v)) ? "moot" : "unread";
+      return run.result;
     }
     v.inv.set(step, { first: run.call as Obj, at: ctx.now(), state: "applied" });
   }
-  if (last === null) return false;
+  if (last === null || groupMissing) return "error";
   const call = v.cleanupReason === "FenceMismatch" ? { ...last, outcome: v.cleanupReason } : last;
-  return (await ctx.ledger.append({ kind: "reverted", act_hash: v.act_hash, call })).ok;
+  return (await ctx.ledger.append({ kind: "reverted", act_hash: v.act_hash, call })).ok ? "done" : "unwritten";
 }
 
 type Live = "gone" | Map<number, "effect" | "none"> | null;
@@ -219,7 +249,13 @@ async function decide(ctx: RevertContext, v: ItemView, expires_at: string): Prom
   return needed.every(({ draft }) => STEP_OPS[draft.op as StepOp]?.owned === true) ? "separable" : "held";
 }
 
+/** Ends an item with nothing left to undo; false while an interface of a host that is gone may still be isolated. */
 async function moot(ctx: RevertContext, v: ItemView): Promise<boolean> {
+  if ((await ctx.hands.host?.(v.act_hash, v.item).catch(() => RETAINED)) === RETAINED) {
+    v.cleanupReason = RETAINED;
+    return false;
+  }
+  if (v.cleanupReason === RETAINED) delete v.cleanupReason;
   const call = v.last ?? forwardCalls(v)[0];
   if (call === undefined) return false;
   return (
@@ -235,14 +271,15 @@ async function moot(ctx: RevertContext, v: ItemView): Promise<boolean> {
 function liveItems(ctx: RevertContext, entries: readonly DefendEntry[]) {
   const held = new Set<string>();
   for (const e of entries) {
-    if (e.kind !== "revert_held" || typeof e.act_hash !== "string") continue;
+    if (e.kind !== "revert_held" || lateUndo(e) || typeof e.act_hash !== "string") continue;
     const c = e.call as Obj | undefined;
     held.add(`${e.act_hash.slice(0, 12)}.${String(c?.item ?? "")}`);
   }
   const active = ctx.ledger.state.active;
   return itemViews(entries, new Set(active.keys())).map((v) => {
     const k = `${v.act_hash.slice(0, 12)}.${v.item}`;
-    return { v, expires_at: active.get(k)?.expires_at ?? "", failed: v.cleanupFailed, held: held.has(k) };
+    const expires_at = active.get(k)?.expires_at ?? "";
+    return { v, expires_at, end: boxEnd(ctx, v), failed: v.cleanupFailed, held: held.has(k) };
   });
 }
 
@@ -265,22 +302,24 @@ export async function revertDue(ctx: RevertContext, entries: readonly DefendEntr
       tasks.push({ code: RESHARE_TASK, act_hash: v.act_hash, item: v.item, left: draft, since_ms: v.accepted_ms });
     }
   };
-  for (const { v, expires_at, failed, held } of liveItems(ctx, entries)) {
+  for (const { v, expires_at, end, failed, held } of liveItems(ctx, entries)) {
     const signed = v.undoAt !== undefined;
-    const expiry = v.undoAt ?? Math.min(Date.parse(expires_at), standaloneEnd(v) ?? Infinity);
+    const expiry = v.undoAt ?? end;
     if (failed || !Number.isFinite(expiry) || ctx.now() < expiry) continue;
     if (signed && [...v.fwd.values()].some((slot) => slot.state === "open")) continue;
-    if (!signed && !v.revertStarted && (!complete(v) || v.failed)) continue;
+    if (!signed && !v.revertStarted && (!complete(v) || v.broken)) continue;
     t.due++;
     let done = false;
     let isHeld = false;
+    let ran: Awaited<ReturnType<typeof runInverses>> | null = null;
     const beforeDeadline = ctx.now() - expiry < STUCK_AFTER_MS;
     const refused = () =>
       signed && ["TargetIdentityChanged", "TargetIdentityMissing", "TargetKeyMissing"].includes(v.cleanupReason ?? "");
     const fencePending = v.cleanupReason === "FenceProtocolUnavailable";
-    // A lost first intent leaves no evidence of an attempt. Try once when storage recovers, even after the deadline.
+    // No inverse was tried without landing: a lost first intent, or no sweep that could work, leaves no attempt.
+    const untried = [...v.inv.values()].every(({ state }) => state === "applied");
     const mayTry =
-      beforeDeadline || (signed ? !v.inv.size : v.warrantEnd === undefined) || (v.revertStarted && fencePending);
+      beforeDeadline || untried || (!signed && v.warrantEnd === undefined) || (v.revertStarted && fencePending);
     // A signed undo may arrive after deletion, including while a prior inverse awaits its read-back.
     // A missing key alone does not release the user from its remaining tag cleanup.
     const missing = signed && (await ctx.hands.identityRefusal?.(v.act_hash, v.item, true)) === "TargetIdentityMissing";
@@ -289,17 +328,18 @@ export async function revertDue(ctx: RevertContext, entries: readonly DefendEntr
     if (d === "moot") {
       done = await moot(ctx, v);
       if (done) t.moot++;
+      else ran = "unread";
     } else if ((d === "revert" || d === "separable") && mayTry && !refused()) {
       const todo = remaining(ctx, v);
       const { run, left } = signed ? { run: todo, left: [] } : unsigned(todo);
       if (!(await recordKeeperTasks(ctx, v, left))) return report(true);
-      const result = await runInverses(
+      ran = await runInverses(
         ctx,
         v,
         d === "revert" ? run : run.filter(({ draft }) => STEP_OPS[draft.op as StepOp]?.owned),
       );
-      done = result !== false;
-      if (result === "moot" || (done && v.cleanupReason === "TargetIdentityMissing")) t.moot++;
+      done = ran === "done" || ran === "moot";
+      if (ran === "moot" || (done && v.cleanupReason === "TargetIdentityMissing")) t.moot++;
       else if (done) {
         t.reverted++;
         leave(v, left);
@@ -331,12 +371,40 @@ export async function revertDue(ctx: RevertContext, entries: readonly DefendEntr
     if (ctx.ledger.stopped) return report(true);
     if (done) continue;
     if (!isHeld) t.waiting++;
-    if ((!refused() && beforeDeadline) || v.cleanupReason === "FenceProtocolUnavailable") continue;
+    if (ran === "sent") continue;
+    const retained = v.cleanupReason === RETAINED;
+    if (retained && ctx.now() - expiry >= UNREAD_RETRY_MS && (await recordLate(ctx, v, RETAINED)) === null)
+      return report(true);
+    const fence = v.cleanupReason === "FenceProtocolUnavailable";
+    if (ran !== "stuck" && beforeDeadline && (!refused() || fence)) continue;
+    const todo = remaining(ctx, v).map(({ draft }) => draft);
+    const stuck = {
+      code: "DEFEND_REVERT_STUCK",
+      act_hash: v.act_hash,
+      item: v.item,
+      remaining: Object.freeze(todo),
+    } as const;
+    if (ran === "stuck") {
+      t.failed++;
+      findings.push(stuck);
+      continue;
+    }
+    // A run that could not start tried nothing: the next sweep does. Nor is an undo given up on checks that did not
+    // read, until they had their time. Either way a person is told.
+    const unread = (d === "wait" || ran === "unread") && untried && v.cleanupReason !== "TargetIdentityChanged";
+    const deferred = ran === "no_session" || ran === "deferred" || (unread && !ctx.mayStartEffect());
+    const late = fence || deferred ? "UndoDeferred" : retained ? RETAINED : "UndoUnread";
+    const reading = unread && ctx.now() - (v.late?.get(late) ?? ctx.now()) < UNREAD_RETRY_MS;
+    if (fence || (!refused() && (deferred || reading))) {
+      const told = await recordLate(ctx, v, late);
+      if (told === null) return report(true);
+      if (told) findings.push(stuck);
+      continue;
+    }
     let call = v.last ?? forwardCalls(v)[0];
     if (call === undefined) continue;
-    const todo = remaining(ctx, v).map(({ draft }) => draft);
-    if (signed || v.warrantEnd !== undefined) {
-      const next = signed ? todo[0] : todo.find((draft) => !signedOnly(draft));
+    if (signed || retained || v.warrantEnd !== undefined) {
+      const next = todo.find((x) => (retained ? x.op === "restore_eni_groups" : signed || !signedOnly(x))) ?? todo[0];
       if (next !== undefined) {
         const { recorded_prior: _p, ...draft } = next;
         call = { ...draft, session: call.session ?? null };
@@ -348,12 +416,7 @@ export async function revertDue(ctx: RevertContext, entries: readonly DefendEntr
     const r = await ctx.ledger.append({ kind: "revert_failed", act_hash: v.act_hash, call: withoutPrior(call) });
     if (!r.ok) return report(true);
     t.failed++;
-    findings.push({
-      code: "DEFEND_REVERT_STUCK",
-      act_hash: v.act_hash,
-      item: v.item,
-      remaining: Object.freeze(todo),
-    });
+    findings.push(stuck);
   }
   return report(false);
 }
@@ -377,14 +440,13 @@ export async function endingDue(ctx: RevertContext, entries: readonly DefendEntr
     if (e.kind === "renewed") renewed.set(e.act_hash, Date.parse(String(e.at)));
   }
   let n = 0;
-  for (const { v, expires_at, failed, held } of liveItems(ctx, entries)) {
-    const end = Math.min(Date.parse(expires_at), standaloneEnd(v) ?? Infinity);
+  for (const { v, expires_at, end, failed, held } of liveItems(ctx, entries)) {
     if (
       v.undoAt !== undefined ||
       failed ||
       held ||
       v.revertStarted ||
-      v.failed ||
+      v.broken ||
       !complete(v) ||
       !Number.isFinite(end)
     )
@@ -411,10 +473,11 @@ export async function revertNow(
   o: { readonly signed?: boolean; readonly items?: ReadonlySet<number> } = {},
 ): Promise<boolean> {
   let all = true;
-  for (const { v, failed } of liveItems(ctx, entries)) {
+  for (const { v, end, failed } of liveItems(ctx, entries)) {
     // A contradicted follow firing undoes its own items only, never the plan's other items.
     if (v.undoAt !== undefined || v.act_hash !== act_hash || (o.items !== undefined && !o.items.has(v.item))) continue;
-    if (failed && v.warrantEnd !== undefined) {
+    // Only a person reopens an undo given up on, and past the box `revertDue` finishes what was started.
+    if (o.signed !== true && (failed || (v.revertStarted && ctx.now() >= end))) {
       all = false;
       continue;
     }
@@ -423,7 +486,7 @@ export async function revertNow(
     // An inverse a revert Defend starts itself never runs is left to a keeper, recorded as at a box's end.
     const left = all_.filter((x) => !todo.includes(x));
     if (!(await recordKeeperTasks(ctx, v, left))) return false;
-    if (!(await runInverses(ctx, v, todo))) all = false;
+    if (!["done", "moot"].includes(await runInverses(ctx, v, todo))) all = false;
     if (ctx.ledger.stopped) return false;
   }
   return all;

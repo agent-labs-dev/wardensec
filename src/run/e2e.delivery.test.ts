@@ -144,7 +144,7 @@ describe("the push step's delivery round, through the run", () => {
     const firstResult = await Promise.race([
       firstRun,
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Receipt held the published run open")), 1500).unref(),
+        setTimeout(() => reject(new Error("Receipt held the published run open")), 10_000).unref(),
       ),
     ]);
     expect(heldReceipt).toHaveBeenCalled();

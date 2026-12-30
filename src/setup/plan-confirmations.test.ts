@@ -59,6 +59,6 @@ it("accounts for every upgrade plan and repair target sent for confirmation", ()
     ["verifySignedDeployment", "io.approve", "digest.slice(0, 8)"],
     ["verifySignedDeployment", "approveRepair", '"all"'],
     ["verifySignedDeployment", "approveRepair", "{ name: STACK_NAMES.hub, region: at.region }"],
-    ["verifySignedDeployment", "approveRepair", "failed"],
+    ["verifySignedDeployment", "approveRepair", '"all"'],
   ]);
 });

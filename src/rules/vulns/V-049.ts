@@ -5,7 +5,7 @@ import { factsOfView, CHECK_SOURCES as SOURCES_OF, type VulnUpdate } from "../..
 import { checkCoverage } from "../engine.js";
 import { type AnyVerifiedFact, verified } from "../facts/index.js";
 import type { CheckDecl, Rule, RuleCtx } from "../types.js";
-import { absentChecks, bandRank, byEid, capSeverity, emitVuln, sourceGaps, usableRecord } from "./shared.js";
+import { bandRank, byEid, capSeverity, emitVuln, listGaps, usableRecord } from "./shared.js";
 
 // V-049 AWS security update waiting. Updates AWS itself has published for a service the estate runs and that nobody has
 // applied.
@@ -192,11 +192,8 @@ export const V049: Rule = {
     }
     return out;
   },
-  // No pending-update facts this run: every check is unobserved.
-  unobserved: (ctx) =>
-    ctx.vulns?.updates === undefined
-      ? absentChecks(RULE_ID, CHECKS)
-      : CHECKS.flatMap((c) => sourceGaps(ctx, RULE_ID, c, SOURCES_OF[c.id as Code])),
+  // A check whose pending updates no producer built is unobserved.
+  unobserved: (ctx) => listGaps(ctx, RULE_ID, CHECKS, ctx.vulns?.updates, (id) => SOURCES_OF[id as Code]),
   fingerprint(f): Sha256Hex {
     return fingerprintFor(RULE_ID, ruleMajor(VERSION), [
       String(f.facts.check),

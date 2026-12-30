@@ -1,11 +1,13 @@
 import { z } from "zod";
-import type { EvidenceKind, EvidenceRecord, FieldPath, Finding } from "../../model/index.js";
-import { fingerprintFor, ruleMajor } from "../../model/index.js";
+import type { AccountId, EvidenceKind, EvidenceRecord, FieldPath, Finding } from "../../model/index.js";
+import { expectedSkip, fingerprintFor, KeyedHash, ruleMajor } from "../../model/index.js";
 import { cite, makeFinding, resourceOf } from "../build.js";
 import { ACCOUNT_RE, isVerifiedTrue, type OrgSet, verified } from "../facts/index.js";
+import { publicPolicyRestricted } from "../shared/bucket-policy.js";
+import { isElbLogAccount } from "../shared/elb-log-accounts.js";
 import { GLOB_MAX, globMatch } from "../shared/glob.js";
 import { openValues, scopesBy, scopesService } from "../shared/scope.js";
-import { type CheckDecl, type Rule, type RuleCtx, stateSnapshot } from "../types.js";
+import { type CheckDecl, type IamPostureEvidence, type Rule, type RuleCtx, stateSnapshot } from "../types.js";
 
 // V-011 Resource-policy and organization perimeter (row V-011; aws PS-07).
 const RULE_ID = "V-011";
@@ -18,17 +20,25 @@ interface Target {
   readonly service: string;
   readonly title: string;
   readonly unresolved: string;
+  readonly unreadCaller: string;
   // The kinds whose open-to-anyone grant another rule owns.
   readonly anyElsewhere: boolean;
 }
 
-// Not known membership keeps the outside grade under a title that says the organization's account list was not read.
-const unresolvedTitle = (noun: string) => `${noun} policy admits accounts whose organization membership was not read`;
+// Not known membership keeps the outside grade under a title that says what was not read: the organization's account
+// list, or the caller a condition names, which reading that list would not settle.
+const unknownTitles = (noun: string) => ({
+  unresolved: `${noun} policy admits accounts whose organization membership was not read`,
+  unreadCaller: `${noun} policy admits a caller this run could not identify`,
+});
 
 const SERVICE_TITLE = "AWS service grant lacks a source restriction";
 const SERVICE_CHECK = "service_principal";
 const FUNCTION_URL_TITLE = "Function URL policy allows AuthType NONE";
 const ORG_NOTE = "The organization account list was not read this run, so membership of the named account is unknown.";
+
+const CALLER_NOTE =
+  "A condition holds this grant to a caller that matches no identity this run read, so whose it is stays unknown.";
 
 const TARGETS: readonly Target[] = [
   {
@@ -36,7 +46,7 @@ const TARGETS: readonly Target[] = [
     kind: "lambda.function",
     service: "lambda",
     title: "Function policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Function"),
+    ...unknownTitles("Function"),
     anyElsewhere: false,
   },
   {
@@ -44,7 +54,7 @@ const TARGETS: readonly Target[] = [
     kind: "sqs.queue",
     service: "sqs",
     title: "Queue policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Queue"),
+    ...unknownTitles("Queue"),
     anyElsewhere: false,
   },
   {
@@ -52,7 +62,7 @@ const TARGETS: readonly Target[] = [
     kind: "sns.topic",
     service: "sns",
     title: "Topic policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Topic"),
+    ...unknownTitles("Topic"),
     anyElsewhere: false,
   },
   {
@@ -60,7 +70,7 @@ const TARGETS: readonly Target[] = [
     kind: "ecr.repository",
     service: "ecr",
     title: "Repository policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Repository"),
+    ...unknownTitles("Repository"),
     anyElsewhere: false,
   },
   {
@@ -68,7 +78,7 @@ const TARGETS: readonly Target[] = [
     kind: "backup.vault",
     service: "backup",
     title: "Backup vault policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Backup vault"),
+    ...unknownTitles("Backup vault"),
     anyElsewhere: false,
   },
   {
@@ -76,7 +86,7 @@ const TARGETS: readonly Target[] = [
     kind: "secretsmanager.secret",
     service: "secretsmanager",
     title: "Secret policy admits callers outside your organization",
-    unresolved: unresolvedTitle("Secret"),
+    ...unknownTitles("Secret"),
     anyElsewhere: false,
   },
   {
@@ -84,7 +94,7 @@ const TARGETS: readonly Target[] = [
     kind: "kms.key",
     service: "kms",
     title: "Key policy admits accounts outside your organization",
-    unresolved: unresolvedTitle("Key"),
+    ...unknownTitles("Key"),
     anyElsewhere: true,
   },
   {
@@ -92,7 +102,7 @@ const TARGETS: readonly Target[] = [
     kind: "s3.bucket",
     service: "s3",
     title: "Bucket policy admits accounts outside your organization",
-    unresolved: unresolvedTitle("Bucket"),
+    ...unknownTitles("Bucket"),
     anyElsewhere: true,
   },
 ];
@@ -114,7 +124,7 @@ const CHECKS: readonly CheckDecl[] = [
     mode: "state" as const,
     needs: [t.kind],
     optional: ["orgs.account" as const],
-    titles: t.kind === "lambda.function" ? [t.title, t.unresolved, FUNCTION_URL_TITLE] : [t.title, t.unresolved],
+    titles: [t.title, t.unresolved, t.unreadCaller, ...(t.kind === "lambda.function" ? [FUNCTION_URL_TITLE] : [])],
   })),
   {
     id: SERVICE_CHECK,
@@ -142,6 +152,16 @@ const SCOPE_KEYS: ReadonlySet<string> = new Set([
   "kms:calleraccount",
 ]);
 
+// Keys whose values are account ids, organization ids and organization paths: whose value it is decides the scope.
+const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
+  "aws:principalaccount",
+  "aws:sourceaccount",
+  "aws:sourceowner",
+  "kms:calleraccount",
+]);
+const ORG_ID_KEYS: ReadonlySet<string> = new Set(["aws:principalorgid", "aws:sourceorgid"]);
+const ORG_PATH_KEYS: ReadonlySet<string> = new Set(["aws:principalorgpaths", "aws:sourceorgpaths"]);
+
 const Condition = z.looseObject({
   op: z.string(),
   key: z.string(),
@@ -157,6 +177,7 @@ const PrincipalShape = z.looseObject({
   Federated: z.array(z.unknown()).optional(),
   CanonicalUser: z.array(z.unknown()).optional(),
 });
+const ResourceShape = z.looseObject({ s3_bucket_h: z.string(), s3_log_account: z.string().optional() });
 const Statement = z.looseObject({
   Effect: z.string().optional(),
   incomplete: z.boolean().optional(),
@@ -165,6 +186,7 @@ const Statement = z.looseObject({
   Principal: z.union([z.literal("*"), PrincipalShape]).optional(),
   NotPrincipal: z.union([z.literal("*"), PrincipalShape]).optional(),
   Resource: z.array(z.string()).optional(),
+  ResourceShape: z.array(ResourceShape).optional(),
   NotResource: z.unknown().optional(),
   Condition: z.array(Condition).optional(),
 });
@@ -174,14 +196,124 @@ const Material = z.looseObject({
   Policy: z.looseObject({ Statement: z.array(z.unknown()).default([]) }).optional(),
 });
 
-// A positive operator on a scoping key with fixed values.
-const scopes = (c: Condition): boolean => scopesBy(c, SCOPE_KEYS);
+// Whom a condition holds a grant to: a caller of this organization, one outside it, one this run could not place, or
+// nobody in particular.
+type Scope = "inside" | "outside" | "unresolved" | "open";
+interface Held {
+  readonly scope: Scope;
+  // The values that decided "outside" or "unresolved": keyed, counted, never printed.
+  readonly values: readonly string[];
+  readonly orgIdUnread?: boolean;
+  // The values are the callers' own ARNs, not accounts.
+  readonly callers?: boolean;
+}
+const INSIDE: Held = { scope: "inside", values: [] };
+const OPEN: Held = { scope: "open", values: [] };
 
-// A negated operator on a scoping key: a Deny under it refuses everyone outside the named set.
-function perimeter(c: Condition): boolean {
-  if (!SCOPE_KEYS.has(c.key.toLowerCase())) return false;
-  const op = c.op.replace(/^ForAnyValue:/, "");
-  return /Not/.test(op) && !/^ForAllValues:/.test(op) && !openValues(c);
+interface Placer {
+  readonly org: OrgSet;
+  readonly account: string;
+  readonly posture: IamPostureEvidence;
+  // keyed(<ARN of a role or user this run read>)
+  readonly identities: ReadonlySet<string>;
+  // keyed(<account id>) as the ARN of that account's root.
+  readonly rootOf: (id: string) => KeyedHash;
+}
+
+function placeAccount(v: unknown, p: Placer): Scope {
+  // JSON may write an account id as a number, which drops its leading zeros.
+  const h = KeyedHash.safeParse(typeof v === "number" ? p.posture.keyed(String(v).padStart(12, "0")) : v);
+  if (!h.success) return "unresolved";
+  const m = p.org.classifyHash(h.data, p.account, p.posture.keyed);
+  return m === "external" ? "outside" : m === "unknown" ? "unresolved" : "inside";
+}
+
+// The first segment of a path pattern is the organization. A wildcard or a policy variable there names none.
+function placeOrgPath(v: unknown, own: string | undefined, p: Placer): Scope {
+  if (typeof v !== "string" || v === "*") return "open";
+  if (!v.startsWith("wild:")) return "inside";
+  const head = p.posture.pattern(v)?.split("/")[0];
+  if (head === undefined || head === "" || /[*?$]/.test(head)) return "open";
+  return own === undefined || p.posture.keyed(head) === own ? "inside" : "outside";
+}
+
+function placeCaller(v: unknown, p: Placer): Scope {
+  if (typeof v !== "string") return "unresolved";
+  if (p.identities.has(v)) return "inside";
+  const h = KeyedHash.safeParse(v);
+  if (!h.success) return "unresolved";
+  const m = p.org.classifyHash(h.data, p.account, p.rootOf);
+  return m === "org" || m === "known_external" ? "inside" : "unresolved";
+}
+
+function held(values: readonly unknown[], place: (v: unknown) => Scope): Held {
+  const placed = values.map((v) => ({ v: String(v), scope: place(v) }));
+  if (placed.some((x) => x.scope === "open")) return OPEN;
+  for (const scope of ["outside", "unresolved"] as const) {
+    const hits = placed.filter((x) => x.scope === scope).map((x) => x.v);
+    if (hits.length > 0) return { scope, values: hits };
+  }
+  return INSIDE;
+}
+
+// The values of one condition, whatever its operator. Without the run's names every fixed value counts as a scope.
+function placeValues(c: Condition, p: Placer | undefined): Held {
+  const key = c.key.toLowerCase();
+  if (p !== undefined && ORG_PATH_KEYS.has(key)) {
+    const own = p.org.idOf(p.account);
+    const at = held(c.values, (v) => placeOrgPath(v, own, p));
+    return at.scope === "inside" && own === undefined ? { ...INSIDE, orgIdUnread: true } : at;
+  }
+  // Without the names an organization path is placed by the full scan, which has them.
+  if (p === undefined && ORG_PATH_KEYS.has(key) && c.values.length > 0 && !c.values.includes("*")) return INSIDE;
+  if (openValues(c)) return OPEN;
+  if (p === undefined) return INSIDE;
+  if (ACCOUNT_KEYS.has(key)) return held(c.values, (v) => placeAccount(v, p));
+  if (ORG_ID_KEYS.has(key)) {
+    const own = p.org.idOf(p.account);
+    return own === undefined
+      ? { ...INSIDE, orgIdUnread: true }
+      : held(c.values, (v) => (v === own ? "inside" : "outside"));
+  }
+  return key === "aws:principalarn" ? { ...held(c.values, (v) => placeCaller(v, p)), callers: true } : INSIDE;
+}
+
+// A positive operator on a scoping key. The values are placed one by one, so the operator is judged on a fixed one.
+const positiveScope = (c: Condition): boolean =>
+  c.values.length > 0 && scopesBy({ ...c, values: ["fixed"] }, SCOPE_KEYS);
+
+// Conditions are ANDed: one that holds the grant inside is enough, whatever the others name.
+function scopeOf(conditions: readonly Condition[], p: Placer | undefined): Held {
+  const all = conditions.filter(positiveScope).map((c) => placeValues(c, p));
+  for (const scope of ["inside", "outside", "unresolved"] as const) {
+    const hits = all.filter((x) => x.scope === scope);
+    if (hits.length > 0) {
+      return {
+        scope,
+        values: hits.flatMap((x) => x.values),
+        orgIdUnread: hits.every((x) => x.orgIdUnread === true),
+        callers: hits.every((x) => x.callers === true),
+      };
+    }
+  }
+  return OPEN;
+}
+
+// A negated operator on a scoping key: a Deny under it refuses everyone outside the named set. A caller escapes by
+// matching any one value, so a value that is verified outside leaves no perimeter. ForAnyValue is false when the key is
+// absent, which spares every caller without an organization.
+function perimeter(c: Condition, p: Placer | undefined): boolean {
+  if (!SCOPE_KEYS.has(c.key.toLowerCase()) || openValues(c)) return false;
+  return /Not/.test(c.op) && !/^For(?:Any|All)Values?:/.test(c.op) && placeValues(c, p).scope !== "outside";
+}
+
+// The exemption for AWS's own calls. An unsigned request carries no aws:PrincipalIsAWSService, so only IfExists still
+// refuses it; aws:ViaAWSService is in every request.
+function sparesAwsCalls(c: Condition): boolean {
+  const key = c.key.toLowerCase();
+  if (c.op !== "BoolIfExists" && !(c.op === "Bool" && key === "aws:viaawsservice")) return false;
+  if (key !== "aws:principalisawsservice" && key !== "aws:viaawsservice") return false;
+  return c.values.length > 0 && c.values.every((v) => v === false || v === "false");
 }
 
 function principalAny(p: Statement["Principal"]): boolean {
@@ -216,12 +348,12 @@ function covered(allow: Statement, denies: Denies): boolean {
 }
 
 // A Deny that refuses every caller outside the named set on this resource, whatever else the request carries.
-function perimeterDeny(s: Statement, self: string): boolean {
+function perimeterDeny(s: Statement, self: string, p: Placer | undefined): boolean {
   if (s.Effect !== "Deny" || s.incomplete || !principalAny(s.Principal) || s.NotPrincipal !== undefined) return false;
   if (s.NotAction !== undefined || s.NotResource !== undefined) return false;
   if (s.Resource === undefined || !s.Resource.some((r) => r === "*" || r === self)) return false;
   const conds = s.Condition ?? [];
-  return conds.length > 0 && conds.every(perimeter);
+  return conds.some((c) => perimeter(c, p)) && conds.every((c) => perimeter(c, p) || sparesAwsCalls(c));
 }
 
 function functionUrlGrant(s: Statement): boolean {
@@ -253,6 +385,33 @@ function functionUrlGrant(s: Statement): boolean {
   }
 }
 
+interface LogBucket {
+  readonly id: string;
+  // Where the bucket is, which is not where its record was read. Unknown, no account is its Region's.
+  readonly region: string | undefined;
+}
+const logBucketOf = (record: EvidenceRecord): LogBucket => ({
+  id: record.resource.stable_id_h,
+  region: typeof record.material.Location === "string" ? record.material.Location : undefined,
+});
+
+// The grant a load balancer's access logs need in an older Region: AWS's own account for the bucket's Region may put
+// objects in the log folder of an account that is ours, and nothing else. Any wider statement is judged like every other.
+function loadBalancerLogs(s: Statement, bucket: LogBucket, ours: (id: string) => boolean): boolean {
+  if (s.NotAction !== undefined || s.Action?.length !== 1 || s.Action[0]?.toLowerCase() !== "s3:putobject")
+    return false;
+  if (s.NotResource !== undefined || s.NotPrincipal !== undefined || typeof s.Principal !== "object") return false;
+  const { AWS: named = [], ...others } = s.Principal;
+  if (named.length === 0 || Object.values(others).some((v) => v !== undefined)) return false;
+  if (!named.every((p) => typeof p.account === "string" && isElbLogAccount(p.account, bucket.region))) return false;
+  const shapes = s.ResourceShape ?? [];
+  return (
+    shapes.length > 0 &&
+    shapes.length === s.Resource?.length &&
+    shapes.every((r) => r.s3_bucket_h === bucket.id && r.s3_log_account !== undefined && ours(r.s3_log_account))
+  );
+}
+
 interface View {
   publicStatements: number;
   namedExternal: number;
@@ -261,12 +420,27 @@ interface View {
   urlAllowsAnonymous: boolean;
   external: Set<string>;
   unknown: Set<string>;
+  // An account, and not only a caller's ARN, is among the unknown.
+  unknownAccount: boolean;
   scoped: number;
+  orgIdUnread: number;
   write: boolean;
   invalid: boolean;
 }
 
-function inspect(statements: readonly unknown[], org: OrgSet, target: Target, self: string, account: string): View {
+function inspect(
+  statements: readonly unknown[],
+  org: OrgSet,
+  target: Target,
+  self: string,
+  account: string,
+  placer: Placer | undefined,
+  // The bucket, and whether an account's load balancer logs may arrive in it; absent on anything but a bucket no trail
+  // delivers to.
+  logs: { readonly bucket: LogBucket; readonly ours: (id: string) => boolean } | undefined,
+  // Only AWS services and the bucket's own account get past RestrictPublicBuckets.
+  restricted: boolean,
+): View {
   const view: View = {
     publicStatements: 0,
     namedExternal: 0,
@@ -275,7 +449,9 @@ function inspect(statements: readonly unknown[], org: OrgSet, target: Target, se
     urlAllowsAnonymous: false,
     external: new Set(),
     unknown: new Set(),
+    unknownAccount: false,
     scoped: 0,
+    orgIdUnread: 0,
     write: false,
     invalid: false,
   };
@@ -286,35 +462,45 @@ function inspect(statements: readonly unknown[], org: OrgSet, target: Target, se
     else view.invalid = true;
   }
   const denies: Denies = { all: false, patterns: [] };
+  // The Denies that refuse an AWS service too: only these scope a service grant.
+  const serviceDenies: Denies = { all: false, patterns: [] };
   for (const s of parsed) {
-    if (!perimeterDeny(s, self)) continue;
-    for (const a of s.Action ?? []) {
-      if (a === "*") denies.all = true;
-      else denies.patterns.push(a);
+    if (!perimeterDeny(s, self, placer)) continue;
+    const into = (s.Condition ?? []).some(sparesAwsCalls) ? [denies] : [denies, serviceDenies];
+    for (const d of into) {
+      for (const a of s.Action ?? []) {
+        if (a === "*") d.all = true;
+        else d.patterns.push(a);
+      }
     }
   }
   for (const s of parsed) {
     if (s.Effect !== "Allow") continue;
+    if (logs !== undefined && loadBalancerLogs(s, logs.bucket, logs.ours)) continue;
     const outside = new Set<string>();
     const unresolved = new Set<string>();
-    for (const p of typeof s.Principal === "object" ? (s.Principal.AWS ?? []) : []) {
+    for (const p of !restricted && typeof s.Principal === "object" ? (s.Principal.AWS ?? []) : []) {
       const id = p.account ?? undefined;
       if (id === undefined || !ACCOUNT_RE.test(id)) continue;
       const membership = org.classify(id, account);
       if (membership === "external") outside.add(id);
       else if (membership === "unknown") unresolved.add(id);
     }
-    const anyone = everyone(s) && !target.anyElsewhere;
+    const scope = scopeOf(s.Condition ?? [], placer);
+    // Held to an outside caller, a grant to everyone is open to that caller alone: no other rule reads it as public.
+    const anyone = !restricted && everyone(s) && (!target.anyElsewhere || scope.scope === "outside");
     // A fixed canonical user (including a CloudFront origin access identity) gives no evidence of
     // outside membership. Service grants have a separate confused-deputy check, even in mixed statements.
     const principal = typeof s.Principal === "object" ? s.Principal : undefined;
-    const named = (principal?.Federated?.length ?? 0) > 0;
+    const named = !restricted && (principal?.Federated?.length ?? 0) > 0;
     const service = (principal?.Service?.length ?? 0) > 0;
     if (!anyone && !named && !service && outside.size === 0 && unresolved.size === 0) continue;
-    if ((s.Condition ?? []).some(scopes) || covered(s, denies)) {
+    if (scope.scope === "inside" || covered(s, serviceDenies)) {
       view.scoped += 1;
+      if (scope.orgIdUnread === true) view.orgIdUnread += 1;
       continue;
     }
+    let serviceHeld = !service;
     if (service) {
       const kms = target.kind === "kms.key";
       const services = principal?.Service;
@@ -324,18 +510,34 @@ function inspect(statements: readonly unknown[], org: OrgSet, target: Target, se
         s.NotAction === undefined &&
         s.Action?.length === 1 &&
         s.Action[0]?.toLowerCase() === "kms:describekey";
-      if (s.Condition?.some((c) => scopesService(c, account, kms, cloudTrail))) view.scoped += 1;
-      else if (!describeOnly) view.serviceStatements += 1;
+      serviceHeld = s.Condition?.some((c) => scopesService(c, account, kms, cloudTrail)) === true;
+      if (serviceHeld) view.scoped += 1;
+      else if (!describeOnly && scope.scope === "open") view.serviceStatements += 1;
+    }
+    const others = anyone || named || outside.size > 0 || unresolved.size > 0;
+    if (others && covered(s, denies)) {
+      if (!service) view.scoped += 1;
+      continue;
     }
     if (anyone && target.kind === "lambda.function" && functionUrlGrant(s)) {
       view.urlStatements += 1;
       view.urlAllowsAnonymous ||= s.Action?.[0]?.toLowerCase() === "lambda:invokefunctionurl";
       continue;
     }
-    if (anyone) view.publicStatements += 1;
     if (named) view.namedExternal += 1;
-    for (const id of outside) view.external.add(id);
-    for (const id of unresolved) view.unknown.add(id);
+    // An account the principal names and its condition names again is one account.
+    for (const id of outside) view.external.add(placer?.posture.keyed(id) ?? id);
+    if (scope.scope === "open") {
+      if (anyone) view.publicStatements += 1;
+      for (const id of unresolved) view.unknown.add(placer?.posture.keyed(id) ?? id);
+      if (unresolved.size > 0) view.unknownAccount = true;
+    } else if (others || !serviceHeld) {
+      const into = scope.scope === "outside" ? view.external : view.unknown;
+      if (outside.size === 0) {
+        for (const v of scope.values) into.add(v);
+        if (scope.scope === "unresolved" && scope.callers !== true) view.unknownAccount = true;
+      }
+    }
     if ((anyone || named) && writes(s)) view.write = true;
   }
   return view;
@@ -345,14 +547,107 @@ function byEid(a: EvidenceRecord, b: EvidenceRecord): number {
   return a.eid < b.eid ? -1 : a.eid > b.eid ? 1 : 0;
 }
 
-function evaluateTarget(rule: Rule, ctx: RuleCtx, t: Target, org: OrgSet): Finding[] {
+const partitionFor = (region: string): string =>
+  region.startsWith("cn-") ? "aws-cn" : region.startsWith("us-gov-") ? "aws-us-gov" : "aws";
+
+type PlacerFor = (account: string, region: string) => Placer;
+
+// Condition values are hashes: naming whose they are needs the run's keyer and the names it read, which only a full scan
+// carries.
+function placers(ctx: RuleCtx, org: OrgSet): PlacerFor | undefined {
+  const posture = ctx.iamPosture;
+  if (posture === undefined) return undefined;
+  const identities = new Set<string>();
+  for (const kind of ["iam.role", "iam.user"] as const) {
+    for (const r of stateSnapshot(ctx).byKind(kind)) {
+      if (typeof r.material.Arn_h === "string") identities.add(r.material.Arn_h);
+    }
+  }
+  const roots = new Map<string, (id: string) => KeyedHash>();
+  return (account, region) => {
+    const partition = partitionFor(region);
+    const rootOf = roots.get(partition) ?? ((id: string) => posture.keyed(`arn:${partition}:iam::${id}:root`));
+    roots.set(partition, rootOf);
+    return { org, account, posture, identities, rootOf };
+  };
+}
+
+const PolicyStatements = z.looseObject({ Statement: z.array(z.unknown()) });
+const BucketRead = z.looseObject({
+  Policy: z.unknown().optional(),
+  Reads: z.looseObject({ policy: z.boolean().optional() }).optional(),
+});
+
+// Whether a standing bucket finding went unjudged: the bucket is listed and its policy was not read (a scan reads so many
+// buckets a day, and a bucket may refuse), or its policy holds the load balancer grant and the trails that rule out the
+// exemption were not read.
+export function bucketUnjudged(ctx: RuleCtx, f: Finding): boolean {
+  if (f.rule_id !== RULE_ID) return false;
+  const cited = f.evidence[0]?.ref;
+  const record = cited === undefined ? undefined : ctx.snapshot.byEid(cited);
+  const read = BucketRead.safeParse(record?.material);
+  if (record?.kind !== "s3.bucket" || !read.success) return false;
+  if (read.data.Policy === undefined) return read.data.Reads !== undefined && read.data.Reads.policy !== true;
+  const statements = PolicyStatements.safeParse(read.data.Policy).data?.Statement ?? [];
+  const exempt = statements.some((raw) => {
+    const s = Statement.safeParse(raw);
+    return s.success && s.data.Effect === "Allow" && loadBalancerLogs(s.data, logBucketOf(record), () => true);
+  });
+  if (!exempt || f.facts.check !== "bucket_policy") return false;
+  return trailsUnread(ctx, record.source.account);
+}
+
+// Whether the trails of any account that may deliver to the bucket went unread: every account of the run, for a trail
+// of one may deliver to a bucket of another, and every Region of each. A PARTIAL receipt has the trails: a list that did
+// not answer is a FAILED one. A Region the run was told not to read says nothing; the bucket's own account has to answer.
+function trailsUnread(ctx: RuleCtx, own: string): boolean {
+  const receipts = ctx.coverage.receiptsFor("cloudtrail-posture");
+  const accounts = new Set([own, ...Object.keys(ctx.coverage.regions_by_account), ...receipts.map((r) => r.account)]);
+  return [...accounts].some((account) => {
+    const all = receipts.filter((r) => r.account === account);
+    if (all.length === 0 || (account === own && all.every(expectedSkip))) return true;
+    const planned = ctx.coverage.regions_by_account[account as AccountId] ?? [];
+    return (
+      planned.some((region) => !all.some((r) => r.region === region)) ||
+      all.some((r) => !expectedSkip(r) && r.status !== "OK" && r.status !== "PARTIAL")
+    );
+  });
+}
+
+// The buckets a trail of any account read delivers to: nobody outside may write beside the audit log.
+function trailBuckets(ctx: RuleCtx): ReadonlySet<string> {
+  const trails = stateSnapshot(ctx).byKind("cloudtrail.trail");
+  return new Set(
+    trails.flatMap((r) => (typeof r.material.S3BucketName_h === "string" ? [r.material.S3BucketName_h] : [])),
+  );
+}
+
+function evaluateTarget(
+  rule: Rule,
+  ctx: RuleCtx,
+  t: Target,
+  org: OrgSet,
+  placerFor: PlacerFor | undefined,
+  trails: ReadonlySet<string>,
+): Finding[] {
   const out: Finding[] = [];
-  for (const record of [...stateSnapshot(ctx).byKind(t.kind)].sort(byEid)) {
+  // The run's own records. The held ones are judged once, in the pass a change check makes over them.
+  for (const record of [...ctx.snapshot.byKind(t.kind)].sort(byEid)) {
     if (!isVerifiedTrue(ctx.facts.environment.evidenceUsable(record))) continue;
     const m = Material.safeParse(record.material);
     if (!m.success || m.data.Policy === undefined) continue;
     if (t.kind !== "kms.key" && t.kind !== "s3.bucket" && m.data.PolicyRead !== "present") continue;
-    const v = inspect(m.data.Policy.Statement, org, t, record.resource.stable_id_h, record.source.account);
+    const { account, region } = record.source;
+    const placer = placerFor?.(account, region);
+    const self = record.resource.stable_id_h;
+    const estate = (id: string): boolean => {
+      const membership = ctx.facts.ownership.accountMembership(id, account);
+      return membership.status === "verified" && membership.value === "org";
+    };
+    const logs =
+      t.kind === "s3.bucket" && !trails.has(self) ? { bucket: logBucketOf(record), ours: estate } : undefined;
+    const restricted = t.kind === "s3.bucket" && publicPolicyRestricted(ctx, record);
+    const v = inspect(m.data.Policy.Statement, org, t, self, account, placer, logs, restricted);
     if (v.serviceStatements > 0) {
       out.push(
         makeFinding(rule, ctx.clock, {
@@ -415,6 +710,7 @@ function evaluateTarget(rule: Rule, ctx: RuleCtx, t: Target, org: OrgSet): Findi
     if (v.publicStatements === 0 && v.namedExternal === 0 && v.external.size === 0 && v.unknown.size === 0) continue;
     const isPublic = v.publicStatements > 0;
     const unresolvedOnly = !isPublic && v.namedExternal === 0 && v.external.size === 0;
+    const listUnread = v.unknownAccount && !org.directoryObserved(account);
     // A public Function URL grant beside another outside grant stays on this one finding as internet exposure.
     const internet = isPublic || v.urlAllowsAnonymous;
     const internetFact = ctx.facts.reach.internet(internet, record.kind, record.observed_at, [record.eid]);
@@ -437,7 +733,7 @@ function evaluateTarget(rule: Rule, ctx: RuleCtx, t: Target, org: OrgSet): Findi
       makeFinding(rule, ctx.clock, {
         conditionKeys: [t.check, record.eid],
         mode: "state",
-        title: unresolvedOnly ? t.unresolved : t.title,
+        title: !unresolvedOnly ? t.title : listUnread ? t.unresolved : t.unreadCaller,
         account: record.source.account,
         region: record.source.region,
         resources: [resourceOf(record)],
@@ -452,6 +748,7 @@ function evaluateTarget(rule: Rule, ctx: RuleCtx, t: Target, org: OrgSet): Findi
           ...(v.unknown.size > 0 ? { unknown_accounts: v.unknown.size } : {}),
           ...(v.urlAllowsAnonymous ? { function_url_statements: v.urlStatements } : {}),
           scoped_statements: v.scoped,
+          ...(v.orgIdUnread > 0 ? { org_id_unread_statements: v.orgIdUnread } : {}),
           write: v.write,
           org_source: org.source,
         },
@@ -459,7 +756,7 @@ function evaluateTarget(rule: Rule, ctx: RuleCtx, t: Target, org: OrgSet): Findi
         ceiling: graded.ceiling,
         attack: { attck: ["T1537"], sources: [...SOURCES] },
         exposure: graded.exposure,
-        ...(v.unknown.size > 0 ? { coverage_note: ORG_NOTE } : {}),
+        ...(v.unknown.size > 0 ? { coverage_note: listUnread ? ORG_NOTE : CALLER_NOTE } : {}),
       }),
     );
   }
@@ -470,7 +767,7 @@ export const V011: Rule = {
   id: RULE_ID,
   version: VERSION,
   title: "Resource-policy and organization perimeter",
-  titles: [...TARGETS.flatMap((t) => [t.title, t.unresolved]), FUNCTION_URL_TITLE, SERVICE_TITLE],
+  titles: [...TARGETS.flatMap((t) => [t.title, t.unresolved, t.unreadCaller]), FUNCTION_URL_TITLE, SERVICE_TITLE],
   pack: "core",
   mode: ["state"],
   band: ["medium", "critical"],
@@ -490,7 +787,9 @@ export const V011: Rule = {
   },
   evaluate(ctx) {
     const org = ctx.facts.ownership.orgSet();
-    return TARGETS.flatMap((t) => evaluateTarget(V011, ctx, t, org));
+    const placerFor = placers(ctx, org);
+    const trails = trailBuckets(ctx);
+    return TARGETS.flatMap((t) => evaluateTarget(V011, ctx, t, org, placerFor, trails));
   },
   fingerprint(f) {
     return fingerprintFor(RULE_ID, ruleMajor(VERSION), [String(f.facts.check), f.evidence[0]?.ref ?? ""]);

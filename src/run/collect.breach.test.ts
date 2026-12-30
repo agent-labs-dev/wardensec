@@ -11,8 +11,15 @@ import { CredentialBroker } from "../aws/identity.js";
 import { RateLimits } from "../aws/ratelimit.js";
 import { AwsError } from "../awslite/http.js";
 import { footprintText } from "../cli/footprint-view.js";
-import { renderRun } from "../cli/show.js";
+import { renderRun, showJson } from "../cli/show.js";
+import * as cloudtrailPosture from "../collectors/aws/cloudtrail-posture.js";
+import * as dataservices from "../collectors/aws/dataservices.js";
+import * as ec2 from "../collectors/aws/ec2.js";
+import * as eks from "../collectors/aws/eks.js";
 import * as eksAudit from "../collectors/aws/eks-audit.js";
+import * as orgs from "../collectors/aws/orgs.js";
+import * as rds from "../collectors/aws/rds.js";
+import * as s3 from "../collectors/aws/s3.js";
 import { scanLimits } from "../collectors/budget.js";
 import type { K8sResponse } from "../collectors/k8s/client.js";
 import { makeEstate } from "../config/__fixtures__/estate.js";
@@ -22,9 +29,11 @@ import { createObsLogger } from "../log.js";
 import type { ClusterRef, CollectorReceipt, Coverage } from "../model/index.js";
 import { RunLedgerRecord } from "../model/ledger.js";
 import { GENESIS_CHAIN_HASH, stateKeys } from "../model/manifest.js";
+import { sha256Hex } from "../model/primitives.js";
 import { createRequestHandler } from "../net/http.js";
 import { seededRng } from "../normalise/__fixtures__/ctx.js";
-import { HandleTable } from "../normalise/handles.js";
+import { HandleTable, withRekey } from "../normalise/handles.js";
+import * as died from "../obs/died.js";
 import { dashboardLinks } from "../render/__fixtures__/dashboard.js";
 import { coverageInput } from "../render/__fixtures__/digest.js";
 import { messageText } from "../render/blocks.js";
@@ -32,6 +41,7 @@ import { coverageCounts } from "../render/layouts.js";
 import { deadmanAlarmName } from "../selfcheck/deadman.js";
 import { BUCKET, INSTANCE, ledgerFor, manifestFor, RUN_A, RUN_B, silentLog } from "../state/__fixtures__/fakes.js";
 import { objectsListBytes, sealRun } from "../state/rc.js";
+import { RunWrites } from "../state/run-writes.js";
 import { type ListedObject, StateStore } from "../state/s3.js";
 import { VERSION } from "../version.js";
 import {
@@ -50,20 +60,23 @@ import {
 } from "./__fixtures__/estate.js";
 import { readMeasureAsks } from "./analyse.js";
 import { Deadline, DeadlineExceeded, stepBudgets, underDeadline } from "./budgets.js";
-import { absentReadReceipt, collectK8sStage, failedReadReceipt, scopeKeyOf } from "./collect.js";
-import { compositionOf } from "./composition.js";
+import { absentReadReceipt, collectK8sStage, failedReadReceipt, scopeKeyOf, transportFor } from "./collect.js";
+import { closeCollection, compositionOf } from "./composition.js";
 import { buildDashboardInput } from "./digest.js";
 import { footprintOwners } from "./footprint-owners.js";
-import { runFootprint } from "./footprint-step.js";
+import { footprintAfter, runFootprint } from "./footprint-step.js";
 import { evaluateGate } from "./gate.js";
 import { emptyArtifacts, type RunContext, runLifecycle, type StepContext, ulid } from "./lifecycle.js";
+import * as s3Path from "./s3-path-check.js";
 import { SCAN_READ_REGISTRY, type ScanReadId } from "./scan-read.js";
 import { defaultSchedule } from "./schedule.js";
+import { scheduledReadsAfter } from "./scheduled-reads.js";
 import type { ScopeCell, ScopePlan } from "./scope.js";
 import { buildStages, coverageOf, type StageDeps } from "./stages.js";
 import { deadmanReadsAfter } from "./steps/collect_aws.js";
 import { readHeld } from "./steps/rules.js";
 import { readScanChain } from "./steps/scope.js";
+import * as vulnSources from "./vuln-sources.js";
 
 // the collect_aws step deadline fires while a cell is still in flight. The stage never returns, so
 // whatever it had not already recorded is lost — every finished cell's receipt must be on the artifacts by then.
@@ -181,6 +194,7 @@ async function stepHarness(
     home_region: HOME_REGION,
     salt: new Uint8Array(32).fill(1),
     canary_nonces: ["00", "01", "02", "03"],
+    state_writes: new RunWrites(),
     env: ENV,
     clock: estate.clock,
     paths,
@@ -490,6 +504,501 @@ it("receipts an unavailable dead-man session while preserving the collector outc
   }
 });
 
+describe("reads that answer after their wall", () => {
+  const counts = (h: Awaited<ReturnType<typeof stepHarness>>) => {
+    const c = compositionOf(h.a);
+    return [h.a.evidence, h.a.events, h.a.receipts, c.evidence, c.events, c.rejected, c.eventScopes].map(
+      (rows) => rows.length,
+    );
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const gate = <T>() => {
+    let resolve: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  it(
+    "an AWS list asks for no further page and adds nothing to what the later steps judge",
+    async () => {
+      const h = await stepHarness("collect_aws", WALL_MS, plan);
+      const late = gate<unknown>();
+      const kms = mockClient(KMSClient);
+      kms.on(ListAliasesCommand).resolves({ Aliases: [], Truncated: false });
+      kms.on(ListKeysCommand).callsFake(async (input: { Marker?: string }, getClient: () => KMSClient) => {
+        if ((await getClient().config.region()) === HOME_REGION) return { Keys: [], Truncated: false };
+        return input.Marker === undefined ? await late.promise : { Keys: [], Truncated: false };
+      });
+      expect((await h.under()).ok).toBe(false);
+      await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+      const before = counts(h);
+      expect(before[0]).toBeGreaterThan(0);
+      const calls = kms.commandCalls(ListKeysCommand).length;
+      late.resolve({ Keys: [{ KeyId: "k-late" }], Truncated: true, NextMarker: "m2" });
+      await settle();
+      expect(kms.commandCalls(ListKeysCommand)).toHaveLength(calls);
+      expect(counts(h)).toEqual(before);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "a cluster list adds nothing to what the later steps judge",
+    async () => {
+      const h = await stepHarness("collect_k8s", WALL_MS, k8sPlan);
+      const late = gate<void>();
+      const transport = h.estate.transport;
+      const real = transport.get.bind(transport);
+      // Deaf to its signal, as a request already answered on the wire is.
+      transport.get = async (path, query, opts) => {
+        if (path === "/api/v1/pods") await late.promise;
+        return real(path, query, path === "/api/v1/pods" ? {} : opts);
+      };
+      expect((await h.under()).ok).toBe(false);
+      await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+      const before = counts(h);
+      expect(before[0]).toBeGreaterThan(0);
+      late.resolve();
+      await settle();
+      expect(counts(h)).toEqual(before);
+    },
+    TIMEOUT_MS,
+  );
+
+  // Everything a collector files beside its records, as the diff, the graph and the rules read it.
+  const judged = (h: Awaited<ReturnType<typeof stepHarness>>) => {
+    const c = compositionOf(h.a);
+    return structuredClone({
+      receipts: h.a.receipts,
+      evidence: h.a.evidence,
+      ec2: c.ec2,
+      platforms: c.platforms,
+      platformEids: c.platformEids,
+      vulnSources: c.vulnSources,
+      trails: c.trails,
+      regionalTrails: c.regionalTrails,
+      trailBuckets: c.trailBuckets,
+      orgPaths: c.orgPaths,
+      eventScopes: c.eventScopes,
+      signals: c.signals,
+      unvisited: c.unvisited,
+      deadman: c.deadman,
+      state: c.state,
+      notes: c.notes,
+      preflight: c.preflight,
+      preflightError: c.preflightError,
+      egressProbe: c.egressProbe,
+      died: c.died,
+      rekey: c.rekey,
+      inflight: c.inflight,
+    });
+  };
+  const platforms = [
+    { resource: "late", identity_class: "aws_engine", name: "rds/postgres", version: "16.1", reported_by: "aws" },
+  ];
+  const facts = { engines: [{ id: "late" }], clusters: [{ name: "late" }], pending_updates: [{ id: "late" }] };
+  const LATE = {
+    ec2: [
+      ec2,
+      "collectEc2",
+      {
+        egress: { addresses: ["198.51.100.9"], nat_gateway_ips: ["198.51.100.10"] },
+        pins: { vpc_endpoint_ids: ["vpce-late"], enis: [], suspect_enis: [] },
+        snapshot_block_public_access: "unblocked",
+        instance_vpcs: { "i-late": "vpc-late" },
+      },
+    ],
+    rds: [rds, "collectRds", { platforms, ...facts }],
+    dataservices: [dataservices, "collectDataServices", { platforms, ...facts }],
+    eks: [eks, "collectEks", { platforms, ...facts }],
+    s3: [s3, "collectS3", { trail_bucket: { name: "late" } }],
+    "cloudtrail-posture": [
+      cloudtrailPosture,
+      "collectCloudTrailPosture",
+      { trails: [{ trail_arn: "arn:late", s3_bucket: "late" }] },
+    ],
+    orgs: [orgs, "collectOrgs", { paths: new Map([[HUB, "late"]]) }],
+  } as const;
+
+  it.each(Object.keys(LATE) as (keyof typeof LATE)[])(
+    "a late %s answer changes nothing the later steps judge",
+    async (collector) => {
+      const [module, name, answer] = LATE[collector];
+      const h = await stepHarness("collect_aws", 100, (id) => ({
+        ...plan(id),
+        cells: [cell("kms", HOME_REGION), cell(collector, collector === "orgs" ? "global" : HOME_REGION)],
+      }));
+      const late = gate<unknown>();
+      let answered = false;
+      vi.spyOn(module as unknown as Record<string, () => Promise<unknown>>, name).mockImplementationOnce(async () => {
+        await late.promise;
+        answered = true;
+        return { receipt: { status: "OK", errors: [] }, ...answer };
+      });
+      expect((await h.under()).ok).toBe(false);
+      await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+      const before = judged(h);
+      late.resolve(undefined);
+      await settle();
+      expect(answered).toBe(true);
+      expect(judged(h)).toEqual(before);
+    },
+    TIMEOUT_MS,
+  );
+
+  it("a late answer changes nothing the vulnerability step, which runs before the normaliser, has read", async () => {
+    const h = await stepHarness("collect_aws", 100, (id) => ({ ...plan(id), cells: [cell("rds", HOME_REGION)] }));
+    const late = gate<unknown>();
+    vi.spyOn(rds, "collectRds").mockImplementationOnce(async () => {
+      await late.promise;
+      return { receipt: { status: "OK", errors: [] }, platforms, ...facts } as never;
+    });
+    expect((await h.under()).ok).toBe(false);
+    await buildStages({ ...h.estate.deps(1), advisories: async () => null }).stages.vulns(h.ctx, h.a);
+    const before = judged(h);
+    late.resolve(undefined);
+    await settle();
+    expect(judged(h)).toEqual(before);
+  });
+
+  it("a late vulnerability step replaces nothing the rules read", async () => {
+    const h = await stepHarness("collect_aws", 60_000, (id) => ({ ...plan(id), cells: [cell("kms", HOME_REGION)] }));
+    await h.under();
+    const late = gate<null>();
+    const asked = gate<void>();
+    const { stages } = buildStages({
+      ...h.estate.deps(1),
+      advisories: () => {
+        asked.resolve();
+        return late.promise;
+      },
+    });
+    const running = stages.vulns(h.ctx, h.a);
+    await asked.promise;
+    await stages.normalise(h.ctx, h.a);
+    const c = compositionOf(h.a);
+    const { knowledge, vulns, vulnsOpen, vulnInventory } = c;
+    const before = judged(h);
+    late.resolve(null);
+    await running;
+    expect(c.knowledge).toBe(knowledge);
+    expect({ vulns: c.vulns, vulnsOpen: c.vulnsOpen, vulnInventory: c.vulnInventory }).toEqual({
+      vulns,
+      vulnsOpen,
+      vulnInventory,
+    });
+    expect(judged(h)).toEqual(before);
+  });
+
+  // The prior state answers `delay_ms` into the step, on the run's own clock; the calls the step's clients send after it
+  // are the sweep's.
+  const vulnsAfterPrior = async (delay_ms: number, release: (h: Harness, stop: AbortController) => Promise<void>) => {
+    const h = await stepHarness("collect_aws", 60_000, (id) => ({ ...plan(id), cells: [cell("kms", HOME_REGION)] }));
+    await h.under();
+    const asked = gate<void>();
+    const late = gate<void>();
+    const sent: string[] = [];
+    let state = 0;
+    const s3 = {
+      send: async () => {
+        state += 1;
+        asked.resolve();
+        await late.promise;
+        throw Object.assign(new Error("none"), { name: "NoSuchKey", $metadata: { httpStatusCode: 404 } });
+      },
+    };
+    const c = compositionOf(h.a);
+    c.store = new StateStore({ s3: s3 as never, bucket: BUCKET, instance_id: INSTANCE, log: silentLog });
+    c.trustedAnchor = { kind: "bound", run_id: RUN_A, state: {} } as never;
+    const real = h.ctx.clients.client.bind(h.ctx.clients);
+    vi.spyOn(h.ctx.clients, "client").mockImplementation(((...args: Parameters<typeof real>) => {
+      const client = real(...args) as unknown as { send(...a: unknown[]): Promise<unknown> };
+      return {
+        send: (...a: [object, ...unknown[]]) => {
+          sent.push(a[0].constructor.name);
+          return client.send(...a);
+        },
+      };
+    }) as never);
+    const sweeps = vi.spyOn(vulnSources, "sweepVulnSources");
+    const stop = new AbortController();
+    const from = h.estate.clock.now();
+    const deadline = { remaining: () => Math.max(0, 150_000 - (h.estate.clock.now() - from)) } as Deadline;
+    const advisories = vi.fn(async () => null);
+    const running = buildStages({ ...h.estate.deps(1), advisories }).stages.vulns(
+      { ...h.ctx, signal: stop.signal, deadline },
+      h.a,
+    );
+    await asked.promise;
+    h.estate.clock.advance(delay_ms);
+    await release(h, stop);
+    const reads = state;
+    late.resolve();
+    await running;
+    const spent = sweeps.mock.calls.map(([, , , input]) => input.deadline_ms - from);
+    sweeps.mockRestore();
+    return { h, sent, spent, advisories, more: state - reads };
+  };
+
+  it("the software sweep ends in time for the match, however long the prior state took", async () => {
+    const quick = await vulnsAfterPrior(0, async () => undefined);
+    expect(quick.spent).toEqual([90_000]);
+    expect(quick.sent.length).toBeGreaterThan(0);
+    const slow = await vulnsAfterPrior(70_000, async () => undefined);
+    expect(slow.spent).toEqual([90_000]);
+    expect((await vulnsAfterPrior(100_000, async () => undefined)).spent).toEqual([100_000]);
+  });
+
+  it.each([
+    ["the step's abort", false],
+    ["the abort and the close of recording", true],
+  ])("a prior state that answers after %s starts no call", async (_name, close) => {
+    const r = await vulnsAfterPrior(156_000, async (h, stop) => {
+      stop.abort();
+      if (close) await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+    });
+    expect(r.sent).toEqual([]);
+    expect(r.more).toBe(0);
+    expect(r.advisories).not.toHaveBeenCalled();
+    expect(compositionOf(r.h.a).knowledge?.record.none_reason).toBe("unread");
+  });
+
+  it("a late dead-man read files no receipt and no verdict", async () => {
+    const h = await stepHarness("collect_aws", 60_000, plan);
+    const late = gate<never>();
+    const unread = () => late.promise;
+    const read = deadmanReadsAfter(async () => ({}), {
+      deadmanReads: () => ({
+        describeMetricFilters: unread,
+        describeAlarms: unread,
+        listSubscriptionsByTopic: unread,
+      }),
+    })(h.ctx, h.a);
+    await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+    const before = judged(h);
+    late.resolve({} as never);
+    await expect(read).rejects.toMatchObject({ name: "AbortError" });
+    expect(judged(h)).toEqual(before);
+    h.deadline.dispose();
+    h.ctx.clients.destroy();
+  });
+
+  type Harness = Awaited<ReturnType<typeof stepHarness>>;
+  const SELF_CHECK: Record<string, (h: Harness, late: Promise<void>) => Partial<StageDeps>> = {
+    "sink preflight": (h, late) => {
+      const { sink } = compositionOf(h.a);
+      const real = sink.preflight.bind(sink);
+      vi.spyOn(sink, "preflight").mockImplementation(async () => {
+        await late;
+        return { ...(await real()), slack_pinned: { team_id: "T0LATE", bot_id: "" } };
+      });
+      return {};
+    },
+    "refused sink preflight": (h, late) => {
+      vi.spyOn(compositionOf(h.a).sink, "preflight").mockImplementation(async () => {
+        await late;
+        throw new Error("late");
+      });
+      return {};
+    },
+    "egress probe": (_h, late) => ({ egressProbe: () => late.then(() => "connected" as const) }),
+    "stopped-run sweep": (_h, late) => {
+      vi.spyOn(died, "sweepDied").mockImplementation(async () => {
+        await late;
+        return { started: [{ run_id: RUN_A, cause: "unknown" }] } as never;
+      });
+      return {};
+    },
+    "cadence session": (h, late) => {
+      vi.spyOn(died, "sweepDied").mockResolvedValue({ started: [] } as never);
+      h.ctx.run.cadence_signals = [{ code: "TICK_SKIPPED" } as never];
+      const real = h.ctx.broker.hub.bind(h.ctx.broker);
+      let asked = 0;
+      vi.spyOn(h.ctx.broker, "hub").mockImplementation(async () => {
+        asked += 1;
+        if (asked === 2) await late;
+        return real();
+      });
+      return {};
+    },
+    "S3 path read": (_h, late) => {
+      vi.spyOn(s3Path, "checkS3Path").mockImplementation(async () => {
+        await late;
+        const receipt = failedReadReceipt("selfcheck", { account: HUB, region: HOME_REGION }, "ec2:Late", {});
+        const signals = [{ code: "VPCE_PATH_FOREIGN_INTERFACE", account: HUB }];
+        return { signals, receipt, gaps: ["late"], path: "created" } as never;
+      });
+      return { s3Path: () => ({}) as never };
+    },
+  };
+
+  it.each(Object.keys(SELF_CHECK))("a late self-check changes nothing the rules read: %s", async (read) => {
+    const h = await stepHarness("collect_aws", 60_000, plan);
+    const late = gate<void>();
+    const deps = SELF_CHECK[read]?.(h, late.promise);
+    const { stages } = buildStages({ ...h.estate.deps(1), ...deps });
+    try {
+      const running = stages.selfcheck(h.ctx, h.a);
+      const ended = expect(running).rejects.toMatchObject({ name: "AbortError" });
+      await settle();
+      await stages.normalise(h.ctx, h.a);
+      const before = judged(h);
+      late.resolve(undefined);
+      await ended;
+      expect(judged(h)).toEqual(before);
+    } finally {
+      vi.restoreAllMocks();
+      h.deadline.dispose();
+      h.ctx.clients.destroy();
+    }
+  });
+
+  it("a late scheduled read adds nothing to the key rotation map the later steps read", async () => {
+    const h = await stepHarness("collect_aws", 60_000, plan);
+    const c = compositionOf(h.a);
+    const hash = (key: string) => (v: string) => sha256Hex(`${key}|${v}`).slice(0, 32);
+    const { detach, ...rotating } = withRekey(hash("new"), hash("old"));
+    Object.assign(c, rotating, { detachRekey: detach });
+    c.keyed("seen before the close");
+    const late = gate<void>();
+    const listed = gate<void>();
+    const nothing = async () => ({ items: [], complete: true, outcome: { status: "covered" as const } });
+    const unexpected = () => Promise.reject(new Error("unexpected detail read"));
+    const distribution = {
+      id: "ELATE",
+      domain: "late.example",
+      aliases: [],
+      status: "Deployed",
+      mode: "direct",
+      enabled: true,
+      staging: false,
+      continuousDeploymentPolicyId: null,
+      certificate: { CloudFrontDefaultCertificate: true },
+      origins: [],
+      groups: [],
+      routes: [],
+    };
+    const cloudFront = {
+      partition: "commercial",
+      listDistributions: async () => {
+        listed.resolve();
+        await late.promise;
+        return { ...(await nothing()), items: ["ELATE"] };
+      },
+      listDistributionTenants: nothing,
+      listConnectionGroups: nothing,
+      getDistribution: async () => ({ value: distribution }),
+      getOriginAccessControl: unexpected,
+      getVpcOrigin: unexpected,
+    };
+    const collectorHash = vi.fn(c.keyed);
+    c.keyed = collectorHash;
+    const read = scheduledReadsAfter(async () => ({}), { cloudFrontReads: () => cloudFront as never })(h.ctx, h.a);
+    const ended = expect(read).rejects.toMatchObject({ name: "AbortError" });
+    await listed.promise;
+    await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+    const hashed = collectorHash.mock.calls.length;
+    const before = judged(h);
+    late.resolve();
+    await ended;
+    expect(collectorHash.mock.calls.length).toBeGreaterThan(hashed);
+    expect(judged(h)).toEqual(before);
+    expect(c.rekey?.get(hash("old")("seen before the close"))).toBe(hash("new")("seen before the close"));
+    // The later steps still record what they hash themselves.
+    c.keyed("named by a later step");
+    expect(c.rekey?.has(hash("old")("named by a later step"))).toBe(true);
+    h.deadline.dispose();
+    h.ctx.clients.destroy();
+  });
+
+  it.each([true, false])("a billing read that answers late writes the inventory only while open: %s", async (open) => {
+    const h = await stepHarness("collect_aws", 60_000, (id) => {
+      const p = plan(id);
+      return { ...p, org: { ...p.org, api_calls: 1 } };
+    });
+    const late = gate<number>();
+    const asked = gate<void>();
+    const putIfAbsent = vi.fn(async () => "written" as const);
+    const read = footprintAfter(async () => ({}), {
+      footprint: () => ({
+        stacks: async () => ["wardensec-hub"],
+        resources: async () => [
+          { logical_id: "StateBucket", physical_id: BUCKET, type: "AWS::S3::Bucket", status: "CREATE_COMPLETE" },
+        ],
+        tagSearch: async () => [],
+        billedLast30d: () => {
+          asked.resolve();
+          return late.promise;
+        },
+        store: { putIfAbsent },
+      }),
+    })(h.ctx, h.a);
+    const ended = read.then(
+      () => "wrote",
+      (e: Error) => e.name,
+    );
+    await asked.promise;
+    if (!open) closeCollection(compositionOf(h.a));
+    late.resolve(12);
+    expect(await ended).toBe(open ? "wrote" : "AbortError");
+    expect(putIfAbsent).toHaveBeenCalledTimes(open ? 1 : 0);
+    expect(compositionOf(h.a).inventory === null).toBe(!open);
+    h.deadline.dispose();
+    h.ctx.clients.destroy();
+  });
+
+  it("a cluster connection a collector asked for is not kept once it comes after the close", async () => {
+    const h = await stepHarness("collect_k8s", 60_000, k8sPlan);
+    const c = compositionOf(h.a);
+    c.k8s = null;
+    const late = gate<void>();
+    const connect = (wait: Promise<void>) => ({
+      k8sTransport: async () => {
+        await wait;
+        return h.estate.transport;
+      },
+    });
+    const pending = transportFor(h.ctx, c, connect(late.promise));
+    closeCollection(c);
+    late.resolve();
+    expect(await pending).toBe(h.estate.transport);
+    expect(c.k8s).toBeNull();
+    await transportFor(h.ctx, c, connect(Promise.resolve()));
+    expect(c.k8s).toBe(h.estate.transport);
+    h.deadline.dispose();
+    h.ctx.clients.destroy();
+  });
+
+  it("hands the later steps arrays the collectors never held", async () => {
+    const h = await stepHarness("collect_k8s", 60_000, k8sPlan);
+    await h.under();
+    const pins = { vpc_endpoint_ids: ["vpce-1"], enis: [{ id: "eni-1", role: "node", private_ip: null }] };
+    const pinned = `${HUB}/${HOME_REGION}`;
+    compositionOf(h.a).ec2.pins[pinned] = { ...pins, suspect_enis: [] } as never;
+    const held = { ...compositionOf(h.a) };
+    await buildStages(h.estate.deps(1)).stages.normalise(h.ctx, h.a);
+    const c = compositionOf(h.a);
+    const kept = h.a.evidence.length;
+    expect(kept).toBeGreaterThan(0);
+    c.evidence.push(...c.evidence.slice(0, 1));
+    expect(h.a.evidence).toHaveLength(kept);
+    // A container taken before the close is not the one read after it, and the ones read after it take no write.
+    held.ec2.egress.addresses.push("198.51.100.9");
+    held.platformEids.set("late", "late" as never);
+    held.ec2.pins[pinned]?.vpc_endpoint_ids.push("vpce-late");
+    Object.assign(pins.enis[0] as object, { id: "eni-late" });
+    expect(c.ec2.pins[pinned]).toMatchObject({ vpc_endpoint_ids: ["vpce-1"], enis: [{ id: "eni-1" }] });
+    expect(() => c.ec2.pins[pinned]?.vpc_endpoint_ids.push("vpce-late")).toThrow(TypeError);
+    expect(() => Object.assign(c.ec2.pins[pinned]?.enis[0] as object, { id: "eni-late" })).toThrow(TypeError);
+    expect(c.ec2.egress.addresses).not.toContain("198.51.100.9");
+    expect(c.platformEids.has("late")).toBe(false);
+    expect(() => c.ec2.egress.addresses.push("198.51.100.9")).toThrow(TypeError);
+    expect(() => c.platforms.push(platforms[0] as never)).toThrow(TypeError);
+  });
+});
+
 describe("collectK8sStage under its wall", () => {
   it("receipts a rejected resident transport and keeps the next cluster read", async () => {
     const transport = vi.fn<NonNullable<StageDeps["k8sTransport"]>>();
@@ -725,10 +1234,13 @@ function assertMatrixCell({
     }).collectors[0],
   ).toBe(0);
   const manifest = manifestFor(digest.run.run_id, { coverage, state: "PARTIAL" });
-  const cli = renderRun({ manifest, run_id: manifest.run_id, latest: true, post: null, board: null });
+  const view = { manifest, run_id: manifest.run_id, latest: true, post: null, board: null };
+  const cli = renderRun(view);
   expect(cli).toContain(receipt.status);
   expect(cli).not.toMatch(falseClean);
-  const rendered = JSON.parse(cli.slice(cli.indexOf("\n{") + 1)) as { coverage: { receipts: CollectorReceipt[] } };
+  const { manifest: rendered } = JSON.parse(showJson({ kind: "run", view })) as {
+    manifest: { coverage: { receipts: CollectorReceipt[] } };
+  };
   expect(rendered.coverage.receipts.some((entry) => key(entry) === key(receipt) && entry.status === "OK")).toBe(false);
   const board = buildDashboardInput({
     digest,

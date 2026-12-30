@@ -152,8 +152,7 @@ async function day(signedFirst: boolean, earlierCalls = 1) {
     expect(page).toContain("Rule V-027");
     const all = (await h.get(ALICE, "/findings?view=all")).body;
     const at = all.indexOf("data-hourly-found");
-    const heading = /<div class="page-title">([\s\S]*?)<\/div>/.exec(body)?.[1] ?? "";
-    const head = /objects (Critical|High|Medium|Low|Info) ([a-z ]+)$/u.exec(text(heading).trim());
+    const head = /<div class="row-promise"><span class="sev-[a-z]+">([A-Za-z]+)<\/span>/.exec(body)?.[1] ?? "";
     seen.push({
       label,
       watching: run.artifacts.manifest?.watching_since ?? null,
@@ -167,7 +166,7 @@ async function day(signedFirst: boolean, earlierCalls = 1) {
               cites: f.evidence.map((e) => e.ref),
             },
       page: {
-        head: head === null ? "" : `${head[1]} ${head[2]}`,
+        head,
         events: [...page.matchAll(/t\/[0-9a-f-]{36}/gu)].map(([ref]) => ref),
         found: at !== -1 && all.slice(at, all.indexOf("</section>", at)).includes(`/${fid}`),
       },
@@ -215,7 +214,7 @@ for (const [signedFirst, earlierCalls] of [
         // The first full run read only the earlier writes: history, at info, citing them alone.
         const full = d.seen[0] as Seen;
         expect(full.row).toEqual({ state: "BASELINE", severity: "info", history: true, cites: d.earlier });
-        expect(full.page.head).toBe("Info baseline");
+        expect(full.page.head).toBe("Info");
         // From the change check on, the row is judged on the later write and cites it, on the board and on its page.
         for (const s of d.seen.slice(1)) {
           expect({ run: s.label, severity: s.row?.severity, history: s.row?.history }).toEqual({
@@ -224,7 +223,7 @@ for (const [signedFirst, earlierCalls] of [
             history: false,
           });
           expect({ run: s.label, cites: s.row?.cites.includes(write) }).toEqual({ run: s.label, cites: true });
-          expect({ run: s.label, head: s.page.head.split(" ")[0] }).toEqual({ run: s.label, head: "High" });
+          expect({ run: s.label, head: s.page.head }).toEqual({ run: s.label, head: "High" });
           expect({ run: s.label, shown: s.page.events.includes(write) }).toEqual({ run: s.label, shown: true });
         }
         // Until the next full scan reads it, Findings lists it among what the change checks found since the full scan.

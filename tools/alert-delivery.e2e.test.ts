@@ -5,7 +5,7 @@ import { screenText } from "../src/console/words/plain.js";
 import { ALERT_DELIVERY_WORDS } from "../src/notify/alert-delivery.js";
 import { type LocalConsole, localConsole } from "./console-local.js";
 
-// One stored state, every page: Settings › Alerts, Install (its strip under the tiles), Now and Cases each print the one delivery decision (src/notify/alert-delivery.ts), so they say the same
+// One stored state, every page: Settings › Alerts, Install (its strip under the tiles) and Cases each print the one delivery decision (src/notify/alert-delivery.ts), and Home's state follows it, so they say the same
 // thing. The install of the live hand-check: one full scan ended, Defend chosen at setup and A17 not run, and the pager
 // topic read with nobody on it, then with one subscription waiting for its click, then confirmed.
 
@@ -17,17 +17,28 @@ async function get(c: LocalConsole, path: string): Promise<string> {
 }
 
 const kinds = (html: string) => [...html.matchAll(/data-delivery="([a-z_]+)"/g)].map((m) => m[1]);
+/** Home says it with Warden's one state: when no alarm reaches anyone, the state names that and what to do. */
+const homeState = (html: string) => /data-warden-state="([a-z-]+)"/.exec(html)?.[1];
+const homeSays = (html: string) => {
+  const line = /<p class="state-line"[\s\S]*?<\/p>/.exec(html)?.[0] ?? "";
+  return { text: screenText(line), href: /href="([^"]+)"/.exec(line)?.[1] };
+};
+const NOBODY = {
+  text: "Warden is watching, but its alerts reach nobody. No alarm address is confirmed. Confirm an address",
+  href: "/settings#alerts",
+};
 const tile = (html: string, name: string) =>
   screenText(
     new RegExp(`<a class="tile[^"]*"[^>]*><span class="tile-name">${name}</span>[\\s\\S]*?</a>`).exec(html)?.[0] ?? "",
   );
-const alertsOf = (html: string) => html.slice(html.indexOf('id="alerts"'), html.indexOf('id="exceptions"'));
+const alertsOf = (html: string) => html.slice(html.indexOf('id="alerts"'), html.indexOf("</main>"));
 const checksRow = (html: string) => screenText(/<tr data-check="email_confirmed">[\s\S]*?<\/tr>/.exec(html)?.[0] ?? "");
 
 async function pages(env: Record<string, string>) {
   const c = await localConsole({ WARDEN_LOCAL_SCENARIO: "first-ended", ...env });
   return {
-    settings: await get(c, "/settings"),
+    // Settings opens as an index now; the alerts stand on their section page.
+    settings: await get(c, "/settings?tab=alerts"),
     install: await get(c, "/install"),
     // After the first signature Install's AWS checks are its own page, one link away.
     checks: await get(c, "/install/reference/checks"),
@@ -52,9 +63,7 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
       for (const [name, html] of [
         ["alerts", alerts],
         ["install", p.install],
-        ["now", p.now],
         ["cases", p.cases],
-        ["refresh", p.refresh],
       ] as const) {
         const found = kinds(html);
         expect(found.length, name).toBeGreaterThan(0);
@@ -66,16 +75,20 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
         expect(screenText(html)).toContain(ALERT_DELIVERY_WORDS.sentence[kind]);
         expect(screenText(html)).toContain(ALERT_DELIVERY_WORDS.todo[kind]);
       }
-      // Now and Cases give the same line.
-      for (const html of [p.now, p.cases]) {
-        if (kind === "none") {
-          expect(screenText(html)).toContain(ALERT_DELIVERY_WORDS.todo.none);
-          const row = /<(li|p)\b[^>]*data-delivery="none"[^>]*>[\s\S]*?<\/\1>/.exec(html)?.[0] ?? "";
-          expect(screenText(row)).toContain(status);
-          expect(row.match(/href="\/settings#alerts"/g)).toHaveLength(1);
-          expect(row).toContain("<time datetime=");
-        } else expect(screenText(html)).toContain(ALERT_DELIVERY_WORDS.sentence[kind]);
+      // Home and its refresh say it once, in the state, with the way to repair it.
+      for (const html of [p.now, p.refresh]) {
+        expect(homeState(html)).toBe("alerts-reach-nobody");
+        expect(homeSays(html)).toEqual(NOBODY);
+        expect(kinds(html)).toEqual([]);
+        for (const f of UNTRUE) expect(screenText(html), `now ${f}`).not.toMatch(f);
       }
+      if (kind === "none") {
+        expect(screenText(p.cases)).toContain(ALERT_DELIVERY_WORDS.todo.none);
+        const row = /<(li|p)\b[^>]*data-delivery="none"[^>]*>[\s\S]*?<\/\1>/.exec(p.cases)?.[0] ?? "";
+        expect(screenText(row)).toContain(status);
+        expect(row.match(/href="\/settings#alerts"/g)).toHaveLength(1);
+        expect(row).toContain("<time datetime=");
+      } else expect(screenText(p.cases)).toContain(ALERT_DELIVERY_WORDS.sentence[kind]);
       // Once Defend is ready, a Pager without a subscriber is a failing delivery check.
       const grade = kind === "none" ? "Failing" : "Look";
       const row = /<li class="need need-\w+" data-check="alarms.pager"[^>]*><span class="need-status">([^<]+)/.exec(
@@ -87,7 +100,6 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
       expect(kinds(p.install)).toEqual([kind]);
       expect(checksRow(p.checks)).toContain("Check recipients in Settings");
       expect(checksRow(p.checks)).not.toContain(status);
-      expect(screenText(p.now).split(status)).toHaveLength(2);
       // Nothing on Alerts says In effect for an e-mail (the owner row's words are held in alerts.test.ts).
       expect(alerts).not.toMatch(
         /<span class="setting-provenance">In effect<\/span><\/div><p class="setting-value">The address/,
@@ -100,6 +112,8 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
     const scanAt = (await c.harness.deps.store.dashboard())?.run.finished;
     expect(scanAt).toBeDefined();
     const checkedAt = c.harness.clock.now.toISOString();
+    const before = homeState(await get(c, "/"));
+    expect(before).not.toBe("alerts-reach-nobody");
     c.harness.deps.checks = (check) =>
       Promise.resolve({
         check,
@@ -124,15 +138,14 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
     expect(screenText(alerts)).toContain("n***@e*** · Confirmed");
     expect(alerts).toContain(`datetime="${checkedAt}"`);
     expect(alerts).not.toContain("Notice topic: 1 confirmed email subscription");
-    for (const path of ["/cases", "/install#health", "/settings", "/", "/now/live?page=now"]) {
+    for (const path of ["/cases", "/install#health", "/settings?tab=alerts", "/", "/now/live?page=now"]) {
       const html = await get(c, path);
-      expect(kinds(html), path).toContain("test_needed");
       if (path === "/" || path.startsWith("/now/live")) {
-        const warning = /<li[^>]*data-delivery="test_needed"[^>]*>.*?<\/li>/su.exec(html)?.[0];
-        expect(warning, path).toContain('href="/settings#s-email-tests"');
-        expect(warning, path).toContain(`Pager reading from the last full scan: <time datetime="${scanAt}">`);
-        expect(warning, path).not.toContain(`datetime="${checkedAt}"`);
+        // The reminder to send a test stands on the other pages. Home shows no standing reminder, and no fresh check.
+        expect(homeState(html), path).toBe(before);
+        expect(html, path).not.toContain(`datetime="${checkedAt}"`);
       } else {
+        expect(kinds(html), path).toContain("test_needed");
         expect(html, path).toContain(`datetime="${scanAt}"`);
       }
       expect(screenText(html), path).not.toContain("This check's reading");
@@ -142,13 +155,10 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
 
   it("carries the empty Pager warning in the live section on refresh", async () => {
     const p = await pages({ WARDEN_LOCAL_PAGER: "none", WARDEN_LOCAL_DEFEND_READBACK: "1" });
-    const keyed = 'data-delivery="none"';
-    expect(p.now).toContain(keyed);
-    const needs = p.refresh.match(/<section[^>]+id="needs">.*?<\/section>/)?.[0] ?? "";
-    expect(needs).toContain(keyed);
-    expect(screenText(needs)).toContain(ALERT_DELIVERY_WORDS.todo.none);
-    expect(screenText(needs)).toContain(ALERT_DELIVERY_WORDS.status.none);
-    expect(needs).toContain('href="/settings#alerts"');
+    expect(homeSays(p.now)).toEqual(NOBODY);
+    const live = p.refresh.match(/<section[^>]+id="state"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(homeState(live)).toBe("alerts-reach-nobody");
+    expect(homeSays(live)).toEqual(NOBODY);
   });
 
   it("reads a scan's incomplete listing as unread even if it filed a no-subscription finding", async () => {
@@ -177,7 +187,7 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
       },
     };
     store.dashboard = () => Promise.resolve(partial);
-    const alerts = alertsOf(await get(c, "/settings"));
+    const alerts = alertsOf(await get(c, "/settings?tab=alerts"));
     expect(kinds(alerts)).toEqual(["unread"]);
     expect(screenText(alerts)).toContain("Warden could not verify the Pager route.");
   });
@@ -188,9 +198,10 @@ describe("one delivery state on every page", { timeout: 240_000 }, () => {
     expect(new Set(kinds(alertsOf(p.settings)))).toEqual(new Set(["test_needed"]));
     expect(checksRow(p.checks)).toContain("Check recipients in Settings");
     expect(kinds(p.install)).toEqual(["test_needed"]);
-    for (const html of [p.now, p.cases]) {
-      expect(kinds(html)).toContain("test_needed");
-      expect(screenText(html)).toContain(ALERT_DELIVERY_WORDS.sentence.test_needed);
-    }
+    expect(kinds(p.cases)).toContain("test_needed");
+    expect(screenText(p.cases)).toContain(ALERT_DELIVERY_WORDS.sentence.test_needed);
+    // An alarm reaches a person, so Home has nothing to say about it.
+    expect(homeState(p.now)).not.toBe("alerts-reach-nobody");
+    expect(kinds(p.now)).toEqual([]);
   });
 });

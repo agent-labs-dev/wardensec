@@ -20,7 +20,13 @@ import { announceWindowSettling } from "../window-settling.js";
 import { WindowWorld } from "./deploy-window.js";
 
 /** A fresh admission with real protocol-3 writer, per-operation request claims and finalizing readbacks. */
-export async function regionalWindow(world: WindowWorld, install: string, region: string, lifetimeMs = 3_600_000) {
+export async function regionalWindow(
+  world: WindowWorld,
+  install: string,
+  region: string,
+  lifetimeMs = 3_600_000,
+  monotonic = () => world.nowMs,
+) {
   const scope = { account: world.account, region, install, partition: "aws" };
   const bucket = `wardensec-release-${scope.account}-${install}`;
   const role = { roleArn: serialRoleArn(scope.account, scope.partition), roleId: "AROAEXAMPLEEXAMPLE01" };
@@ -48,7 +54,7 @@ export async function regionalWindow(world: WindowWorld, install: string, region
     putObjectIfAbsent: (_, key, bytes) => Promise.resolve(write(key, bytes, null)),
     putObjectIfMatch: (_, key, bytes, etag) => Promise.resolve(write(key, bytes, etag)),
   };
-  const journal = closeWindowJournal(store, bucket, () => world.nowMs);
+  const journal = closeWindowJournal(store, bucket, monotonic);
   const execution = randomUUID();
   const start = world.nowMs;
   await journal.replace(null, {

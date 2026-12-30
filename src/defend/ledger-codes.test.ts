@@ -82,6 +82,25 @@ describe("the verifier's recorded codes, routed to V-025", () => {
     ]);
   });
 
+  it("raises an undo given up on, or late and still tried, as stuck and never as held", () => {
+    const [failed, late, held] = ["3", "4", "5"].map((c) => c.repeat(64));
+    const r = ledgerCodes(
+      [
+        e("revert_failed", { act_hash: failed }),
+        e("revert_held", { act_hash: late, call: { outcome: "UndoDeferred" } }),
+        e("revert_held", { act_hash: held, call: { outcome: "TargetIdentityUnread" } }),
+      ],
+      null,
+      NOW,
+      HUB,
+    );
+    expect(r.signals.map((s) => [s.code, s.subject])).toEqual([
+      ["DEFEND_REVERT_STUCK", "act:333333333333"],
+      ["DEFEND_REVERT_STUCK", "act:444444444444"],
+      ["DEFEND_REVERT_HELD", "act:555555555555"],
+    ]);
+  });
+
   it("says each routed code was not observed when the ledger was not read", () => {
     const r = ledgerCodes(null, null, NOW, HUB);
     expect(r.signals).toEqual([]);

@@ -46,6 +46,21 @@ async function get(path: string, store?: ConsoleDeps["store"]) {
   return await handleConsoleRequest(raw, deps(store), SESSION_ROUTES);
 }
 
+describe("a form sent after the sign-in ended", () => {
+  it("tells the person at the first signature what to do next, and leads back to the form", async () => {
+    const res = await handleConsoleRequest(
+      { method: "POST", url: "/genesis/draft", body: "words=abandon+ability", headers: { host: HOST } },
+      deps(),
+      SESSION_ROUTES,
+    );
+    expect(res.status).toBe(401);
+    expect(res.body).toContain("You were signed out. Sign in again and paste the words once more.");
+    expect(res.body).toContain('href="/genesis">Sign in again</a>');
+    expect(res.body).not.toContain("abandon");
+    expect(res.body).not.toContain("runbooks/");
+  });
+});
+
 // /install is the Install page, not a tombstone. While setup is open the load balancer
 // still answers /install from the setup responder; once Finish removes that rule, every bookmark, launch output and old
 // banner lands on the console's Install page, which reads like the install, not like a broken one, and does not carry
@@ -66,7 +81,7 @@ describe("/install after setup closes", () => {
       const res = await getAll(path);
       expect(res.status, path).toBe(200);
       expect(res.body, path).toContain("<h1>Install</h1>");
-      expect(res.body, path).not.toContain("There is nothing here");
+      expect(res.body, path).not.toContain("Page not found.");
     }
     const setup = await getAll("/setup");
     expect([setup.status, setup.headers.location]).toEqual([301, "/install#placement"]);
@@ -89,7 +104,8 @@ describe("/install after setup closes", () => {
   it("still answers an unknown path with not found, and reads nothing to say either", async () => {
     const missing = await get("/installer");
     expect(missing.status).toBe(404);
-    expect(missing.body).toContain("There is nothing here");
+    expect(missing.body).toContain("<h1>Page not found.</h1>");
+    expect(missing.body).toContain('<p class="error-back"><a href="/">Home</a><a href="/findings">Findings</a></p>');
   });
 });
 
@@ -110,7 +126,12 @@ describe("unauthenticated sign-in help", () => {
     expect(res.body).toContain("temporary password");
     expect(res.body).toContain("16");
     expect(res.body).toContain("authenticator app");
-    expect(res.body).toContain("13 setup words");
+    expect(res.body).toContain(
+      "Only the person who installed Warden needs the setup words. Never send them to anyone.",
+    );
+    expect(res.body).not.toMatch(/2[0-9] setup words|13 setup words/);
+    // A command stands alone: no sentence punctuation is left under it.
+    expect(res.body).not.toMatch(/<\/button><\/span>\s*\./);
     expect(res.body).toContain("passkey");
     expect(res.body).toContain("warden door reissue");
     expect(res.body).toContain("--reset-used");

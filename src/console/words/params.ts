@@ -75,21 +75,23 @@ export const PARAMS_WORDS = Object.freeze({
   changed: "Signed changes since install.",
   no_changes: "No signed parameter changes since install.",
   show_all: (count: number) => `Show all ${count}`,
-  lede: "Every approver parameter of the release this install adopted, with the value the ledger signed last. The install service checks effective changes against the running stacks. See Ledger for the result.",
+  lede: "Every parameter an approver can sign in this release, with the value signed last.",
   unread: failureCopy`The release's parameter list could not be read, so the parameters cannot be shown or changed. The parameter manifest read failed. Check the release bucket and retry.`,
   no_reader: "This console is not set up to read the release's parameter list, so the parameters are not listed here.",
-  ledger_unread: failureCopy`The ledger could not be read, so the parameters cannot be shown. The signed settings are unconfirmed. Check the console log for the parameter read.`,
-  no_release: "No adopted release is on the ledger yet, so no parameter can be changed.",
-  heads: ["Parameter", "Stack", "Value signed last", "Change"] as const,
+  ledger_unread: failureCopy`The signed record could not be read, so the parameters cannot be shown. The signed settings are unconfirmed. Check the console log for the parameter read.`,
+  no_release: "No adopted release is in the signed record yet, so no parameter can be changed.",
+  heads: ["Parameter", "Stack", "Value", "Change"] as const,
   reverted: "The signed change expired. See Ledger for the stack result.",
   genesis: "Unless a row says otherwise, it keeps the value signed at the first signature.",
   // The first signature's record cannot hold its own hash: the gate's copy is set after it exists.
   genesis_hash_empty:
     "Empty in the first signature's own record: a signature's hash cannot be inside what it signs. Setup puts it in the gate stack once the first signature exists.",
   record: "Signed by record",
-  none_signed: "As installed.",
+  none_signed: "Installed value (not shown)",
+  running_now: "running now",
+  read_only: (n: number): string => `${n} ${n === 1 ? "parameter" : "parameters"} you cannot change here`,
   as_installed_note:
-    'A row that says "As installed." has no signed change since install: it keeps the value it was installed with.',
+    '"Installed value (not shown)" means no change was signed since install and this console cannot show the value.',
   // A stack this install has not made: there is no value in force to keep, and no stack to change.
   not_installed: "Not installed: this install has no such stack, so no value is in force.",
   not_installed_signed: "Not installed. Signed for when it is:",
@@ -123,6 +125,7 @@ export const PARAMS_WORDS = Object.freeze({
     `Takes effect ${wait === null ? "once the last approval is in" : `${wait} after the last approval`}, when the install service updates the console's listener rules. Until then the console stays as it is.`,
   admin_how: "How to switch it",
   viewer: "An approver can change it.",
+  held: "Paused until this console runs the adopted release.",
   change: "Change",
   view_parameter: "View parameter",
   trail_group_link: "Choose the account when changing the trail log group name.",
@@ -175,11 +178,15 @@ export const PARAMS_FORM_WORDS: Readonly<Record<ParamsFormRefusal | "bad_form", 
   param_stale: "The signed value changed since this page was drawn. Reload Install › Parameters and try again.",
   bad_value:
     "That value cannot be set: it is too long, holds a hidden character, or is not of the shape this parameter takes.",
-  no_change: "The ledger already has that signed value. See Ledger for the stack result.",
+  no_change: "That value is signed already. See Ledger for the stack result.",
   param_expires: "This parameter change takes no hours in force.",
   param_owner_required: "The owner address cannot be empty: every readback and waiting-change notice goes to it.",
   param_notice_is_owner:
     "The notice address cannot be the owner address: the owner address already receives every notice. Leave it empty or name another address.",
+  console_behind:
+    "This console does not run the adopted release yet, so no parameter change can be signed here. After such a change this console could sign nothing more, not even the repair. Finish the upgrade or its repair in Install › Version first.",
+  console_unknown:
+    "This console was not told which release it runs, so no parameter change can be signed here. Check the image tag on the running scanner.",
 });
 
 // The letters a template name runs together that a reader knows as one word.
@@ -234,7 +241,7 @@ const SCREEN_WORDS: Readonly<Record<string, string>> = Object.freeze({
   Fence: "session cutoff",
   Generation: "recovery",
   Genesis: "first signature",
-  Notary: "ledger writer",
+  Notary: "record writer",
   Spoke: "watched account",
   Witness: "separate checker",
 });
@@ -246,6 +253,7 @@ export function paramLabel(name: string): string {
   if (name === "ExportSecurityHub") return "ASFF finding import";
   if (name === "ExportEventBridge") return "EventBridge finding export";
   if (name === "ReconEnabled") return "Selected management reads";
+  if (name === "GateBootstrap") return "Setup window";
   const parts = name.match(/GitHub|GiB|S3|Sha256|[A-Z][0-9]+|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+/g) ?? [name];
   const words = parts.map((p, i) => {
     const known = ACRONYMS[p] ?? (p === "GiB" || (p.length > 1 && p === p.toUpperCase()) ? p : undefined);

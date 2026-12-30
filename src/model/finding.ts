@@ -244,7 +244,7 @@ export const Finding = z
     evidence: z.array(EvidenceCitation),
     facts: Facts,
     change: z.array(FindingChange).optional(),
-    // Cited changes past the bound the lifecycle keeps (diff/lifecycle.ts MAX_CITED_CHANGES): counted, not listed.
+    // Cited changes past the bound the lifecycle keeps (model/severity-rise.ts MAX_CITED_CHANGES): counted, not listed.
     change_elided: NonNegInt.optional(),
     attack: Attack,
     exposure: Exposure,
@@ -273,6 +273,15 @@ export const Finding = z
     if (f.last_seen < f.first_seen) addIssue(ctx, ["last_seen"], "last_seen precedes first_seen");
   });
 export type Finding = z.infer<typeof Finding>;
+
+// The cited changes and their overflow count belong to CHANGED alone (the checks above). A finding that takes another
+// state leaves both behind: a board holding either one would be refused, and the run that made it could not be stored.
+export function withoutChange<T extends Pick<Finding, "change" | "change_elided">>(
+  f: T,
+): Omit<T, "change" | "change_elided"> {
+  const { change: _change, change_elided: _elided, ...rest } = f;
+  return rest;
+}
 
 export function ruleMajor(version: RuleVersion): number {
   return Number(version.split(".")[0]);

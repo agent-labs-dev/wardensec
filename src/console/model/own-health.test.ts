@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { alarmNameOf } from "../../obs/plane.js";
 import { dashboardInput, dashFid } from "../../render/__fixtures__/dashboard.js";
 import { DashboardInput } from "../../render/dashboard-types.js";
-import { ownCount } from "./own-health.js";
+import type { ConsoleHealthRead } from "../types.js";
+import { alarmsClearAt, ownCount } from "./own-health.js";
 
 // The one count of Warden's open checks on itself that every page gives: a sentence counts once, a newer change check's
 // board adds what it found and removes what it resolved, and a code the console reads as settled is left out.
@@ -140,5 +142,34 @@ describe("the one count of Warden's open checks on itself", () => {
 
   it("counts nothing when the board was not read", () => {
     expect(ownCount(null)).toEqual({ n: 0, by: [], notes: [] });
+  });
+});
+
+describe("when the alarms that setup rang are due to clear", () => {
+  const since = "2026-12-07T10:40:00Z";
+  const alarm = (name: "deadman_full" | "deadman_log" | "error_burst") => ({
+    alarm: name,
+    since,
+    read_at: "2026-12-07T11:00:00Z",
+    starting: true,
+  });
+  const read = {
+    pagingWindow: { started: "2026-12-07T10:45:00Z", intervals: { full: 21_600, log: 3600 } },
+    paging: [alarm("deadman_full"), alarm("deadman_log")],
+  } as unknown as ConsoleHealthRead;
+  const rings = (...names: ("deadman_full" | "deadman_log" | "error_burst")[]) =>
+    names.map((name) => ({ name: alarmNameOf(name), since }));
+  const now = Date.parse("2026-12-07T11:05:00Z");
+
+  it("gives the time of the last of them, and none where it is not known for one", () => {
+    const full = "2026-12-07T16:45:00.000Z";
+    expect(alarmsClearAt(read, rings("deadman_full"), now)).toBe(full);
+    expect(alarmsClearAt(read, rings("deadman_log", "deadman_full"), now)).toBe(full);
+    expect(Date.parse(alarmsClearAt(read, rings("deadman_log"), now) ?? "")).toBeLessThan(Date.parse(full));
+    expect(alarmsClearAt(read, rings("deadman_full", "error_burst"), now)).toBeNull();
+    expect(alarmsClearAt(null, rings("deadman_full"), now)).toBeNull();
+    expect(alarmsClearAt(read, [], now)).toBeNull();
+    // Past its time it is no leftover of setup any more.
+    expect(alarmsClearAt(read, rings("deadman_full"), Date.parse(full))).toBeNull();
   });
 });

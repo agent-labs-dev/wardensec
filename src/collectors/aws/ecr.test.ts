@@ -265,6 +265,22 @@ describe("readEcr: lost visibility is declared, never read as clean", () => {
     expect(r.gaps.some((g) => g.reason === "budget")).toBe(true);
     expect(r.calls).toBe(4);
   });
+  it("the account's spent call budget and the end of the reading time say budget, not a failed read", async () => {
+    const spent = await readEcr(
+      fake({
+        async describeImageScanFindings() {
+          await Promise.resolve();
+          throw Object.assign(new Error("x"), { name: "BudgetExhaustedError" });
+        },
+      }),
+      { mode: "sweep", running: new Set([D("a")]), maxCalls: 50 },
+    );
+    expect(spent.gaps).toEqual([{ reason: "budget", count: 1 }]);
+    const late = await readEcr(fake(), { mode: "sweep", running: new Set([D("a")]), maxCalls: 50 }, () => true);
+    expect(late.calls).toBe(0);
+    expect(late.gaps.map((g) => g.reason)).toEqual(["budget"]);
+    expect(late.complete).toBe(false);
+  });
   it("a denied call stops the rest and names no message", async () => {
     const r = await readEcr(
       fake({
@@ -412,5 +428,90 @@ describe("readEcr: the tick never states a scan-on-push it did not read", () => 
 describe("the repository policy reader's list operation", () => {
   it("still lists with DescribeRepositories", () => {
     expect(ECR_POLICY_SPEC.list.api).toBe("ecr:DescribeRepositories");
+  });
+});
+
+describe("readEcr: a large registry", () => {
+  const hex = (n: number) => `sha256:${n.toString(16).padStart(64, "0")}`;
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `team/app-${i}`);
+  // `running` repositories hold one running image each, among `all` repositories.
+  const large = (all: number, o: { gone?: ReadonlySet<string>; log?: string[] } = {}): EcrReads => {
+    let now = 0;
+    const air = async <T>(what: string, out: () => T): Promise<T> => {
+      o.log?.push(what);
+      now += 1;
+      most = Math.max(most, now);
+      await new Promise((r) => setImmediate(r));
+      now -= 1;
+      return out();
+    };
+    return fake({
+      describeRepositories: (t) =>
+        air("repos", () => {
+          const from = Number(t ?? "0");
+          const page = names(all).slice(from, from + 100);
+          return {
+            repositories: page.map((repositoryName) => ({ repositoryName, registryId: ACCT })),
+            ...(from + 100 < all ? { nextToken: String(from + 100) } : {}),
+          };
+        }),
+      describeImages: (repo, digests) =>
+        air(`images:${digests === undefined ? "all" : digests.length}`, () => {
+          if (digests?.some((d) => o.gone?.has(d)))
+            throw Object.assign(new Error("x"), { name: "ImageNotFoundException" });
+          const own = hex(Number(repo.split("-")[1]));
+          return { imageDetails: (digests ?? [own]).map((d) => image(repo, d)) };
+        }),
+      describeImageScanFindings: () =>
+        air("findings", () => ({
+          imageScanStatus: { status: "COMPLETE" },
+          imageScanFindings: { findings: [{ name: "CVE-1", severity: "HIGH" }] },
+        })),
+    });
+  };
+  let most = 0;
+
+  it("reads what runs, and its findings, before the rest of the registry", async () => {
+    const running = new Set([hex(150), hex(199)]);
+    const runningIn = new Map([
+      ["team/app-150", new Set([hex(150)])],
+      ["team/app-199", new Set([hex(199)])],
+    ]);
+    const log: string[] = [];
+    // The calls end long before 200 repositories are listed.
+    const r = await readEcr(large(200, { log }), { mode: "sweep", running, runningIn, maxCalls: 20 });
+    expect([...r.findings.keys()].sort()).toEqual([...running].sort());
+    expect(log.indexOf("findings")).toBeLessThan(log.indexOf("images:all"));
+    // What was not listed is still said.
+    expect(r.gaps.map((g) => g.reason)).toEqual(["budget"]);
+    expect(r.complete).toBe(false);
+  });
+
+  it("grows its calls with the repositories up to the ceiling, reads a few at a time and answers in order", async () => {
+    most = 0;
+    const running = new Set(Array.from({ length: 300 }, (_, i) => hex(i)));
+    const req = { mode: "sweep", running, maxCalls: 320 } as const;
+    const r = await readEcr(large(300), { ...req, callCeiling: 5_000 });
+    expect(r.gaps).toEqual([]);
+    expect(r.complete).toBe(true);
+    expect(r.findings.size).toBe(300);
+    expect(r.images.map((i) => i.repository)).toEqual(names(300));
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(4);
+    const cut = await readEcr(large(300), { ...req, callCeiling: 400 });
+    expect(cut.calls).toBe(400);
+    expect(cut.gaps.map((g) => g.reason)).toEqual(["budget"]);
+  });
+
+  it("a running image deleted from its repository does not hide the others beside it", async () => {
+    const digests = Array.from({ length: 9 }, (_, i) => hex(i));
+    const r = await readEcr(large(1, { gone: new Set([hex(4)]) }), {
+      mode: "sweep",
+      running: new Set(digests),
+      runningIn: new Map([["team/app-0", new Set(digests)]]),
+      maxCalls: 100,
+    });
+    expect(r.gaps).toEqual([]);
+    expect([...r.findings.keys()].sort()).toEqual(digests.filter((d) => d !== hex(4)).sort());
   });
 });

@@ -78,3 +78,8 @@ export function isPreconditionFailed(e: unknown): boolean {
   const status = awsHttpStatus(e);
   return name === "PreconditionFailed" || name === "ConditionalRequestConflict" || status === 412 || status === 409;
 }
+
+export function isNotFound(e: unknown): boolean {
+  const name = awsErrorName(e);
+  return name === "NoSuchKey" || name === "NotFound" || awsHttpStatus(e) === 404;
+}

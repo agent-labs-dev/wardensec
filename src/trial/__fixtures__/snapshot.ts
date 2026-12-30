@@ -47,3 +47,93 @@ export function fixture() {
     },
   };
 }
+
+/**
+ * A look by a role with none of the permissions: AWS denied each listing, and nothing after them could run. With
+ * `rejected`, AWS denied only the first listing and rejected the sign-in for the rest.
+ */
+export function deniedFixture(rejected = false) {
+  const { report, evidence } = fixture();
+  const inventory = manifest.operations.filter(({ phase }) => phase === "inventory");
+  const listings = inventory.filter(({ dependencies }) => Object.keys(dependencies).length === 0).map(({ id }) => id);
+  const ended = (id: string) => (rejected && id !== listings[0] ? "expired" : "denied");
+  const attempts = ["sts.identity", ...listings].map(
+    (operation, index): AttemptRecord => ({
+      ...binding,
+      operation,
+      ordinal: index + 1,
+      generation: 1,
+      page: index === 0 ? null : 1,
+      outcome: index === 0 ? "complete" : ended(operation),
+      parent: "",
+    }),
+  );
+  return {
+    report: {
+      ...report,
+      attempts,
+      localRefusals: [],
+      receipts: attempts.map(({ operation }) =>
+        deriveReceipt(operation, scope, release.manifestSha256, attempts, attempts, []),
+      ),
+      checks: inventory.map(({ id }) =>
+        listings.includes(id)
+          ? {
+              id,
+              status: "gap",
+              reason: ended(id),
+              counts: { listed: 0, examined: 0, skipped: 0, denied: ended(id) === "denied" ? 1 : 0 },
+              items: [],
+            }
+          : { id, status: "gap", reason: "Required inventory was unavailable.", items: [] },
+      ),
+    },
+    evidence: { ...evidence, ledger: summarizeLedger(attempts, []) },
+  };
+}
+
+/** A complete look at an account or Region with no load balancer and no CloudFront distribution. */
+export function emptyFixture() {
+  const { report, evidence } = fixture();
+  const inventory = manifest.operations.filter(({ phase }) => phase === "inventory");
+  // Only the listings that need no earlier result run. The rest had nothing to read.
+  const listings = inventory.filter(({ dependencies }) => Object.keys(dependencies).length === 0);
+  const facts = new Map([
+    ["pq.elbv2.load-balancers", "0 load balancers seen."],
+    ["pq.classic.load-balancers", "0 Classic Load Balancers seen."],
+  ]);
+  const attempts = ["sts.identity", ...listings.map(({ id }) => id)].map(
+    (operation, index): AttemptRecord => ({
+      ...binding,
+      operation,
+      ordinal: index + 1,
+      generation: 1,
+      page: index === 0 ? null : 1,
+      outcome: "complete",
+      parent: "",
+    }),
+  );
+  const counts = { listed: 0, examined: 0, skipped: 0, denied: 0 };
+  return {
+    report: {
+      ...report,
+      attempts,
+      localRefusals: [],
+      receipts: attempts.map(({ operation }) =>
+        deriveReceipt(operation, scope, release.manifestSha256, attempts, attempts, []),
+      ),
+      checks: inventory.map((operation) =>
+        listings.includes(operation)
+          ? {
+              id: operation.id,
+              status: "complete",
+              fact: facts.get(operation.id) ?? "1 successful read.",
+              counts,
+              items: [],
+            }
+          : { id: operation.id, status: "not-applicable", reason: "No matching input was returned.", items: [] },
+      ),
+    },
+    evidence: { ...evidence, ledger: summarizeLedger(attempts, []) },
+  };
+}

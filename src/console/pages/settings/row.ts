@@ -5,6 +5,7 @@ import { escHtml } from "../../../render/html-escape.js";
 import {
   type FormChoices,
   fixedPolicyValue,
+  opensOnOwnPage,
   type PolicyFormPrecheck,
   policyForm,
   renderPolicyForm,
@@ -127,9 +128,9 @@ function provenanceHtml(key: string, s: RowState, defaultWords: string): string 
   if (p.by.trim() !== "" && p.on_ms !== null) {
     return escHtml(PROVENANCE_WORDS.signed(p.by.trim() === "FK" ? "an approver" : p.by, timeWords(p.on_ms)));
   }
-  const unread = `${escHtml(PROVENANCE_WORDS.unavailable)} <code>provenance_unavailable</code>`;
+  const unread = `<span data-code="provenance_unavailable">${escHtml(PROVENANCE_WORDS.unavailable)}</span>`;
   return p.body_sha256 === null
-    ? `${unread} <a href="/ledger">Open the ledger</a>`
+    ? `${unread} <a href="/ledger">Open the signed record</a>`
     : `${unread} <a href="/ledger/value/${escHtml(key)}">${escHtml(PROVENANCE_WORDS.open_record)}</a>`;
 }
 
@@ -224,9 +225,11 @@ export function renderSettingRow(row: PolicyRow, s: RowState, access: RowAccess,
   const change =
     access.kind !== "keeper" || s.degraded || fixedPolicyValue(policyForm(row))
       ? ""
-      : view.folded === true
-        ? `<button type="button" class="secondary" popovertarget="${id}-change">${SETTINGS_PAGE.change}</button><div class="setting-change setting-pop" id="${id}-change" popover><p class="setting-pop-head">${escHtml(headline)}</p>${form(access.intent)}<p class="setting-pop-foot"><a href="${escHtml(changeHref(row.key))}">${SETTINGS_PAGE.own_page}</a><button type="button" class="secondary" popovertarget="${id}-change" popovertargetaction="hide">${SETTINGS_PAGE.close}</button></p></div>`
-        : `<details class="setting-change" id="${id}-change"><summary>${SETTINGS_PAGE.change}</summary>${form(access.intent)}</details>`;
+      : opensOnOwnPage(row.key)
+        ? `<a class="button secondary" href="${escHtml(changeHref(row.key))}">${SETTINGS_PAGE.change}</a>`
+        : view.folded === true
+          ? `<button type="button" class="secondary" popovertarget="${id}-change">${SETTINGS_PAGE.change}</button><div class="setting-change setting-pop" id="${id}-change" popover><p class="setting-pop-head">${escHtml(headline)}</p>${form(access.intent)}<p class="setting-pop-foot"><a href="${escHtml(changeHref(row.key))}">${SETTINGS_PAGE.own_page}</a><button type="button" class="secondary" popovertarget="${id}-change" popovertargetaction="hide">${SETTINGS_PAGE.close}</button></p></div>`
+          : `<details class="setting-change" id="${id}-change"><summary>${SETTINGS_PAGE.change}</summary>${form(access.intent)}</details>`;
   const open = changedRow(s);
   const extra = (() => {
     if (!open) return "";

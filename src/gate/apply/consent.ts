@@ -4,11 +4,12 @@ import { entitlementsOf } from "../../authority/kernel/licstate.js";
 import { TRUST_PATH_FILES } from "../../release/files.js";
 import { STORES } from "../../release/text.js";
 import type { VerifiedRelease } from "../../release/verify.js";
+import { countable } from "../adoption-order.js";
 import type { AdoptionProof } from "../adoption-proof.js";
 import { DEFEND_LICENSE_WORDS } from "../api.js";
 import type { GateIssue, GateStack } from "./params.js";
 import { templateFile } from "./params.js";
-import { bindingAdoption, countable, judgeRollback, judgeUpgrade } from "./rollback.js";
+import { bindingAdoption, judgeRollback, judgeUpgrade } from "./rollback.js";
 
 // Consent. Which signed records a plan needs before it may execute.
 // Pure: the caller hands in the gate's own fold lanes, the releases it loaded and verified, and the delta its own
@@ -29,9 +30,11 @@ import { bindingAdoption, countable, judgeRollback, judgeUpgrade } from "./rollb
 //      or the Kubernetes plan that moves only the scanner Job, executes; any other plan waits for effective adoption,
 //      so live stacks always match an adopted release.
 // "Adopted" means the BINDING adoption (rollback.ts `bindingAdoption`): the newest effective one that itself passed the
-// rollback rules against the one before it. An adoption counts only when the fold holds it in a lane AND the gate's own verifyRelease (built-in roots) passes for
-// its release AND the release is in a verified index (`vouched`); a keeper-signed adoption of bytes the vendor did not
-// sign is void (GATE_ADOPTION_UNSIGNED). Distribution's form counts, genesis's at position 0, and the authority form
+// rollback rules against the one before it. An adoption counts only when the fold holds it in a lane AND the gate's own
+// verifyRelease (built-in roots) passes for its release (`vouched`); a keeper-signed adoption of bytes the vendor did not
+// sign is void (GATE_ADOPTION_UNSIGNED). The caller holds the target to the verified index as well. An earlier adoption
+// is history: the index may since have revoked or withdrawn its release, or raised the minimum past it, and it still
+// counts in the walk. Distribution's form counts, genesis's at position 0, and the authority form
 // once effective (after its widening-row wait: 24 hours with one approver, 1 hour with two), judged on the gate's own facts with `below_floor` false.
 //
 // A move up whose target cannot read a store the adopted release writes is refused (GATE_UPGRADE_SCHEMA).
@@ -94,9 +97,9 @@ export interface ConsentInput {
   readonly running: readonly ReleaseFacts[];
   /** Every release the gate loaded and verified, by hash: the binding walk judges each effective adoption by them. */
   readonly facts: (release_sha256: string) => ReleaseFacts | null;
-  /** The gate's own fold's adoption lanes, in ledger order (`install_records.adoptions`). */
+  /** The gate's own fold's adoption lanes (`install_records.adoptions`), in the fold's own order. */
   readonly adoptions: readonly AdoptionView[];
-  /** The gate's own verifyRelease passes for this release AND it is in a verified index. */
+  /** The gate's own verifyRelease passes for this release. The caller holds the target itself to the index. */
   readonly vouched: (release_sha256: string) => boolean;
   /** The verified index's `minimum`. */
   readonly index_minimum: number;
@@ -131,16 +134,6 @@ export type ConsentResult =
 /** Stacks that are Defend's write path (step 7). */
 // the hub account's member-defend stack and the per-cluster defend-cluster stacks are Defend's write path too.
 const DEFEND_STACKS: ReadonlySet<GateStack> = new Set<GateStack>(["defend", "memberDefend", "defendCluster"]);
-
-/** The newest effective adoption the gate counts and vouches for, or null. */
-export function newestAdopted(
-  adoptions: readonly AdoptionView[],
-  vouched: (release_sha256: string) => boolean,
-): AdoptionView | null {
-  let out: AdoptionView | null = null;
-  for (const a of adoptions) if (a.lane === "effective" && countable(a) && vouched(a.release_sha256)) out = a;
-  return out;
-}
 
 /**
  * Whether Defend is on in the gate's own fold: the one predicate the Defend verifier's judge and the console use

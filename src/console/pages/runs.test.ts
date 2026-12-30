@@ -7,10 +7,13 @@ import { escHtml, sweepDashboardInput } from "../../render/dashboard.js";
 import { type DashboardHistory, DashboardInput, STOPPED_RUN_STATE } from "../../render/dashboard-types.js";
 import type { PostRecord } from "../../state/s3.js";
 import { scanName } from "../model/scan-read.js";
+import { verdictOf } from "../model/verdict.js";
+import { uncheckedOf } from "../model/verdict-read.js";
 import { STATE_WORD as HOURLY_STATE_WORD, HOURLY_WORDS } from "../words/hourly.js";
 import { screenText } from "../words/plain.js";
 import { RUN_GAP_WORDS } from "../words/run-gaps.js";
 import { RUN_STATE_WORDS } from "../words/status.js";
+import { GAP_WORDS } from "../words/verdict.js";
 import { manifestStub } from "./__fixtures__/console.js";
 import { coveragePart } from "./coverage.js";
 import { utcWords } from "./findings.js";
@@ -246,7 +249,7 @@ describe("a run that stopped before it finished", () => {
     const row = (b: string, id: string) => b.slice(b.indexOf(`/runs/${id}"`)).split("</tr>")[0] ?? "";
     for (const id of [newest, between]) {
       expect(row(body, id)).toContain('<span class="state st-STOPPED">stopped</span>');
-      expect(row(body, id)).toContain("Stopped before it wrote its manifest");
+      expect(row(body, id)).toContain("Stopped before it wrote its run summary");
     }
     // The newest one may be the run in progress; an older one cannot be, whatever the cluster says.
     // One plain status for the run in progress, across the columns it speaks for, with no word of the cluster's.
@@ -254,7 +257,7 @@ describe("a run that stopped before it finished", () => {
     expect(row(page(true), newest)).toContain('colspan="4"');
     expect(row(page(true), newest)).not.toMatch(/Job|CronJob/);
     expect(row(page(true), newest)).not.toContain("st-STOPPED");
-    expect(row(page(null), newest)).toContain("cannot tell running from stopped");
+    expect(row(page(null), newest)).toContain("cannot tell whether the scan job is still running");
     expect(row(page(true), between)).toContain("st-STOPPED");
     // A run with a manifest is the history's to show, never a second row.
     expect(
@@ -275,7 +278,7 @@ describe("a run that stopped before it finished", () => {
     }).body;
     const row = body.slice(body.indexOf(`/runs/${dashRunId(39)}"`)).split("</tr>")[0] ?? "";
     expect(row).toContain('<span class="state st-STOPPED">stopped</span>');
-    expect(row).toContain("before the ledger recorded it");
+    expect(row).toContain("Stopped before the scan was recorded.");
     expect(row).not.toMatch(/ new, .* changed/);
   });
 
@@ -296,7 +299,7 @@ describe("a run that stopped before it finished", () => {
     const stopped = renderRun(input({}));
     expect(stopped.found).toBe(true);
     expect(stopped.body).toContain('<span class="state st-STOPPED">stopped</span> Started 10 Sep 2026, 06:00 UTC.');
-    expect(stopped.body).toContain("stopped before it wrote its manifest");
+    expect(stopped.body).toContain("stopped before it wrote its run summary");
     expect(stopped.body).toContain("<code>wardensec-29281234-x1y2z</code>");
     expect(stopped.body).not.toContain("What it found");
     // Inside the active deadline, with a Job active or the cluster unreadable, it may be the run in progress.
@@ -309,7 +312,9 @@ describe("a run that stopped before it finished", () => {
     }
     // The first full scan with the cluster unreadable is the run in progress Now names.
     expect(renderRun(input({ now: young, active: null, firstRunning: true })).body).toContain("is running");
-    expect(renderRun(input({ now: young, active: null })).body).toContain("cannot tell whether it is still running");
+    expect(renderRun(input({ now: young, active: null })).body).toContain(
+      "cannot tell whether the scan job is still running",
+    );
     expect(renderRun(input({ now: young, active: true })).body).not.toContain("st-STOPPED");
     expect(renderRun(input({ now: young, active: false })).body).toContain("st-STOPPED");
     expect(renderRun(input({ start: null })).found).toBe(false);
@@ -329,8 +334,8 @@ describe("a run that stopped before it finished", () => {
     });
     expect(page.body).toContain('<span class="state st-STOPPED">stopped</span>');
     expect(page.body).not.toContain("st-COMPLETE");
-    expect(page.body).toContain("stopped before the ledger recorded it");
-    expect(page.body).toContain("it is not a baseline");
+    expect(page.body).toContain("stopped before it was recorded");
+    expect(page.body).toContain("ignored as a baseline");
   });
 });
 
@@ -417,7 +422,7 @@ describe("one run", () => {
     const page = renderRun(full());
     expect(page.found).toBe(true);
     for (const text of [
-      '<span class="state st-PARTIAL">partly read</span> Started 10 Sep 2026, 06:00:00 UTC, ended 10 Sep 2026, 06:04:10 UTC (4 min 10 s).',
+      '<span class="state st-PARTIAL">not all read</span> Started 10 Sep 2026, 06:00:00 UTC, ended 10 Sep 2026, 06:04:10 UTC (4 min 10 s).',
       "The AI checks could not reach a model, so code alone decided.",
       "It ran on scanner image abababababab with rules v1.4.",
       "Clusters: 1 of 1 clusters.",
@@ -465,7 +470,7 @@ describe("one run", () => {
       full({ summary: null, manifest: "unreadable", post: "unreadable", input: "unreadable" }),
     );
     expect(unreadable.found).toBe(true);
-    expect(unreadable.body).toContain("The manifest could not be read.");
+    expect(unreadable.body).toContain("The run summary could not be read.");
     expect(unreadable.body).toContain("board input could not be read");
     expect(unreadable.body).toContain("The post record could not be read.");
     expect(renderRun({ runId: DASH_RUN_ID, summary: null, manifest: null, post: null, input: null }).found).toBe(false);
@@ -531,8 +536,8 @@ describe("a run's state, its marks and its gaps, in words", () => {
   it("says a partly read run in words, one line per gap, with the run's codes only in a fold", () => {
     const partial = { ...input, run: { ...input.run, state: "PARTIAL", degraded_by: ["COLLECT_PARTIAL"] } };
     const body = renderRun(run({ input: partial })).body;
-    expect(body).toContain('<span class="state st-PARTIAL">partly read</span>');
-    expect(body).toContain("Partly read: 2 of 4 reads did not complete.");
+    expect(body).toContain('<span class="state st-PARTIAL">not all read</span>');
+    expect(body).toContain("Not all read: 2 of 4 reads did not complete.");
     expect(body).toContain("<li>GuardDuty in sandbox, eu-west-1: Warden&#39;s role was not allowed to read it.");
     expect(body).toContain("<li>S3 buckets in ");
     const fold = body.slice(body.indexOf('<details class="fold" id="run-codes">'));
@@ -808,9 +813,15 @@ describe("a run's state, its marks and its gaps, in words", () => {
       expect(summary).toContain("25 incomplete");
       expect(summary?.split(/\s+/).length).toBeLessThanOrEqual(40);
     }
-    const home = liveSections({ page: "now", snapshot: null, board: input, boardNotice: "", now });
-    const notice = screenText(home.match(/<p class="notice">([\s\S]*?)<\/p>/)?.[1] ?? "");
-    expect(notice).toContain("16 of 16");
+    // Home names the gap in the event history as one sentence that counts all 16 Regions, with the way to the run.
+    const verdict = verdictOf({ nowMs: now.getTime(), firstScanDone: true, found: uncheckedOf(input, null).gaps });
+    const home = liveSections({ page: "now", snapshot: null, board: input, boardNotice: "", now, verdict });
+    const line = [...home.matchAll(/<(p class="state-line"|li)\b[^>]*>([\s\S]*?)<\/(?:p|li)>/g)]
+      .map((m) => m[2] ?? "")
+      .find((words) => words.includes(`href="/runs/${input.run.run_id}"`));
+    const notice = screenText(line ?? "");
+    expect(notice).toContain(GAP_WORDS.history([...regions].sort(), false, false));
+    expect(notice).toContain("ap-northeast-1, ap-northeast-2 and 14 other Regions");
     expect(notice.split(/\s+/).length).toBeLessThanOrEqual(40);
   });
 
@@ -859,7 +870,7 @@ describe("a run's state, its marks and its gaps, in words", () => {
       "PARTIAL",
     );
     const body = renderRun(run({ input: partial })).body;
-    expect(body).toContain("Partly read: 2 of 2 reads did not complete.");
+    expect(body).toContain("Not all read: 2 of 2 reads did not complete.");
     // The scan's read in the one sentence every page says it in, counted as the line above it counts.
     expect(body).toMatch(
       /The full scan of [^<]* made 0 of 2 reads in \d+ accounts?, \d+ regions?[^;]*; 2 did not complete: /,

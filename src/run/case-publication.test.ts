@@ -35,4 +35,22 @@ describe("held case publication", () => {
     expect(await hasHeldCasePublication(store, classifyHeads(failed, failed), { warn: vi.fn() })).toBe(false);
     expect(store.getObjectsList).not.toHaveBeenCalled();
   });
+
+  it("hands over the head's cases when it sealed no list of them, and points at nothing", async () => {
+    const store = {
+      scope: { instance_id: record.instance_id, profile: "full" as const },
+      getBytes: vi.fn(() => Promise.resolve(null)),
+      getObjectsList: vi.fn(() => Promise.resolve(null)),
+      putCasesCurrent: vi.fn(),
+    };
+    const sealed = { ...record, rc: { objects_sha256: "a".repeat(64) } } as unknown as typeof record;
+    const heads = classifyHeads(sealed, sealed);
+    expect(await publishHeldCases(store, heads, { warn: vi.fn() })).toEqual({
+      kind: "unpublished",
+      run_id: record.run_id,
+      cases: null,
+    });
+    expect(store.putCasesCurrent).not.toHaveBeenCalled();
+    expect(await hasHeldCasePublication(store, heads, { warn: vi.fn() })).toBe(false);
+  });
 });

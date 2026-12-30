@@ -26,7 +26,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-006", title: "Key disabled or scheduled for deletion while in use" }],
+      expect: [{ rule: "V-006", title: "Key disabled or scheduled for deletion while in use", min: "high" }],
     },
     {
       id: "V-006.alias-repointed",
@@ -44,7 +44,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-006", title: "Key alias moved to a different key" }],
+      expect: [{ rule: "V-006", title: "Key alias moved to a different key", min: "high" }],
     },
     {
       id: "V-006.key-policy-replaced",
@@ -63,7 +63,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-006", title: "Key policy replaced" }],
+      expect: [{ rule: "V-006", title: "Key policy replaced", min: "high" }],
     },
     {
       id: "V-006.signing-grant",
@@ -86,7 +86,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-006", title: "Grant created that lets its holder sign" }],
+      expect: [{ rule: "V-006", title: "Grant created that lets its holder sign", min: "high" }],
     },
   ],
 };

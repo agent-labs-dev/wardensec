@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { serialEstateFixture } from "../install/__fixtures__/serial-estate.js";
 import { AwsCallError, type AwsCaller } from "../install/aws-call.js";
-import { DEPLOY_ROLE_NAME, SERIAL_DEPLOY_ROLE_NAME } from "../install/deploy-window.js";
+import { DEPLOY_ROLE_NAME, SERIAL_DEPLOY_ROLE_NAME, type WindowRefusal } from "../install/deploy-window.js";
 import { WindowCleanupError } from "../install/deploy-window-caller.js";
 import { leftWindowSettled, leftWindowWords, windowNotOpened } from "../install/left-window-words.js";
 import { readRetire } from "../install/uninstall-ports-model.js";
@@ -92,13 +92,45 @@ describe("the deploy role a window stop names", () => {
       ),
     ).toContain("deploy window of role Wardensec-DeployV2");
     expect(windowNotOpened("held", SERIAL_DEPLOY_ROLE_NAME)).toContain("role Wardensec-DeployV2");
+    expect(windowNotOpened("held", SERIAL_DEPLOY_ROLE_NAME)).toContain("`warden setup window-status` shows what holds");
+    expect(windowNotOpened("held", SERIAL_DEPLOY_ROLE_NAME, Date.parse("2026-12-23T20:50:13Z"))).toContain(
+      "Run `warden uninstall` again at or after 2026-12-23T20:50:13.000Z.",
+    );
 
     const busy = readRetire({ ok: false, code: "RETIRE_DEPLOY_WINDOW_BUSY", detail: "x" }, SERIAL_DEPLOY_ROLE_NAME);
     expect(busy).toMatchObject({ ok: false });
     expect(busy && !busy.ok ? busy.detail : "").toContain("deploy window of role Wardensec-DeployV2");
+    expect(busy && !busy.ok ? busy.detail : "").toContain("`warden setup window-status` shows what holds the window");
     // A legacy install's words stay as they were.
     const legacy = readRetire({ ok: false, code: "RETIRE_DEPLOY_WINDOW_BUSY", detail: "x" }, DEPLOY_ROLE_NAME);
     expect(legacy && !legacy.ok ? legacy.detail : "").toContain("deploy window of role Wardensec-Deploy held");
+    expect(legacy && !legacy.ok ? legacy.detail : "").not.toContain("window-status");
+  });
+
+  // Live: a stop on the window said only "try again", with no time and no command.
+  it("says when to run again and which command shows the hold, and never blames permissions for an AWS fault", () => {
+    const until = Date.parse("2026-12-23T20:50:13Z");
+    const lines = (over: Partial<WindowRefusal>) =>
+      windowRefusalLines(
+        { ok: false, code: "GATE_DEPLOY_WINDOW_REFUSED", detail: "the journal write failed", ...over },
+        "warden setup go",
+        SERIAL_DEPLOY_ROLE_NAME,
+      ).join(" ");
+    const again = "Run `warden setup go` again at or after that time.";
+    for (const said of [
+      lines({ code: "GATE_DEPLOY_WINDOW_BUSY", heldUntilMs: until }),
+      lines({ code: "GATE_DEPLOY_NOT_SETTLED", heldUntilMs: until }),
+      lines({ serviceFault: true, heldUntilMs: until }),
+    ]) {
+      expect(said).toContain("can last until 2026-12-23T20:50:13.000Z.");
+      expect(said).toContain(again);
+      expect(said).toContain("`warden setup window-status` shows what holds the window, until when");
+    }
+    expect(lines({ code: "GATE_DEPLOY_WINDOW_BUSY" })).toContain("`warden setup window-status` shows");
+    const fault = lines({ serviceFault: true });
+    expect(fault).toContain("AWS did not complete the call. No permission was refused.");
+    expect(fault).not.toContain("may tag role/");
+    expect(lines({})).toContain("may tag role/");
   });
 });
 

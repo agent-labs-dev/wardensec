@@ -777,7 +777,7 @@ describe("trust data gains duties (C21)", () => {
   const RUN = { id: "D-RUN-OVERDUE", scenario: "silence/scanner-suspended", codes: ["RUN_OVERDUE"] };
   const K = { adopted: "a".repeat(64), next: "a".repeat(64) };
 
-  it("removing a duty widens, so adoption waits 72 hours", () => {
+  it("removing a duty widens, so adoption waits the root.long lock", () => {
     const d = trustDelta(withDuties([RUN]), withDuties([]), K);
     expect(d.widens).toBe(true);
     expect(d.items).toEqual([{ file: "duties", change: "duty_removed", subject: "D-RUN-OVERDUE" }]);

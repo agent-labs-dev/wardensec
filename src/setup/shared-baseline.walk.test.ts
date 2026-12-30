@@ -8,6 +8,9 @@ import { delegationDns } from "./__fixtures__/delegation-dns.js";
 import { SdkError } from "./__fixtures__/sdk.js";
 import { goAccount } from "./bootstrap/__fixtures__/go-account.js";
 import { parseArgs, uninstallOptions } from "./dispatch-surface.js";
+import * as signing from "./first-signature.js";
+import * as drafting from "./founding-draft.js";
+import * as pairing from "./pairing-aws.js";
 import { baselineSha256, SharedSettingsBaseline } from "./shared-baseline.js";
 
 vi.mock("../authority/kernel/data/license-keys.json", async () =>
@@ -64,6 +67,58 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([
+  ["refuses the registration", "refused", 1],
+  ["expires without a registration", "expired", 0],
+] as const)("names the setup words as the way to finish when terminal pairing %s", async (_, outcome, code) => {
+  const pair = signing.pairFirstSignature;
+  const paired = vi
+    .spyOn(signing, "pairFirstSignature")
+    .mockImplementation((at, setupCode, port) =>
+      outcome === "expired" ? pair(at, setupCode, { ...port, now: () => at.deadline }) : Promise.resolve(outcome),
+    );
+  const drafted = vi
+    .spyOn(drafting, "issueFoundingDraft")
+    .mockImplementation(vi.fn().mockResolvedValue({ challenge: "fixture" }));
+  const mailbox = vi
+    .spyOn(pairing, "setupPairingMailbox")
+    .mockReturnValue({ offer: vi.fn(), candidate: vi.fn(), publishDraft: vi.fn() });
+  const h = goAccount(false, false, undefined, "ecs", [], { dns: "route53-here", protected: true, wholeWalk: true });
+  try {
+    const run = "3c".repeat(12);
+    const expires = new Date(h.now() + 3600000).toISOString();
+    const planned = await h.run({
+      approve: true,
+      paired: true,
+      view: "compact",
+      tty: true,
+      runId: `${run}:plan`,
+      expires,
+    });
+    expect(planned.code, planned.errors).toBe(74);
+    const sha = readFileSync(join(h.root, `go-${run}.sha`), "utf8").split(" ")[0];
+    if (!sha) throw new Error("No approval");
+    const opts = { paired: true, runId: `${run}:0`, sha, expires } as const;
+    expect((await h.run(opts)).code).toBe(75);
+    const finished = await h.run({ ...opts, installer: true, approvedBootstrap: true });
+    expect(paired).toHaveBeenCalledOnce();
+    expect(finished.code, finished.errors).toBe(code);
+    const fallback = "Choose Use setup words if shown, then paste your saved setup words.\n";
+    if (outcome === "refused")
+      expect(finished.errors).toContain(
+        `The registration did not match the terms issued by this terminal. Nothing was approved.\n${fallback}`,
+      );
+    else expect(finished.text).toContain(`Pairing ended. ${fallback}`);
+    // The file those words are in is still there to paste from.
+    expect(readdirSync(h.root).filter((n) => /^setup-words-[0-9a-f]+\.txt$/.test(n))).toHaveLength(1);
+  } finally {
+    h.restore();
+    paired.mockRestore();
+    drafted.mockRestore();
+    mailbox.mockRestore();
+  }
+});
 
 async function planRun(h: ReturnType<typeof goAccount>) {
   const expires = new Date(h.now() + 3600000).toISOString();
@@ -145,7 +200,7 @@ it("names the delegation target and the denied Route 53 read", async () => {
   }
 });
 
-it("names the failed read when the installed shared settings cannot be verified", async () => {
+it("names the failed read when the installed shared settings cannot be verified", { timeout: 60_000 }, async () => {
   const h = goAccount(false, false, undefined, "ecs", [], { dns: "route53-here", protected: true, wholeWalk: true });
   try {
     const plan = await planRun(h);

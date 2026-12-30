@@ -10,6 +10,7 @@ import { ALICE, consoleHarness, VIEWER } from "../__fixtures__/signing.js";
 import { recordsChat } from "../code-chat.js";
 import { liveSourceOf } from "../live-source.js";
 import type { AdvisoryStatus } from "../model/vulns.js";
+import { findingPath } from "../pages/findings.js";
 import { consoleReaders } from "../readers.js";
 import { START_WORDS } from "../words/start.js";
 import { dateTimeWords } from "../words/when.js";
@@ -195,7 +196,7 @@ it("keeps known finding rows in both published board shapes beside a malformed r
     );
     const page = await h.get(VIEWER, "/findings");
     expect(page.status).toBe(200);
-    expect(text(page.body)).toContain(first.title);
+    expect(page.body).toContain(`href="${findingPath(first.fid)}"`);
     expect(text(page.body).match(/1 record could not be shown/g)).toHaveLength(1);
   }
 });
@@ -241,7 +242,7 @@ describe("the first full scan running, on Install", () => {
     const { h, clock } = await starting();
     const page = text((await h.get(ALICE, "/install")).body);
     expect(page).toContain(`Warden is starting: its first full scan has been running since ${clock}, for 6 min 30 s.`);
-    expect(page).toContain("Nothing has failed. The first health verdict is written when it ends.");
+    expect(page).toContain("Nothing has failed. The first health result is written when it ends.");
     expect(page).toContain("The first full scan fills this in when it ends.");
     expect(page).not.toContain("Warden cannot tell yet whether it is watching");
   });
@@ -369,15 +370,15 @@ describe("a scan that stopped, and an install that has read, keep their words", 
   }, async () => {
     const { h, runId } = await starting(() => 0);
     const install = text((await h.get(ALICE, "/install")).body);
-    expect(install).toContain("No health verdict has been recorded.");
+    expect(install).toContain("No health result has been recorded.");
     expect(install).not.toContain("Warden is starting");
     expect(install).toContain("needs you");
     const runs = text((await h.get(ALICE, "/runs")).body);
-    expect(runs).toContain("Stopped before it wrote its manifest");
+    expect(runs).toContain("Stopped before it wrote its run summary");
     expect(runs).not.toContain("A full scan is running now");
     const run = text((await h.get(ALICE, `/runs/${runId}`)).body);
-    expect(run).toContain("stopped before it wrote its manifest");
-    expect(run).toContain("No manifest: the run did not finish writing its record.");
+    expect(run).toContain("stopped before it wrote its run summary");
+    expect(run).toContain("No run summary: the scan did not finish writing its record.");
   });
 
   it("keeps scan history distinct from waiting when a completed run has no board", async () => {
@@ -423,7 +424,11 @@ it("gives Chat the same running first scan as Cases and Findings", {
   const { h, clock } = await starting();
   h.deps.recordsChat = recordsChat(h.deps);
   const [chat, cases, findings] = await Promise.all(["/chat", "/cases", "/findings"].map((url) => h.get(ALICE, url)));
-  for (const page of [chat, cases, findings]) expect(text(page?.body ?? "")).toContain(START_WORDS.page(clock));
+  for (const page of [chat, cases]) expect(text(page?.body ?? "")).toContain(START_WORDS.page(clock));
+  // Findings says the same start in its own short words.
+  expect(text(findings?.body ?? "")).toContain(
+    `Your first scan is running. Findings appear when it ends. It started at ${clock}.`,
+  );
   const panel = chat?.body.match(/<section class="chat chat-page[\s\S]*?<\/section>/)?.[0] ?? "";
   expect(text(panel)).toContain(`${START_WORDS.page(clock)} ${START_WORDS.chat_running}`);
   expect(panel).toContain('class="chat-form"');

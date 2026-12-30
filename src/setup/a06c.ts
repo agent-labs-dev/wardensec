@@ -4,7 +4,8 @@ import { FACT_PARAMETERS } from "../gate/api.js";
 import { isNotFound } from "../install/aws.js";
 import { AwsCallError, type AwsCaller, callAllPages, failedWith } from "../install/aws-call.js";
 import { guardedCloudFormationSend } from "../install/cfn-guarded-send.js";
-import { inProgress, WindowJournalHold, windowDeployRoleName } from "../install/deploy-window.js";
+import { cloudFormationPreEffectRefusal } from "../install/cfn-reconciliation.js";
+import { inProgress, WindowDiagnostic, WindowJournalHold, windowDeployRoleName } from "../install/deploy-window.js";
 import {
   type HeldWindow,
   inCreateWindow,
@@ -16,6 +17,7 @@ import { withWindowDispatch } from "../install/window-dispatch.js";
 import { sha256Hex } from "../model/primitives.js";
 import { GATE_HUB_ROW } from "./act.js";
 import { type ChangeRow, ChangeSetOut, isEmptyChangeSet, replacedRows, rowWords } from "./changeset.js";
+import type { PreparedRequest } from "./execute.js";
 import {
   allRefusals,
   type GateClient,
@@ -26,6 +28,7 @@ import {
 import { type GateReview, gateParameterChanges, gateReview } from "./plan.js";
 import type { ActResult } from "./verify.js";
 import type { WalkStackProof } from "./walk-proof.js";
+import { rolledBackUpdateToken, stuckRollbackLines } from "./watch.js";
 import { windowRefusalLines } from "./window.js";
 
 // Act A06c: the gate and the base learn the hub. Before anything executes, AWS's change list is shown and the act
@@ -49,6 +52,7 @@ const StacksOut = z.object({
   Stacks: z
     .array(
       z.object({
+        StackId: z.string().optional(),
         StackStatus: z.string().optional(),
         CreationTime: z.unknown().optional(),
         Parameters: z
@@ -61,12 +65,19 @@ const StacksOut = z.object({
 });
 
 export interface StackRead {
+  id?: string;
   status: string;
   parameters: Record<string, string>;
   outputs: Record<string, string>;
   // Undefined when DescribeStacks gave no readable CreationTime.
   created_ms?: number;
 }
+
+/** The command that finishes a rollback CloudFormation could not, or nothing for a stack in any other state. */
+export const stuckGateLines = (live: StackRead | null, region: string | undefined): string[] =>
+  live?.status === "UPDATE_ROLLBACK_FAILED" && live.id !== undefined && region !== undefined
+    ? stuckRollbackLines(live.id, region)
+    : [];
 
 const BUCKET = /^wardensec-authority-[0-9]{12}-[a-z2-7]{8}-g[0-9]{2}$/;
 const ROLE = /^arn:aws[a-z-]*:iam::[0-9]{12}:role\/[A-Za-z0-9+=,.@_/-]{1,512}$/;
@@ -85,6 +96,7 @@ export async function readStack(
     const created =
       s.CreationTime instanceof Date || typeof s.CreationTime === "string" ? new Date(s.CreationTime).getTime() : NaN;
     return {
+      ...(s.StackId === undefined ? {} : { id: s.StackId }),
       status: s.StackStatus ?? "",
       parameters: pairs(s.Parameters, "ParameterKey", "ParameterValue"),
       outputs: pairs(s.Outputs, "OutputKey", "OutputValue"),
@@ -218,6 +230,8 @@ export interface A06cDeps {
   }): Promise<boolean>;
   sleep(ms: number): Promise<void>;
   readonly pollMs?: number;
+  /** Called as an execute for a bootstrap stack is asked for. */
+  readonly onPrepared?: (request: PreparedRequest) => void;
   /** Called once AWS has accepted ExecuteChangeSet for a bootstrap stack. */
   readonly onExecuted?: (stackId: string) => void;
   readonly unknownChangeField?: (name: string) => void;
@@ -239,12 +253,17 @@ export async function runA06c(deps: A06cDeps): Promise<A06cResult> {
   // The gate first: its AuthorityBucket is what ends pre-genesis by definition.
   for (const stack of ["wardensec-gate", "wardensec-base"] as const) {
     const live = await readStack(deps.aws, stack);
-    if (live === null || !/_COMPLETE$/.test(live.status) || /ROLLBACK/.test(live.status)) {
+    const set = wanted.values[stack];
+    const initial = stack === "wardensec-gate" ? deps.initial : undefined;
+    const attempt = live === null ? null : await bootstrapChangeAttempt(deps.aws, live, "a06c", initial, set);
+    if (live === null || attempt === null) {
       return stop(
-        `${stack} does not exist or has not settled (${/^[A-Z_]{1,40}$/.test(live?.status ?? "") ? live?.status : "unread"})`,
+        [
+          `${stack} does not exist or has not settled (${/^[A-Z_]{1,40}$/.test(live?.status ?? "") ? live?.status : "unread"})`,
+          ...stuckGateLines(live, deps.initial?.region),
+        ].join("\n"),
       );
     }
-    const set = wanted.values[stack];
     const changed = Object.entries(set).filter(([k, v]) => live.parameters[k] !== v);
     if (changed.length === 0) {
       steps.push({ stack, state: "already", set: Object.keys(set) });
@@ -271,6 +290,7 @@ export async function runA06c(deps: A06cDeps): Promise<A06cResult> {
             ? `AWS would ${bad.join(", ")}. The hub update does not cover those changes.`
             : await deps.confirm({ stack, set: values, rows });
         },
+        { stack, type: "UPDATE", attempt },
       );
       if (result !== "done") return result === "stopped" ? { state: "not_executed", steps, stack } : stop(result);
       steps.push({ stack, state: "updated", set: changed.map(([key]) => key) });
@@ -395,9 +415,11 @@ export function bootstrapChangeIdentity(
   url: string,
   region: string,
   values: Readonly<Record<string, string>>,
+  // A change set runs once. After AWS put an update back, the same change needs a name and a token of its own.
+  attempt = 1,
 ) {
   const parameters = Object.entries(values).sort(([a], [b]) => a.localeCompare(b));
-  const digest = sha256Hex(JSON.stringify([act, url, region, parameters]));
+  const digest = sha256Hex(JSON.stringify([act, url, region, parameters, ...(attempt === 1 ? [] : [attempt])]));
   // The regional marker carries the Region and stack name twice, once in the physical ARN.
   // Bound its request token while retaining the complete digest for approval.
   const token = act === "a06" ? `wardensec-${act}-${digest.slice(0, 24)}` : digest;
@@ -405,8 +427,50 @@ export function bootstrapChangeIdentity(
   return { name, parameters, digest, token };
 }
 
+const MAX_ATTEMPTS = 50;
+
+/**
+ * The attempt that may change this stack now: the first on a stack whose last operation finished, or the one after the
+ * attempt AWS put back. Null when the stack is not settled, or when the update that was put back is not this change.
+ */
+export async function bootstrapChangeAttempt(
+  aws: AwsCaller,
+  live: StackRead,
+  act: GateOperation,
+  initial: Pick<InitialDeployment, "url" | "region"> | undefined,
+  set: Readonly<Record<string, string>>,
+): Promise<number | null> {
+  if (live.status !== "UPDATE_ROLLBACK_COMPLETE")
+    return /_COMPLETE$/.test(live.status) && !/ROLLBACK/.test(live.status) ? 1 : null;
+  if (initial === undefined || live.id === undefined) return null;
+  const token = await rolledBackUpdateToken(aws, live.id, initial.region).catch(() => null);
+  if (token === null) return null;
+  const values = { ...live.parameters, ...set };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)
+    if (bootstrapChangeIdentity(act, initial.url, initial.region, values, attempt).token === token) return attempt + 1;
+  return null;
+}
+
+/** Tells Ctrl-C an execute is being asked for, until AWS or the window refuses it. */
+async function announced(deps: Pick<A06cDeps, "onPrepared">, send: () => Promise<void>): Promise<void> {
+  let asked = false;
+  let unsent = false;
+  deps.onPrepared?.({ stop: () => (unsent ||= !asked) });
+  if (unsent) throw new WindowJournalHold("Setup was interrupted. No further steps will start.");
+  asked = true;
+  try {
+    await send();
+  } catch (error) {
+    unsent = error instanceof WindowDiagnostic || cloudFormationPreEffectRefusal(error);
+    throw error;
+  }
+}
+
 export async function applyBootstrapStackChange(
-  deps: Pick<A06cDeps, "aws" | "sleep" | "pollMs" | "onExecuted" | "unknownChangeField" | "refusedChangeRows"> & {
+  deps: Pick<
+    A06cDeps,
+    "aws" | "sleep" | "pollMs" | "onPrepared" | "onExecuted" | "unknownChangeField" | "refusedChangeRows"
+  > & {
     checkClose?: (rows: readonly ChangeRow[]) => string | undefined;
   },
   initial: InitialDeployment,
@@ -414,7 +478,10 @@ export async function applyBootstrapStackChange(
   before: Readonly<Record<string, string>>,
   set: Readonly<Record<string, string>>,
   approve: (rows: readonly ChangeRow[], token: string) => Promise<boolean | string>,
-  target: { readonly stack: string; readonly type: "CREATE" | "UPDATE" } = { stack: "wardensec-gate", type: "UPDATE" },
+  target: { readonly stack: string; readonly type: "CREATE" | "UPDATE"; readonly attempt?: number } = {
+    stack: "wardensec-gate",
+    type: "UPDATE",
+  },
 ): Promise<string> {
   const { stack } = target;
   let stackId: string | undefined;
@@ -427,10 +494,13 @@ export async function applyBootstrapStackChange(
     stackId = proof.stackId;
     proofOfRequest = proof.proof;
   }
-  const { name, parameters, digest, token } = bootstrapChangeIdentity(act, initial.url, initial.region, {
-    ...before,
-    ...set,
-  });
+  const { name, parameters, digest, token } = bootstrapChangeIdentity(
+    act,
+    initial.url,
+    initial.region,
+    { ...before, ...set },
+    target.attempt,
+  );
   const ops = await initial.issue(name, stackId, proofOfRequest);
   if (ops === null) return "The approved setup session could not be issued for this update.";
   const shared = ops.window.roleGeneration === "2" ? initial.heldSession : undefined;
@@ -604,7 +674,7 @@ export async function applyBootstrapStackChange(
     guardedCloudFormationSend({
       operation: "ExecuteChangeSet",
       target: held.stackId,
-      send: () => ops.executeChangeSet({ ...held, clientToken: token }),
+      send: () => announced(deps, () => ops.executeChangeSet({ ...held, clientToken: token })),
       read: () => executedByToken(ops, initial.region, stack, held.stackId, token),
       sleep: deps.sleep,
     }),
@@ -733,12 +803,14 @@ async function runRecovery(deps: A06cDeps, r: A06cRecovery): Promise<A06cResult>
         operation: "ExecuteChangeSet",
         target: created.stackId,
         send: () =>
-          r.ops.executeChangeSet({
-            changeSetId: created.id,
-            stackId: created.stackId,
-            clientToken: name,
-            region: r.region,
-          }),
+          announced(deps, () =>
+            r.ops.executeChangeSet({
+              changeSetId: created.id,
+              stackId: created.stackId,
+              clientToken: name,
+              region: r.region,
+            }),
+          ),
         read: () => executedByToken(r.ops, r.region, stack, created.stackId, name),
         sleep: deps.sleep,
       }),
@@ -885,7 +957,7 @@ export function a06cLines(out: A06cResult, show = "warden setup show --step A06c
     return [...lines, `A06c stopped: ${detail}.`, "Review a fresh plan before approving again:", `  ${show}`];
   return [
     ...lines,
-    `A06c stopped: ${detail}.${detail.includes("Nothing was executed.") ? "" : " Nothing further was written."}`,
+    `A06c stopped: ${detail}.${/Nothing was executed\.|hold on the window can last until/.test(detail) ? "" : " Nothing further was written."}`,
   ];
 }
 

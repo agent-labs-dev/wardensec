@@ -46,6 +46,7 @@ const EXISTING: Readonly<Record<string, readonly string[]>> = {
   "src/console/pages/case-words.ts": ["Contained", "Contained"],
   "src/console/pages/case.ts": ["Contained", "Contained"],
   "src/console/pages/cases.ts": ["Suspected", "Closed"],
+  "src/console/routes/defend.ts": ["Not checked", "Not checked"],
   "src/console/words/case-response.ts": ["Contained"],
   "src/console/words/settings.ts": ["Watching", "Watching"],
 };

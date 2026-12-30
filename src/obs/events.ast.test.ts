@@ -34,8 +34,14 @@ import { type ObsLog, obsLog } from "./log.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-// The four independent bundles. The Witness updater lives under src/witness.
-const BUNDLE_ROOTS = Object.freeze(["src/notary/", "src/gate/", "src/verifier/", "src/witness/"] as const);
+// The five independent bundles. The Witness updater lives under src/witness.
+const BUNDLE_ROOTS = Object.freeze([
+  "src/notary/",
+  "src/gate/",
+  "src/applier/",
+  "src/verifier/",
+  "src/witness/",
+] as const);
 
 // The release's two Lambda functions (src/install/contract.ts LAMBDA_ENTRIES): the launch helper's tree and the setup
 // responder's entry. They are bundled with their dependencies, so they are not standalone bundles, but like them they hold
@@ -50,7 +56,6 @@ const LAMBDA_ROOTS = Object.freeze(["src/launch/", "src/install/handler.ts"] as 
 // listed.
 const STREAM_SITES: Readonly<Record<string, number>> = Object.freeze({
   "src/cli/cluster.ts": 1,
-  "src/cli/defend-undo.ts": 1,
   "src/cli/show.ts": 1,
   "src/cli/verify-defend.ts": 1,
   "src/cli/verify.ts": 1,
@@ -65,8 +70,10 @@ const STREAM_SITES: Readonly<Record<string, number>> = Object.freeze({
   // process.stdout.columns and .rows, so the run's progress line and `setup go --full`'s pager fit the terminal; they
   // write nothing.
   "src/setup/main.ts": 6,
-  // Local trial host CLI entry point: stdout and stderr defaults for the injected Io writer.
-  "src/trial/host-entry.ts": 2,
+  // Local trial host CLI entry point: stdout and stderr defaults for the injected Io writer. Its third reads
+  // process.stdout.isTTY and writes nothing. Its fourth is the injected Io's terminal, present only when standard output
+  // is one: the progress line and the close question write to it.
+  "src/trial/host-entry.ts": 4,
 });
 
 // The one module that owns pino, and the two that own the wrappers.
@@ -570,8 +577,8 @@ describe("every log call in the product goes through the catalog", () => {
 
   it("names the bundles that exist as directories the design names", () => {
     for (const r of BUNDLE_ROOTS) expect(r).toMatch(/^src\/[a-z]+\/$/);
-    // The design's list: notary, gate, verifier, Witness (whose updater is a folder of it).
-    expect(BUNDLE_ROOTS.map((r) => r.split("/")[1])).toEqual(["notary", "gate", "verifier", "witness"]);
+    // The design's list: notary, gate, applier, verifier, Witness (whose updater is a folder of it).
+    expect(BUNDLE_ROOTS.map((r) => r.split("/")[1])).toEqual(["notary", "gate", "applier", "verifier", "witness"]);
     // The Lambda roots are the release's two function entries, and nothing else.
     expect(Object.values(LAMBDA_ENTRIES).map((e) => e.entry)).toEqual([
       "src/launch/handler.ts",

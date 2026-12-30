@@ -240,6 +240,12 @@ export interface HourlyRead {
   readonly earlierFailure?: string;
 }
 
+/** Whether a change check since the full scan left something that could not be read. The scan answers for older ones. */
+export function changesUnread(full: DashboardInput, hourly: HourlyRead | null): boolean {
+  if (hourly === null || !(Date.parse(hourly.started) > Date.parse(full.run.finished))) return false;
+  return hourly.unread === true || (hourly.incomplete === true && hourly.summariesOnly !== true);
+}
+
 export function changeRows(full: DashboardInput, hourly: HourlyRead): Map<string, BoardFinding> {
   const rows = new Map<string, BoardFinding>();
   const boards = [...(hourly.earlier ?? []), ...(hourly.board === null ? [] : [hourly.board])];

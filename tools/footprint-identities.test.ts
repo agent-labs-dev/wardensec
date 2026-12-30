@@ -106,7 +106,7 @@ describe("identity rows", () => {
     expect(r?.source).toBe("estate");
     expect(r?.who).toContain("when Warden watches an organization; trusted like Wardensec-Deploy");
     expect(r?.write).toContain(
-      "Whoever may drive Warden's self-managed StackSets, or change or assume this role, changes what runs as AWSCloudFormationStackSetExecutionRole in every member account; each such change by anyone but the install service and CloudFormation pages; every StackSet call in Warden's account pages, a customer's own StackSets there included",
+      "Whoever may drive Warden's self-managed StackSets, or change or assume this role, changes what runs as AWSCloudFormationStackSetExecutionRole in every member account; each such change by anyone but the install service and CloudFormation pages; every StackSet call AWS accepts in Warden's account pages, a customer's own StackSets there included",
     );
   });
 

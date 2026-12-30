@@ -1,9 +1,7 @@
 import type { ExceptionView } from "../../authority/kernel/fold.js";
-import { markerReason } from "../../fieldpolicy/finding-value.js";
 import { countOpenFindings } from "../../model/finding-counts.js";
-import { escHtml, SEV_ORDER, STATE_WORD } from "../../render/dashboard.js";
-import { type DashboardInput, isBoardNodePortAssessment } from "../../render/dashboard-types.js";
-import { untrustedHtml } from "../../render/escape.js";
+import { escHtml, SEV_ORDER } from "../../render/dashboard.js";
+import { type DashboardInput, isBoardNodePortAssessment, isNotRechecked } from "../../render/dashboard-types.js";
 import { fmtInt } from "../../render/layouts.js";
 import { loadCatalog } from "../../rules/catalog.js";
 import {
@@ -11,12 +9,10 @@ import {
   projectAccount,
   projectRefs,
   projectScope,
-  projectSessions,
-  resourceNameText,
   safeEvidenceText,
 } from "../../rules/evidence-view.js";
 import { agentStateWords, NO_LIVE_AGENT_STATE } from "../agent-state.js";
-import { findingAwsConsoleLink } from "../aws-links.js";
+import { findingAwsPage } from "../aws-links.js";
 import { emptyState, noticeBox, pageShellHeader, viewTabs } from "../components.js";
 import {
   type AgeFilter,
@@ -45,11 +41,11 @@ import {
   VERDICT_FILTERS,
   type VerdictFilter,
 } from "../findings-query.js";
-import { sentenceHtml, sentenceText } from "../model/cases.js";
+import { quotedHtml, sentenceHtml, sentenceText } from "../model/cases.js";
 import type { GuardDutyBoard } from "../model/guardduty.js";
 import { estateBoard } from "../model/own-health.js";
-import { basisOf, isPassThrough, providerName, providerTypeOf } from "../model/provenance.js";
-import { coverageFactOf, type LiveLagFact, type ReadFailureSummary } from "../model/read-model.js";
+import { basisOf, isPassThrough, providerName } from "../model/provenance.js";
+import { type CoverageFact, coverageFactOf, type LiveLagFact, type ReadFailureSummary } from "../model/read-model.js";
 import {
   changeCheckPriorSeverities,
   changeCheckTimes,
@@ -61,9 +57,7 @@ import {
   riskRankOf,
   standingOfFinding,
 } from "../model/scan-counts.js";
-import { BASIS_WORDS } from "../words/provenance.js";
 import { readFailures } from "../words/read-failures.js";
-import { basisTag } from "./provenance-html.js";
 
 export { type HourlyRead, newerHourly } from "../model/scan-counts.js";
 
@@ -71,19 +65,21 @@ import { scanName } from "../model/scan-read.js";
 import { installedAiLine } from "../scanner-ai.js";
 import { licenceFor, severityBadge, severityHtml } from "../severity.js";
 import {
+  dayWords,
   EMPTY_REGION_EXCEPTIONS_LINK,
-  FINDING_NAME_UNREAD,
   FINDINGS_LANE_WORDS,
   GD_FEATURE_OFF_TITLE,
   KMS_PENDING_DELETION_TITLE,
+  midSentence,
   REGIONAL_PROBLEM_CHECKS,
-  resourceKindWords,
+  SECOND_CHECK_WORDS,
 } from "../words/finding.js";
-import { glossaryLegendHtml } from "../words/glossary.js";
 import { HOURLY_WORDS } from "../words/hourly.js";
 import { CHANGE_CHECK_ROW_WORDS } from "../words/read-failures.js";
+import { alertType, findingSays, hiddenNameWords, reasonOf, rowWhat, rowWho, thingKey } from "../words/row.js";
 import { BOOK_WORDS, ruleScreenTitle } from "../words/rules.js";
-import { BUILD_LIMIT_WORD } from "../words/status.js";
+import { START_WORDS } from "../words/start.js";
+import { BUILD_LIMIT_WORD, CASE_STATUS_WORDS, STATUS_WORDS } from "../words/status.js";
 import { isoDateTimeWords, isoDateWords } from "../words/when.js";
 import { caseLicence, statusWord } from "./case-words.js";
 import {
@@ -104,8 +100,8 @@ import { guardDutyPanel } from "./guardduty.js";
 
 export { isoDateTimeWords as utcWords } from "../words/when.js";
 
-// The Findings screen: the board's findings as a grid of 36px single-line rows, worst
-// first, grouped by severity, 50 a page.
+// The Findings screen: one sentence per finding (words/row.ts) and one small line below it, worst first, grouped by
+// severity, 50 a page.
 
 export {
   type AgeFilter,
@@ -162,12 +158,12 @@ export function standingOf(f: BoardFinding): Standing {
 
 const STANDING_WORD: Readonly<Record<Exclude<Standing, "open" | "build">, string>> = {
   parked: "Already handled",
-  unread: "Not re-checked",
+  unread: STATUS_WORDS.unknown,
   assessed: "Network path assessment",
   learning: "Learning",
-  shadow: "Would have fired (shadow)",
-  suppressed: "Suppressed",
-  fixed: "Fixed",
+  shadow: "Would have fired",
+  suppressed: "On hold",
+  fixed: CASE_STATUS_WORDS.closed,
 };
 export const BUILD_GROUP = "build";
 
@@ -189,9 +185,10 @@ export function riskRank(f: Pick<BoardFinding, "rule_id">): number {
   return riskRankOf(f);
 }
 
-/** Worst first comparator, delegated to the canonical comparator in model/scan-counts.ts. */
+/** Worst first (model/scan-counts.ts). An alert stands with the findings of its own severity, after Warden's own. */
 export function worstFirst(a: BoardFinding, b: BoardFinding): number {
-  return compareWorstFirst(a, b);
+  const apart = isPassThrough(a) !== isPassThrough(b) && standingOf(a) === standingOf(b);
+  return (apart ? SEV_ORDER[a.severity] - SEV_ORDER[b.severity] : 0) || compareWorstFirst(a, b);
 }
 
 export function findingPath(fid: string): string | null {
@@ -202,13 +199,21 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${fmtInt(n)} ${n === 1 ? one : many}`;
 }
 
-// The four states a reader has to look at.
-const LOOK_WORD: Readonly<Record<string, { word: string; look: string }>> = {
-  NEW: { word: "New", look: "new" },
-  CHANGED: { word: "Changed", look: "changed" },
-  REOPENED: { word: "Reopened", look: "back" },
-  UNOBSERVED: { word: "Not read", look: "unread" },
+// The states a reader has to look at. A row on hold or closed says until when, or since when (stateWords).
+const LOOK_WORD: Readonly<Record<string, string>> = {
+  NEW: "New",
+  CHANGED: "Changed",
+  REOPENED: "Reopened",
+  UNOBSERVED: STATUS_WORDS.unknown,
+  LEARNING: "Learning",
+  SHADOW: "Would have fired",
 };
+
+// The states in which nothing is left to do, in the words a count of them takes.
+const INACTIVE: ReadonlyMap<string, string> = new Map([
+  ["RESOLVED", CASE_STATUS_WORDS.closed.toLowerCase()],
+  ["SUPPRESSED", "on hold"],
+]);
 
 const SEV_WORD: Readonly<Record<Severity, string>> = {
   critical: "Critical",
@@ -222,71 +227,49 @@ export function severityWord(sev: Severity): string {
   return SEV_WORD[sev];
 }
 
-export function sevTag(sev: Severity): string {
-  return `<span class="pill sev-${sev}">${escHtml(SEV_WORD[sev])}</span>`;
+/** One word for the state of a finding, for a table that has a column for it. */
+export function openStateWord(f: BoardFinding): string {
+  return LOOK_WORD[f.state] ?? "Open";
 }
 
-// An EKS access entry's ARN ends in the principal's name and a random suffix: access-entry/<cluster>/<type>/<account>/
-// <name>/<suffix>. The name is what a person recognises; the suffix is noise.
-const WITHHELD_LABEL = "Value withheld";
-const WITHHELD_TITLE = "The secret check withheld a credential-shaped value in this resource's name.";
-const WITHHELD_TYPE_TITLE = "The secret check withheld a credential-shaped value in the provider's finding type.";
-const ACCESS_ENTRY = /:access-entry\/[^/]+\/[^/]+\/[0-9]{12}\/([^/]+)\/[^/]+$/;
+// ---- a row's words -------------------------------------------------------------------------------------------------
 
-// A name the secret check withholds (a marker stored at admission, or a credential-shaped value read at display): the
-// cell shows the resource's kind and one small badge, never the sentence; an AWS identifier is never one of them.
-function withheldName(r: BoardFinding["resources"][number]): boolean {
-  const name = r.name?.trim() ?? "";
-  // A board written before the identifier shapes stored the withheld sentence itself; the read sweep writes a mark.
-  return (
-    name !== "" &&
-    (markerReason(name) !== undefined ||
-      isWithheldText(name) ||
-      name.startsWith("[redacted ") ||
-      resourceNameText(name, r.type) === undefined)
-  );
+/** Several findings of one check as one. What each is about comes first, as rowWho reads it. */
+export function together(rows: readonly BoardFinding[]): BoardFinding {
+  const head = rows[0] as BoardFinding;
+  const placed = rows.flatMap((f) => f.resources.map((r, i) => ({ r, i }))).sort((a, b) => a.i - b.i);
+  const things = new Map(placed.map(({ r }) => [thingKey(r), r]));
+  const beyond = rows.reduce((n, f) => n + Math.max(0, (f.resources_total ?? 0) - f.resources.length), 0);
+  return { ...head, resources: [...things.values()], resources_total: things.size + beyond };
 }
 
-export function withheldBadge(type: string): string {
-  return `${escHtml(resourceKindWords(type))} ${withheldPill()}`;
+const HOUR_MS = 3_600_000;
+
+/** A span of time as a person says it: "45 days", "5 hours", "less than an hour". */
+function spanWords(ms: number): string {
+  const hours = Math.floor(Math.max(0, ms) / HOUR_MS);
+  if (hours < 1) return "less than an hour";
+  return hours < 24 ? plural(hours, "hour") : plural(Math.floor(hours / 24), "day");
 }
 
-function withheldPill(title = WITHHELD_TITLE): string {
-  return `<span class="pill" data-withheld="secret" title="${escHtml(title)}">withheld</span>`;
-}
-
-function shortResource(r: BoardFinding["resources"][number]): string {
-  if (r.name === undefined || r.name.trim().length === 0) return `${resourceKindWords(r.type)} ${FINDING_NAME_UNREAD}`;
-  if (withheldName(r)) return `${resourceKindWords(r.type)} (${WITHHELD_LABEL.toLowerCase()})`;
-  const name = r.name;
-  const entry = ACCESS_ENTRY.exec(name)?.[1];
-  if (entry !== undefined && entry.length > 0) return entry;
-  // The handle's last segment: an ARN's tail is the part a person recognises, and the full string is in the panel and
-  // on the finding's own page, both selectable.
-  const tail =
-    name
-      .split(/[/:]/)
-      .filter((p) => p.length > 0)
-      .at(-1) ?? name;
-  return tail;
-}
-
-// The shell decorates the already escaped and isolated estate name.
-function resourceHtml(r: BoardFinding["resources"][number], event?: string): string {
-  const named = r.name !== undefined && r.name.trim().length > 0;
-  const label =
-    named && withheldName(r)
-      ? withheldBadge(r.type)
-      : named
-        ? untrustedHtml(shortResource(r))
-        : escHtml(shortResource(r));
-  return event === undefined ? label : `${label} · <code>${escHtml(event)}</code>`;
+/** How long Warden has known a finding, on the page's one clock; with no read time, the scan's own. */
+function ageWords(f: BoardFinding, now?: number): string {
+  const first = Date.parse(f.first_seen);
+  if (now !== undefined && Number.isFinite(first)) return spanWords(now - first);
+  if (f.age_days > 0) return plural(f.age_days, "day");
+  const ms = Date.parse(f.last_seen) - first;
+  return spanWords(Number.isFinite(ms) ? ms : 0);
 }
 
 /** The finding's region and cluster. */
-export function placeWords(f: BoardFinding): string | undefined {
+export function placesOf(f: BoardFinding): string[] {
   const { region, cluster } = projectScope(f);
-  const scope = [region, cluster].filter((s): s is string => s !== null && s.length > 0).join(" / ");
+  const named = cluster !== null && isWithheldText(cluster) ? "a cluster with a hidden name" : cluster;
+  return [region, named].filter((s): s is string => s !== null && s.length > 0);
+}
+
+export function placeWords(f: BoardFinding): string | undefined {
+  const scope = placesOf(f).join(" / ");
   return scope === "" ? undefined : scope;
 }
 
@@ -368,8 +351,8 @@ export function findingProblems(rows: readonly BoardFinding[], native?: GuardDut
     const provider = native?.get(f.fid);
     // Another service's alerts fold to one problem per provider type: the rows differ only by the provider's own id.
     // The type comes from the row's own title; a withheld or unrecorded type names none, so the provider's own grouping
-    // stands and no two rows are folded on a guess (console/model/provenance.ts).
-    const type = standingOf(f) === "open" ? providerTypeOf(f) : null;
+    // stands and no two rows are folded on a guess (console/words/row.ts).
+    const type = standingOf(f) === "open" ? alertType(f) : null;
     const key =
       type !== null && provider?.open !== false
         ? `native-type:${type}`
@@ -380,37 +363,57 @@ export function findingProblems(rows: readonly BoardFinding[], native?: GuardDut
     if (members === undefined) byKey.set(key, [f]);
     else members.push(f);
   }
-  return [...byKey.values()];
+  // An alert's row speaks for its group: the worst one, and of those the one GuardDuty saw last.
+  const last = (f: BoardFinding) => Date.parse(native?.get(f.fid)?.last ?? "") || 0;
+  return [...byKey.values()].map((members) =>
+    members.length > 1 && members.every(isPassThrough)
+      ? members.sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity] || last(b) - last(a))
+      : members,
+  );
 }
 
-function problemRecordLinks(members: readonly BoardFinding[] | undefined): string {
-  if (members === undefined || members.length < 2) return "";
-  const links = members.map((f) => {
+// The rows a row stands for, below it: each with its own sentence and its own link, so the number is what opens.
+function moreLikeThis(
+  head: BoardFinding,
+  members: readonly BoardFinding[] | undefined,
+  opts: Pick<ListOptions, "accounts" | "activity" | "now">,
+): string {
+  const others = (members ?? []).filter((f) => f.fid !== head.fid);
+  if (others.length === 0) return "";
+  const alerts = isPassThrough(head);
+  const words = alerts
+    ? `${plural(others.length, "more alert")} of this type`
+    : `${plural(others.length, "more finding")} like this`;
+  const details = rowDetails(others, opts.accounts);
+  const now = opts.now ?? Date.parse(head.last_seen);
+  const items = others.map((f) => {
     const href = findingPath(f.fid);
-    const label = escHtml(`${f.title} · ${resourceLabel(f) || whereWords(f)} · ${f.fid}`);
-    return `<li>${href === null ? label : `<a href="${escHtml(href)}">${label}</a>`}</li>`;
+    const says = sentenceHtml(findingSays(f, opts.accounts));
+    const last = opts.activity?.(f);
+    const small = [
+      alerts ? "" : (details.get(f.fid) ?? ""),
+      whereWords(f, opts.accounts) === "global" ? "" : whereWords(f, opts.accounts),
+      last === undefined ? "" : `last seen ${dayWords(last, now)}, ${clockTimeOf(last)}`,
+    ].filter((part) => part !== "");
+    const tail = small.length === 0 ? "" : ` <span class="muted">${escHtml(small.join(" · "))}</span>`;
+    return `<li>${href === null ? says : `<a href="${escHtml(href)}">${says}</a>`}${tail}</li>`;
   });
-  return `<details class="row-fold record-fold"><summary>${plural(members.length, "record")}</summary><ul>${links.join("")}</ul></details>`;
+  // The fold's mark and its words are two boxes on one line, so the space between them has to be a hard one.
+  return `<details class="row-fold record-fold"><summary>&nbsp;${escHtml(words)}</summary><ul>${items.join("")}</ul></details>`;
 }
 
-function scopeWords(f: BoardFinding): string | undefined {
-  return placeWords(f);
-}
-
-function whereWords(f: BoardFinding, omitAccount = false): string {
+function whereWords(f: BoardFinding, accounts = 2): string {
   const account = projectAccount(f);
   const scope = placeWords(f);
-  if (omitAccount) return scope ?? "global";
+  if (accounts < 2) return scope ?? "global";
   return scope === undefined ? (account.alias ?? account.id) : `${account.alias ?? account.id} · ${scope}`;
 }
 
-// The verifier disproved the model's claim, so the marker sits ahead of the title: it changes what the title means.
-function verdictMark(f: BoardFinding): string {
-  const v = f.verdict?.verdict;
-  if (v === "contradicted") return `<span class="mark-contradicted" title="the verifier disproved this">✗</span>`;
-  if (v === "unsupported") return `<span class="mark-unsupported" title="the verifier could not support this">–</span>`;
-  return "";
-}
+// The second model's word on what the first one claimed: it changes what the sentence above it is worth.
+const VERDICT_MARK: Readonly<Record<string, string>> = {
+  contradicted: "mark-contradicted",
+  unsupported: "mark-unsupported",
+};
 
 export function findingSentence(f: BoardFinding): string {
   const what = f.what === undefined || f.what.trim() === "" ? null : f.what.trim();
@@ -454,7 +457,7 @@ export function findingSource(f: BoardFinding): string {
   const all = projectRefs(f);
   const refs = all.slice(0, 3).map(refWords).join(", ");
   const more = (f.evidence_cited ?? all.length) - Math.min(3, all.length);
-  const cited = refs === "" ? "no record cited" : `${refs}${more > 0 ? ` +${fmtInt(more)}` : ""}`;
+  const cited = refs === "" ? "no record cited" : `${refs}${more > 0 ? ` and ${fmtInt(more)} more` : ""}`;
   return `${f.rule_id} · ${refWords(f.fid)} · ${cited}`;
 }
 
@@ -463,68 +466,40 @@ export function observedTail(f: BoardFinding, max = 80): string {
   // measurement adds. A region (us-east-2) is not a handle: a handle never follows a hyphen.
   const plain = safeEvidenceText(f.observed)
     .replace(/‹[^›]*›(\([a-z]{2,8}-\d+\))?/g, " ")
+    // What is left of a list whose names are gone, as this release and an older one write it, and a hidden value.
+    .replace(/\+[\d,]+ more\b|\band [\d,]+ others?\b|Value withheld by the secret check\.?/g, " ")
     .replace(/(?<![\w-])[a-z]{2,8}-\d+(?![\w-])/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   // The line leads with the title, sometimes cut short of it: the sweep drops a trailing "*" from "on Resource *", and
   // a row that answered with the rest of the title said the heading again under the heading.
   const rest = plain.startsWith(f.title) ? plain.slice(f.title.length) : f.title.startsWith(plain) ? "" : plain;
-  // A tail that only says where ("in eu-north-1.", "in global.") is said as a place, never as a sentence fragment.
   const tail = rest.replace(/^[\s(:,-]+|[\s).]+$/g, "");
-  const where = /^in (?:region )?(global|[a-z]{2}(?:-[a-z]+)+-\d)$/.exec(tail);
-  if (where !== null) return where[1] === "global" ? "Account-wide" : `Region ${where[1]}`;
-  return tail.slice(0, max);
+  // A tail that only says where adds nothing: the row names its Region beside it.
+  if (/^(?:account-wide|in (?:region )?(?:global|[a-z]{2}(?:-[a-z]+)+-\d))$/i.test(tail)) return "";
+  return tail.length <= max ? tail : `${tail.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
-function resourceLabel(f: BoardFinding): string {
-  const first = f.resources[0];
-  if (first === undefined) return "";
-  if (withheldName(first)) return WITHHELD_LABEL;
-  const label = shortResource(first);
-  return label.startsWith("[redacted") ? "" : label;
-}
-
-function scopeLabel(f: BoardFinding): string {
-  const scope = scopeWords(f);
-  if (scope !== undefined && scope !== "global") return scope;
-  return /\borganization\b/i.test(f.title) ? "Organization-wide" : "Account-wide";
-}
-
-// One label per row of a rule's group, keyed by finding id. The evidence link keeps the stable reference.
-export function groupLabels(rows: readonly BoardFinding[]): Map<string, string> {
-  const count = (of: readonly string[]) => {
-    const n = new Map<string, number>();
-    for (const s of of) n.set(s, (n.get(s) ?? 0) + 1);
-    return n;
-  };
-  const res = rows.map(resourceLabel);
-  const tails = rows.map((f) => (rows.length === 1 && f.resources.length === 0 ? "" : observedTail(f)));
-  const resN = count(res);
-  const tailN = count(tails);
-  const out = new Map<string, string>();
-  rows.forEach((f, i) => {
-    const r = res[i] ?? "";
-    const t = tails[i] ?? "";
-    if (r !== "" && resN.get(r) === 1) return;
-    const scope = scopeWords(f);
-    if (t !== "" && tailN.get(t) === 1) out.set(f.fid, t);
-    else if (t !== "" && t !== scope && t !== r) out.set(f.fid, scope === undefined ? t : `${t} · ${scope}`);
-    // The where column names the account and the region beside this cell, so the cell never says it again: it names
-    // what tells the rows apart, the region or cluster alone (a region-wide setting), else the row's own resource.
-    else if (scope !== undefined || r === "") out.set(f.fid, scopeLabel(f));
-  });
-  const display = (f: BoardFinding) => out.get(f.fid) ?? resourceLabel(f);
-  const labels = count(rows.map(display));
-  const seen = new Map<string, number>();
+/** What tells rows apart that say the same about the same place: what was measured, then which one of how many. */
+export function rowDetails(rows: readonly BoardFinding[], accounts = 1): Map<string, string> {
+  const alike = new Map<string, BoardFinding[]>();
   for (const f of rows) {
-    const label = display(f);
-    const total = labels.get(label) ?? 0;
-    if (total <= 1) continue;
-    const index = (seen.get(label) ?? 0) + 1;
-    seen.set(label, index);
-    // A repeated estate name still goes through resourceHtml, never through a plain-text label.
-    const target = out.get(f.fid) ?? (label === WITHHELD_LABEL ? label : scopeLabel(f));
-    out.set(f.fid, `${target} · ${fmtInt(index)} of ${fmtInt(total)}`);
+    const { account, region, cluster } = projectScope(f);
+    const key = JSON.stringify([f.title, account, region, cluster, sentenceText(findingSays(f, accounts))]);
+    const same = alike.get(key);
+    if (same === undefined) alike.set(key, [f]);
+    else same.push(f);
+  }
+  const out = new Map<string, string>();
+  for (const same of alike.values()) {
+    if (same.length < 2) continue;
+    const byTail = new Map<string, BoardFinding[]>();
+    for (const f of same) byTail.set(observedTail(f), [...(byTail.get(observedTail(f)) ?? []), f]);
+    for (const [tail, of] of byTail)
+      of.forEach((f, i) => {
+        const nth = of.length === 1 ? "" : `${fmtInt(i + 1)} of ${fmtInt(of.length)} alike`;
+        out.set(f.fid, [tail, nth].filter((part) => part !== "").join(" · "));
+      });
   }
   return out;
 }
@@ -533,163 +508,148 @@ export interface RowOptions {
   // The row's index in the whole rendered list: exactly one row carries tabindex="0" so Tab moves between landmarks
   // rather than through 50 rows (roving tabindex).
   cursor?: boolean;
-  // The rule is already a heading above this row, so the row shows its resource where the title would be: what differs
-  // between the rows under one heading is which resource, and that is what the eye should land on.
+  // A heading above the row gives its severity, so the row does not say it again.
   titled?: boolean;
-  // What the title cell says instead of the first resource, when the resource does not tell this row from its
-  // neighbours (groupLabels).
-  label?: string;
-  // the row's chips (its case, its triage words), already HTML, placed after the title.
+  // What tells this row from another that says the same (rowDetails).
+  detail?: string;
+  /** Name the check as well, where one finding stands alone. */
+  check?: boolean;
+  // The change check that found the row, in words.
+  source?: readonly string[];
+  // the row's chips (its case, its triage words), already HTML, at the end of its small line.
   extra?: string;
   // The read's time, epoch ms: a row's age is counted from its first sighting to it.
   now?: number;
-  // Omit the constant account id prefix from Where when every finding on the board belongs to one account.
-  omitAccount?: boolean;
-  // Whether this list's header includes a visible State column; false hides the empty cell from the ARIA grid.
-  hasState?: boolean;
+  // How many accounts the board holds. With one, the page's header names it and no row does.
+  accounts?: number;
+  // When GuardDuty last saw what its alert is about. An alert's age is counted from it, never from the scan.
+  activity?: string | undefined;
+  // When the scan ended that did not find a closed finding any more.
+  closed?: string;
 }
 
-/**
- * A finding's age from its first sighting to the read, in days, or hours on its first day, on the page's one clock;
- * with no read time, the run's own.
- */
-function ageWords(f: BoardFinding, now?: number): string {
-  if (now !== undefined) {
-    const first = Date.parse(f.first_seen);
-    if (Number.isFinite(first)) {
-      const h = Math.max(0, Math.floor((now - first) / 3_600_000));
-      return h >= 24 ? `${fmtInt(Math.floor(h / 24))}d` : h < 1 ? "<1h" : `${fmtInt(h)}h`;
-    }
+/** One fact of a row's small line. The mark is its class. */
+export interface RowFact {
+  readonly text: string;
+  readonly mark?: string;
+}
+
+/** What a reader has to know about a finding that is not simply open. */
+export function stateWords(f: BoardFinding, opts: RowOptions): string {
+  const now = opts.now ?? Date.parse(f.last_seen);
+  if (isBoardNodePortAssessment(f)) return "Assessed";
+  if (standingOf(f) === "build") return BUILD_LIMIT_WORD;
+  if (f.state === "RESOLVED")
+    return `${CASE_STATUS_WORDS.closed}${opts.closed === undefined ? "" : ` on ${dayWords(opts.closed, now)}`}`;
+  if (f.state === "SUPPRESSED") {
+    const until = f.suppression?.expires ?? "";
+    return Number.isFinite(Date.parse(until)) ? `On hold until ${dayWords(until, now)}` : "On hold";
   }
-  if (f.age_days > 0) return `${fmtInt(f.age_days)}d`;
-  const h = Math.floor((Date.parse(f.last_seen) - Date.parse(f.first_seen)) / 3_600_000);
-  if (!Number.isFinite(h)) return "0d";
-  return h < 1 ? "<1h" : `${fmtInt(h)}h`;
+  if (f.parked !== undefined) {
+    const until = f.parked.until === undefined ? "" : ` until ${dayWords(f.parked.until, now)}`;
+    return `${f.parked.why === "quarantine" ? "In quarantine" : "Kept idle on purpose"}${until}`;
+  }
+  return LOOK_WORD[f.state] ?? "";
+}
+
+/** "found 45 days ago", for an alert when GuardDuty last saw it. The page's header says when the newest scan was. */
+function whenWords(f: BoardFinding, opts: RowOptions): string {
+  if (f.state === "UNOBSERVED" || f.state === "RESOLVED") return "";
+  if (!isPassThrough(f)) return f.first_seen === f.last_seen ? "" : `found ${ageWords(f, opts.now)} ago`;
+  const last = Date.parse(opts.activity ?? "");
+  const now = opts.now ?? Date.parse(f.last_seen);
+  return Number.isFinite(last) && Number.isFinite(now) ? `last seen ${spanWords(now - last)} ago` : "";
+}
+
+/** The small line below the sentence: what the finding is not told by its sentence, most useful first. */
+export function rowFacts(f: BoardFinding, opts: RowOptions): RowFact[] {
+  const says = sentenceText(findingSays(f, opts.accounts)).toLowerCase();
+  const account = projectAccount(f);
+  const alert = isPassThrough(f);
+  const doubt = f.verdict !== undefined && f.verdict.verdict in VERDICT_MARK ? f.verdict.verdict : null;
+  // A place the sentence already names is not said twice.
+  const place = placesOf(f).filter((at) => at !== "global" && !says.includes(at.toLowerCase()));
+  return [
+    { text: opts.titled === true ? "" : SEV_WORD[f.severity], mark: `sev-${f.severity}` },
+    { text: doubt === null ? "" : SECOND_CHECK_WORDS[doubt], mark: VERDICT_MARK[doubt ?? ""] ?? "" },
+    { text: stateWords(f, opts), mark: "name" },
+    ...(opts.source ?? []).map((text) => ({ text })),
+    // The sentence above says what is wrong, so a list does not repeat the title of the check. A finding's page names it.
+    {
+      text: alert
+        ? `From ${providerName([f])}, not confirmed by Warden`
+        : opts.check !== true || rowWhat(f) === midSentence(f.title)
+          ? ""
+          : f.title,
+    },
+    { text: alertType(f) ?? "" },
+    { text: opts.detail ?? "" },
+    { text: (opts.accounts ?? 1) > 1 ? (account.alias ?? `account ${account.id}`) : "" },
+    ...place.map((text) => ({ text })),
+    { text: whenWords(f, opts) },
+  ].filter((fact) => fact.text !== "");
+}
+
+export function factsHtml(facts: readonly RowFact[]): string {
+  return facts
+    .map(({ text, mark }) => (mark === undefined ? escHtml(text) : `<span class="${mark}">${escHtml(text)}</span>`))
+    .join(" · ");
+}
+
+/** Two full lines: the sentence, then the small line. Both keep their width and wrap on a phone. */
+function rowLines(sentence: string, facts: string, role = ' role="gridcell"'): string {
+  return (
+    `<span class="title t-res span-12"${role}><span><span class="story-head">${sentence}</span></span></span>` +
+    `<span class="c-res span-12"${role}><span class="row-promise">${facts}</span></span>`
+  );
 }
 
 export function findingRow(f: BoardFinding, opts: RowOptions = {}): string {
   const path = findingPath(f.fid);
-  const titled = opts.titled === true ? " data-titled" : "";
-  const unread = f.state === "UNOBSERVED";
-  const assessed = isBoardNodePortAssessment(f);
-  const buildLimited = standingOf(f) === "build";
-  const look = assessed
-    ? { word: "Assessed", look: "unread" }
-    : buildLimited
-      ? { word: "Not checked", look: "unread" }
-      : LOOK_WORD[f.state];
-  const basis = assessed ? "" : basisTag(f);
-  const stateLabel = look === undefined ? "" : escHtml(look.word);
-  const stateText = opts.titled ? [stateLabel, basis].filter(Boolean).join(" ") : stateLabel;
-  const stateSlot =
-    opts.hasState === false && !opts.titled
-      ? '<span class="c-state" aria-hidden="true"></span>'
-      : `<span class="c-state"${look === undefined ? "" : ` data-look="${look.look}"`} role="gridcell">${stateText}</span>`;
-  const first = f.resources[0];
-  const events = new Map(projectSessions(f).map(({ resource, event }) => [resource, event]));
-  const rest = (f.resources_total ?? f.resources.length) - 1;
-  const res =
-    first === undefined
-      ? ""
-      : `${resourceHtml(first, events.get(first.handle))}${rest > 0 ? `<span class="more"> +${fmtInt(rest)}</span>` : ""}`;
-  // Under a rule heading the title cell carries the resource (in mono, as the resource column does) and the resource
-  // column the next one, so a row says something its neighbours do not.
-  // The next resource the finding names, when it is not the first one again (a Deployment and its pods share a name).
-  const second = [f.resources[1]].find(
-    (r) =>
-      r !== undefined &&
-      first !== undefined &&
-      r.name !== undefined &&
-      r.name.trim() !== "" &&
-      shortResource(r) !== shortResource(first),
-  );
-  // A finding of no one resource says what it is about instead: its regions, or the account or organization as a whole.
-  const nameless = `<span class="more">${escHtml(scopeLabel(f))}</span>`;
-  const own = opts.label !== undefined ? escHtml(opts.label) : res === "" ? nameless : res;
-  // Every row names how sure Warden is, with the reason on hover and in the row's spoken label.
-  const titleCell =
-    opts.titled === true
-      ? `<span class="title t-res" role="gridcell">${verdictMark(f)}<span data-resource>${own}</span>${opts.extra ?? ""}</span>`
-      : `<span class="title" role="gridcell">${verdictMark(f)}${escHtml(f.title)} ${basis}${opts.extra ?? ""}</span>`;
-  const resCell =
-    opts.titled !== true && opts.label !== undefined
-      ? escHtml(opts.label)
-      : opts.titled !== true
-        ? res || nameless
-        : opts.label !== undefined
-          ? res
-          : second === undefined
-            ? ""
-            : resourceHtml(second, events.get(second.handle));
-  // An unread finding has no age to state: it was not measured this run, and a number here would read as one that was.
-  // The dash fits the narrow age column; the row's state tag says why it is blank.
-  const age = unread ? "—" : ageWords(f, opts.now);
-  const held = isHeld(f) ? "•" : "";
-  const whereFull = whereWords(f, false);
-  const whereShown = whereWords(f, opts.omitAccount === true);
-  // What the row says to a screen reader, including the columns a narrow window drops.
-  const label = assessed
-    ? `Network path assessment. ${f.title}. ${whereShown}.`
-    : `${SEV_WORD[f.severity]}. ${buildLimited ? BUILD_LIMIT_WORD : (STATE_WORD[f.state] ?? f.state)}. ${f.title}. ${BASIS_WORDS[basisOf(f)].label}. ${whereShown}. ${unread ? "outside this run's coverage" : `${age} old`}.`;
+  const says = findingSays(f, opts.accounts);
+  const who = rowWho(f, opts.accounts);
+  const hover = hiddenNameWords(f);
+  const thing = (hidden: boolean) =>
+    `<span data-resource${hidden ? " hidden" : ""}${hover === null ? "" : ` title="${escHtml(hover)}"`}>${sentenceHtml(who)}</span>`;
+  // A check that was not made speaks of the check first, so the thing it was about is kept aside for the panel.
+  const gap = isNotRechecked(f);
+  const sentence = gap ? sentenceHtml(says) : `${thing(false)}${sentenceHtml(says.slice(who.length))}`;
+  const facts = rowFacts(f, opts);
+  const spoken = sentenceText(says);
+  // The severity is spoken on every row, also where a heading above the rows shows it.
+  const label = [
+    ...(opts.titled === true ? [SEV_WORD[f.severity]] : []),
+    ...facts.slice(0, opts.titled === true ? 0 : 1).map((fact) => fact.text),
+    spoken.replace(/\.$/, ""),
+    ...facts.slice(opts.titled === true ? 0 : 1).map((fact) => fact.text),
+  ].join(". ");
   // A finding whose id is not a finding id has nowhere to go, and is rendered as a row that says so by not being a
   // link.
   const open = path === null ? `<div` : `<a href="${escHtml(path)}"`;
   const close = path === null ? "</div>" : "</a>";
-  const firstSeen = isoDateWords(f.first_seen);
-  const whyAttr = f.why === undefined || f.why.trim() === "" ? "" : ` data-why="${escHtml(f.why.trim())}"`;
-  const fixAttr = f.fix === undefined || f.fix.trim() === "" ? "" : ` data-fix="${escHtml(f.fix.trim())}"`;
-  const awsAttr = ` data-aws-url="${escHtml(findingAwsConsoleLink(f))}" data-basis="${basisOf(f)}"`;
+  const attr = (name: string, value: string | undefined | null) =>
+    value === undefined || value === null || value.trim() === "" ? "" : ` ${name}="${escHtml(value.trim())}"`;
+  // An unread finding has no age to state: it was not measured this run.
+  const age = f.state === "UNOBSERVED" ? "" : isPassThrough(f) ? whenWords(f, opts) : ageWords(f, opts.now);
   return (
-    `<div class="finding-entry">${open} class="row sev-${f.severity}"${titled} role="row" id="${escHtml(rowAnchor(f))}" tabindex="${opts.cursor ? "0" : "-1"}"` +
-    ` aria-selected="${opts.cursor === true ? "true" : "false"}" aria-label="${escHtml(label)}" data-title="${escHtml(f.title)}"` +
-    ` data-sev="${f.severity}" data-state="${escHtml(f.state)}" data-first-seen="${escHtml(firstSeen)}"${whyAttr}${fixAttr}${awsAttr}${unread ? " data-unread" : ""}>` +
-    `<span class="rail" aria-hidden="true"></span>` +
-    (opts.titled === true
-      ? `<span class="sev" aria-hidden="true">${assessed ? "—" : escHtml(SEV_WORD[f.severity])}</span>`
-      : `<span class="sev" role="gridcell">${assessed ? "—" : escHtml(SEV_WORD[f.severity])}</span>`) +
-    (opts.titled ? titleCell + stateSlot : stateSlot + titleCell) +
-    `<span title="${escHtml(whereFull)}" class="c-where" role="gridcell">${escHtml(whereShown)}</span>` +
-    `<span class="c-res" role="gridcell">${resCell}</span>` +
-    `<span class="c-age" role="gridcell">${escHtml(age)}</span>` +
-    `<span class="c-held" role="gridcell" title="${isHeld(f) ? "held by a decision or a suppression" : ""}">${held}</span>` +
+    `<div class="finding-entry">${open} class="row sev-${f.severity}"${opts.titled === true ? " data-titled" : ""} role="row" id="${escHtml(rowAnchor(f))}" tabindex="${opts.cursor ? "0" : "-1"}"` +
+    ` aria-selected="${opts.cursor === true ? "true" : "false"}" aria-label="${escHtml(`${label}.`)}" data-title="${escHtml(spoken)}" data-check="${escHtml(f.title)}"` +
+    ` data-sev="${f.severity}" data-state="${escHtml(f.state)}" data-first-seen="${escHtml(isoDateWords(f.first_seen))}"${attr("data-why", reasonOf(f))}${attr("data-fix", f.fix)}` +
+    `${attr("data-aws-url", findingAwsPage(f)?.href)} data-basis="${basisOf(f)}"${f.state === "UNOBSERVED" ? " data-unread" : ""}>` +
+    rowLines(sentence, `${factsHtml(facts)}${opts.extra ?? ""}`) +
+    // Kept for the preview panel, which names each fact.
+    `<span class="c-where" hidden>${escHtml(whereWords(f, opts.accounts))}</span><span class="c-age" hidden>${escHtml(age)}</span>` +
+    (gap ? thing(true) : "") +
     close +
     // The no-JS floor for the detail panel: only the row a deep link landed on opens this, so the sentence is carried
     // once per row and shown once per page rather than 50 times.
     `<div class="peek">${escHtml(findingSentence(f))}<span class="src">${escHtml(findingSource(f))}</span></div>` +
-    `<button type="button" class="finding-preview secondary" data-preview-row="${escHtml(rowAnchor(f))}" aria-controls="panel" aria-label="Preview ${escHtml(f.title)}" hidden>Preview</button></div>`
+    `<button type="button" class="finding-preview secondary" data-preview-row="${escHtml(rowAnchor(f))}" aria-controls="panel" aria-label="${escHtml(`Preview ${spoken}`)}" hidden>Preview</button></div>`
   );
 }
 
 export function rowAnchor(f: BoardFinding): string {
   return `r-${f.fid.replace("f/", "")}`;
-}
-
-const COLUMNS =
-  `<div class="list-head" role="row"><span aria-hidden="true"></span><span role="columnheader">Severity</span>` +
-  `<span role="columnheader">State</span><span role="columnheader">Finding</span>` +
-  `<span class="c-where" role="columnheader">Where</span><span class="c-res" role="columnheader">Resource</span>` +
-  `<span class="c-age" role="columnheader">Age</span><span class="c-held" role="columnheader" title="Held by a decision">Held</span></div>`;
-
-// The headings over a list under rule headings, where a row's first cell is its resource: drawn once above the groups,
-// in the place of each column, and not sticky, so it never sits over a group's own sticky header.
-const TITLED_COLUMNS =
-  `<div class="list-head" data-titled data-static role="row"><span aria-hidden="true"></span><span role="columnheader">Resource</span>` +
-  `<span role="columnheader">State</span><span class="c-where" role="columnheader">Where</span><span class="c-res" role="columnheader">Also names</span>` +
-  `<span class="c-age" role="columnheader">Age</span><span class="c-held" role="columnheader" title="Held by a decision">Held</span></div>`;
-
-const STATIC_COLUMNS = COLUMNS.replace(
-  '<div class="list-head" role="row">',
-  '<div class="list-head" data-static role="row">',
-);
-function hasVisibleState(rows: readonly BoardFinding[]): boolean {
-  return rows.some(
-    (f) => LOOK_WORD[f.state] !== undefined || standingOf(f) === "build" || isBoardNodePortAssessment(f),
-  );
-}
-function stateColumn(columns: string, hasState: boolean): string {
-  return hasState
-    ? columns
-    : columns.replace('<span role="columnheader">State</span>', '<span aria-hidden="true"></span>');
 }
 
 export interface ListOptions {
@@ -701,16 +661,19 @@ export interface ListOptions {
   totals?: Readonly<Record<string, number>>;
   extra?: (f: BoardFinding) => string;
   records?: (f: BoardFinding) => string;
-  columns?: boolean;
-  /** One column layout across pages and collapsed coverage notes in the same grid. */
-  hasState?: boolean;
   /** The read's time, epoch ms, that each row's age is counted to. */
   now?: number;
-  /** Omit constant account id from Where when only one account is present. */
-  omitAccount?: boolean;
-  // Rows of a group that sit in a linked group above the list instead (a case, a lineage, a theme), so a severity's
-  // header and its chip give one count.
-  folded?: Readonly<Record<string, { readonly n: number; readonly where: string }>>;
+  /** How many accounts the board holds. */
+  accounts?: number;
+  /** When GuardDuty last saw what an alert is about. */
+  activity?: (f: BoardFinding) => string | undefined;
+  /** When the scan the board comes from ended. */
+  closed?: string;
+  /** rowDetails over the whole list, when it is longer than these rows. */
+  details?: ReadonlyMap<string, string>;
+  // Rows of a group that stand elsewhere on the page (a case, a lineage, a theme, one problem in several Regions), so a
+  // severity's header and its chip give one count.
+  folded?: Readonly<Record<string, readonly { readonly n: number; readonly where: string }[]>>;
 }
 
 export function groupTotals(rows: readonly BoardFinding[]): Record<string, number> {
@@ -719,8 +682,22 @@ export function groupTotals(rows: readonly BoardFinding[]): Record<string, numbe
   return out;
 }
 
+/** The options every row of a list shares, for one of them. */
+function rowOptions(f: BoardFinding, opts: ListOptions): RowOptions {
+  const detail = opts.details?.get(f.fid);
+  const activity = opts.activity?.(f);
+  return {
+    ...(opts.extra === undefined ? {} : { extra: opts.extra(f) }),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+    ...(opts.accounts === undefined ? {} : { accounts: opts.accounts }),
+    ...(opts.closed === undefined ? {} : { closed: opts.closed }),
+    ...(detail === undefined ? {} : { detail }),
+    ...(activity === undefined ? {} : { activity }),
+  };
+}
+
 // Presentation only: keep the filtered page, severity and existing title order intact.
-function deletionGroup(rows: readonly BoardFinding[], body: string): string | null {
+function deletionGroup(rows: readonly BoardFinding[], body: string, accounts?: number): string | null {
   const head = rows[0];
   if (
     head === undefined ||
@@ -734,11 +711,12 @@ function deletionGroup(rows: readonly BoardFinding[], body: string): string | nu
     )
   )
     return null;
+  const says = findingSays(together(rows), accounts);
   const count = `${fmtInt(rows.length)} findings on this page`;
-  const label = `${SEV_WORD[head.severity]}. ${head.title}. ${count}.`;
+  const label = `${SEV_WORD[head.severity]}. ${sentenceText(says)} ${count}.`;
   return (
     `<details class="row-fold" data-kms-deletion><summary class="rule" aria-label="${escHtml(label)}">` +
-    `<span class="title rule-t">${escHtml(head.title)}</span><span class="count">${escHtml(count)}</span></summary>` +
+    `<span class="title rule-t">${sentenceHtml(says)}</span><span class="count">${escHtml(count)}</span></summary>` +
     `<div class="rule-rows">${body}</div></details>`
   );
 }
@@ -750,51 +728,30 @@ export function findingsList(rows: readonly BoardFinding[], opts: ListOptions = 
 // Keep diagnostic rows inside the keyboard grid. Its native row folds already handle focus, previews and deep links.
 function withCoverageNotes(
   rows: readonly BoardFinding[],
-  opts: ListOptions,
+  given: ListOptions,
   draw: (rows: readonly BoardFinding[], opts: ListOptions) => string,
 ): string {
+  const opts = { ...given, details: given.details ?? rowDetails(rows, given.accounts) };
   const notes = rows.filter((f) => standingOf(f) === "build");
   if (notes.length === 0) return draw(rows, opts);
   const readings = rows.filter((f) => standingOf(f) !== "build");
-  const main = readings.length === 0 && !opts.groupedLinks?.size ? "" : draw(readings, { ...opts, hasState: true });
-  const summary = `Coverage notes: ${plural(notes.length, "check")} not observed in this release`;
+  const main = readings.length === 0 && !opts.groupedLinks?.size ? "" : draw(readings, opts);
+  const summary = `${plural(notes.length, "check")} this release does not make`;
   const details = findingGroups(notes, {
     ...opts,
     groupedLinks: new Map(),
     grouped: draw !== ruleList && opts.grouped !== false,
     cursorFirst: false,
-    columns: main === "" && opts.columns !== false,
   });
   return `${main}<details class="row-fold" data-coverage-notes><summary>${escHtml(summary)}</summary>${details}</details>`;
 }
 
 function findingGroups(rows: readonly BoardFinding[], opts: ListOptions): string {
-  const hasState = opts.hasState ?? hasVisibleState(rows);
-  const extra = (f: BoardFinding) => ({
-    ...(opts.extra === undefined ? {} : { extra: opts.extra(f) }),
-    ...(opts.now === undefined ? {} : { now: opts.now }),
-    ...(opts.omitAccount === true ? { omitAccount: true } : {}),
-    hasState,
-  });
   if (opts.grouped === false) {
-    const byTitle = new Map<string, BoardFinding[]>();
-    for (const f of rows) {
-      const group = byTitle.get(f.title) ?? [];
-      group.push(f);
-      byTitle.set(f.title, group);
-    }
-    const labels = new Map([...byTitle.values()].flatMap((group) => (group.length > 1 ? [...groupLabels(group)] : [])));
     const body = rows
-      .map((f, i) => {
-        const label = labels.get(f.fid);
-        return findingRow(f, {
-          cursor: opts.cursorFirst !== false && i === 0,
-          ...(label === undefined ? {} : { label }),
-          ...extra(f),
-        });
-      })
+      .map((f, i) => findingRow(f, { cursor: opts.cursorFirst !== false && i === 0, ...rowOptions(f, opts) }))
       .join("");
-    return `${opts.columns === false ? "" : stateColumn(COLUMNS, hasState)}<div class="rows">${body}</div>`;
+    return `<div class="rows">${body}</div>`;
   }
   let index = 0;
   const present = new Set(rows.map(groupKey));
@@ -806,46 +763,31 @@ function findingGroups(rows: readonly BoardFinding[], opts: ListOptions): string
     if (head === undefined) return [opts.groupedLinks?.get(key) ?? ""];
     const sev = head.severity;
     const standing = standingOf(head);
-    // Within a severity, findings of the same rule are sub-grouped under one heading that carries the count.
+    // The rows of one check stay next to each other. Each says its own sentence, so no heading says it for them.
     const byTitle = new Map<string, BoardFinding[]>();
     for (const f of of_) {
       const have = byTitle.get(f.title);
       if (have === undefined) byTitle.set(f.title, [f]);
       else have.push(f);
     }
-    const runs = [...byTitle].map(([title, of]) => ({ title, of }));
-    // Every title is a heading with its count, one row or many, so a lone finding lines up with its neighbours: its
-    // resource sits in the column every other row's resource sits in.
-    const body = runs
+    const body = [...byTitle.values()]
       .map((run) => {
-        const labels = groupLabels(run.of);
-        const rows = run.of
+        const drawn = run
           .map((f) => {
             const cursor = opts.cursorFirst !== false && index === 0;
             index += 1;
-            const label = labels.get(f.fid);
-            return (
-              findingRow(f, { cursor, titled: true, ...(label === undefined ? {} : { label }), ...extra(f) }) +
-              (opts.records?.(f) ?? "")
-            );
+            return findingRow(f, { cursor, titled: true, ...rowOptions(f, opts) }) + (opts.records?.(f) ?? "");
           })
           .join("");
-        const deletion = deletionGroup(run.of, rows);
-        if (deletion !== null) return deletion;
-        return (
-          `<div class="rule"><span class="rule-t" title="${escHtml(run.title)}">${escHtml(run.title)}</span><span class="count">${fmtInt(run.of.length)}</span></div>` +
-          `<div class="rule-rows">${rows}</div>`
-        );
+        return deletionGroup(run, drawn, opts.accounts) ?? drawn;
       })
       .join("");
     if (standing === "build") return [`<div class="rows">${body}</div>`];
     const total = opts.totals?.[key];
-    const away = opts.folded?.[key];
+    const away = (opts.folded?.[key] ?? []).filter(({ n }) => n > 0);
     const count =
       (total === undefined || total <= of_.length ? fmtInt(of_.length) : `${fmtInt(of_.length)} of ${fmtInt(total)}`) +
-      (away === undefined || away.n === 0
-        ? ""
-        : `<span class="more"> and ${fmtInt(away.n)} in ${escHtml(away.where)}</span>`);
+      away.map(({ n, where }) => `<span class="more"> and ${fmtInt(n)} in ${escHtml(where)}</span>`).join("");
     // Only an open group wears its severity's colour: a suppressed or unmeasured group in red is the alarm the
     // section exists to take away.
     const label =
@@ -858,7 +800,7 @@ function findingGroups(rows: readonly BoardFinding[], opts: ListOptions): string
         `<span class="count">${count}</span></button><div class="rows">${body}</div>`,
     ];
   });
-  return (opts.columns === true && rows.length > 0 ? TITLED_COLUMNS : "") + groups.join("");
+  return groups.join("");
 }
 
 // ----: grouped by rule, and the groups code confirmed -------------------------------------------------------
@@ -873,51 +815,38 @@ function publishedRuleTitle(id: string): string | undefined {
 
 function ruleList(rows: readonly BoardFinding[], opts: ListOptions): string {
   let index = 0;
-  const hasState = opts.hasState ?? hasVisibleState(rows);
   const runs: { rule: string; of: BoardFinding[] }[] = [];
   for (const f of rows) {
     const last = runs.at(-1);
     if (last !== undefined && last.rule === f.rule_id) last.of.push(f);
     else runs.push({ rule: f.rule_id, of: [f] });
   }
-  const columns = opts.columns === true ? stateColumn(STATIC_COLUMNS, hasState) : "";
-  return (
-    columns +
-    runs
-      .map((run) => {
-        const label = publishedRuleTitle(run.rule) ?? BOOK_WORDS.lane_titles[run.rule];
-        const body = run.of
-          .map((f) => {
-            const cursor = opts.cursorFirst !== false && index === 0;
-            index += 1;
-            return (
-              findingRow(f, {
-                cursor,
-                ...(opts.extra === undefined ? {} : { extra: opts.extra(f) }),
-                ...(opts.now === undefined ? {} : { now: opts.now }),
-                ...(opts.omitAccount === true ? { omitAccount: true } : {}),
-                hasState,
-              }) + (opts.records?.(f) ?? "")
-            );
-          })
-          .join("");
-        const total = opts.totals?.[ruleKey(run.rule)];
-        const count =
-          total === undefined || total <= run.of.length
-            ? fmtInt(run.of.length)
-            : `${fmtInt(run.of.length)} of ${fmtInt(total)}`;
-        const rest =
-          total === undefined || total <= run.of.length
-            ? ""
-            : `<p class="more"><a href="${escHtml(`/findings?rule=${encodeURIComponent(run.rule)}`)}">${escHtml(`All ${fmtInt(total)} findings of ${run.rule}`)}</a></p>`;
-        return (
-          `<button type="button" class="group" aria-expanded="true" data-group="${escHtml(ruleKey(run.rule))}">` +
-          `<span class="chev" aria-hidden="true">▾</span><span class="sev">${escHtml(run.rule)}${label === undefined ? "" : ` · ${escHtml(label)}`}</span>` +
-          `<span class="count">${count}</span></button><div class="rows">${body}${rest}</div>`
-        );
-      })
-      .join("")
-  );
+  return runs
+    .map((run) => {
+      const label = publishedRuleTitle(run.rule) ?? BOOK_WORDS.lane_titles[run.rule];
+      const body = run.of
+        .map((f) => {
+          const cursor = opts.cursorFirst !== false && index === 0;
+          index += 1;
+          return findingRow(f, { cursor, ...rowOptions(f, opts) }) + (opts.records?.(f) ?? "");
+        })
+        .join("");
+      const total = opts.totals?.[ruleKey(run.rule)];
+      const count =
+        total === undefined || total <= run.of.length
+          ? fmtInt(run.of.length)
+          : `${fmtInt(run.of.length)} of ${fmtInt(total)}`;
+      const rest =
+        total === undefined || total <= run.of.length
+          ? ""
+          : `<p class="more"><a href="${escHtml(`/findings?rule=${encodeURIComponent(run.rule)}`)}">${escHtml(`All ${fmtInt(total)} findings of ${run.rule}`)}</a></p>`;
+      return (
+        `<button type="button" class="group" aria-expanded="true" data-group="${escHtml(ruleKey(run.rule))}">` +
+        `<span class="chev" aria-hidden="true">▾</span><span class="sev">${escHtml(run.rule)}${label === undefined ? "" : ` · ${escHtml(label)}`}</span>` +
+        `<span class="count">${count}</span></button><div class="rows">${body}${rest}</div>`
+      );
+    })
+    .join("");
 }
 
 const ruleKey = (rule: string) => `r-${rule}`;
@@ -940,8 +869,11 @@ function linkLabel(link: OpenLink, src: LinkSource | null = null): string {
     const rank = src?.posture.find((p) => p.story_id === link.key)?.rank;
     return rank === undefined ? "One risk" : `Risk ${rank}`;
   }
-  return `Lineage ${link.key.slice(0, link.key.indexOf(":") + 9)}`;
+  return `From ${sameSource(link)}`;
 }
+
+/** What the findings of a lineage have in common. */
+const sameSource = (link: OpenLink): string => (link.key.startsWith("session_") ? "one sign-in session" : "one key");
 
 /** A row's chips: the case it is part of (A3.2 item 6), and its triage words when the agents triage (A3.4). */
 function rowExtra(lk: (fid: string) => FindingLinks, triage: boolean): (f: BoardFinding) => string {
@@ -1009,13 +941,11 @@ function linkedSection(
     if (g.link.kind === "theme") {
       return `${open}><span class="lg-what">${escHtml(`${THEME_WORD[g.link.key] ?? ""}: ${leftoverWords(g.rows)}`)}</span></a>`;
     }
-    const what = g.link.key.startsWith("session_")
-      ? "One session's lineage, linked by code"
-      : "One credential's lineage, linked by code";
-    return `${open}><span class="lg-kind">Lineage</span><span class="lg-what">${what}</span>${severityBadge(worst)}${n}</a>`;
+    const what = `Findings from ${sameSource(g.link)}`;
+    return `${open}><span class="lg-kind">Linked</span><span class="lg-what">${escHtml(what)}</span>${severityBadge(worst)}${n}</a>`;
   });
   return (
-    `<section class="linked" aria-label="Linked by code">${lines.filter((_, i) => groups[i]?.link.kind !== "theme").join("")}<details class="triage-detail"><summary>More finding groups and grouping details</summary>${lines.filter((_, i) => groups[i]?.link.kind === "theme").join("")}` +
+    `<section class="linked" aria-label="Findings that belong together">${lines.filter((_, i) => groups[i]?.link.kind !== "theme").join("")}<details class="triage-detail"><summary>More groups</summary>${lines.filter((_, i) => groups[i]?.link.kind === "theme").join("")}` +
     `<p class="lg-note">Groups link findings from the same case, chain of keys or risk.</p></details></section>`
   );
 }
@@ -1035,30 +965,22 @@ interface Prepared {
 function problemRows(
   prepared: Prepared,
   source: LinkSource | null,
+  board: DashboardInput,
   native?: GuardDutyBoard["native"],
   now?: number,
 ): ListOptions {
   const linked = prepared.links === null ? null : rowExtra(prepared.links, triageShown(source?.agent ?? null));
-  return {
-    extra: (f) => {
-      const provider = native?.get(f.fid);
-      const count = prepared.records.get(f.fid)?.length ?? 1;
-      const record =
-        f.title === IMDS_SET && count > 1
-          ? f.resources
-              .slice(1)
-              .map((r) => resourceHtml(r))
-              .join(" · ")
-          : provider?.type === undefined
-            ? ""
-            : isWithheldText(provider.type)
-              ? `${withheldPill(WITHHELD_TYPE_TITLE)} · ${escHtml(plural(count, "record"))}`
-              : escHtml(`${provider.type} · ${plural(count, "record")}`);
-      return `${record === "" ? "" : `<span class="more"> · ${record}</span>`}${linked?.(f) ?? ""}`;
-    },
-    hasState: hasVisibleState(prepared.rows),
-    records: (f) => problemRecordLinks(prepared.records.get(f.fid)),
+  const shared = {
+    accounts: boardAccounts(board).length,
+    activity: (f: BoardFinding) => native?.get(f.fid)?.last,
     ...(now === undefined ? {} : { now }),
+  };
+  return {
+    ...shared,
+    ...(linked === null ? {} : { extra: linked }),
+    records: (f) => moreLikeThis(f, prepared.records.get(f.fid), shared),
+    closed: board.run.finished,
+    details: rowDetails(prepared.rows, shared.accounts),
   };
 }
 
@@ -1152,32 +1074,45 @@ function prepare(
   return { ...grouped, rows: visible.filter((f) => !folded.has(f.fid)), groups };
 }
 
-function regionalSection(groups: Prepared["regional"]): string {
+function regionalSection(groups: Prepared["regional"], opts: RowOptions): string {
   if (groups.length === 0) return "";
-  const findings = groups.reduce((n, rows) => n + rows.length, 0);
   const body = groups.map(([first, ...rest]) => {
     if (first === undefined) return "";
     const rows = [first, ...rest];
-    const regions = new Set(rows.map((f) => f.region));
-    const scope = projectAccount(first).alias ?? projectScope(first).account;
+    // The line counts and grades what still stands. What is closed or on hold is named after it, never among it.
+    const standing = rows.filter((f) => !INACTIVE.has(f.state));
+    const counted = standing.length === 0 ? rows : standing;
+    const regions = new Set(counted.map((f) => f.region));
+    const aside = [...INACTIVE]
+      .map(([state, word]) => [rows.filter((f) => f.state === state).length, word] as const)
+      .filter(([n]) => n > 0)
+      .map(([n, word]) => ` · ${fmtInt(n)} ${word}`)
+      .join("");
     const links = rows.map((f) => {
       const href = findingPath(f.fid);
       const region = escHtml(projectScope(f).region ?? "");
       const plans =
         f.title === GD_FEATURE_OFF_TITLE && f.observed.startsWith(f.title)
-          ? f.observed.slice(f.title.length).trim()
+          ? safeEvidenceText(f.observed.slice(f.title.length).trim())
           : "";
-      return `<li>${href === null ? region : `<a href="${escHtml(href)}">${region}</a>`} · ${escHtml(f.severity)} · ${escHtml(STATE_WORD[f.state] ?? f.state)}${plans === "" ? "" : ` · ${escHtml(safeEvidenceText(plans))}`}</li>`;
+      const facts = [SEV_WORD[f.severity], stateWords(f, opts), plans].filter((fact) => fact !== "");
+      return `<li>${href === null ? region : `<a href="${escHtml(href)}">${region}</a>`} <span class="muted">${escHtml(facts.join(" · "))}</span></li>`;
     });
     const exception =
       first.title === GD_FEATURE_OFF_TITLE && rows.some((f) => f.severity === "low")
         ? `<p><a href="/settings/change/guardduty.empty_region_exceptions">${escHtml(EMPTY_REGION_EXCEPTIONS_LINK)}</a></p>`
         : "";
     // The summary carries the worst member's grade, so folding regions never hides a High behind a Low.
-    const worst = rows.reduce((w, f) => (SEV_ORDER[f.severity] < SEV_ORDER[w.severity] ? f : w), first);
-    return `<details><summary data-title="${escHtml(first.title)}">${escHtml(first.title)} · ${escHtml(scope)} · ${plural(regions.size, "region")} · ${plural(rows.length, "finding")} · up to ${escHtml(worst.severity)}</summary><ul>${links.join("")}</ul>${exception}</details>`;
+    const worst = counted.reduce((w, f) => (SEV_ORDER[f.severity] < SEV_ORDER[w.severity] ? f : w));
+    const account =
+      (opts.accounts ?? 1) > 1 ? ` · ${projectAccount(first).alias ?? `account ${projectScope(first).account}`}` : "";
+    return (
+      `<details><summary data-check="${escHtml(first.title)}">${escHtml(`${plural(regions.size, "Region")}: ${rowWhat(first)}.`)}` +
+      `<span class="row-promise">${escHtml(`Up to ${worst.severity} · ${first.title}${account}${aside}`)}</span></summary>` +
+      `<ul>${links.join("")}</ul>${exception}</details>`
+    );
   });
-  return `<section class="card"><h2>Problems across regions</h2><p>${plural(findings, "finding")} across ${plural(groups.length, "problem")}.</p>${body.join("")}</section>`;
+  return `<section class="card" data-regional><h2>The same problem in several Regions</h2>${body.join("")}</section>`;
 }
 
 const CASE_RANK: Readonly<Record<string, number>> = { active_attack: 0, suspected: 1, contained: 2, closed: 3 };
@@ -1281,14 +1216,30 @@ export function severityChips(
     : `<span class="chips" role="group" aria-label="Severity">${chips}${provider}</span>`;
 }
 
+/** What a scan did not check, in accounts and places and never in reads; "" when it checked everything. */
+export function gapWordsHtml(cov: CoverageFact, on: "list" | "page"): string {
+  if (cov.chipText === "") return "";
+  // The place alone. Why it was not read, and how many reads there were, stand on Coverage.
+  const places = cov.gaps.map((gap) => midSentence(gap.what.split(/: |, so |\. |\.$/)[0] ?? gap.what));
+  const more = places.length - 2;
+  return quotedHtml(
+    cov.missedAccounts > 0
+      ? `${plural(cov.missedAccounts, "account")} ${cov.missedAccounts === 1 ? "was" : "were"} not checked on this scan. Problems there are missing from this ${on}.`
+      : places.length === 0
+        ? `This scan did not finish. A problem can be missing from this ${on}.`
+        : `Not fully checked on this scan: ${places.slice(0, 2).join(more > 0 ? ", " : " and ")}${more > 0 ? ` and ${plural(more, "more place")}` : ""}. A problem there can be missing from this ${on}.`,
+  );
+}
+
 // What the list could not see at all is a band above the list and never a row inside it: a findings list must not
 // silently omit what was never read, and its coverage denominator comes from read-model.ts.
 export function coverageGap(board: DashboardInput): string {
   const cov = coverageFactOf(board);
-  if (cov.chipText === "") return "";
+  const messageHtml = gapWordsHtml(cov, "list");
+  if (messageHtml === "") return "";
   return noticeBox({
     tone: "warn",
-    messageHtml: escHtml(cov.chipText),
+    messageHtml,
     next: { href: "/coverage", label: "Coverage" },
     className: "coverage-gap",
     exactClass: true,
@@ -1385,9 +1336,8 @@ export function renderFindingRows(
   const rows = prep.rows.slice(first, first + size);
   if (rows.length === 0) return "";
   const more = moreRows(filters, arrange, page + 1, prep.rows.length - first - rows.length);
-  const extra = problemRows(prep, live, arrange.view === "all" ? undefined : native, now);
-  if (arrange.view === "all")
-    return findingsList(rows, { grouped: false, cursorFirst: false, columns: false, ...extra }) + more;
+  const extra = problemRows(prep, live, board, native, now);
+  if (arrange.view === "all") return findingsList(rows, { grouped: false, cursorFirst: false, ...extra }) + more;
   const fromText = query.get("from") ?? "";
   const first_ = rows[0];
   if (arrange.view === "rule") {
@@ -1405,9 +1355,9 @@ export function renderFindingRows(
   return html.replace(/^<button type="button" class="group"[\s\S]*?<\/button>/, "") + more;
 }
 
-// Per severity group, how many of its rows the linked groups above hold, and where: one case by its short id, else the
-// groups above.
-function foldedTotals(groups: readonly Folded[]): Record<string, { n: number; where: string }> {
+// Per severity group, how many of its rows stand elsewhere on the page, and where: in one case or in the groups above
+// the list, or under one problem in several Regions below it.
+function foldedTotals(groups: readonly Folded[], regional: Prepared["regional"]): ListOptions["folded"] {
   const out: Record<string, { n: number; links: Set<string>; first: OpenLink }> = {};
   for (const g of groups) {
     for (const f of g.rows) {
@@ -1420,15 +1370,15 @@ function foldedTotals(groups: readonly Folded[]): Record<string, { n: number; wh
       }
     }
   }
-  return Object.fromEntries(
+  const places = new Map(
     Object.entries(out).map(([k, v]) => [
       k,
-      {
-        n: v.n,
-        where: v.links.size === 1 && v.first.kind === "case" ? "the case above" : "the groups above",
-      },
+      [{ n: v.n, where: v.links.size === 1 && v.first.kind === "case" ? "the case above" : "the groups above" }],
     ]),
   );
+  for (const [key, n] of Object.entries(groupTotals(regional.flat())))
+    places.set(key, [...(places.get(key) ?? []), { n, where: "several Regions, below" }]);
+  return Object.fromEntries(places);
 }
 
 function ruleTotals(rows: readonly BoardFinding[]): Record<string, number> {
@@ -1533,39 +1483,34 @@ function sinceRows(
   times: ReadonlyMap<string, string>,
   fallbackAt: string,
   cursor: boolean,
-  now?: number,
-  hasState = true,
+  opts: ListOptions,
 ): string {
   const row = (f: BoardFinding) => {
     const previous = prior.get(f.fid);
     const at = clockTimeOf(times.get(f.fid) ?? fallbackAt);
-    const source = current.has(f.fid) ? CHANGE_CHECK_ROW_WORDS.source : HOURLY_WORDS.earlier_result;
-    const labels =
+    const check = current.has(f.fid) ? CHANGE_CHECK_ROW_WORDS.source : HOURLY_WORDS.earlier_result;
+    const source =
       previous !== undefined
         ? [
             ...(current.has(f.fid) ? [] : [HOURLY_WORDS.earlier_result]),
             CHANGE_CHECK_ROW_WORDS.raisedAt(severityWord(previous), severityWord(f.severity), at),
           ]
-        : [CHANGE_CHECK_ROW_WORDS.addedAt(source, at)];
-    return findingRow(f, {
-      ...(now === undefined ? {} : { now }),
-      hasState,
-      cursor: cursor && run.length === 1,
-      extra: labels.map((label) => ` <span class="muted">${escHtml(label)}</span>`).join(""),
-    });
+        : [CHANGE_CHECK_ROW_WORDS.addedAt(check, at)];
+    return findingRow(f, { cursor: cursor && run.length === 1, source, ...rowOptions(f, opts) });
   };
   const head = run[0] as BoardFinding;
   if (run.length === 1) return row(head);
   const n = HOURLY_WORDS.alike(fmtInt(run.length));
-  const where = run.every((f) => whereWords(f) === whereWords(head))
-    ? whereWords(head)
-    : (projectAccount(head).alias ?? projectScope(head).account);
+  const says = findingSays(together(run), opts.accounts);
+  const { id, alias } = projectAccount(head);
+  const account = (opts.accounts ?? 1) > 1 ? (alias ?? `account ${id}`) : "";
+  const where = run.every((f) => placeWords(f) === placeWords(head)) ? (placeWords(head) ?? "") : "";
+  const facts = [SEV_WORD[head.severity], n, head.title, account, where === "global" ? "" : where].filter(
+    (fact) => fact !== "",
+  );
   const summary =
-    `<summary class="row sev-${head.severity}" tabindex="${cursor ? "0" : "-1"}" aria-label="${escHtml(`${SEV_WORD[head.severity]}. ${n}: ${head.title}. ${where}.`)}">` +
-    `<span class="rail" aria-hidden="true"></span><span class="sev">${escHtml(SEV_WORD[head.severity])}</span>` +
-    `<span class="c-state"></span><span class="title"><b>${escHtml(n)}:</b> ${escHtml(head.title)}</span>` +
-    `<span class="c-where" title="${escHtml(where)}">${escHtml(where)}</span><span class="c-res"></span>` +
-    `<span class="c-age"></span><span class="c-held"></span></summary>`;
+    `<summary class="row sev-${head.severity}" tabindex="${cursor ? "0" : "-1"}" aria-label="${escHtml(`${SEV_WORD[head.severity]}. ${n}: ${sentenceText(says)}`)}">` +
+    `${rowLines(sentenceHtml(says), escHtml(facts.join(" · ")), "")}</summary>`;
   return `<details class="row-fold">${summary}<div class="rows">${run.map(row).join("")}</div></details>`;
 }
 
@@ -1600,15 +1545,16 @@ function hourlyFound(
   const prior = changeCheckPriorSeverities(board, found);
   const times = changeCheckTimes(board, hourly);
   const shown = found.slice(0, PAGE_SIZE);
-  const hasState = hasVisibleState(shown);
+  const accounts = boardAccounts(board).length;
+  const opts = { accounts, details: rowDetails(shown, accounts), ...(now === undefined ? {} : { now }) };
   const rows = foldAlike(shown)
-    .map((run, index) => sinceRows(run, current, prior, times, hourly.started, index === 0, now, hasState))
+    .map((run, index) => sinceRows(run, current, prior, times, hourly.started, index === 0, opts))
     .join("");
   const more =
     found.length > PAGE_SIZE
       ? `<p class="muted">${escHtml(HOURLY_WORDS.more(fmtInt(found.length - PAGE_SIZE)))}</p>`
       : "";
-  return `<section class="card" data-hourly-found><h2>${HOURLY_WORDS.found}</h2>${source}${line}<div class="list" role="grid" aria-label="${HOURLY_WORDS.found}">${stateColumn(COLUMNS, hasState)}<div class="rows">${rows}</div></div>${more}</section>`;
+  return `<section class="card" data-hourly-found><h2>${HOURLY_WORDS.found}</h2>${source}${line}<div class="list" role="grid" aria-label="${HOURLY_WORDS.found}"><div class="rows">${rows}</div></div>${more}</section>`;
 }
 
 function hourlyFailureNotice(
@@ -1680,6 +1626,19 @@ function findingsLiveLagNotice(lag: LiveLagFact | null | undefined): string {
   return `<p class="muted"${attrs}>${escHtml(body)}</p>`;
 }
 
+/** A board with no finding on it. Only a scan that ended says that nothing is open. */
+function nothingFound(board: DashboardInput): string {
+  const scan = `The full scan of ${scanName(board)}`;
+  const [heading, what] =
+    board.run.state === "FAILED"
+      ? ["The last scan did not finish.", `${scan} stopped early, so Warden does not know what is open.`]
+      : [
+          "No open findings.",
+          `${scan} found nothing${coverageFactOf(board).chipText === "" ? "" : " in what it could check"}.`,
+        ];
+  return emptyState({ heading, what });
+}
+
 export interface FindingsBulkRenew {
   readonly renewable: readonly ExceptionView[];
   readonly renewedCount?: number;
@@ -1703,10 +1662,12 @@ export function renderFindings(
 ): FindingsPage {
   const title = "Findings";
   if (board === null) {
-    return {
-      title,
-      body: `${pageShellHeader(title)}${emptyState({ heading: firstScanRunning ? "First scan in progress" : "Waiting for scan results", what: waitWords ?? "Findings will appear here when the first full scan finishes." })}`,
-    };
+    const when = firstScanRunning
+      ? { heading: "Your first scan is running.", what: "Findings appear when it ends." }
+      : { heading: "No scan has finished yet.", what: "Findings appear when the first full scan ends." };
+    const what = waitWords === undefined ? when.what : `${when.what} ${waitWords}`;
+    const next = { href: "/runs", label: firstScanRunning ? START_WORDS.see_scan : "Open Runs" };
+    return { title, body: `${pageShellHeader(title)}${emptyState({ heading: when.heading, what, next })}` };
   }
   const { filters, page, ignored: badFilters } = parseFindingsQuery(query);
   const { ignored: badArrange, ...arrange } = parseArrange(query);
@@ -1735,15 +1696,17 @@ export function renderFindings(
     omitAccount && singleAcctList[0] !== undefined
       ? ` · Account ${singleAcctList[0].alias ? `${singleAcctList[0].alias} (${singleAcctList[0].id})` : singleAcctList[0].id}`
       : "";
-  const extra = {
-    ...problemRows(prep, live, arrange.view === "all" ? undefined : guardDuty?.native, now),
-    omitAccount,
-  };
+  const extra = problemRows(prep, live, observed.board, guardDuty?.native, now);
 
   // One canonical open count across every Findings view (Grouped, By rule, Show every row), matching Overview, Home,
   // Risks, Runs, Rules, /live.json, and /api/status: always counted on uncollapsed `prep.raw`.
   const open = countOpenFindings(prep.raw, (f) => f.severity).open;
-  const scope = arrange.link === null ? "" : ` in ${linkLabel(arrange.link, live)}`;
+  const scope =
+    arrange.link === null
+      ? ""
+      : arrange.link.kind === "lineage"
+        ? ` from ${sameSource(arrange.link)}`
+        : ` in ${linkLabel(arrange.link, live)}`;
   // What a change check found since the full scan, under this view's filters and linked group. A link is read over the
   // change check's rows too, so a case's rows found since are counted with the case.
   const sinceAnySev = freshSince(board, anySev);
@@ -1807,7 +1770,7 @@ export function renderFindings(
       : noticeBox({
           tone: "info",
           messageHtml: escHtml(
-            `${plural(board.findings_truncated, "more finding is", "more findings are")} in the run bundle only: the board's input keeps the worst 5,000.`,
+            `This list holds the worst 5,000 findings of the scan. ${plural(board.findings_truncated, "more finding is", "more findings are")} only in the files of the scan.`,
           ),
           className: "coverage-gap",
           exactClass: true,
@@ -1839,14 +1802,13 @@ export function renderFindings(
   if (lane !== null && matched.length === 0) {
     list = `<div class="empty filtered"><p>${escHtml(FINDINGS_LANE_WORDS.empty)}</p>${laneLink}</div>`;
   } else if (all.length === 0) {
-    // Empty because nothing is wrong: a headline and one sentence that says what was measured.
-    list = `<div class="empty"><h2>Nothing is open</h2><p>The board is empty: the full scan of ${escHtml(scanName(board))} found nothing open, and nothing was fixed that day.</p></div>`;
+    list = nothingFound(board);
   } else if (drawSince && since.length > 0 && !shown.length && !prep.groups.length) {
     list = "";
   } else if (matched.length === 0) {
     // Empty because the filter excludes everything. Never the sentence above: one means you are safe, the other means
     // you are looking at the wrong slice.
-    list = `<div class="empty filtered"><p>No finding matches this filter. <a href="/findings">Clear the filters</a> to see all ${escHtml(plural(all.length, "finding"))}.</p></div>`;
+    list = `<div class="empty filtered"><p>No finding matches this filter. <a href="${escHtml(findingsHref(NO_FILTERS, 1, { view: "all", link: null }))}">Show all ${escHtml(plural(all.length, "finding"))}</a></p></div>`;
   } else {
     const drawn =
       rows.length === 0 && groupedLinks.size === 0
@@ -1854,16 +1816,11 @@ export function renderFindings(
         : arrange.view === "all"
           ? findingsList(rows, { grouped: false, ...extra })
           : arrange.view === "rule"
-            ? withCoverageNotes(
-                rows,
-                { totals: prep.ruleTotals ?? ruleTotals(shown), columns: true, ...extra },
-                ruleList,
-              )
+            ? withCoverageNotes(rows, { totals: prep.ruleTotals ?? ruleTotals(shown), ...extra }, ruleList)
             : findingsList(rows, {
                 totals: groupTotals(shown),
-                folded: foldedTotals(prep.groups),
+                folded: foldedTotals(prep.groups, prep.regional),
                 groupedLinks,
-                columns: true,
                 ...extra,
               });
     list = `<div class="list" role="grid" aria-label="Findings" tabindex="-1" data-total="${fmtInt(shown.length)}">${drawn}</div>`;
@@ -1943,12 +1900,15 @@ export function renderFindings(
     pageLinks,
     lagAlert ? "" : lagHtml,
     newerBottom,
-    regionalSection(prep.regional),
+    regionalSection(prep.regional, {
+      accounts: singleAcctList.length,
+      closed: board.run.finished,
+      ...(now === undefined ? {} : { now }),
+    }),
     guardDuty === undefined || (filters.rule !== null && filters.rule !== "V-019")
       ? ""
       : guardDutyPanel(guardDuty, prep.raw, board.accounts, false),
     `<details class="triage-detail"><summary>AI and triage status</summary>${installed ? installedAiLine(modelFold) : triageLine(src, matched, prep.links)}</details>`,
-    glossaryLegendHtml(),
     `</div>`,
   ]
     .filter((p) => p !== "")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isNow } from "./kernel/clock.js";
-import { FoldClock, foldTime } from "./time.js";
+import { FoldClock, foldTime, wholeSecondNow } from "./time.js";
 
 // Trusted time for a fold: two readings, `early` and `late`, from the local clock and the `Date` headers of this fold's
 // own AWS answers, in whole seconds. A spread over 120 s is CLOCK_SKEW.
@@ -17,6 +17,16 @@ function clocks(wall: number) {
     },
   };
 }
+
+describe("wholeSecondNow", () => {
+  it("reads one clock reading as the second it falls in, which the kernel takes", () => {
+    for (const ms of [0, 1, 437, 999]) {
+      expect(wholeSecondNow(T + ms)).toEqual({ early: T, late: T });
+      expect(isNow(wholeSecondNow(T + ms))).toBe(true);
+    }
+    expect(wholeSecondNow(T + 1000)).toEqual({ early: T + 1000, late: T + 1000 });
+  });
+});
 
 describe("foldTime", () => {
   it("with no AWS answer, both readings are the local clock and the fold says it is unanchored", () => {

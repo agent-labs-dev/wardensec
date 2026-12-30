@@ -236,7 +236,7 @@ describe("setup rows S1-S6", () => {
   it("S4 calls a console-only run finished, not failed, when the sink answered NOT_PUSHED", async () => {
     expect(await row({ post: () => Promise.resolve(postRecord(NOT_PUSHED)) }, "S4")).toMatchObject({
       ok: true,
-      text: "The last run finished at 10 Sep 2026, 06:04 UTC and its notification passed the install service. The run itself is not pushed: Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the ledger. The run is on the board, in the state bucket and in the ledger.",
+      text: "The last run finished at 10 Sep 2026, 06:04 UTC and its notification passed the install service. The run itself is not pushed: Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the run records. The run is on the board, in the state bucket and in the run records.",
     });
   });
 
@@ -246,7 +246,7 @@ describe("setup rows S1-S6", () => {
     const r = await row({ post: () => Promise.resolve(quiet) }, "S4");
     expect(r).toMatchObject({
       ok: true,
-      text: "The last run finished at 10 Sep 2026, 06:04 UTC with nothing to itemise, so its notification was written, not sent. Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the ledger. The run is on the board, in the state bucket and in the ledger.",
+      text: "The last run finished at 10 Sep 2026, 06:04 UTC with nothing to itemise, so its notification was written, not sent. Slack, webhooks and e-mail are channels signed in Settings › Alerts, and what each was sent is in the run records. The run is on the board, in the state bucket and in the run records.",
     });
   });
 
@@ -270,7 +270,7 @@ describe("setup rows S1-S6", () => {
   it("S6 counts who can sign, reads a single operator as satisfied, and never asks for a second", async () => {
     expect(await row({}, "S6")).toMatchObject({
       ok: false,
-      text: "Nobody can sign on the older decision ledger. Approvers sign changes on the Ledger page.",
+      text: "Nobody can sign on the older record of decisions. Approvers sign changes on the Ledger page.",
     });
     const solo: OperatorsFile = file([
       { email: OP_A, credentials: [credential(OP_A)] },
@@ -306,7 +306,7 @@ describe("setup rows S1-S6", () => {
     const onlyUnusable: OperatorsFile = file([{ email: OP_A, credentials: [unusable] }]);
     expect(await row({ operators: onlyUnusable }, "S6")).toMatchObject({
       ok: false,
-      text: "Nobody can sign on the older decision ledger. Approvers sign changes on the Ledger page.",
+      text: "Nobody can sign on the older record of decisions. Approvers sign changes on the Ledger page.",
     });
     // Beside a real signer the row counts one. A quorum above that count holds nothing any more, since nothing reads
     // the decisions it governed.

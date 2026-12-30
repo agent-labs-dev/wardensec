@@ -11,6 +11,7 @@ import {
   reply,
   serviceOf,
 } from "./protocol.js";
+import { isReadOperation } from "./retry.js";
 import {
   base64Bytes,
   checkAdditionalPageFlag,
@@ -453,6 +454,7 @@ export function jsonClient(opts: JsonClientOptions): JsonClient {
             ...(opts.queryCompatible === true ? { "x-amzn-query-mode": "true" } : {}),
           },
           body: Buffer.from(body, "utf8"),
+          readErrorCode: isReadOperation(operation) ? jsonErrorCode : undefined,
         },
         o,
       );

@@ -3,12 +3,13 @@ import { join } from "node:path";
 // biome-ignore lint/style/noRestrictedImports: the test runs the demo signer's page script in a realm of its own, as a browser runs it; nothing under src/ evaluates code at run time
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { SIGNER_V2_JS } from "../../signer/page.js";
 import { DEMO_STATE_KEY } from "./runtime.js";
 import { DEMO_SIGN_WORDS, demoSignJs, demoSignPage, demoWarrantJs, demoWarrantPage } from "./signer.js";
 
 it("places preview notices inside the signer content after the header", () => {
   for (const page of [demoSignPage(), demoWarrantPage()]) {
-    expect(page).toMatch(/<\/header><main[^>]*><p class="demo-preview" role="note" data-demo-preview>/);
+    expect(page).toMatch(/<\/header><main[^>]*><details class="demo-preview" data-demo-preview>/);
     expect(page).toContain(".demo-preview{max-width:none");
   }
 });
@@ -395,6 +396,28 @@ describe("the demo signer's typed gate on a plan, as the product signer draws it
     r.sign().click();
     await r.tick(1000);
     expect(r.signed).toEqual(["p:A"]);
+  });
+
+  it("says what the waiting steps need in the product signer's words, whether some steps wait or all do", async () => {
+    const waiting =
+      "The waiting steps need another approver’s signature, or your confirmation by mail and a waiting period. You can cancel them until they run.";
+    const whole = "One signature covers the whole plan.";
+    for (const words of [waiting, whole]) expect(SIGNER_V2_JS).toContain(words);
+    const needs = async (tranche: (i: number) => "now" | "held") => {
+      const body = JSON.parse(VECTOR.text) as { steps: { tranche: string }[] };
+      body.steps = body.steps.map((s, i) => ({ ...s, tranche: tranche(i) }));
+      expect(body.steps.length).toBeGreaterThan(1);
+      const desc = { ...gatedPlan([15, 40]), exact: JSON.stringify(body) };
+      const r = await run(demoWarrantJs(), desc, { track: "main", t: 20 });
+      expect(r.text()).not.toContain("first steps");
+      return r.doc
+        .all()
+        .filter((n) => n.className === "line needs")
+        .map((n) => n.textContent);
+    };
+    expect(await needs(() => "held")).toEqual([waiting]);
+    expect(await needs((i) => (i === 0 ? "now" : "held"))).toEqual([waiting]);
+    expect(await needs(() => "now")).toEqual([whole]);
   });
 
   it("types the two words for a visitor only through the demo's own marked button", async () => {

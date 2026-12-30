@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { OUTPUT, policySource } from "../../tools/install-policy-docs.js";
+import { baseTrust, readTrustFacts, releaseFromEnv } from "../authority/trust-facts.js";
 import { type LoadedConfig, WardenConfig } from "../model/config.js";
 import { sha256Hex } from "../model/index.js";
 import { keyedHasher } from "../normalise/__fixtures__/ctx.js";
 import type { AuthorityRun } from "./authority.js";
-import { signedPolicies } from "./self-policies.js";
+import { releasedConfirmKey, signedPolicies } from "./self-policies.js";
 
 const keyed = keyedHasher();
 const hub = "111111111111";
@@ -73,7 +74,110 @@ describe("installation policy commitments", () => {
     expect(read(authority(), ["elsewhere"])[consolePolicy]).toBeUndefined();
     expect(read(authority("", "b".repeat(64)))).toEqual({});
     const watch = read(authority("", release, false));
-    expect(watch[verifier]).not.toBe(all[verifier]);
-    expect(watch[consolePolicy]).not.toBe(all[consolePolicy]);
+    expect(watch[verifier]).not.toEqual(all[verifier]);
+    expect(watch[consolePolicy]).not.toEqual(all[consolePolicy]);
+  });
+
+  it("knows the released documents with no license in force, and holds a license in force to its own product", () => {
+    const consolePolicy = arn("Boundary-Console");
+    const verifier = arn("Boundary-Defend-Verifier");
+    const licensed = (license: unknown, drop = "") => {
+      const a = authority(drop);
+      return { ...a, state: { ...a.state, license } } as unknown as AuthorityRun;
+    };
+    const read = (a: AuthorityRun, keys: string[] = []) =>
+      signedPolicies(config, a, hub, region, keyed, ["logs"], keys);
+    const defend = read(authority());
+    const watch = read(authority("", release, false));
+    for (const documents of [defend, watch])
+      for (const hashes of Object.values(documents)) expect(hashes).toHaveLength(1);
+    const key = `arn:aws:kms:${region}:${hub}:key/00000000-0000-4000-8000-000000000001`;
+    for (const license of [
+      { state: "unlicensed" },
+      { state: "invalid", reason: "signature" },
+      { state: "expired", features: ["watch", "defend"] },
+    ]) {
+      const none = read(licensed(license));
+      expect(Object.keys(none).sort()).toEqual(Object.keys(watch).sort());
+      // A policy the product does not change has one document; the console's has the two the release ships.
+      expect(none[arn("Boundary")]).toEqual(watch[arn("Boundary")]);
+      expect(none[consolePolicy]).toEqual([watch[consolePolicy]?.[0], defend[consolePolicy]?.[0]]);
+      // The confirmation key is made with Defend alone, so an install that has it is held to Defend's documents.
+      expect(read(licensed(license), [key])).toEqual(defend);
+      // With no key known, the document that names one is not guessed.
+      expect(read(licensed(license, "ConfirmKeyArn"))[verifier]).toEqual(watch[verifier]);
+    }
+    expect(read(licensed({ state: "expiring", features: ["watch"] }))).toEqual(watch);
+  });
+
+  // Live: neither the chart nor the ECS task tells the scanner its release, so no full scan knew any of these documents.
+  it("knows the adopted release's documents when the scanner is not told its release", async () => {
+    const { trust } = await readTrustFacts(null, releaseFromEnv({}).release);
+    expect(trust.release).toBeUndefined();
+    const told = authority();
+    const untold = {
+      ...told,
+      input: { trust },
+      // The fold cannot call trust current without the running release.
+      state: { ...told.state, trust: { ...told.state.trust, current: false } },
+    } as unknown as AuthorityRun;
+    const read = (a: AuthorityRun) => signedPolicies(config, a, hub, region, keyed, ["logs"]);
+    expect(read(untold)).toEqual(read(told));
+    expect(read(untold)[arn("Boundary-Console")]).toBeDefined();
+    const known = (current: boolean, running: string) =>
+      ({
+        ...untold,
+        input: { trust: baseTrust({ release_sha256: running, kernel_sha256: "c".repeat(64) }) },
+        state: { ...told.state, trust: { ...told.state.trust, current } },
+      }) as unknown as AuthorityRun;
+    expect(read(known(true, release))).toEqual(read(told));
+    expect(read(known(false, release))).toEqual({});
+    expect(read(known(true, "b".repeat(64)))).toEqual({});
+    const none = { ...untold.state, trust: { ...untold.state.trust, adopted: null } };
+    expect(read({ ...untold, state: none } as unknown as AuthorityRun)).toEqual({});
+  });
+
+  it("completes the verifier's ceiling only with a key that carries exactly the released policy", () => {
+    const source = JSON.parse(policySource()) as { confirmKey: { KeyPolicy: unknown } };
+    const keyPolicy = JSON.stringify(source.confirmKey.KeyPolicy).replace(
+      /\{"Fn::Sub":("(?:[^"\\]|\\.)*")\}/g,
+      (_all, text: string) => text.replaceAll("$" + "{AWS::AccountId}", hub),
+    );
+    expect(keyPolicy).not.toContain("Fn::");
+    const id = "00000000-0000-4000-8000-000000000001";
+    const made = {
+      Arn: `arn:aws:kms:${region}:${hub}:key/${id}`,
+      KeySpec: "HMAC_256",
+      KeyUsage: "GENERATE_VERIFY_MAC",
+      KeyState: "Enabled",
+      KeyManager: "CUSTOMER",
+      Origin: "AWS_KMS",
+      MultiRegion: false,
+      Policy: keyPolicy,
+    };
+    const accepts = (over: Record<string, unknown> = {}) =>
+      releasedConfirmKey({ ...made, ...over }, hub, region, keyed);
+    expect(accepts()).toBe(made.Arn);
+    const root = `"AWS":"arn:aws:iam::${hub}:root"`;
+    expect(keyPolicy).toContain(root);
+    for (const over of [
+      { Policy: undefined },
+      { Policy: keyPolicy.replace(root, '"AWS":"*"') },
+      { Policy: keyPolicy.replace("role/Wardensec-Defend-Verifier", "role/Other") },
+      { Origin: "EXTERNAL" },
+      { KeyState: "PendingDeletion" },
+      { KeySpec: "HMAC_512" },
+      { MultiRegion: true },
+      { Arn: `arn:aws:kms:${region}:222222222222:key/${id}` },
+      { Arn: `arn:aws:kms:eu-west-1:${hub}:key/${id}` },
+    ])
+      expect(accepts(over)).toBeUndefined();
+
+    const verifier = arn("Boundary-Defend-Verifier");
+    const read = (keys: string[], a = authority("ConfirmKeyArn")) =>
+      signedPolicies(config, a, hub, region, keyed, ["logs"], keys)[verifier];
+    expect(read([])).toBeUndefined();
+    expect(read([made.Arn])).toEqual(read([], authority()));
+    expect(read([made.Arn, made.Arn.replace(/1$/, "2")])).toBeUndefined();
   });
 });

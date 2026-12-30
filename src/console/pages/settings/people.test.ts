@@ -11,6 +11,7 @@ import { createNotary } from "../../../notary/handler.js";
 import { escHtml } from "../../../render/escape.js";
 import { checkWarrant, fillDraftForm, registerDraftWalk } from "../../../signer/__fixtures__/draft-roundtrip.js";
 import { iso, RP_ID } from "../../../testing/authority-ledger.js";
+import { everySection } from "../../__fixtures__/settings-pages.js";
 import { ALICE, BOB, consoleHarness, VIEWER } from "../../__fixtures__/signing.js";
 import { SignOutcomes } from "../../authority/decide.js";
 import type { AuthorityConsoleDeps } from "../../types.js";
@@ -61,7 +62,7 @@ const peopleOf = (html: string): string => {
 
 it("explains both invitation waits and the confirmation for a single approver", async () => {
   const h = await harness(oneKeeper());
-  const people = peopleOf((await h.get(ALICE, "/settings")).body);
+  const people = peopleOf((await everySection(h, ALICE)).body);
   const approver = people.split('action="/authority/keeper.invite/draft"')[1]?.split("</form>")[0] ?? "";
   expect(approver).toContain("collect 1 passkey signature");
   expect(approver).toMatch(/Allow 1 hour for an approver to stop an unexpected invitation/);
@@ -109,7 +110,7 @@ function formOf(html: string, action: string, typed: Record<string, string>): Re
 describe("Settings › People", () => {
   it("says what an approver is once, and with one approver that dangerous changes wait until a second", async () => {
     const h = await harness(oneKeeper());
-    const page = (await h.get(ALICE, "/settings")).body;
+    const page = (await everySection(h, ALICE)).body;
     const people = peopleOf(page);
     // The page's Help defines the approver once; the section repeats no definition of its own.
     expect(people).not.toContain("a person whose passkey approves changes");
@@ -119,7 +120,7 @@ describe("Settings › People", () => {
       "With one approver, some changes wait before taking effect. Quieting Warden, widening access, and changing approvers wait.",
     );
     const two = await harness(twoKeepers());
-    const team = peopleOf((await two.get(ALICE, "/settings")).body);
+    const team = peopleOf((await everySection(two, ALICE)).body);
     expect(team).not.toContain(ONLY_KEEPER);
     expect(team).not.toContain("data-invite-earliest");
     const invite = team.split('action="/authority/keeper.invite/draft"')[1]?.split("</form>")[0];
@@ -131,7 +132,7 @@ describe("Settings › People", () => {
   it("lists the approvers, and offers Invite and Remove (never your own removal) as drafts the kernel decides", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const page = (await h.get(ALICE, "/settings")).body;
+    const page = (await everySection(h, ALICE)).body;
     const people = peopleOf(page);
     expect(people).toContain("AB");
     expect(people).toContain("Bea");
@@ -169,7 +170,7 @@ describe("Settings › People", () => {
       role: "none",
     });
     const h = await harness(t);
-    const invite = formOf(peopleOf((await h.get(ALICE, "/settings")).body), "/authority/people.set/draft", {
+    const invite = formOf(peopleOf((await everySection(h, ALICE)).body), "/authority/people.set/draft", {
       email: "rae@example.com",
       display: "Rae",
       note: "Reads the console.",
@@ -182,7 +183,7 @@ describe("Settings › People", () => {
 
   it("shows who signs, the holds and what invitees do before submitting", async () => {
     const h = await harness(oneKeeper());
-    const people = peopleOf((await h.get(ALICE, "/settings")).body);
+    const people = peopleOf((await everySection(h, ALICE)).body);
     const approver = people.match(/action="\/authority\/keeper\.invite\/draft">([\s\S]*?)<\/form>/)?.[1] ?? "";
     const viewer = people.match(/action="\/authority\/people\.set\/draft">([\s\S]*?)<\/form>/)?.[1] ?? "";
     expect(approver.match(/<li>/g)).toHaveLength(4);
@@ -311,7 +312,7 @@ describe("Settings › People", () => {
   it("refuses to draft a viewer at an address that already signs in here, naming its role, before any signing", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const invite = formOf(peopleOf((await h.get(ALICE, "/settings")).body), "/authority/people.set/draft", {
+    const invite = formOf(peopleOf((await everySection(h, ALICE)).body), "/authority/people.set/draft", {
       email: " Alice@Example.com ",
       display: "Al",
       note: "Reads the console.",
@@ -328,7 +329,7 @@ describe("Settings › People", () => {
     const h = await harness(t, {
       fold: () => Promise.resolve({ ...run(t.L), people: [{ email_hmac: cam, display: "Cam", role: "viewer" }] }),
     });
-    const page = peopleOf((await h.get(ALICE, "/settings")).body);
+    const page = peopleOf((await everySection(h, ALICE)).body);
     const again = formOf(page, "/authority/people.set/draft", { email: CAM, display: "Cam R", note: "Renamed." });
     expect((await h.post(ALICE, "/authority/people.set/draft", again as Record<string, string>)).status).toBe(200);
     const promote = formOf(page, "/authority/keeper.invite/draft", { email: CAM, display: "Cam", note: "Approves." });
@@ -391,10 +392,31 @@ describe("Settings › People", () => {
     expect(again).not.toContain("Their invitation is on its way");
   });
 
+  it("reads a passkey freeze in force at part of a second", async () => {
+    const t = twoKeepers();
+    t.L.put(
+      "credential.freeze",
+      K1,
+      { credential_id: t.b.credential_id, reason: "lost" },
+      { key: t.a, link: "anchor" },
+    );
+    t.L.wait(MIN);
+    const h = await harness(t);
+    const whole = await h.get(ALICE, "/settings?tab=people");
+    h.clock.now = new Date(t.L.t + 437);
+    const part = await h.get(ALICE, "/settings?tab=people");
+    expect([whole.status, part.status]).toEqual([200, 200]);
+    // Each form's own token holds the moment it was issued.
+    const shown = (body: string) => peopleOf(body).replace(/name="intent" value="[^"]*"/g, "");
+    expect(shown(part.body)).toBe(shown(whole.body));
+    expect((await h.get(ALICE, "/settings")).status).toBe(200);
+    expect((await everySection(h, ALICE)).status).toBe(200);
+  });
+
   it("shows your passkeys with their class, and Freeze, Remove and Add for your own", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const people = peopleOf((await h.get(ALICE, "/settings")).body);
+    const people = peopleOf((await everySection(h, ALICE)).body);
     const mine = run(t.L).roster.keepers.find((k) => k.keeper_id === K1)?.credentials[0];
     expect(people).toContain("Your passkeys");
     expect(people).toContain(mine?.spki_sha256);
@@ -413,13 +435,13 @@ describe("Settings › People", () => {
   });
 
   it("warns an approver with one live passkey, linking recovery, until a spare is added", async () => {
-    const one = peopleOf((await (await harness(oneKeeper())).get(ALICE, "/settings")).body);
+    const one = peopleOf((await everySection(await harness(oneKeeper()), ALICE)).body);
     expect(one).toContain(
       `<p class="banner warn" role="status" id="one-passkey">${escHtml(PEOPLE_WORDS.one_passkey)} <a href="/recover">${escHtml(PEOPLE_WORDS.one_passkey_link)}</a>.</p>`,
     );
     const L = new Ledger();
     L.genesis([newKey(K1), newKey(K1, true)]);
-    const two = peopleOf((await (await harness({ L })).get(ALICE, "/settings")).body);
+    const two = peopleOf((await everySection(await harness({ L }), ALICE)).body);
     expect(two).toContain('<h3 id="your-passkeys">');
     expect(two).not.toContain('id="one-passkey"');
   });
@@ -428,7 +450,7 @@ describe("Settings › People", () => {
     const t = twoKeepers();
     const notary = createNotary(notaryDeps(t.L, new Clock(t.L.t)).deps);
     const h = await harness(t, { invoke: (p) => notary(p) }, true);
-    const people = peopleOf((await h.get(ALICE, "/settings")).body);
+    const people = peopleOf((await everySection(h, ALICE)).body);
     expect(people).toContain("Approvals needed");
     const form = fillDraftForm(people, "quorum.set", { root: "2", note: "Two of us for who decides." });
     expect(form).toMatchObject({ quiet: "1", access: "1", root: "2", defend: "1", class: "root" });
@@ -451,7 +473,7 @@ describe("Settings › People", () => {
   it("shows the recorded wait without offering commitment recovery", async () => {
     const t = twoKeepers();
     const h = await harness(t);
-    const page = (await h.get(ALICE, "/settings")).body;
+    const page = (await everySection(h, ALICE)).body;
     const people = peopleOf(page);
     const details = /<details[^>]*><summary>Security<\/summary>([\s\S]*?)<\/details>/.exec(people)?.[1] ?? "";
     expect(details).toContain("Recovery by commitment is not offered in this release.");
@@ -479,7 +501,8 @@ describe("Settings › People", () => {
       "Recovery by commitment is not offered in this release. The recorded wait for a recovery claim is 14 days.",
       "Use a spare passkey to revoke the lost one. If another approver still has a passkey, they can arrange removal and invite you again. If every approver passkey is lost, ask the account administrator to remove Warden and reinstall it.",
     ];
-    for (const path of ["/settings", "/runbooks", "/runbooks/R-lost-key", "/recover"]) {
+    // Settings opens as an index now; this stands on its People page.
+    for (const path of ["/settings?tab=people", "/runbooks", "/runbooks/R-lost-key", "/recover"]) {
       const page = await h.get(ALICE, path);
       expect(page.status, path).toBe(200);
       expect(page.body, path).toContain(words[0]);
@@ -494,7 +517,7 @@ describe("Settings › People", () => {
 
   it("shows a viewer the people and offers them no button", async () => {
     const h = await harness(twoKeepers());
-    const people = peopleOf((await h.get(VIEWER, "/settings")).body);
+    const people = peopleOf((await everySection(h, VIEWER)).body);
     expect(people).toContain("Bea");
     expect(people).not.toContain("<form");
   });
@@ -510,7 +533,7 @@ describe("Settings › People", () => {
     t.L.put("approve", K2, Ledger.ref(inv), { key: t.b });
     t.L.wait(DAY + 10 * MIN);
     const h = await harness(t);
-    expect(peopleOf((await h.get(VIEWER, "/settings")).body)).toContain("You are invited");
+    expect(peopleOf((await everySection(h, VIEWER)).body)).toContain("You are invited");
   });
 
   it("links to /sign-in/passkey only when PasskeySignIn is on and the return callback is present, and states when off", async () => {
@@ -549,31 +572,31 @@ describe("Settings › People", () => {
     };
 
     const onH = await setupWithMode("on", true);
-    const approverOn = peopleOf((await onH.get(ALICE, "/settings")).body);
+    const approverOn = peopleOf((await everySection(onH, ALICE)).body);
     expect(approverOn).toContain('href="/sign-in/passkey"');
     expect(approverOn).toContain("Add a sign-in passkey");
     expect(approverOn).not.toContain(PEOPLE_WORDS.sign_in_passkey_off);
-    const viewerOn = peopleOf((await onH.get(VIEWER, "/settings")).body);
+    const viewerOn = peopleOf((await everySection(onH, VIEWER)).body);
     expect(viewerOn).toContain('href="/sign-in/passkey"');
     expect(viewerOn).toContain("Add a sign-in passkey");
     expect(viewerOn).not.toContain("<form");
 
     const noCallbackH = await setupWithMode("on", false);
-    const noCallback = peopleOf((await noCallbackH.get(ALICE, "/settings")).body);
+    const noCallback = peopleOf((await everySection(noCallbackH, ALICE)).body);
     expect(noCallback).not.toContain('href="/sign-in/passkey"');
     expect(noCallback).not.toContain(PEOPLE_WORDS.sign_in_passkey_off);
     noCallbackH.deps.signInCallbacks = async () => null;
-    const unreadCallbacks = peopleOf((await noCallbackH.get(ALICE, "/settings")).body);
+    const unreadCallbacks = peopleOf((await everySection(noCallbackH, ALICE)).body);
     expect(unreadCallbacks).not.toContain('href="/sign-in/passkey"');
     expect(unreadCallbacks).not.toContain(PEOPLE_WORDS.sign_in_passkey_off);
 
     const offH = await setupWithMode("off", true);
-    const offPage = (await offH.get(ALICE, "/settings")).body;
+    const offPage = (await everySection(offH, ALICE)).body;
     const approverOff = peopleOf(offPage);
     expect(approverOff).not.toContain('href="/sign-in/passkey"');
     expect(approverOff).not.toContain("Add a sign-in passkey");
     expect(approverOff).toContain(PEOPLE_WORDS.sign_in_passkey_off);
-    const viewerOff = peopleOf((await offH.get(VIEWER, "/settings")).body);
+    const viewerOff = peopleOf((await everySection(offH, VIEWER)).body);
     expect(viewerOff).not.toContain('href="/sign-in/passkey"');
     expect(viewerOff).toContain(PEOPLE_WORDS.sign_in_passkey_off);
     expect(dumpViolations(offPage)).toEqual([]);
@@ -586,7 +609,7 @@ describe("Settings › People", () => {
     const res = await h.get(ALICE, "/keepers");
     expect(res.status).toBe(301);
     expect(res.headers.location).toBe("/settings#people");
-    expect(peopleOf((await h.get(ALICE, "/settings")).body)).toContain('href="/passkeys"');
+    expect(peopleOf((await everySection(h, ALICE)).body)).toContain('href="/passkeys"');
   });
 
   it("shows solo-lock invitation steps when a raised key floor leaves only one eligible approver", async () => {
@@ -624,7 +647,7 @@ describe("Settings › People", () => {
       },
     };
     const h = await harness(t, { fold: () => Promise.resolve(raised) });
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     const people = peopleOf(res.body);
     expect(people).toContain('action="/authority/keeper.invite/draft"');
@@ -636,7 +659,7 @@ describe("Settings › People", () => {
 
   it("shows configured SessionHours on Settings and omits the stale lede claim", async () => {
     const h = await harness(oneKeeper());
-    const body = (await h.get(ALICE, "/settings")).body;
+    const body = (await everySection(h, ALICE)).body;
     expect(body).not.toContain("nothing else is needed");
     expect(peopleOf(body)).toContain("You stay signed in for 8 hours.");
     expect(dumpViolations(body)).toEqual([]);

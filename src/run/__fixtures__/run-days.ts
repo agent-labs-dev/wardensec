@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import { feedTrust, memoryObjects } from "../../advisories/__fixtures__/feed.js";
+import { FoldClock } from "../../authority/time.js";
 import { makeEstate } from "../../config/__fixtures__/estate.js";
 import { loadConfig, NEEDS_RUN } from "../../config/load.js";
 import { createObsLogger } from "../../log.js";
@@ -7,6 +8,8 @@ import type { RunLedgerRecord } from "../../model/ledger.js";
 import { manifestWithReadObservations, SnapshotManifest, stateKeys } from "../../model/manifest.js";
 import { ReceiptObservations } from "../../model/receipt.js";
 import { RuleSummary } from "../../model/rule-summary.js";
+import type { Ledger } from "../../testing/authority-ledger.js";
+import { ledgerSources } from "../../testing/authority-run.js";
 import { runLifecycle } from "../lifecycle.js";
 import { buildStages, type StageDeps } from "../stages.js";
 import type { AdvisorySources } from "../vuln-chain.js";
@@ -44,6 +47,8 @@ export async function runDays(
     env?: Record<string, string>;
     /** The production advisory sources instead of the fixture feed. */
     advisories?: StageDeps["advisories"];
+    /** The authority ledger the runs fold; absent, no ledger is read. */
+    ledger?: Ledger;
   } = {},
 ) {
   const estate = makeOfflineEstate();
@@ -69,7 +74,16 @@ export async function runDays(
         sink.observe("sts", new Date(estate.clock.now()).toUTCString(), sink.sent());
         return Promise.resolve();
       },
-      ...buildStages({ ...estate.deps(n + 1), advisories: opts.advisories ?? (() => sources(files())) }),
+      ...buildStages({
+        ...estate.deps(n + 1),
+        ...(opts.ledger === undefined
+          ? {}
+          : {
+              authority: () => ledgerSources(opts.ledger as Ledger),
+              authorityClock: () => new FoldClock({ wall: () => estate.clock.now(), mono: () => 0 }),
+            }),
+        advisories: opts.advisories ?? (() => sources(files())),
+      }),
     });
     expect(result.state).not.toBe("FAILED");
     out.push({

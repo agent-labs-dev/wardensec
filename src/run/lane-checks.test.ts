@@ -36,7 +36,9 @@ import {
 import { startCpuTimer } from "../testing/__fixtures__/cpu-time.js";
 import type { EventScope } from "./composition.js";
 import {
+  awsliteForwarderStack,
   awsliteRecon,
+  FORWARDER_RESOURCE,
   INTEGRITY_LOOKUP_NAMES,
   type LaneCheckInput,
   type LaneCheckPorts,
@@ -1009,6 +1011,121 @@ describe("the recon port over CloudFormation", () => {
     const none = port(() => xmlAnswer(xml(res("TrailRecon"))), null);
     expect(await none.read(A, REGION)).toBeNull();
     expect(none.fake.requests).toEqual([]);
+  });
+});
+
+describe("a member region the organization's stack does not reach", () => {
+  const near = made("CreateTags", "ec2.amazonaws.com", "2026-10-20T08:20:00Z", B, REGION);
+  const away = made("PutBucketPolicy", "s3.amazonaws.com", "2026-10-20T08:25:00Z", B, OTHER);
+  const at = (region: Region): EventScope => ({ account: B, region, ...WINDOW, families: FULL });
+  const run = (o: { region?: Region; stack?: boolean | null; rules?: Rules; wired?: false }) => {
+    const region = o.region ?? OTHER;
+    const base = input({ lane: { [KEY]: object([near.line]) }, events: [near.record, away.record], rules: {} });
+    return runLaneChecks({
+      ...base,
+      scopes: [
+        { account: B, region: REGION },
+        { account: B, region },
+      ],
+      eventScopes: [at(REGION), at(region)],
+      ports: {
+        ...base.ports,
+        events: (_account, r) => Promise.resolve(eventsFake(r === REGION ? healthy(B) : (o.rules ?? {})).client),
+        ...(o.wired === false ? {} : { forwarderStack: () => Promise.resolve(o.stack ?? null) }),
+      },
+    });
+  };
+  const receipt = (r: Awaited<ReturnType<typeof run>>, code: string) => r.receipts.find((x) => x.code === code);
+
+  it("is named as not watched live, and is neither tampered with nor missing events", async () => {
+    const r = await run({ stack: false });
+    expect(r.signals).toEqual([]);
+    expect(receipt(r, "FORWARDER_TAMPERED")).toEqual({
+      code: "FORWARDER_TAMPERED",
+      status: "complete",
+      sentence: null,
+    });
+    expect(receipt(r, "LANE_GAP")?.status).toBe("partial");
+    expect(receipt(r, "LANE_GAP")?.sentence).toContain(
+      `in 1 member account in ${OTHER}, so writes there are not watched`,
+    );
+    // A Region already named there can also have lost its stack to a failure the rollout tolerated.
+    expect(receipt(r, "LANE_GAP")?.sentence).toContain("MemberRegions");
+    expect(receipt(r, "LANE_GAP")?.sentence).toContain("FailedMemberStacks");
+    expect(receipt(r, "LANE_GAP")?.sentence).not.toContain("hub account");
+  });
+
+  it("is still tampering where its stack makes the forwarder and the rules are gone", async () => {
+    const r = await run({ stack: true });
+    expect(r.signals.map((s) => [s.code, s.region])).toEqual([
+      ["LANE_GAP", OTHER],
+      ["FORWARDER_TAMPERED", OTHER],
+    ]);
+  });
+
+  it("is still tampering where one trail rule is left, whatever the stack says", async () => {
+    const r = await run({
+      stack: false,
+      rules: { "wardensec-trail-extra": { pattern: "{}", state: "ENABLED", targets: [] } },
+    });
+    expect(r.signals.some((s) => s.code === "FORWARDER_TAMPERED" && s.region === OTHER)).toBe(true);
+  });
+
+  it("is owed in the global region, which the stack always reaches", async () => {
+    const r = await run({ region: "us-east-1" as Region, stack: false });
+    expect(r.signals.filter((x) => x.code === "FORWARDER_TAMPERED").map((x) => [x.account, x.region])).toEqual([
+      [B, "us-east-1"],
+    ]);
+  });
+
+  it("is unread, not vouched for and not accused, where the stack could not be read", async () => {
+    const r = await run({ stack: null });
+    expect(r.signals.filter((s) => s.code === "FORWARDER_TAMPERED")).toEqual([]);
+    expect(receipt(r, "FORWARDER_TAMPERED")).toMatchObject({
+      status: "partial",
+      sentence: expect.stringContaining("the member stack of 1 account-region with no forwarder rule (CloudFormation)"),
+    });
+  });
+
+  it("stays tampering when no stack read is offered", async () => {
+    const r = await run({ wired: false });
+    expect(r.signals.some((s) => s.code === "FORWARDER_TAMPERED" && s.region === OTHER)).toBe(true);
+  });
+
+  it("reads the forwarder's rule in the StackSet's own stack, by its id in the member template", async () => {
+    const template = readFileSync(new URL("../../infra/cloudformation/wardensec-member.yaml", import.meta.url), "utf8");
+    expect(template).toMatch(new RegExp(`\\n  ${FORWARDER_RESOURCE}:\\n    Type: AWS::Events::Rule\\n`));
+    const name = "StackSet-wardensec-member-2f1c5a80-0000-4000-8000-000000000001";
+    const arn = `arn:aws:cloudformation:${OTHER}:${B}:stack/${name}/2f1c5a80-0000-4000-8000-000000000002`;
+    const xml = (op: string, body: string) =>
+      xmlAnswer(
+        `<${op}Response><${op}Result>${body}</${op}Result><ResponseMetadata><RequestId>${REQUEST_ID}</RequestId></ResponseMetadata></${op}Response>`,
+      );
+    const read = (stacks: string, status = "CREATE_COMPLETE") => {
+      const fake = new Fake((_req, n) =>
+        n === 0
+          ? answer(
+              400,
+              `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code></Error><RequestId>${REQUEST_ID}</RequestId></ErrorResponse>`,
+              { "content-type": "text/xml" },
+            )
+          : n === 1
+            ? xml("ListStacks", `<StackSummaries>${stacks}</StackSummaries>`)
+            : xml(
+                "ListStackResources",
+                `<StackResourceSummaries><member><LogicalResourceId>${FORWARDER_RESOURCE}</LogicalResourceId><PhysicalResourceId>wardensec-trail</PhysicalResourceId><ResourceType>AWS::Events::Rule</ResourceType><ResourceStatus>${status}</ResourceStatus></member></StackResourceSummaries>`,
+              ),
+      );
+      return awsliteForwarderStack(() => Promise.resolve(CREDS), { transport: fake.transport, now: () => AT })(
+        B,
+        OTHER,
+      );
+    };
+    const instance = `<member><StackId>${arn}</StackId><StackName>${name}</StackName><StackStatus>CREATE_COMPLETE</StackStatus></member>`;
+    expect(await read(instance)).toBe(true);
+    expect(await read(instance, "DELETE_COMPLETE")).toBe(false);
+    expect(await read("")).toBe(false);
+    expect(await awsliteForwarderStack(() => Promise.resolve(null))(B, OTHER)).toBeNull();
   });
 });
 

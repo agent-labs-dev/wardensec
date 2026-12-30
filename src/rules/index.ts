@@ -2,9 +2,16 @@ import { type CalibrationReport, calibrateAll } from "../calibrate/severity.js";
 import { assignGroups, buildGroups, type CorrelateOutput } from "../correlate/groups.js";
 import type { RevocationPoint } from "../correlate/lineage.js";
 import type { LifecycleObservation } from "../diff/lifecycle.js";
-import { DEFAULT_REMINDERS, promoteReminders, type ReminderSettings } from "../diff/lifecycle.js";
+import { DEFAULT_REMINDERS, promoteReminders, type ReminderSettings, tellSeverityRises } from "../diff/lifecycle.js";
 import { sameScope } from "../fieldpolicy/finding-value.js";
-import type { CandidateGroup, Finding, IsoDateTime, Pack, RuleId } from "../model/index.js";
+import {
+  type CandidateGroup,
+  type Finding,
+  type IsoDateTime,
+  type Pack,
+  type RuleId,
+  withoutChange,
+} from "../model/index.js";
 import { profileKeeps } from "../model/profile.js";
 import { type AllowlistReport, decideAllowlists } from "../policy/allowlists.js";
 import { applyClassAcceptances, applySuppressions, type SuppressionReport } from "../policy/bind.js";
@@ -21,7 +28,7 @@ import { V006 } from "./core/V-006.js";
 import { V008 } from "./core/V-008.js";
 import { V009 } from "./core/V-009.js";
 import { V010 } from "./core/V-010.js";
-import { V011 } from "./core/V-011.js";
+import { bucketUnjudged, V011 } from "./core/V-011.js";
 import { V012 } from "./core/V-012.js";
 import { V016 } from "./core/V-016.js";
 import { V017 } from "./core/V-017.js";
@@ -56,7 +63,13 @@ import { V007 } from "./crypto/V-007.js";
 import { V036 } from "./crypto/V-036.js";
 import { V038 } from "./crypto-signing/V-038.js";
 import { buildRuleCtx, type RuleCtxData, withFeedback } from "./ctx.js";
-import { customBoardFinding, customRuleShim } from "./custom/effective.js";
+import {
+  customBoardFinding,
+  customRuleShim,
+  type EnabledWrittenRules,
+  retiredRow,
+  unreadRow,
+} from "./custom/effective.js";
 import type { CustomStepResult } from "./custom/engine.js";
 import { customLaneFindings, type LaneHitsInput } from "./custom/lane-findings.js";
 import { foldByFingerprint } from "./custom/pack-load.js";
@@ -350,6 +363,8 @@ export interface DetectionInput {
   // the effective customer rules (rules/custom/effective.ts, from the fold), run after the vendor rules over the same
   // snapshot (runDetectStep). Absent: none run.
   custom?: CustomRulesInput;
+  // Which written rules are enabled, those of an empty set included. Absent: not known, and no row is retired.
+  enabled?: EnabledWrittenRules;
   // What the sweep read of the lane's customer event rule hits over its window (rules/custom/lane-findings.ts). Absent:
   // the run read none, and event rules post nothing from the lane.
   customLane?: LaneHitsInput;
@@ -444,12 +459,16 @@ function absentFromListing(f: Finding, ctx: RuleCtx, listings: DetectionInput["c
 
 // in one pure call: rules → lifecycle → correlator → allowlists → calibration → policy delta → suppressions → reminders
 // → invariants → meta rules.
+function inspectorRead(ctx: RuleCtx, f: Finding): boolean {
+  return ctx.snapshot.byKind("insp.status").some((r) => r.source.account === f.account && r.source.region === f.region);
+}
+
 export function runDetection(input: DetectionInput): DetectionOutput {
   const rules = rulesForPacks(input.ctx.run.packs, input.rules ?? RULES);
   const data = input.ctx;
   const tick = input.tick === undefined ? null : tickStateFindings(rules, data, input.tick);
   const mark = input.mark ?? ((_label: string): void => undefined);
-  const ctx: RuleCtx = {
+  let ctx: RuleCtx = {
     ...buildRuleCtx(data),
     ...(input.iamPosture === undefined ? {} : { iamPosture: input.iamPosture }),
   };
@@ -545,6 +564,23 @@ export function runDetection(input: DetectionInput): DetectionOutput {
   // state finding never enters this profile's board even as NEW-then-dropped.
   const kept = detect.findings.filter((f) => profileKeeps(data.run.profile, f.mode));
   if (tick !== null) kept.push(...tick.findings);
+  // The open rows of a written rule turned off or edited since leave the board before anything judges the board: the rule
+  // that made them is not there to do it. A row raised again under the same fingerprint (a pack rule that became a code
+  // rule) stands.
+  const raised = new Set(kept.map((f) => f.fingerprint));
+  const enabled = input.enabled;
+  const retired = new Set(
+    enabled === undefined
+      ? []
+      : ctx.history.baseline
+          .filter((b) => retiredRow(b, enabled) && !raised.has(b.fingerprint))
+          .map((b) => b.fingerprint),
+  );
+  if (retired.size > 0)
+    ctx = {
+      ...ctx,
+      history: { ...ctx.history, baseline: ctx.history.baseline.filter((b) => !retired.has(b.fingerprint)) },
+    };
   const failedRules = new Set(
     [...detect.errors, ...detect.rejected, ...(tick?.errors ?? []), ...(tick?.rejected ?? [])].map(
       (fault) => fault.rule_id,
@@ -554,6 +590,11 @@ export function runDetection(input: DetectionInput): DetectionOutput {
   const unobserved = new Set(
     ctx.history.baseline
       .filter((b) => {
+        // Nothing ran the rule of this row, so its silence is no answer: held before any window can close it.
+        if (unreadRow(b, enabled) && !raised.has(b.fingerprint)) return true;
+        // Inspector's state is written only when it was read: with no record of it, nothing says a service is on again.
+        if (b.rule_id === "V-024" && b.facts.check === "INSPECTOR_OFF" && !inspectorRead(ctx, b)) return true;
+        if (bucketUnjudged(ctx, b)) return true;
         // Inventory gap reports can span several alternative sources. Judge the actual source of this finding.
         const proof = inventoryScopes(b, ctx.vulns?.cells);
         if (proof === null) return true;
@@ -587,6 +628,7 @@ export function runDetection(input: DetectionInput): DetectionOutput {
   const observation: LifecycleObservation = {
     failedRules,
     unobserved,
+    ...(retired.size === 0 ? {} : { retired }),
     ...(ctx.vulns ? { vulnCells: ctx.vulns.cells } : {}),
     checkNeeds: (f) => registry.get(f.rule_id)?.checks?.find((c) => c.id === f.facts.check)?.needs,
   };
@@ -634,28 +676,39 @@ export function runDetection(input: DetectionInput): DetectionOutput {
     ctx.history.baseline,
     useAlerts,
   );
+  const board = new Map(ctx.history.baseline.map((b) => [b.fingerprint, b]));
   const suppression = applySuppressions(calibration.findings, ctx.policy.suppressions, now, {
     records: ctx.snapshot,
-    baseline: new Map(ctx.history.baseline.map((b) => [b.fingerprint, b])),
+    baseline: board,
     changeOf: ctx.diff.byEid,
   });
   // Console class decisions after the fingerprint-bound ones: a finding a suppression already holds keeps that id.
-  const classed = applyClassAcceptances(suppression.findings, ctx.policy.class_acceptances ?? [], now);
+  const classed = applyClassAcceptances(suppression.findings, ctx.policy.class_acceptances ?? [], now, board);
+  // After calibration and policy: the severity compared is the one the board shows, and a silenced row stays silent.
+  const risen = tellSeverityRises(classed.findings, ctx.history.baseline, now);
   const reminded = promoteReminders(
-    classed.findings,
+    risen,
     input.reminders ?? DEFAULT_REMINDERS,
     now,
     new Map(ctx.history.baseline.map((b) => [b.fingerprint, b.age_days])),
   );
   const summary = delta.summary;
-  const final = enforceInvariants(reminded, registry, ctx, input.tick?.eids);
+  // A held row of a written rule nothing loaded has no rule to be judged by. It is not a fault of that rule.
+  const unruled = (f: Finding) => f.state === "UNOBSERVED" && !registry.has(f.rule_id) && unreadRow(f, enabled);
+  const final = enforceInvariants(
+    reminded.filter((f) => !unruled(f)),
+    registry,
+    ctx,
+    input.tick?.eids,
+  );
+  final.accepted.push(...reminded.filter(unruled));
   if (final.rejected.length) {
     const rejected = new Set(final.rejected.map((r) => r.rule_id));
     final.accepted = final.accepted.filter((f) => !(rejected.has(f.rule_id) && f.state === "RESOLVED"));
     const accepted = new Set([...final.accepted, ...unobservedFindings].map((f) => f.fingerprint));
     for (const b of ctx.history.baseline) {
       if (b.state === "RESOLVED" || !rejected.has(b.rule_id) || accepted.has(b.fingerprint)) continue;
-      const { change: _change, suppression: _suppression, resolved_at: _resolved, ...held } = b;
+      const { suppression: _suppression, resolved_at: _resolved, ...held } = withoutChange(b);
       unobservedFindings.push({ ...held, state: "UNOBSERVED" });
     }
   }

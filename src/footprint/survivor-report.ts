@@ -634,24 +634,42 @@ export async function readRetainedAuthority(
   }
   const checkedAt = now();
   let earliest = Number.POSITIVE_INFINITY;
+  let latest = 0;
   let locked = 0;
+  let held = 0;
   let unread = 0;
   for (const { version, retention, hold } of facts) {
-    const name = `Object ${show(version.Key)}, version ${show(version.VersionId)}`;
-    if (retention === null) lines.push(`${name}: retention could not be read.`);
+    // The object key is user-supplied. The version ID comes from S3 and identifies the precise version to recheck.
+    const name = () => {
+      const versionId = JSON.stringify(version.VersionId).replace(
+        /[^ -~]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      );
+      return `Object ${show(version.Key)}, version ${versionId}`;
+    };
+    if (retention === null) lines.push(`${name()}: retention could not be read.`);
     else if (retention === "none" || retention.Mode !== "COMPLIANCE" || retention.RetainUntilDate <= checkedAt) {
-      lines.push(`${name} is not protected by an active compliance lock.`);
-    } else if (hold !== null) {
-      locked++;
-      earliest = Math.min(earliest, retention.RetainUntilDate);
-      lines.push(`${name}: compliance retention ends at ${iso(retention.RetainUntilDate)}.`);
+      lines.push(`${name()} is not protected by an active compliance lock.`);
+      if (hold === "ON") lines.push(`${name()} has a legal hold.`);
+    } else {
+      latest = Math.max(latest, retention.RetainUntilDate);
+      if (hold !== null) {
+        locked++;
+        earliest = Math.min(earliest, retention.RetainUntilDate);
+      }
     }
-    if (hold === "ON") lines.push(`${name} has a legal hold.`);
-    if (hold === null) lines.push(`${name}: legal hold could not be read.`);
+    if (hold === "ON") held++;
+    if (hold === null) lines.push(`${name()}: legal hold could not be read.`);
     if (retention === null || hold === null) unread++;
   }
+  lines.push(`${facts.length} object version${facts.length === 1 ? "" : "s"} listed. ${held} on legal hold.`);
   if (locked === facts.length)
     lines.push(`Object Lock protects all kept versions from deletion or changes until at least ${iso(earliest)}.`);
+  if (latest > 0) {
+    lines.push(`Latest verified compliance retention ends at ${iso(latest)}.`);
+    if (held === 0 && unread === 0)
+      lines.push("After retention ends, run `warden uninstall` to review what can be removed.");
+  }
   if (unread > 0)
     lines.push(
       `${facts.length - unread} object versions read, ${locked} with an active compliance lock. ${unread} object versions could not be read completely.`,

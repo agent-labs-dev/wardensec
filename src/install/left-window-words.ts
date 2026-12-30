@@ -7,6 +7,9 @@ import { DEPLOY_POLICY_COUNT, DEPLOY_ROLE_NAME, type LeftWindow, type MarkedStac
 // Its policies keep their Wardensec-Deploy-n names on both.
 const roleWords = (role: string) => `role ${role}`;
 const AGAIN = "Run `warden uninstall` again";
+/** The command that prints what holds the window, its end and its recovery. */
+export const WINDOW_STATUS =
+  "`warden setup window-status` shows what holds the window, until when, and the command that recovers it.";
 const again = "run `warden uninstall` again";
 
 /** HH:MM UTC of an epoch second, rounded up to the minute so the time said is never before the lease ends. */
@@ -143,6 +146,7 @@ export function leftWindowWaiting(stacks: readonly MarkedStack[]): string {
 }
 
 /** The paragraph for a window that would not open after nothing was found holding it. */
-export function windowNotOpened(detail: string, role: string): string {
-  return `The deploy window of ${roleWords(role)} could not be opened (${detail}). Nothing was deleted at this step. ${AGAIN} in a few minutes.`;
+export function windowNotOpened(detail: string, role: string, heldUntilMs?: number): string {
+  const when = heldUntilMs === undefined ? "in a few minutes" : `at or after ${new Date(heldUntilMs).toISOString()}`;
+  return `The deploy window of ${roleWords(role)} could not be opened (${detail.replace(/\.$/, "")}). Nothing was deleted at this step. ${AGAIN} ${when}. ${WINDOW_STATUS}`;
 }

@@ -294,13 +294,12 @@ function settlePorts() {
         return Promise.resolve("written" as const);
       },
     },
-    mail: { console_origin: "https://console.wd.example.test" },
+    mail: {},
   };
   const ports: PlanSettlePorts = {
     confirm: {
       key: KEYMAC,
       topic: { publish: (subject, text) => Promise.resolve(void confirmMail.push({ subject, text })) },
-      console_origin: "https://console.wd.example.test",
     },
     hold,
     attempts: memory(),

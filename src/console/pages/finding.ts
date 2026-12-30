@@ -1,15 +1,14 @@
 import { exceptionFloor } from "../../authority/kernel/classes.js";
 import type { FoldState } from "../../authority/kernel/fold.js";
 import { isNeverQuiet, policyRow } from "../../authority/kernel/policykeys.js";
-import { markerReason } from "../../fieldpolicy/finding-value.js";
 import type { Finding } from "../../model/finding.js";
 import { sevRank } from "../../model/primitives.js";
-import { DISPLAY_MAX_POINTS } from "../../normalise/handles.js";
+import { displayNameOf } from "../../normalise/handles.js";
 import { type AgentPromptInput, buildAgentPrompt } from "../../render/agent-prompt.js";
-import { accountCell, CAUSE_LINE, escHtml, statePill, verdictCell, whereCell } from "../../render/dashboard.js";
+import { accountCell, escHtml } from "../../render/dashboard.js";
 import type { DashboardInput } from "../../render/dashboard-types.js";
 import { isBoardNodePortAssessment } from "../../render/dashboard-types.js";
-import { untrustedHtml } from "../../render/escape.js";
+import { displayName, untrustedHtml } from "../../render/escape.js";
 import { fmtInt } from "../../render/layouts.js";
 import {
   type CitedRecord,
@@ -20,7 +19,6 @@ import {
   projectedScalars,
   projectRefs,
   projectScope,
-  safeResourceName,
 } from "../../rules/evidence-view.js";
 import { ADMIN_KEY_MFA_TITLE } from "../../rules/iam/key-posture-terms.js";
 import { passThroughOf } from "../../rules/pass-through.js";
@@ -28,7 +26,7 @@ import { runbookHref } from "../../rules/selfcodes/index.js";
 import type { Teach } from "../authority/case-forms.js";
 import { authorityDraftForm } from "../authority/draft-form.js";
 import { CLASS_MAX_DAYS, quietEffectiveTiming, SUPPRESS_NARROW_DAYS } from "../authority/exceptions.js";
-import { findingAwsConsoleLink } from "../aws-links.js";
+import { type AwsPage, findingAwsPage, thingAwsPage } from "../aws-links.js";
 import { dataTable, noticeBox } from "../components.js";
 import { takeDisplayReadFailure } from "../display-reads.js";
 import { findingPermalink } from "../export/findings-csv.js";
@@ -37,6 +35,7 @@ import {
   type LiveSnapshot,
   type Sentence,
   sentenceHtml,
+  sentenceText,
   type TimelineEntry,
   TRAIL_STOP_CALLS,
 } from "../model/cases.js";
@@ -44,49 +43,67 @@ import { clockOnWords, clockWords } from "../now.js";
 import type { ConsoleRole } from "../types.js";
 import { FINDING_EXCEPTION_WORDS } from "../words/exceptions.js";
 import {
+  COVERAGE_LINK,
+  dayWords,
   FINDING_BRIEF_WORDS,
-  FINDING_NAMELESS,
+  FINDING_DO_WORDS,
   FINDING_RECORD_RUN,
   FINDING_RECORD_WORDS,
   FINDING_REMEDY_WORDS,
   FINDING_SEVERITY_WORDS,
+  FINDING_THING_WORDS,
   FINDING_TRAIL_BACK,
+  kindWords,
+  NOT_CHECKED_BECAUSE,
   resourceKindWords,
-  resourceNameWords,
+  SECOND_CHECK_SAYS,
 } from "../words/finding.js";
 import { REMNANT_EXEMPT } from "../words/plain.js";
 import { PROVENANCE_WORDS } from "../words/provenance.js";
 import { readFailures } from "../words/read-failures.js";
-import { findingRunbook, RUNBOOK_WORDS } from "../words/runbook.js";
-import { BUILD_LIMIT_WORD } from "../words/status.js";
+import { findingSays, hiddenThingWords, isAlertRecord, isSetting, nameOf, reasonOf } from "../words/row.js";
+import { findingRunbook } from "../words/runbook.js";
 import { isoDateWords } from "../words/when.js";
 import { burstWhen } from "./burst-when.js";
 import { teachFormHtml } from "./case-decide.js";
 import {
   type BoardFinding,
+  boardAccounts,
   findingPath,
   isOpen,
   observedTail,
-  plural,
+  placeWords,
+  type RowOptions,
   refWords,
+  rowFacts,
+  STATE_FILTERS,
   severityWord,
-  sevTag,
   standingOf,
+  stateWords,
 } from "./findings.js";
 import { guardDutyDetail } from "./guardduty.js";
-import { basisLine } from "./provenance-html.js";
 
-// The finding page: what the board knows about one finding, how its state moved across the last 30
-// runs, and for an operator the form that starts a decision.
+// The finding page: who and what in one sentence, what to do, what Warden saw, how it moved across the last 30 runs,
+// and for an approver the forms that quiet it.
 
-// A resource on the finding's own page: its name through untrustedHtml at the display name's whole bound, with
-// Warden's handle beside it; a resource with no name shows its type and handle.
-function resourceHtml(r: BoardFinding["resources"][number]): string {
-  const name = r.name === undefined || r.name.trim().length === 0 ? undefined : r.name;
-  // A handle is the run's random label, new on every run: never shown as a name.
-  return name === undefined
-    ? `<span class="muted">${escHtml(FINDING_NAMELESS)}</span>`
-    : `<span class="name">${untrustedHtml(resourceNameWords(safeResourceName(name, r.type)), { max: DISPLAY_MAX_POINTS })}</span>`;
+type Thing = BoardFinding["resources"][number];
+
+/** The longest name AWS gives is an ARN. This page is where a person copies it from, so it is never cut here. */
+export const NAME_SHOWN = 512;
+
+// A thing's whole name as AWS shows it. A hidden one is said as hidden, with the reason, never as an empty place.
+function thingHtml(r: Thing): string {
+  const name = nameOf(r);
+  if (name === null) return `<span class="muted">${escHtml(hiddenThingWords(r) ?? "")}</span>`;
+  if (typeof name === "string") return escHtml(name);
+  return `<span class="name">${untrustedHtml(name.estate, { max: NAME_SHOWN })}</span>`;
+}
+
+// "Bucket press-kit", but "Access key ending in 4F7Q" and "Region eu-west-1", which say their kind.
+function thingLine(r: Thing): string {
+  const name = nameOf(r);
+  if (typeof name === "string") return thingHtml(r);
+  return `${escHtml(resourceKindWords(r.type))}${name === null ? "." : ""} ${thingHtml(r)}`;
 }
 
 export const HISTORY_RUNS = 30;
@@ -149,8 +166,6 @@ export interface FindingPageInput {
   hostname?: string | null;
   /** Next scheduled scan time in plain words for reflection timing and re-check confirmation. */
   nextScanAt?: string | null;
-  /** CSRF intent token for POST /findings/<id>/recheck; null/absent omits the re-check form. */
-  recheckIntent?: string | null;
   /** Current re-check status for this finding, if a fix was reported. */
   recheck?: FindingRecheckState | null;
   /** Authority fold state for computing exact effective delay / solo-lock waits on quieting forms. */
@@ -243,7 +258,8 @@ function trailBack(b: TrailBack | null | undefined, nowMs: number): string {
 }
 
 function para(label: string, text: string | undefined): string {
-  return text === undefined || text.trim() === "" ? "" : `<p><b>${escHtml(label)}</b> ${escHtml(text)}</p>`;
+  if (text === undefined || text.trim() === "") return "";
+  return `<p>${label === "" ? "" : `<b>${escHtml(label)}</b> `}${escHtml(text.trim())}</p>`;
 }
 
 function spanState(state: RunState["state"]): string {
@@ -254,10 +270,17 @@ function spanState(state: RunState["state"]): string {
       return '<span class="muted">not recorded for that scan</span>';
     case "unreadable":
       return `<span class="warn">${readFailures.evidence("incomplete")}</span>`;
-    default:
-      return statePill(state);
+    default: {
+      const said = Object.entries(STATE_FILTERS).find(
+        ([key, { states }]) => key !== "open" && (states as readonly string[]).includes(state),
+      );
+      return stateHtml(state, said?.[1].label ?? state);
+    }
   }
 }
+
+const stateHtml = (state: string, words: string): string =>
+  `<span class="state st-${escHtml(state)}">${escHtml(words)}</span>`;
 
 function section(title: string, body: string, id?: string): string {
   return `<section class="card"${id === undefined ? "" : ` id="${id}"`}><h2>${escHtml(title)}</h2>${body}</section>`;
@@ -311,34 +334,81 @@ function evidenceHtml(view: EvidenceView, linkedFromResources: ReadonlySet<strin
   ].join("");
 }
 
-function observed(f: BoardFinding, evidence: EvidenceView): string {
-  const linked = new Set(evidence.records.map(({ ref }) => ref));
-  const events = new Map(
-    evidence.sessions.filter(({ event }) => linked.has(event)).map(({ resource, event }) => [resource, event]),
-  );
-  const linkedFromResources = new Set<string>();
-  const resources =
-    f.resources.length === 0
-      ? '<p class="muted">No resource is named on this finding.</p>'
-      : `<ul>${[
-          ...new Set(
-            f.resources.map((r) => {
-              const event = r.type === "AWS::STS::Session" ? events.get(r.handle) : undefined;
-              if (event !== undefined) linkedFromResources.add(event);
-              return `<li>${escHtml(resourceKindWords(r.type))} ${resourceHtml(r)}${event === undefined ? "" : ` · ${recordLink(event)}`}</li>`;
-            }),
-          ),
-        ].join("")}</ul>`;
-  const path = findingPath(f.fid);
-  const download = path === null ? "" : `<p><a href="${escHtml(path)}?format=json">Download evidence (JSON)</a></p>`;
-  const tail = f.rule_id === "V-010" && f.title === ADMIN_KEY_MFA_TITLE ? observedTail(f, 1600) : "";
-  const measured = tail === "" ? "" : `<p>${escHtml(tail)}</p>`;
+/** GuardDuty's record says where a finding comes from, and most settings have no name but Warden's own label. */
+const isNamed = (r: Thing): boolean => !isAlertRecord(r) && (!isSetting(r) || r.type.endsWith("::Detector"));
+
+/** Every thing the finding names: what its sentence is about first, then how it got there, few before many. */
+function thingsOf(f: BoardFinding): Thing[] {
+  const things = f.resources.filter(isNamed);
+  const kind = (r: Thing | undefined) => kindWords(r?.type ?? "")[0];
+  const lead = kind(things[0]);
+  const rank = (r: Thing) => (kind(r) === lead ? 0 : things.filter((other) => kind(other) === kind(r)).length);
+  return things.sort((a, b) => rank(a) - rank(b));
+}
+
+/** Several things, one a line, each with its own page in AWS. One alone stands with the facts, and a button opens it. */
+function thingsHtml(f: BoardFinding, things: readonly Thing[], events: ReadonlyMap<string, string>): string {
+  const { region } = projectScope(f);
+  const lines = things.map((r) => {
+    const event = events.get(r.handle);
+    const page = thingAwsPage(r, region);
+    const open = page === null ? "" : ` · ${awsLink(page, { words: FINDING_THING_WORDS.open })}`;
+    return `<li>${thingLine(r)}${event === undefined ? "" : ` · ${recordLink(event)}`}${open}</li>`;
+  });
+  const beyond = (f.resources_total ?? 0) - f.resources.length;
+  const more = beyond > 0 ? FINDING_THING_WORDS.more(beyond, f.resources.length) : undefined;
+  return `<ul>${[...new Set(lines)].join("")}</ul>${para("", more)}`;
+}
+
+const awsLink = (page: AwsPage, o: { words?: string; attrs?: string } = {}): string =>
+  `<a${o.attrs ?? ""} href="${escHtml(page.href)}" target="_blank" rel="noopener noreferrer"${o.words === undefined ? "" : ` aria-label="${escHtml(`${o.words}. ${page.label}`)}"`}>${escHtml(o.words ?? page.label)}</a>`;
+
+function observed(f: BoardFinding, evidence: EvidenceView, folds: string): string {
+  const things = thingsOf(f);
+  const events = eventsOf(f, evidence);
+  // One thing stands with the facts. An account or a Region is a fact already, so here it is a line of its own.
+  const only = things.length === 1 && (f.resources_total ?? 0) <= f.resources.length ? things[0] : undefined;
+  const alone = only !== undefined && /^(?:account|Region)$/.test(kindWords(only.type)[0]) ? undefined : only;
+  const event = alone === undefined ? undefined : events.get(alone.handle);
+  const tail = f.rule_id === "V-010" && f.title === ADMIN_KEY_MFA_TITLE ? observedTail(f, 1600) : undefined;
+  const unnamed = things.length === 0 && passThroughOf(f) !== undefined ? FINDING_THING_WORDS.alert_unnamed : undefined;
   return section(
     "What Warden saw",
-    `${measured}<h3>Resources</h3>${resources}<details class="fold" data-technical-record><summary>Technical record</summary><h3>Evidence</h3>${evidenceHtml(evidence, linkedFromResources)}</details>${download}`,
+    para("", f.what) +
+      para("", tail) +
+      para("", unnamed) +
+      (alone === undefined && things.length > 0 ? thingsHtml(f, things, events) : "") +
+      facts(f, evidence, alone, event) +
+      `<div class="more">${folds}</div>`,
     "evidence",
   );
 }
+
+/** The cited event of each role session a finding names. */
+function eventsOf(f: BoardFinding, evidence: EvidenceView): ReadonlyMap<string, string> {
+  const read = new Set(evidence.records.map(({ ref }) => ref));
+  const sessions = new Set(f.resources.filter((r) => r.type === "AWS::STS::Session").map((r) => r.handle));
+  return new Map(
+    evidence.sessions
+      .filter(({ resource, event }) => read.has(event) && sessions.has(resource))
+      .map(({ resource, event }) => [resource, event]),
+  );
+}
+
+function technicalRecord(f: BoardFinding, evidence: EvidenceView): string {
+  const path = findingPath(f.fid);
+  const download = path === null ? "" : `<p><a href="${escHtml(path)}?format=json">Download evidence (JSON)</a></p>`;
+  const linked = new Set(eventsOf(f, evidence).values());
+  const runbook = findingRunbook(f.rule_id, f.runbook);
+  const href = runbookHref(runbook);
+  const rule = [
+    fact("Rule", `<code>${escHtml(f.rule_id)}</code>`),
+    href === null ? "" : fact("Runbook", `<a href="${escHtml(href)}"><code>${escHtml(runbook ?? "")}</code></a>`),
+  ].join("");
+  return `<details class="fold" data-technical-record><summary>Technical record</summary><h3>Evidence</h3>${evidenceHtml(evidence, linked)}<dl class="facts">${rule}</dl>${download}</details>`;
+}
+
+const fact = (label: string, value: string): string => `<div><dt>${escHtml(label)}</dt><dd>${value}</dd></div>`;
 
 export function findingFix(f: BoardFinding, back: TrailBack | null | undefined) {
   if (back != null && back.off_again === null) return FINDING_TRAIL_BACK.fix;
@@ -446,15 +516,6 @@ function settingRemedy(f: BoardFinding, stored?: Assessment): string {
   return "";
 }
 
-function guidance(f: BoardFinding, back: TrailBack | null | undefined, stored?: Assessment): string {
-  const fix = findingFix(f, back);
-  return section(
-    "Guidance",
-    para("How to fix it.", fix) + settingRemedy(f, stored) || '<p class="muted">This rule has no written fix yet.</p>',
-    "finding-fix",
-  );
-}
-
 function conditionSinceOf(evidence: EvidenceView): string | null {
   const keys = new Set(["condition_since", "created_at", "created", "since", "password_last_used", "key_created"]);
   for (const item of evidence.facts) {
@@ -465,35 +526,39 @@ function conditionSinceOf(evidence: EvidenceView): string | null {
   return null;
 }
 
-function findingLead(f: BoardFinding, evidence: EvidenceView): string {
-  const resource = f.resources[0];
-  const scope = evidence.scope ?? projectScope(f);
-  const parts: string[] = [];
-  if (resource !== undefined) parts.push(resourceHtml(resource));
-  const where = whereCell(scope);
-  if (where !== "") parts.push(where);
-  const lead = parts.length === 0 ? "" : `<p data-finding-lead>${parts.join(" · ")}</p>`;
-  const why = f.why === undefined || f.why.trim() === "" ? "" : `<p>${escHtml(f.why.trim())}</p>`;
-  return `${lead}${why}`;
+// Why it matters. For a check that was not made, first why it was not.
+function findingLead(f: BoardFinding): string {
+  const cause = isBoardNodePortAssessment(f) ? undefined : f.cause;
+  const where = cause === "config" || cause === "policy" ? ` <a href="/coverage">${escHtml(COVERAGE_LINK)}</a>.` : "";
+  const unread = cause === undefined ? "" : `<p>${escHtml(NOT_CHECKED_BECAUSE[cause])}${where}</p>`;
+  const why = reasonOf(f);
+  return `${unread}${why === "" ? "" : `<p data-finding-lead>${escHtml(why)}</p>`}`;
 }
 
-// The facts a reader wants at a glance, one label and one value each: the verdict and what holds the finding beside
-// where it is and when it was seen.
-function facts(f: BoardFinding, evidence: EvidenceView): string {
-  const scope = evidence.scope ?? projectScope(f);
-  const account = projectAccount(f);
-  const fact = (label: string, value: string) => `<div><dt>${escHtml(label)}</dt><dd>${value}</dd></div>`;
+/** Users and roles belong to no Region, which AWS calls "global": the account beside it says where they are. */
+function regionAndCluster(f: BoardFinding): string | undefined {
+  const at = placeWords(f);
+  return at === "global" ? undefined : at;
+}
+
+// The facts a reader wants at a glance, one label and one value each: where it is, since when, and who disagrees.
+function facts(f: BoardFinding, evidence: EvidenceView, thing: Thing | undefined, event: string | undefined): string {
   const condSince = conditionSinceOf(evidence);
+  const place = regionAndCluster(f);
   const out = [
-    fact("Rule", `<code>${escHtml(f.rule_id)}</code>`),
-    fact("Account", accountCell(account.id === scope.account ? account : { id: scope.account })),
-    fact("Where", whereCell(scope)),
+    ...(thing === undefined
+      ? []
+      : [
+          fact(
+            resourceKindWords(thing.type),
+            `${thingHtml(thing)}${event === undefined ? "" : ` · ${recordLink(event)}`}`,
+          ),
+        ]),
+    fact("Account", accountCell(projectAccount(f))),
+    ...(place === undefined ? [] : [fact("Where", escHtml(place))]),
     ...(condSince === null ? [] : [fact("Condition since", escHtml(condSince))]),
     fact("First seen by Warden", escHtml(isoDateWords(f.first_seen))),
-    fact(
-      "Last seen",
-      `${escHtml(isoDateWords(f.last_seen))}${isOpen(f) ? ` <span class="muted">· ${f.age_days === 0 ? "opened today" : `open for ${plural(f.age_days, "day")}`}</span>` : ""}`,
-    ),
+    fact("Last seen by Warden", escHtml(isoDateWords(f.last_seen))),
   ];
   if (f.verdict !== undefined) {
     const ref = f.verdict.ev;
@@ -502,37 +567,21 @@ function facts(f: BoardFinding, evidence: EvidenceView): string {
       : /^[et]\//.test(ref)
         ? ""
         : escHtml(refWords(ref));
-    out.push(
-      fact(
-        "Verdict",
-        `${verdictCell(f)} · ${escHtml(f.verdict.reason)}${source === "" ? "" : ` <span class="muted">(${source})</span>`}`,
-      ),
-    );
+    const says = `${SECOND_CHECK_SAYS[f.verdict.verdict]}: ${f.verdict.reason}`;
+    out.push(fact("Second check", `${escHtml(says)}${source === "" ? "" : ` <span class="muted">(${source})</span>`}`));
   }
-  if (f.cause !== undefined && !isBoardNodePortAssessment(f))
-    out.push(fact("Not re-checked because", escHtml(CAUSE_LINE[f.cause])));
   if (f.suppression !== undefined) {
     const local = f.suppression.owner.split("@")[0] ?? "";
-    const owner = local === "" ? "" : `, owner ${escHtml(local)}`;
+    const owner = local === "" ? "" : `, by ${escHtml(local)}`;
     const note = f.suppression.note === undefined ? "" : `: “${escHtml(f.suppression.note)}”`;
     out.push(
       fact(
-        "Suppressed by",
-        `<code>${escHtml(f.suppression.id)}</code> until ${escHtml(isoDateWords(f.suppression.expires))}${owner}${note}`,
+        "On hold",
+        `until ${escHtml(isoDateWords(f.suppression.expires))}${owner}${note} <code>${escHtml(f.suppression.id)}</code>`,
       ),
     );
   }
-  const runbook = findingRunbook(f.rule_id, f.runbook);
-  const href = runbookHref(runbook);
-  out.push(
-    fact(
-      "Runbook",
-      href === null
-        ? escHtml(RUNBOOK_WORDS.no_finding_runbook)
-        : `<a href="${escHtml(href)}"><code>${escHtml(runbook ?? "")}</code></a>`,
-    ),
-  );
-  return `<section class="card"><dl class="facts">${out.join("")}</dl></section>`;
+  return `<dl class="facts">${out.join("")}</dl>`;
 }
 
 // A brief longer than this many lines opens folded: its first lines show, the rest one click away.
@@ -554,127 +603,143 @@ function agent(brief: string | undefined): string {
 }
 
 function history(runs: readonly RunState[]): string {
-  const spans = stateSpans(runs);
-  const title = runs.length === 1 ? "In the last run" : `Across the last ${fmtInt(runs.length)} runs`;
-  if (spans.length === 0) return section("Across the last runs", '<p class="muted">No run history yet.</p>');
+  // One run says nothing that the top of the page does not.
+  if (runs.length < 2) return "";
   return section(
-    title,
+    `Across the last ${fmtInt(runs.length)} runs`,
     dataTable({
       columns: [{ label: "From" }, { label: "To" }, { label: "Runs", numeric: true }, { label: "State" }],
-      rows: spans.map((s) => ({
+      rows: stateSpans(runs).map((s) => ({
         cells: [escHtml(isoDateWords(s.from)), escHtml(isoDateWords(s.to)), fmtInt(s.runs), spanState(s.state)],
       })),
     }),
   );
 }
 
-/** Plain-text/Markdown ticket summary for Copy as ticket. */
-export function buildFindingTicket(
-  f: BoardFinding,
-  permalink: string,
-  awsUrl: string,
-  back?: TrailBack | null,
-): string {
-  const account = projectAccount(f);
-  const scope = projectScope(f);
-  const acct = account.alias === undefined ? account.id : `${account.alias} (${account.id})`;
-  const region = scope.region ?? "global";
-  const resources =
-    f.resources.length === 0
-      ? "Account-wide"
-      : f.resources
-          .map((r) => {
-            const raw = r.name?.trim() ?? "";
-            if (raw === "") return `${resourceKindWords(r.type)} (unnamed)`;
-            if (markerReason(raw) !== undefined) return `${resourceKindWords(r.type)} (Value withheld)`;
-            return `${resourceKindWords(r.type)}: ${safeResourceName(raw, r.type)}`;
-          })
-          .join(", ");
-  const fix = findingFix(f, back) ?? "Review the cited resource in AWS.";
-  const lines = [
-    `## [${severityWord(f.severity)}] ${f.title}`,
-    `- Rule: ${f.rule_id}`,
-    `- Finding: ${f.fid}`,
-    `- Account: ${acct}`,
-    `- Region: ${region}`,
-    `- Resource: ${resources}`,
-    ...(f.why === undefined || f.why.trim() === "" ? [] : [`- Why it matters: ${f.why.trim()}`]),
-    `- How to fix: ${fix}`,
-    `- Console permalink: ${permalink}`,
-    `- AWS Console: ${awsUrl}`,
-  ];
-  return lines.join("\n");
+export interface TicketOptions extends RowOptions {
+  readonly permalink: string;
+  readonly back?: TrailBack | null | undefined;
 }
 
-function findingWorkflowCard(input: FindingPageInput): { readonly actions: string; readonly ticketFold: string } {
-  const f = input.finding;
-  const tail = f.fid.startsWith("f/") ? f.fid.slice(2) : f.fid;
-  const permalink = findingPermalink(f.fid, input.hostname);
-  const awsUrl = findingAwsConsoleLink(f);
-  const ticket = buildFindingTicket(f, permalink, awsUrl, input.back);
+/** A name as AWS writes it, whole, in the marks of a copied name: it can never format, link or mention in a ticket. */
+const ticketName = (r: Thing): string =>
+  typeof nameOf(r) === "string"
+    ? `${nameOf(r)}`
+    : displayName(displayNameOf(r.name ?? "", NAME_SHOWN), { max: NAME_SHOWN });
 
-  let statusNotice = "";
-  if (f.state === "RESOLVED") {
-    statusNotice = noticeBox({
-      tone: "info",
-      messageHtml: escHtml(`Closed by run ${input.board.run.run_id}.`),
-      attrs: ' data-recheck-closed="true"',
-    });
-  } else if (input.recheck === "noted") {
-    const timing = input.nextScanAt ? ` (${escHtml(input.nextScanAt)})` : "";
-    statusNotice = noticeBox({
-      tone: "info",
-      messageHtml: `Fix noted on this page. Warden will re-check this finding on the next scheduled full scan${timing}. See <a href="/runs">Runs</a> for scan status.`,
-      attrs: ' data-recheck-queued="true"',
-    });
-  } else if (input.recheck === "still_open") {
-    statusNotice = noticeBox({
-      tone: "warn",
-      messageHtml: escHtml(
-        `Still open — the latest scan (${input.board.run.run_id}) still observed this finding on the resource.`,
-      ),
-      attrs: ' data-recheck-open="true"',
-    });
+/** The things of a finding by kind, one line each, whole names. A hidden one says where a person can find it. */
+function ticketThings(f: BoardFinding): [string, string][] {
+  const { region } = projectScope(f);
+  const where = `account ending ${projectAccount(f).id.slice(-4)}${region === null || region === "global" ? "" : `, Region ${region}`}`;
+  const kinds = new Map<string, { shown: string[]; hidden: string[] }>();
+  for (const r of f.resources.filter(isNamed)) {
+    const [one] = kindWords(r.type);
+    const of = kinds.get(one) ?? { shown: [], hidden: [] };
+    kinds.set(one, of);
+    const hidden = hiddenThingWords(r);
+    if (hidden === null) of.shown.push(ticketName(r));
+    else of.hidden.push(hidden);
   }
+  const beyond = (f.resources_total ?? 0) - f.resources.length;
+  return [
+    ...[...kinds].map(([one, { shown, hidden }]): [string, string] => [
+      `${one.charAt(0).toUpperCase()}${one.slice(1)}`,
+      [
+        shown.join(", "),
+        hidden.length === 0
+          ? ""
+          : `${hidden.length === 1 && shown.length === 0 ? "" : `${fmtInt(hidden.length)} with hidden names. `}${hidden[0]} Look in ${where}.`,
+      ]
+        .filter((part) => part !== "")
+        .join(". "),
+    ]),
+    ...(beyond > 0 ? [["Not listed", `${fmtInt(beyond)} more`] as [string, string]] : []),
+  ];
+}
 
-  const timingLine =
-    f.state === "RESOLVED"
-      ? ""
-      : `<p class="muted" data-reflection-timing>${escHtml(
-          input.nextScanAt != null && input.nextScanAt !== ""
-            ? `Closes when the next full scan no longer sees it; next full scan ${input.nextScanAt}.`
-            : "Closes when the next full scan no longer sees it.",
-        )}</p>`;
+/** A finding as a ticket: the page's sentence first, then what to do, what it is about and where. */
+export function buildFindingTicket(f: BoardFinding, opts: TicketOptions): string {
+  const account = projectAccount(f);
+  const alert = passThroughOf(f);
+  const lines: [string, string | undefined][] = [
+    ["Severity", severityWord(f.severity)],
+    ["State", stateWords(f, opts)],
+    ["What to do", f.state === "RESOLVED" ? undefined : findingFix(f, opts.back)],
+    ["Why", reasonOf(f)],
+    ["From", alert === undefined ? undefined : `${alert.provider}, not confirmed by Warden`],
+    ["Account", account.alias === undefined ? account.id : `${account.alias} (${account.id})`],
+    ["Where", regionAndCluster(f)],
+    ...ticketThings(f),
+    ["In AWS", findingAwsPage(f)?.href],
+    ["In Warden", opts.permalink],
+    ["Check", `${f.title} (${f.rule_id}, ${f.fid})`],
+  ];
+  const list = lines
+    .filter(([, text]) => (text?.trim() ?? "") !== "")
+    .map(([label, text]) => `- ${label}: ${text?.trim()}`);
+  return [sentenceText(findingSays(f, opts.accounts)), "", ...list].join("\n");
+}
 
-  const recheckForm =
-    f.state !== "RESOLVED" && input.recheckIntent != null && findingPath(f.fid) !== null
-      ? `<form method="post" action="/findings/${escHtml(tail)}/recheck" data-recheck-form>` +
-        `<input type="hidden" name="intent" value="${escHtml(input.recheckIntent)}">` +
-        `<button type="submit" class="primary">I fixed this</button></form>`
-      : "";
+/** The one card that says what to do: the fix, the page to do it on, when Warden looks again, and it all as a ticket. */
+function whatToDo(input: FindingPageInput, now: number, opts: RowOptions): string {
+  const f = input.finding;
+  const W = FINDING_DO_WORDS;
+  const day = dayWords(input.board.run.finished, now);
+  if (f.state === "RESOLVED")
+    return section(
+      W.heading,
+      `<p data-recheck-closed>${escHtml(W.closed(day))}</p>${ticketFold(input, opts)}`,
+      "finding-fix",
+    );
 
-  const permalinkRow =
-    `<p class="copyrow"><b>Permalink</b> ` +
-    `<a href="${escHtml(permalink)}" id="finding-permalink" data-finding-permalink>${escHtml(permalink)}</a> ` +
-    `<button type="button" class="secondary" data-copy="finding-permalink" data-copy-from="finding-permalink">Copy link</button></p>`;
+  const next = input.nextScanAt?.trim() || null;
+  const notice =
+    input.recheck === "noted"
+      ? noticeBox({
+          tone: "info",
+          messageHtml: `${escHtml(`${W.noted} ${W.again(next)}`)} <a href="/runs">Open Runs</a>.`,
+          attrs: ' data-recheck-queued="true"',
+        })
+      : input.recheck === "still_open"
+        ? noticeBox({ tone: "warn", messageHtml: escHtml(W.still_open(day)), attrs: ' data-recheck-open="true"' })
+        : "";
 
-  const actionRow =
-    `<div class="button-row" data-finding-actions>` +
-    `<a class="button secondary" href="${escHtml(awsUrl)}" target="_blank" rel="noopener noreferrer" data-aws-console-link>Open in the provider console</a>` +
-    `<button type="button" class="secondary" data-copy="finding-ticket" data-copy-from="finding-ticket">Copy as ticket</button>` +
-    recheckForm +
-    `</div>`;
+  // What this release cannot check, another scan cannot close.
+  const checked = standingOf(f) !== "build" && findingPath(f.fid) !== null;
+  const canCheck = checked && input.role !== "viewer";
+  const page = findingAwsPage(f);
+  const buttons = [
+    page === null ? "" : awsLink(page, { attrs: ' class="button primary" data-aws-console-link' }),
+    canCheck ? `<a class="button" href="/runs?finding=${escHtml(f.fid)}" data-check-now>${escHtml(W.check)}</a>` : "",
+    copyButton("finding-ticket", W.ticket),
+  ].join("");
+  const closes = passThroughOf(f) === undefined ? W.closes : W.alert_closes;
+  const timing = f.state === "UNOBSERVED" ? W.again(next) : W.look(next, canCheck, closes);
+  return section(
+    W.heading,
+    (para(W.fix, findingFix(f, input.back)) + settingRemedy(f, input.assessment) ||
+      `<p class="muted">${escHtml(W.no_fix)}</p>`) +
+      notice +
+      (checked ? `<p class="muted" data-reflection-timing>${escHtml(timing)}</p>` : "") +
+      `<div class="button-row" data-finding-actions>${buttons}</div>` +
+      ticketFold(input, opts),
+    "finding-fix",
+  );
+}
 
-  const ticketFold =
-    `<details class="fold" data-ticket-block><summary>Ticket summary</summary>` +
+const copyButton = (from: string, words: string): string =>
+  `<button type="button" class="secondary" data-copy="${from}" data-copy-from="${from}">${escHtml(words)}</button>`;
+
+function ticketFold(input: FindingPageInput, opts: RowOptions): string {
+  const f = input.finding;
+  const permalink = findingPermalink(f.fid, input.hostname);
+  const ticket = buildFindingTicket(f, { ...opts, permalink, back: input.back });
+  return (
+    `<div class="more"><details class="fold" data-ticket-block><summary>Ticket and link</summary>` +
     `<pre class="prompt" id="finding-ticket" tabindex="0">${escHtml(ticket)}</pre>` +
-    `<p class="copyrow"><button type="button" class="secondary" data-copy="finding-ticket" data-copy-from="finding-ticket">Copy as ticket</button></p>` +
-    `</details>`;
-
-  return {
-    actions: section("Take action", `${statusNotice}${timingLine}${actionRow}${permalinkRow}`, "finding-actions"),
-    ticketFold,
-  };
+    `<p><a href="${escHtml(permalink)}" id="finding-permalink" data-finding-permalink>${escHtml(permalink)}</a></p>` +
+    `<div class="button-row">${copyButton("finding-ticket", FINDING_DO_WORDS.ticket)}${copyButton("finding-permalink", "Copy link")}</div></details></div>`
+  );
 }
 
 // The finding page's two ways to quiet a finding, each a kernel record a keeper signs.
@@ -695,13 +760,15 @@ function exceptionForms(f: BoardFinding, intent: string, foldState: FoldState | 
         .join("")}</select><p class="muted">${escHtml(floored ? W.vuln_cap_exploited : W.vuln_cap(maxOne))}</p>`
     : "";
   const dayCap = floored ? 90 : maxOne;
+  const delay = (kind: "suppress" | "accept_class") =>
+    `<p class="muted" data-effective-delay="${escHtml(kind)}">${escHtml(quietEffectiveTiming(foldState, kind, f.severity, now).sentence)}</p>`;
   const form = (kind: "suppress" | "accept_class", label: string, help: string, max: number) =>
     authorityDraftForm(
       kind,
       `
 <input type="hidden" name="intent" value="${escHtml(intent)}">
 <input type="hidden" name="finding" value="${escHtml(f.fid)}">
-<h3>${escHtml(label)}</h3><p class="muted">${escHtml(help)}</p>${kind === "suppress" ? reasons : ""}
+<h3>${escHtml(label)}</h3><p class="muted">${escHtml(help)}</p>${delay(kind)}${kind === "suppress" ? reasons : ""}
 <label for="${kind}-note">${escHtml(f.rule_id === "V-018" ? W.reader_purpose : W.reason)}</label>
 <input type="text" id="${kind}-note" name="note" maxlength="200" required>
 <label for="${kind}-days">${escHtml(W.days)}</label>
@@ -709,12 +776,10 @@ function exceptionForms(f: BoardFinding, intent: string, foldState: FoldState | 
 <p><button type="submit">${escHtml(W.review)}</button></p>
 `,
     );
-  const delay = (kind: "suppress" | "accept_class") =>
-    `<p class="muted" data-effective-delay="${escHtml(kind)}">${escHtml(quietEffectiveTiming(foldState, kind, f.severity, now).sentence)}</p>`;
   return section(
     W.heading,
-    `<p>${escHtml(W.intro)}</p>${f.rule_id === "V-018" ? '<p><a href="/settings#secret-sync">Check how Warden verifies routine secret sync</a>.</p>' : ""}${delay("suppress")}${form("suppress", W.one, W.one_help(maxOne), dayCap)}${
-      floored ? "" : `${delay("accept_class")}${form("accept_class", W.all, W.all_help(f.rule_id), CLASS_MAX_DAYS)}`
+    `<p>${escHtml(W.intro)}</p>${f.rule_id === "V-018" ? '<p><a href="/settings#secret-sync">Check how Warden verifies routine secret sync</a>.</p>' : ""}${form("suppress", W.one, W.one_help(maxOne), dayCap)}${
+      floored ? "" : form("accept_class", W.all, W.all_help(f.rule_id), CLASS_MAX_DAYS)
     }`,
     "decide",
   );
@@ -724,48 +789,59 @@ export function renderFinding(input: FindingPageInput): { title: string; body: s
   const f = input.finding;
   const path = findingPath(f.fid);
   const evidence = input.evidence ?? projectEvidence(null, { records: [], board: input.finding });
-  const assessment = isBoardNodePortAssessment(f);
-  const verdict = assessment
-    ? '<span class="state">Assessed</span>'
-    : standingOf(f) === "build"
-      ? `${sevTag(f.severity)}<span class="state">${escHtml(BUILD_LIMIT_WORD)}</span>`
-      : `${sevTag(f.severity)}${statePill(f.state)}`;
-  const workflow = findingWorkflowCard(input);
-  const parts = [
-    `<div class="page-title"><h1>${escHtml(f.title)}</h1>${verdict}</div>${basisLine(f)}`,
-    trailBack(input.back, input.now.getTime()),
-    findingLead(f, evidence),
-    guidance(f, input.back, input.assessment),
-    workflow.actions,
-    input.contain ?? "",
-    severityExplanation(f, input.assessment),
-    facts(f, evidence),
-    observed(
-      f,
-      input.evidence ?? {
-        ...evidence,
-        notes: evidence.notes.map(
-          (note) =>
-            takeDisplayReadFailure("state.getFindings", (cause) => readFailures.findingNote(cause, note)) ??
-            readFailures.findingSource("incomplete", note),
-        ),
-      },
+  const now = input.now.getTime();
+  const activity = evidence.facts.find((fact) => fact.field === "native_last_activity")?.value;
+  const opts: RowOptions = {
+    accounts: boardAccounts(input.board).length,
+    now,
+    closed: input.board.run.finished,
+    activity,
+    check: true,
+  };
+  const says = findingSays(f, opts.accounts);
+  const state = stateWords(f, opts);
+  const small = rowFacts(f, opts).map(({ text, mark }) =>
+    text === state
+      ? stateHtml(f.state, text)
+      : mark === undefined
+        ? escHtml(text)
+        : `<span class="${mark}">${escHtml(text)}</span>`,
+  );
+  const brief =
+    input.brief === undefined
+      ? undefined
+      : [
+          sentenceText(says),
+          ...(says.some((part) => typeof part !== "string") ? [FINDING_BRIEF_WORDS.names] : []),
+          "",
+          buildAgentPrompt({ ...input.brief, evidence }),
+        ].join("\n");
+  const record = input.evidence ?? {
+    ...evidence,
+    notes: evidence.notes.map(
+      (note) =>
+        takeDisplayReadFailure("state.getFindings", (cause) => readFailures.findingNote(cause, note)) ??
+        readFailures.findingSource("incomplete", note),
     ),
+  };
+  const parts = [
+    `<div class="page-title"><div><h1>${sentenceHtml(says)}</h1><div class="row-promise">${small.join(" · ")}</div></div></div>`,
+    trailBack(input.back, now),
+    findingLead(f),
+    whatToDo(input, now, opts),
+    input.contain ?? "",
+    observed(f, evidence, severityExplanation(f, input.assessment) + technicalRecord(f, record)),
     input.stray ?? "",
     f.rule_id === "V-019" ? guardDutyDetail(evidence, f.state === "UNOBSERVED" || f.state === "RESOLVED") : "",
     burstWhen(evidence, f.first_seen, input.board.run.run_id),
-    workflow.ticketFold,
-    f.what === undefined && f.why === undefined
-      ? ""
-      : `<details class="fold"><summary>About this finding</summary>${para("What this is.", f.what)}${para("Why it matters.", f.why)}</details>`,
-    agent(input.brief === undefined ? undefined : buildAgentPrompt({ ...input.brief, evidence })),
+    agent(brief),
     history(input.runs),
-    !assessment && input.role !== "viewer" && input.intent !== null && path !== null
+    !isBoardNodePortAssessment(f) && input.role !== "viewer" && input.intent !== null && path !== null
       ? exceptionForms(f, input.intent, input.foldState ?? null, input.now)
       : "",
     input.role !== "viewer" && input.intent !== null && path !== null && input.teach != null && f.state !== "RESOLVED"
       ? teachFormHtml(f.fid, input.teach, input.intent)
       : "",
   ];
-  return { title: f.title, body: parts.filter((p) => p !== "").join("\n") };
+  return { title: sentenceText(says), body: parts.filter((p) => p !== "").join("\n") };
 }

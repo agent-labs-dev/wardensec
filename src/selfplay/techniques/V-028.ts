@@ -35,7 +35,7 @@ export const technique: Technique = {
         e.idc_permission_sets.push(set("0001", "Admin", "PT1H", [ADMIN]));
         e.idc_assignments.push(assignment("0001", ACCOUNT, "USER", "aaaaaaaa-1111-4222-8333-444444444444"));
       },
-      expect: [{ rule: "V-028", title: "Administrator access is assigned to an individual user" }],
+      expect: [{ rule: "V-028", title: "Administrator access is assigned to an individual user", min: "high" }],
     },
     {
       id: "V-028.admin-in-management-account",
@@ -46,7 +46,13 @@ export const technique: Technique = {
         e.idc_permission_sets.push(set("0002", "Admin", "PT1H", [ADMIN]));
         e.idc_assignments.push(assignment("0002", ACCOUNT, "GROUP", "bbbbbbbb-1111-4222-8333-444444444444"));
       },
-      expect: [{ rule: "V-028", title: "Administrator access is assigned in the Identity Center management account" }],
+      expect: [
+        {
+          rule: "V-028",
+          title: "Administrator access is assigned in the Identity Center management account",
+          min: "high",
+        },
+      ],
     },
     {
       id: "V-028.twelve-hour-admin-session",
@@ -65,7 +71,13 @@ export const technique: Technique = {
         );
         e.idc_assignments.push(assignment("0003", OTHER_ACCOUNT, "GROUP", "cccccccc-1111-4222-8333-444444444444"));
       },
-      expect: [{ rule: "V-028", title: "Administrator permission set keeps sessions open for more than eight hours" }],
+      expect: [
+        {
+          rule: "V-028",
+          title: "Administrator permission set keeps sessions open for more than eight hours",
+          min: "medium",
+        },
+      ],
     },
   ],
 };

@@ -133,7 +133,7 @@ describe("every carried field is effective at position 0", () => {
     expect(run(plain.L).alarms.find((a) => a.code === "AUTHORITY_GENESIS")?.carried).toEqual([]);
   });
 
-  it("lets the invited co-founder join without the 72-hour one-to-two lock", () => {
+  it("lets the invited co-founder join without the one-to-two lock", () => {
     const { L, a, g } = founded((L) => everything(L));
     const b = newKey(K2);
     const acc = L.enrolling("keeper.accept", K2, Ledger.ref(g), [b]);

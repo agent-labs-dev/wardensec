@@ -8,7 +8,7 @@ import { type DeploymentIntent, deploymentIntentSha256 } from "../install/deploy
 import { readMemberState } from "../install/member-deployment-state.js";
 import { canonicalJson } from "../release/canon.js";
 import { matchesMemberOperation, memberOperationSettled } from "./member.js";
-import { readStartingState } from "./starting-state.js";
+import { readStartingState, type StartingState, startingStateSha256 } from "./starting-state.js";
 
 export type DeploymentOutcome = "applied" | "already-current" | "pending" | "rolled-back" | "failed" | "not-applied";
 
@@ -197,6 +197,21 @@ export function outcomeBytes(
   );
 }
 
+/**
+ * CloudFormation compared the signed template and values with this stack and would change nothing. The stack then holds
+ * the signed release, or, for a release that changes only words or resources that are off here, it keeps the earlier
+ * template and must still hold the signed starting state.
+ */
+export const unchangedAsSigned = (
+  held: StartingState,
+  intent: DeploymentIntent,
+  templateSha256: string,
+  releaseDeployment: boolean,
+): boolean =>
+  held.stack_id !== null &&
+  ((held.template_sha256 === templateSha256 && canonicalJson(held.parameters) === canonicalJson(intent.parameters)) ||
+    (releaseDeployment && startingStateSha256(held) === intent.before_sha256));
+
 export async function readOutcome(
   cfn: CloudFormationClient,
   approval: string,
@@ -232,9 +247,11 @@ export async function readOutcome(
   if (!resource.startsWith(prefix)) return "pending";
   if (token === null) {
     const live = await readStartingState(cfn, intent, intent.install_id, true);
+    // CloudFormation had nothing to change: the stack holds the signed values, or still its signed starting state.
     return live?.stack_id === resource &&
       live.template_sha256 === template &&
-      canonicalJson(live.parameters) === canonicalJson(intent.parameters)
+      (canonicalJson(live.parameters) === canonicalJson(intent.parameters) ||
+        startingStateSha256(live) === intent.before_sha256)
       ? "already-current"
       : "pending";
   }

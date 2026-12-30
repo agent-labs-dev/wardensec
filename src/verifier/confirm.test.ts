@@ -192,7 +192,7 @@ describe("the CONFIRM mail (6.2 item 3)", () => {
     const sent: { subject: string; message: string }[] = [];
     const topic = { publish: async (subject: string, message: string) => void sent.push({ subject, message }) };
     const out = await sendConfirm(
-      { key: testKey(), topic, console_origin: "https://wd.example.test" },
+      { key: testKey(), topic },
       {
         body_c14n: canon(ACT),
         signers: [{ keeper: "k_01HZY3M5Q8RKT2V9W4X6Y7Z0AB", key_class: "synced" }],
@@ -219,7 +219,7 @@ describe("the CONFIRM mail (6.2 item 3)", () => {
       publish: () => Promise.reject(new Error("throttled")),
     };
     const out = await sendConfirm(
-      { key: testKey(), topic, console_origin: "https://wd.example.test" },
+      { key: testKey(), topic },
       { body_c14n: canon(ACT), signers: [], valid_until: formatUtcSeconds(NOT_AFTER), signed_ms: LM, sent_ms: LM },
     );
     expect(out.outcome).toBe("send_failed");
@@ -229,7 +229,7 @@ describe("the CONFIRM mail (6.2 item 3)", () => {
     const sent: string[] = [];
     const ok = { publish: async (_s: string, m: string) => void sent.push(m) };
     const out2 = await sendConfirm(
-      { key: failingKey, topic: ok, console_origin: "https://wd.example.test" },
+      { key: failingKey, topic: ok },
       { body_c14n: canon(ACT), signers: [], valid_until: formatUtcSeconds(NOT_AFTER), signed_ms: LM, sent_ms: LM },
     );
     expect(out2.outcome).toBe("send_failed");

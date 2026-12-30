@@ -15,6 +15,9 @@ import { ownerCommitment, ownerFingerprint, setupCommitment } from "../authority
 import { valueSha256 } from "../authority/kernel/policykeys.js";
 import { recordKey } from "../authority/kernel/record.js";
 import { recoveryCommitment } from "../authority/kernel/regenesis.js";
+import type { Json } from "../authority/kernel/strictjson.js";
+import { ownTrust, trustHashes } from "../authority/kernel/trust.js";
+import { NO_RUN_FACTS } from "../authority/run-facts.js";
 import type { HubSession } from "../aws/identity.js";
 import { AwsError, type HttpRequest, type Transport, TransportError } from "../awslite/http.js";
 import { s3Client } from "../awslite/s3.js";
@@ -48,6 +51,7 @@ import {
   configFromEnvironment,
   createNotary,
   handler,
+  MAX_AHEAD_MS,
   NOTARY_FUNCTION,
   NOTARY_NAMESPACE,
   NOTARY_REFUSED,
@@ -77,7 +81,16 @@ const person = (keeper: string) => ({ keeper_id: keeper, email_hmac: "b".repeat(
 // `install` runs the notary as the hub stack configures it: the install id in WARDEN_INSTALL_ID and in the bucket name.
 // `o.empty` leaves the bucket empty (the genesis built, not stored); `o.iam` reads the hub role's tags in place of the
 // one that answers this ledger's commitment.
-function setup(install?: string, o: { empty?: boolean; iam?: Parameters<typeof awsStore>[1]; extraKeys?: Key[] } = {}) {
+// `o.after` runs once a request has been answered, so a test can make one take time.
+function setup(
+  install?: string,
+  o: {
+    empty?: boolean;
+    iam?: Parameters<typeof awsStore>[1];
+    extraKeys?: Key[];
+    after?: (req: HttpRequest, clock: Clock) => void;
+  } = {},
+) {
   const L = install === undefined ? new Ledger() : new Ledger(ACCOUNT, install);
   const a = newKey(K1);
   const genesis = L.genesis([a, ...(o.extraKeys ?? [])]);
@@ -90,7 +103,11 @@ function setup(install?: string, o: { empty?: boolean; iam?: Parameters<typeof a
     clock.t = v.lm;
     bucket.put(v.key, Buffer.from(v.bytes as Uint8Array).toString("utf8"));
   }
-  const transport: Transport = (req: HttpRequest) => bucket.transport(req);
+  const transport: Transport = async (req: HttpRequest) => {
+    const res = await bucket.transport(req);
+    o.after?.(req, clock);
+    return res;
+  };
   const opts = { region: "eu-west-1", credentials: () => CREDS, transport, now: () => new Date(clock.t) };
   const s3 = s3Client(opts);
   const iam = o.iam ?? {
@@ -269,7 +286,8 @@ it("keeps the existing operations and capped run facts identical with publicatio
       };
       const store = awsStore(s3, iam, cfg, logs);
       const snapshot = await store.read();
-      expect(snapshot.evidence_gaps).toEqual([{ kind: "run history", key: "logs" }]);
+      expect(snapshot.evidence_gaps).toBeUndefined();
+      expect(snapshot.run_facts).toEqual(NO_RUN_FACTS);
       expect(pages).toBe(4);
       const deps = { ...fixture.ports, config: cfg, now: () => at, store };
       const read = createNotary(deps, spec.alias);
@@ -297,7 +315,9 @@ function checkLines(out: { lines: string[]; metrics: string[] }) {
     expect(["authority.record.landed", "authority.record.refused"]).toContain(rec.msg);
     expect(rec.component).toBe("notary");
     const fields = Object.keys(rec).filter((k) => !["level", "time", "service", "component", "msg"].includes(k));
-    for (const f of fields) expect(["seq", "kind", "class", "reason", "cause", "reads"], line).toContain(f);
+    for (const f of fields)
+      expect(["seq", "kind", "class", "run_facts", "reason", "cause", "reads"], line).toContain(f);
+    if ("run_facts" in rec) expect([rec.msg, rec.run_facts]).toEqual(["authority.record.landed", "unread"]);
     if (rec.msg === "authority.record.refused") expect(NOTARY_REFUSALS).toContain(rec.reason);
     // The refusal's detail: the fold's closed cause, and each failed read by name with its AWS error code.
     if ("cause" in rec) expect([...FOLD_DEGRADED_CAUSES, null]).toContain(rec.cause);
@@ -819,7 +839,7 @@ describe("the notary's clone-evidence persistence", () => {
     const first = await f.submit(f.invite());
     expect(first).toMatchObject({ status: 200, outcome: "landed", seq: 1 });
     // Now submit a cloned assertion signed by f.a with counter = 3 (< 5).
-    f.L.wait(2 * MIN);
+    f.L.wait(10 * MIN);
     const cloned = f.invite({ counter: 3, refused: true });
     const putsBefore = f.puts().length;
     const res = await f.submit(cloned);
@@ -856,5 +876,215 @@ describe("the notary's clone-evidence persistence", () => {
     );
     const landed = await f.submit(honest);
     expect(landed).toMatchObject({ status: 200, outcome: "landed", seq: 3 });
+  });
+
+  // The counter's mark is when a record landed, and a record may be dated up to five minutes before that. Inside that
+  // window a lower counter can be an honest signature handed in out of order, so it is refused and never written.
+  it("refuses a lower counter inside the skew window without writing it, so an honest key is never marked cloned", async () => {
+    const f = setup();
+    f.a.counter = 5;
+    await expect(f.submit(f.invite())).resolves.toMatchObject({ outcome: "landed", seq: 1 });
+    const puts = f.puts().length;
+    f.L.wait(2 * MIN);
+    const res = await f.submit(f.invite({ counter: 3, refused: true }));
+    expect(res).toMatchObject({ status: 422, outcome: "refused", reason: "key_cloned" });
+    expect(f.puts()).toHaveLength(puts);
+    const folded = await readAndFold(f.ports);
+    if ("unread" in folded) throw new Error("unread");
+    expect(folded.state.roster.keepers[0]?.credentials[0]?.state).toBe("live");
+    expect(folded.state.alarms.map((x) => x.code)).not.toContain("KEEPER_KEY_CLONED");
+    // The same key goes on signing.
+    f.a.counter = 6;
+    f.L.wait(2 * MIN);
+    await expect(f.submit(f.invite())).resolves.toMatchObject({ outcome: "landed", seq: 2 });
+  });
+
+  it("refuses a record dated ahead of its clock before reading or writing anything", async () => {
+    const f = setup();
+    const p = f.invite({ refused: true });
+    const created = Date.parse(p.body.created as string);
+    for (const [ahead, refused] of [
+      [4 * MIN, true],
+      [MAX_AHEAD_MS + 1, true],
+      [MAX_AHEAD_MS, false],
+    ] as const) {
+      f.clock.t = created - ahead;
+      const before = f.bucket.requests.length;
+      const res = await f.notary({ op: "submit", record: envelopeOf(p) });
+      const early = res.outcome === "refused" && res.reason === "outside_window";
+      if (refused) {
+        expect(early, String(ahead)).toBe(true);
+        expect(f.bucket.requests).toHaveLength(before);
+      } else expect(f.bucket.requests.length).toBeGreaterThan(before);
+    }
+  });
+
+  // S3 dates the object when the write lands. A record answered "landed" must still be inside its signing window then.
+  it("refuses a record too close to its sign-by time before reading or writing anything", async () => {
+    const f = setup();
+    const p = f.invite({ refused: true });
+    const signBy = Date.parse(p.body.sign_by as string);
+    for (const left of [14_999, 0, -1]) {
+      f.clock.t = signBy - left;
+      const before = f.bucket.requests.length;
+      expect(await f.notary({ op: "submit", record: envelopeOf(p) }), String(left)).toEqual({
+        status: 422,
+        outcome: "refused",
+        reason: "outside_window",
+      });
+      expect(f.bucket.requests).toHaveLength(before);
+    }
+    f.clock.t = signBy - 15_000;
+    expect(await f.notary({ op: "submit", record: envelopeOf(p) })).toMatchObject({ outcome: "landed", seq: 1 });
+  });
+});
+
+// The notary checks the time left again before each write: a slow read, or a slow claim, uses it up after the first
+// check has passed. Every submission here arrives with 20 seconds left and may be written with 15.
+describe("the time left when the write begins", () => {
+  const LATE = { status: 422, outcome: "refused", reason: "outside_window" };
+  const isList = (req: HttpRequest) => req.method === "GET" && req.path === "/";
+  const isClaim = (req: HttpRequest) => req.method === "PUT" && req.path === `/${GENESIS_CLAIM_KEY}`;
+  // Each delay is spent once, on the first request of its kind.
+  const slow = (o: { read?: number; claim?: number }) => {
+    const left = { read: o.read ?? 0, claim: o.claim ?? 0 };
+    return (req: HttpRequest, clock: Clock) => {
+      const kind = isClaim(req) ? "claim" : isList(req) ? "read" : null;
+      if (kind === null) return;
+      clock.t += left[kind];
+      left[kind] = 0;
+    };
+  };
+  const arrive = (f: ReturnType<typeof setup>, p: Placed) => {
+    f.clock.t = Date.parse(p.body.sign_by as string) - 20_000;
+    return f.notary({ op: "submit", record: envelopeOf(p) });
+  };
+
+  it("refuses a record whose ledger read used the time up, and writes nothing", async () => {
+    const f = setup(undefined, { after: slow({ read: 5_001 }) });
+    expect(await arrive(f, f.invite({ refused: true }))).toEqual(LATE);
+    expect(f.puts()).toHaveLength(0);
+    checkLines(f.out);
+    expect(counted(f.out.metrics, NOTARY_REFUSED)).toBe(1);
+    const exact = setup(undefined, { after: slow({ read: 5_000 }) });
+    expect(await arrive(exact, exact.invite())).toMatchObject({ outcome: "landed", seq: 1 });
+  });
+
+  it("writes no clone evidence once the time is used up: no reader would count it", async () => {
+    const delay = { read: 0 };
+    const f = setup(undefined, {
+      after: (req, clock) => {
+        if (isList(req)) clock.t += delay.read;
+      },
+    });
+    f.a.counter = 5;
+    await expect(f.submit(f.invite())).resolves.toMatchObject({ outcome: "landed", seq: 1 });
+    f.L.wait(10 * MIN);
+    const cloned = f.invite({ counter: 3, refused: true });
+    const before = f.puts().length;
+    delay.read = 5_001;
+    expect(await arrive(f, cloned)).toEqual(LATE);
+    expect(f.puts()).toHaveLength(before);
+    delay.read = 0;
+    expect(await arrive(f, cloned)).toMatchObject({ outcome: "refused", reason: "key_cloned" });
+    expect(f.puts()).toHaveLength(before + 1);
+  });
+
+  it("refuses a first signature whose ledger read used the time up, before taking the claim", async () => {
+    const f = setup(undefined, { empty: true, after: slow({ read: 5_001 }) });
+    expect(await arrive(f, f.genesis)).toEqual(LATE);
+    expect(f.puts()).toHaveLength(0);
+  });
+
+  it.each([
+    ["the claim alone", { claim: 5_001 }],
+    ["the read and the claim together", { read: 2_501, claim: 2_500 }],
+  ])("refuses a first signature when %s used the time up, and a fresh one still lands", async (_what, delays) => {
+    const f = setup(undefined, { empty: true, after: slow(delays) });
+    expect(await arrive(f, f.genesis)).toEqual(LATE);
+    expect(f.bucket.latest(recordKey(0))).toBeUndefined();
+    expect(f.puts().map((q) => q.path)).toEqual([`/${GENESIS_CLAIM_KEY}`]);
+    // The claim names the choice, not the record, so signing again finishes the install.
+    f.L.t = f.clock.t + MIN;
+    const again = f.L.genesis([f.a]);
+    f.L.hub.length = 0;
+    expect(await f.submit(again)).toMatchObject({ outcome: "landed", seq: 0 });
+    const folded = await readAndFold(f.ports);
+    if ("unread" in folded) throw new Error("unread");
+    expect(folded.state.status).toBe("folded");
+  });
+
+  it("lands a first signature that still has exactly the least time after its claim", async () => {
+    const f = setup(undefined, { empty: true, after: slow({ read: 2_500, claim: 2_500 }) });
+    expect(await arrive(f, f.genesis)).toMatchObject({ outcome: "landed", seq: 0 });
+  });
+});
+
+describe("what the notary refuses at the door though a fold would take it", () => {
+  const letIn = (L: Ledger, a: Key, b: Key): void => {
+    const inv = L.put("keeper.invite", K1, { person: person(keeperId(2)), expires: iso(L.t + 6 * DAY) }, { key: a });
+    L.wait(DAY + 10 * MIN);
+    const acc = L.enrolling("keeper.accept", keeperId(2), Ledger.ref(inv), [b]);
+    const spki = createHash("sha256").update(Buffer.from(b.spki, "base64url")).digest("hex");
+    L.put("keeper.confirm", K1, { ...Ledger.ref(acc), spki_sha256: [spki] }, { key: a });
+    L.wait(3 * DAY + 10 * MIN);
+  };
+
+  it.each([
+    ["the approver being removed", "keeper.remove", false],
+    ["any approver, of another change", "keeper.invite", true],
+  ] as const)("a cancel by %s", async (_name, kind, lands) => {
+    const L = new Ledger();
+    const [a, b] = [newKey(K1), newKey(keeperId(2))];
+    L.genesis([a]);
+    letIn(L, a, b);
+    const target = L.put(
+      kind,
+      K1,
+      kind === "keeper.remove"
+        ? { keeper_id: keeperId(2), reason: "compromised" }
+        : { person: person(keeperId(3)), expires: iso(L.t + 6 * DAY) },
+      { key: a },
+    );
+    const veto = L.put("veto", keeperId(2), { ...Ledger.ref(target), reason: "No." }, { key: b, link: "anchor" });
+    const clock = new Clock(L.t);
+    const { deps, store } = notaryDeps(L, clock);
+    const res = await createNotary(deps)({ op: "submit", record: stage(L, veto, clock) });
+    if (lands) expect(res).toMatchObject({ outcome: "landed" });
+    else expect(res).toMatchObject({ status: 422, outcome: "refused", reason: "not_vetoable" });
+    expect(store.writes).toHaveLength(lands ? 1 : 0);
+  });
+
+  it("an adoption whose version is not the one its release.txt names", async () => {
+    const submit = async (version: string, sha?: string) => {
+      const { L, key } = fixtureLedger();
+      const { store: objects, release, running } = fixtureObjects();
+      const adopt = L.put(
+        "release.adopt",
+        K1,
+        {
+          version,
+          release_sha256: sha ?? release.release_sha256,
+          kernel_sha256: running.kernel_sha256,
+          trust: trustHashes(ownTrust([])) as Record<string, Json>,
+        },
+        { key },
+      );
+      const clock = new Clock(L.t);
+      const { deps, store } = notaryDeps(L, clock, { trust: { models: [], release: running } });
+      const record = stage(L, adopt, clock);
+      const res = await createNotary({ ...deps, releaseObjects: objects, releaseCache: new Map() })({
+        op: "submit",
+        record,
+      });
+      return { res, writes: store.writes.length };
+    };
+    const named = await submit("99.0.0");
+    expect(named.res).toMatchObject({ outcome: "refused", reason: "bad_body" });
+    expect(named.writes).toBe(0);
+    const own = fixtureObjects().release.manifest.release;
+    expect((await submit(own.replace(/^v/, ""))).res).toMatchObject({ outcome: "landed" });
+    // A release this bucket does not hold is the fold's to judge.
+    expect((await submit("99.0.0", "e".repeat(64))).res).toMatchObject({ outcome: "landed" });
   });
 });

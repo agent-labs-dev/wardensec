@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { PRICES } from "../footprint/list-prices.js";
 import { isConsoleIngressCidrs, isSignerIngressCidrs } from "../install/cidr-patterns.js";
-import { CONSOLE_CERTIFICATE_LIMIT, CONSOLE_HOSTNAME_MAX_CHARS, consoleHostnameFor } from "../model/hostnames.js";
+import { normaliseName } from "../launch/dns.js";
 import { ClusterName, Region } from "../model/primitives.js";
 import {
   ANSWER_KEYS,
@@ -19,6 +19,9 @@ import { quoteCommandArgument, releaseCommand, shortCommand } from "../release/c
 import { type BaseDnsBinding, changedDnsAnswerKeys, formatDnsAnswersLocked } from "./dns-handoff.js";
 import type { EcsAnswers } from "./hosting.js";
 import type { JournalIo } from "./journal.js";
+import { laterAnswer, ZoneName, zoneIssue, zoneLengthIssue } from "./zone-answer.js";
+
+export { zoneIssue, zoneLengthIssue };
 
 // The questions an act needs answered (A02). Facts a template cannot derive and an estate does not hold: which cluster,
 // which region, the DNS name Warden gets, and the rest below. Never a stack parameter that echoes back, never a
@@ -31,22 +34,8 @@ export const ANSWERS_VERSION = 2;
 // ECS answers carry the hosting field in v3.
 export const HOSTING_ANSWERS_VERSION = 3;
 
-// A zone name and the rest, each held to the shape the templates and AWS's own limits already require, so a wrong
-// answer is refused where it is typed rather than 20 minutes into a stack that cannot roll back.
-const ZONE_MAX_CHARS = CONSOLE_HOSTNAME_MAX_CHARS - consoleHostnameFor("").length;
-const ZONE_LENGTH_MESSAGE = `Use at most ${ZONE_MAX_CHARS} characters for the zone. ${CONSOLE_CERTIFICATE_LIMIT}`;
-const ZoneName = z
-  .string()
-  .regex(
-    /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$/,
-    "expected a DNS name like wardensec.example.com",
-  )
-  .max(ZONE_MAX_CHARS, ZONE_LENGTH_MESSAGE);
-
-export function zoneLengthIssue(zone: unknown): string | undefined {
-  return typeof zone === "string" && zone.length > ZONE_MAX_CHARS ? ZONE_LENGTH_MESSAGE : undefined;
-}
-
+// Each answer is held to the shape the templates and AWS's own limits already require, so a wrong answer is refused
+// where it is typed rather than 20 minutes into a stack that cannot roll back.
 const Email = z.string().max(254).email();
 
 // Where the parent domain's DNS is served, which decides whether the address stack creates a hosted zone at all.
@@ -264,7 +253,7 @@ export function alertEmailOf(answers: Pick<Answers, "alertEmail" | "firstOperato
 /**
  * The notice address: its own expert choice, or empty. It is never the owner address: the owner subscription already
  * receives every notice, and a second subscription of the same address on the notice topic would be the same SNS
- * subscription carrying the notice filter, which drops the owner-only readback.
+ * subscription, held by two resources.
  */
 export function noticeEmailOf(answers: Pick<Answers, "noticeEmail" | "firstOperatorEmail">): string {
   const chosen = answers.noticeEmail ?? "";
@@ -457,8 +446,10 @@ export function setConflict(
   return null;
 }
 
+/** A typed answer as it is saved. A zone loses one trailing dot too: Route 53 displays every name with it. */
 export function normalizeAnswer(key: string, value: string): string {
-  return key === "zone" || key === "firstOperatorEmail" ? value.trim().toLowerCase() : value;
+  if (key === "zone") return normaliseName(value);
+  return key === "firstOperatorEmail" ? value.trim().toLowerCase() : value;
 }
 
 export function joinSetAnswers(
@@ -477,12 +468,34 @@ export function joinSetAnswers(
       };
     const conflict = setConflict(given, [{ key, value }]);
     if (conflict !== null) return { ok: false, usage: true, message: conflict };
-    joined.set(key, value);
+    joined.set(key, laterAnswer(key, joined.get(key), value));
   }
   return {
     ok: true,
     given: [...joined].map(([key, value]) => [key, value === undefined ? value : normalizeAnswer(key, value)]),
   };
+}
+
+/**
+ * Whether `setup answers` refuses what was typed on EKS, whatever is saved: an answer only ECS takes, a value its
+ * question does not take, an unknown or expert key, or one key given two values. A missing answer is not a refusal here.
+ */
+export function eksTypedAnswersRefused(
+  answers: Readonly<Record<string, string | undefined>>,
+  sets: readonly { readonly key: string; readonly value: string }[],
+  expert: boolean,
+): boolean {
+  const given = Object.entries(answers).filter(([, value]) => value !== undefined);
+  if (eksOnlyRefusal([...given.map(([key]) => key), ...sets.map(({ key }) => key)]) !== null) return true;
+  if (!expert && given.some(([key]) => needsExpert(key))) return true;
+  const joined = joinSetAnswers(given, sets, expert);
+  if (!joined.ok) return true;
+  const shape: Readonly<Record<string, z.ZodType | undefined>> = AnswersV2.shape;
+  // With no answer flag, each --set edits the saved answers in turn, so the first malformed one is refused even when a
+  // later one is not. Beside an answer flag only the value kept is read.
+  const typed =
+    given.length > 0 ? joined.given : sets.map(({ key, value }) => [key, normalizeAnswer(key, value)] as const);
+  return typed.some(([key, value]) => shape[key]?.safeParse(value).success === false);
 }
 
 export function setAnswer(

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { stateKeys } from "../model/manifest.js";
 import type { PlatformRaw } from "./inventory.js";
 import type { VulnMatch } from "./match/index.js";
 import { advanceOpen, type OpenState } from "./open.js";
-import { readFeedState, readOpenMatches, readVulnView } from "./read.js";
+import { readFeedState, readFirstMatch, readOpenMatches, readVulnView } from "./read.js";
 
 // a missing object is not read, never an empty view; a prior open match closes on positive evidence alone.
 
@@ -14,6 +15,65 @@ describe("the readers", () => {
     expect(await readFeedState(missing, "x" as never)).toEqual({ read: false, reason: "missing" });
     const broken = { getJson: () => Promise.reject(new Error("bad")) } as never;
     expect(await readOpenMatches(broken, "x" as never)).toEqual({ read: false, reason: "unreadable" });
+  });
+});
+
+describe("a run's first match", () => {
+  const RUN = "01JB0000000000000000000000" as never;
+  const [OLD, NEW] = ["a".repeat(64), "b".repeat(64)] as [never, never];
+  const knowledge = (sha256: string, seq: number, o: object = {}) => ({
+    v: 1,
+    first_run_at: "2026-10-01T00:00:00.000Z",
+    chain: {
+      last: { seq, sha256, at: 1, signers: [], from: "head" },
+      snapshotSerial: 1,
+      resetSerial: 0,
+      lastIssued: null,
+    },
+    held: { delegation: null, snapshotSerial: 1, feedSeq: seq },
+    guard: [],
+    ...o,
+  });
+  const view = (matches: string, run_id: string = RUN) => ({
+    v: 1,
+    run_id,
+    at: "2026-10-01T00:00:00.000Z",
+    matches_sha256: matches.repeat(64),
+    view: { items: [], code: [], cells: [] },
+  });
+  const read = (objects: Record<string, unknown>) =>
+    readFirstMatch(
+      {
+        getJson: (schema: { parse: (v: unknown) => unknown }, key: string) =>
+          Promise.resolve().then(() => (key in objects ? schema.parse(objects[key]) : null)),
+      } as never,
+      "x" as never,
+      RUN,
+    );
+  const K = stateKeys.firstMatchKnowledge("x" as never, RUN);
+  const V = (list: never) => stateKeys.firstMatchView("x" as never, RUN, list);
+
+  it("is the view of the list its knowledge names, and no other", async () => {
+    expect(await read({ [V(OLD)]: view("c") })).toEqual({ read: false, reason: "missing" });
+    const both = await read({ [K]: knowledge(OLD, 90), [V(OLD)]: view("c"), [V(NEW)]: view("d") });
+    expect(both).toMatchObject({ read: true, value: { view: { matches_sha256: "c".repeat(64) } } });
+  });
+
+  it("does not read as a mismatched pair", async () => {
+    const unreadable = { read: false, reason: "unreadable" };
+    expect(await read({ [K]: knowledge(NEW, 92), [V(OLD)]: view("c") })).toEqual(unreadable);
+    const other = view("c", "01JB0000000000000000000001");
+    expect(await read({ [K]: knowledge(OLD, 90), [V(OLD)]: other })).toEqual(unreadable);
+    for (const o of [{ chain: null }, { held: null }, { held: { delegation: null, snapshotSerial: 1, feedSeq: 92 } }])
+      expect(await read({ [K]: knowledge(OLD, 90, o), [V(OLD)]: view("c") }), JSON.stringify(o)).toEqual(unreadable);
+  });
+
+  it("does not read when its list's issue time is left out or is no time", async () => {
+    const { chain } = knowledge(OLD, 90);
+    for (const lastIssued of [undefined, "", "yesterday", 1]) {
+      const objects = { [K]: knowledge(OLD, 90, { chain: { ...chain, lastIssued } }), [V(OLD)]: view("c") };
+      expect(await read(objects), String(lastIssued)).toEqual({ read: false, reason: "unreadable" });
+    }
   });
 });
 

@@ -20,14 +20,15 @@ export const DOOR_KINDS: readonly string[] = Object.freeze(["keeper.invite", "pe
 
 export const DOOR_PREFIX = "door/";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const MAX_ADDRESS = 254;
+/** The longest address Cognito is handed (src/awslite/svc/cognito.ts). */
+export const DOOR_ADDRESS_MAX_CHARS = 254;
 // The same shape src/awslite/svc/cognito.ts hands to Cognito: lower-case, no space, no control character.
 const ADDRESS =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 /** The address as the notary stores it, or null when it is not one. The caller lower-cases and trims; nothing here does. */
 export function doorAddress(v: unknown): string | null {
-  return typeof v === "string" && v.length <= MAX_ADDRESS && ADDRESS.test(v) ? v : null;
+  return typeof v === "string" && v.length <= DOOR_ADDRESS_MAX_CHARS && ADDRESS.test(v) ? v : null;
 }
 
 /** `door/<record_sha256>.json`. Throws on anything but a sha256. */

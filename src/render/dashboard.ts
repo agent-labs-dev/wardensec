@@ -597,11 +597,13 @@ function sweepOptions(input: DashboardInput): SweepOptions {
 
 const WORLD_RANGE = /(?<![\w.:])(?:0\.0\.0\.0|::)\/0(?![\w/])/g;
 const REDACTED = /\[REDACTED:([a-z0-9_]+)\]/g;
+// Every account id is a whole run of twelve digits, so one pass finds them all, however many accounts the board holds.
+const ACCOUNT_RUN = /(?<![0-9])[0-9]{12}(?![0-9])/g;
 
 // One estate string, swept on its own with the page's account ids held out: a hit is bounded by the field it sits in.
 function sweepString(
   s: string,
-  ids: readonly string[],
+  ids: ReadonlyMap<string, number>,
   options: SweepOptions,
   elided: Record<string, number>,
   kind?: string,
@@ -609,16 +611,19 @@ function sweepString(
   // Control characters go first (the escape drops them anyway), so no estate string can carry the mark below
   // and be read back as an account id.
   let text = s.replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "");
-  const marks: string[] = [];
-  for (const id of ids) {
-    const mark = `\u0000${marks.length}\u0000`;
-    text = text.replace(new RegExp(`(?<![0-9])${id}(?![0-9])`, "g"), mark);
-    marks.push(id);
-  }
-  text = text.replace(WORLD_RANGE, (cidr) => {
-    const index = marks.push(cidr) - 1;
-    return `\u0000${index}\u0000`;
+  // A mark's number is the id's place in the page's sorted ids; the ranges below are numbered after them. Only the marks
+  // this string uses are kept, so a string costs the same on a board of one account or fifty.
+  const marks = new Map<number, string>();
+  const hold = (index: number, held: string): string => {
+    marks.set(index, held);
+    return `${NUL}${index}${NUL}`;
+  };
+  text = text.replace(ACCOUNT_RUN, (run) => {
+    const index = ids.get(run);
+    return index === undefined ? run : hold(index, run);
   });
+  let next = ids.size;
+  text = text.replace(WORLD_RANGE, (cidr) => hold(next++, cidr));
   // An AWS identifier (rules/identifier-shapes.ts) is swept by every shaped detector, the access-key one included,
   // and its components by the entropy detector one at a time; a hit withholds the whole name. Every other string is
   // swept by every detector.
@@ -629,17 +634,14 @@ function sweepString(
     elided.high_entropy = (elided.high_entropy ?? 0) + 1;
     return "[redacted high_entropy]";
   }
-  let out = swept.text.replace(REDACTED, "[redacted $1]");
-  marks.forEach((id, i) => {
-    out = out.split(`\u0000${i}\u0000`).join(id);
-  });
-  return out;
+  const out = swept.text.replace(REDACTED, "[redacted $1]");
+  return marks.size === 0 ? out : out.replace(SENTINEL, (_, n: string) => marks.get(Number(n)) ?? "");
 }
 
 // The input with every estate-bearing string swept on its own; the config links are not the estate's and are left alone
 // (their account digits are the switch-role page's, not a number to hide).
 function sweepInput(input: DashboardInput, elided: Record<string, number>): DashboardInput {
-  const ids = accountIds(input);
+  const ids = new Map(accountIds(input).map((id, i) => [id, i]));
   const options = sweepOptions(input);
   const walk = (v: unknown, kind?: string): unknown => {
     if (typeof v === "string") return sweepString(v, ids, options, elided, kind);
@@ -679,12 +681,70 @@ function shownIdentifiers(input: DashboardInput): string[] {
   return [...new Set(names)].sort((a, b) => b.length - a.length);
 }
 
-function finish(p: Page, html: string, elided: Record<string, number>): string {
-  let text = html;
-  for (const name of shownIdentifiers(p.input)) text = text.split(name).join(p.vault.keep(name));
-  for (const id of accountIds(p.input)) {
-    text = text.replace(new RegExp(`(?<![0-9])${id}(?![0-9])`, "g"), p.vault.keep(id));
+/**
+ * The page with each of `names` (longest first) swapped for its mark: the text a split and join for one name after the
+ * other gives, from one walk over the page. A pass for each name copies megabytes of page a thousand times over.
+ */
+export function holdNames(html: string, names: readonly string[], keep: (name: string) => string): string {
+  // The names as one tree of characters, node 0 its root: an edge's key is its node and its character code.
+  const edges = new Map<number, number>();
+  const edge = (node: number, code: number) => node * 0x10000 + code;
+  let nodes = 1;
+  const placesAt = new Map<number, number[]>();
+  const found = names.map((name) => {
+    let node = 0;
+    for (let i = 0; i < name.length; i += 1) {
+      const key = edge(node, name.charCodeAt(i));
+      let next = edges.get(key);
+      if (next === undefined) {
+        next = nodes;
+        nodes += 1;
+        edges.set(key, next);
+      }
+      node = next;
+    }
+    const places: number[] = [];
+    placesAt.set(node, places);
+    return { name, places };
+  });
+  let inMark = false;
+  for (let at = 0; at < html.length; at += 1) {
+    // The number inside a mark the page already holds (a link) is no name, even when a resource is named by a number.
+    if (html.charCodeAt(at) === 0) inMark = !inMark;
+    if (inMark) continue;
+    let node = edges.get(html.charCodeAt(at));
+    for (let end = at + 1; node !== undefined; end += 1) {
+      placesAt.get(node)?.push(at);
+      node = end < html.length ? edges.get(edge(node, html.charCodeAt(end))) : undefined;
+    }
   }
+  const taken = new Uint8Array(html.length);
+  const held: { at: number; end: number; mark: string }[] = [];
+  for (const { name, places } of found) {
+    const mark = keep(name);
+    for (const at of places) {
+      const end = at + name.length;
+      // A place already taken holds a name at least this long, so an overlap covers this one's first or last character.
+      if (taken[at] === 1 || taken[end - 1] === 1) continue;
+      taken.fill(1, at, end);
+      held.push({ at, end, mark });
+    }
+  }
+  const parts: string[] = [];
+  let from = 0;
+  for (const { at, end, mark } of held.sort((a, b) => a.at - b.at)) {
+    parts.push(html.slice(from, at), mark);
+    from = end;
+  }
+  parts.push(html.slice(from));
+  return parts.join("");
+}
+
+function finish(p: Page, html: string, elided: Record<string, number>): string {
+  const keep = (text: string) => p.vault.keep(text);
+  let text = holdNames(html, shownIdentifiers(p.input), keep);
+  const ids = new Map(accountIds(p.input).map((id) => [id, keep(id)]));
+  text = text.replace(ACCOUNT_RUN, (run) => ids.get(run) ?? run);
   // The second net over the assembled document; the strings were swept one by one already, so this sees nothing.
   text = text.replace(WORLD_RANGE, (cidr) => p.vault.keep(cidr));
   const swept = sweep(text, sweepOptions(p.input));

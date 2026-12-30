@@ -294,6 +294,39 @@ describe("planner eligibility", () => {
   });
 });
 
+describe("the last activity of a case", () => {
+  const LATER = "2026-09-08T09:10:00Z";
+  const dated = (f: Finding, events: EventRecord[] = [], state: Finding["state"] = "PERSISTING"): string | undefined =>
+    reseedOf([f.fingerprint], storeOf([{ ...f, state, last_seen: LATER } as Finding], events))?.last_seed_at;
+
+  it("is the newest judged call, never the run that read the finding again", () => {
+    const calls = [ev(1, KA), ev(5, KA)];
+    expect(dated(fnd({ n: 1, tids: calls.map((e) => e.tid) }), calls)).toBe(T(5));
+  });
+
+  it("moves with a new call", () => {
+    const calls = [ev(1, KA), ev(5, KA), ev(90, KA)];
+    expect(dated(fnd({ n: 1, tids: calls.map((e) => e.tid) }), calls)).toBe(T(90));
+  });
+
+  it("is the run that first saw it when its calls were delivered late", () => {
+    const calls = [ev(1, KA), ev(5, KA)];
+    const late = { ...fnd({ n: 1, tids: calls.map((e) => e.tid) }), first_seen: T(30) } as Finding;
+    expect(dated(late, calls)).toBe(T(30));
+  });
+
+  it("counts the calls a capped finding groups and does not cite", () => {
+    expect(dated(fnd({ n: 1, tids: [tid(1)], facts: { last_call_at: T(40) } }), [ev(1, KA)])).toBe(T(40));
+  });
+
+  it("is when a standing condition was first seen, and this run when the condition changed", () => {
+    const posture = fnd({ n: 1, mode: "diff", tids: [eidFor("ec2.instance", ACCOUNT, "us-east-1", "i-1")] });
+    expect(dated(posture)).toBe(T(1));
+    const change = [{ path: "material.x", from_hash: "a".repeat(64), to_hash: "b".repeat(64) }];
+    expect(dated({ ...posture, change }, [], "CHANGED")).toBe(LATER);
+  });
+});
+
 describe("closing", () => {
   it("closes a case with no new seed for 7 days by aws_now", () => {
     const [c] = buildCaseSeeds(storeOf([fnd({ n: 1 })], [ev(1, KA)]), []).cases as [CaseSeed];

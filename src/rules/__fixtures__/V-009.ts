@@ -68,6 +68,8 @@ export interface Condition {
   values: (string | number | boolean)[];
   // keyed(key host) for a host-prefixed key ("<issuer>:sub").
   key_prefix_h?: KeyedHash;
+  // "repo" beside a GitHub subject whose every value spells out the repository.
+  sub_scope?: string;
 }
 export interface Statement {
   effect?: "Allow" | "Deny";
@@ -182,6 +184,7 @@ function statementTree(s: Statement): JsonValue {
         key: c.key,
         values: [...c.values].sort(),
         ...(c.key_prefix_h === undefined ? {} : { key_prefix_h: c.key_prefix_h }),
+        ...(c.sub_scope === undefined ? {} : { sub_scope: c.sub_scope }),
       }));
   }
   return out;
@@ -503,6 +506,31 @@ export function v009WebIdentityEstate(): Pick<RuleCtxInput, "evidence"> {
   };
 }
 
+const GITHUB_ISSUER = "token.actions.githubusercontent.com";
+
+// Two build roles whose subject ends in a wildcard: one spells out its repository, the other only its owner.
+export function v009RepositoryEstate(): Pick<RuleCtxInput, "evidence"> {
+  const ci = (id: string, subject: string, scope: Pick<Condition, "sub_scope">): EvidenceRecord =>
+    roleRecord(id, [
+      {
+        action: WEB_IDENTITY_ACTIONS,
+        federated: [oidcFederated(GITHUB_ISSUER)],
+        condition: [
+          { ...subCondition([`wild:${h32(subject)}`], "StringLike", GITHUB_ISSUER), ...scope },
+          audCondition(GITHUB_ISSUER),
+        ],
+      },
+    ]);
+  return {
+    evidence: [
+      orgOrganizationRecord(ACCOUNT),
+      orgAccountRecord(ACCOUNT),
+      ci("ci-one-repository", "repo:acme/app:*", { sub_scope: "repo" }),
+      ci("ci-any-repository", "repo:acme/*", {}),
+    ],
+  };
+}
+
 export function knownExternalPolicy(): RuleCtxInput["policy"] {
   return {
     allowlists: {
@@ -738,6 +766,27 @@ export function v009Fixtures(): FixtureFile[] {
         ],
       }),
       { findings: 0, unobserved: true, skipped: true },
+    ),
+    fixture(
+      `${dir}/pos/repository-scoped-subject.json`,
+      "a build role open to one repository is graded by what it can do; one open to every repository of an owner is not",
+      "positive",
+      baseInput(v009RepositoryEstate()),
+      {
+        findings: 2,
+        severities: {
+          "check=web_identity_repo_scoped_sub": "medium",
+          "check=web_identity_wildcard_sub": sevOf("web_identity_wildcard_sub"),
+        },
+        facts: [
+          { check: "web_identity_repo_scoped_sub", sub_wildcard: true, aud_condition: true },
+          { check: "web_identity_wildcard_sub", sub_wildcard: true, aud_condition: true },
+        ],
+        titles: [
+          "Web-identity trust with a wildcard limited to named repositories",
+          "Web-identity trust with a wildcard subject",
+        ],
+      },
     ),
   ];
 }

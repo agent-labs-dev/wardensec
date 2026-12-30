@@ -1,10 +1,16 @@
 # R-defend-selfcheck — Defend's own resources did not prove out this run
 
-Every run the scanner proves what it can of Defend with read-only calls: IAM's authorization details, EC2's instances
-and network interfaces, each cluster's EKS access entries and Kubernetes objects, the organization path of every account
-in hold mode `organisation`, and the trust policy of each Defend role. Nothing here is undone by Warden: each code
-names something in your environment that a person decides about. A read that was refused is a coverage gap on the board,
-never a pass.
+On every full scan the scanner proves what it can of Defend with read-only calls: IAM's authorization details, EC2's
+instances and network interfaces, the organization path of every member account in hold mode `organisation`, and the
+trust policy of each Defend role. The management account is left out of the organization path reads, even when its
+hold mode is `organisation`. Nothing here is undone by Warden: each code names something in your environment that a
+person decides about. A read that was refused is a coverage gap on the board, never a pass. The hourly log run does
+not repeat these reads across your accounts.
+
+<!-- hosting:eks -->
+On EKS a full scan also reads the access entries of every cluster in the scan's plan. It reads Kubernetes objects only in
+the cluster Warden runs in. Objects in your other clusters are recorded as not read.
+<!-- /hosting:eks -->
 
 The finding's subject is the resource's recorded identifier or a fixed
 word. Names are never shown: whoever created the object chose its name.
@@ -134,6 +140,10 @@ deactivated or quarantined until an approver releases it. A caller with an obser
 for a person, including a caller that was taken over and used to make a credential more than a day earlier.
 An earlier creation missing from AWS event history can also leave a caller unseen. A user renamed or moved to
 another IAM path can appear under a different caller identity.
+
+When a CloudFormation stack makes a user, role, administrator grant or console sign-in for a caller Warden has not
+seen do it before, the standing order holds it for a person. The fresh-key order (T1) still acts on access keys a
+stack makes. If a new stack role creates access keys, add that role to the order's exclusions first.
 
 The creator-history alarm and the console report generation health. Firing mail records the generation number
 and its hash.

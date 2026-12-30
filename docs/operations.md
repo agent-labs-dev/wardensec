@@ -5,6 +5,21 @@ every page and the situation it answers; the console serves each one at `/runboo
 row and digest footer links there by that path alone. This page says where each kind of id gets its runbook, so a new id
 is never left without one.
 
+Contents:
+
+- [Reading an installed environment](#reading-an-installed-environment)
+- [Cluster prerequisites](#cluster-prerequisites)
+- [From an id to a runbook](#from-an-id-to-a-runbook)
+- [The kinds of runbook](#the-kinds-of-runbook)
+- [Adding an id](#adding-an-id)
+- [Deployment windows](#deployment-windows)
+- [Check the installed release](#check-the-installed-release)
+- [Signed webhook messages](#signed-webhook-messages)
+- [Defend on ECS](#defend-on-ecs)
+- [Defend on EKS](#defend-on-eks)
+- [Uninstall](#uninstall)
+- [Enroll or remove Defend in a member account](#enroll-or-remove-defend-in-a-member-account)
+
 ## Reading an installed environment
 
 For EKS and ECS, use an AWS session for the hub account’s analyst role in the install’s Region.
@@ -21,7 +36,11 @@ version listings of run objects and access to the encrypted CloudWatch run strea
 Live `authority verify`, `show`, `export` and `sign-offline`, installed `license` status and
 the anchor checks in `verify --defend` need signed approval records that can contain licence bodies.
 The installed analyst cannot read those records. Someone with an existing export of the signed records can
-check it with `authority verify --from <file>`. Use `license check <file>` to check a licence file.
+check it with `authority verify --from <file>`. A complete export carries the signed release files its settings are judged
+by, so this check needs no AWS access. To compare the records with values you received separately, add
+`--expect-fingerprint <six-words-or-sha256>` or `--expect-head <seq>:<sha256>`. Neither option
+works with `--share`, which checks a redacted receipt. An export can be at most 192 MiB.
+Use `license check <file>` to check a licence file.
 `authority submit` uses the operator role.
 
 Both forms of `warden edge remove` keep the console access-log bucket. Its logs record who reached
@@ -146,10 +165,86 @@ its publisher when updating these functions because they have no `CodeSigningCon
 | `wardensec-hub.yaml` | `NotaryFunction` | `wardensec-authority-notary` | `NotaryCodeVersion` |
 | `wardensec-hub.yaml` | `SbomFunction` | `wardensec-sbom` | `AdvisoriesCodeVersion` |
 
+## Signed webhook messages
+
+A signed webhook in the JSON format receives these messages. Each is one POST with a JSON body, signed as
+[Verify a webhook](https://wardensec.ai/docs/settings#verify-a-webhook) describes.
+
+| `wardensec.type` | Sent to | When |
+|---|---|---|
+| `wardensec.run` | Webhooks set to Alarms or Reports | Each run |
+| `wardensec.case` | Webhooks set to Alarms, unless their signed event list leaves out `alarm` | A case becomes Under attack or Blinded |
+| `wardensec.test` | The webhook you test | An approver chooses **Send test** |
+
+**Upgrading from v0.1.0.** `wardensec.case` is new, and existing webhooks set to Alarms start to receive it with no new
+signature. Before you upgrade, make sure the receiver answers 2xx to a type it does not know. Any other answer counts as a
+failed try. After eight failed tries Warden stops sending that alert to the webhook and raises `REPORT_WITHHELD` (High).
+Email still carries the alert.
+
+A `wardensec.case` body, with example values:
+
+```json
+{
+  "text": "Under attack: case k-1a2b3c4d (account ending 3333). Read case k-1a2b3c4d on the Cases page of your console.",
+  "wardensec": {
+    "v": 2,
+    "type": "wardensec.case",
+    "delivery_id": "D-7K2M9QX4T8V1B6N3R5HC",
+    "target_id": "C-00000001",
+    "install": { "mark": "amber birch cedar delta" },
+    "case": {
+      "state": "under_attack",
+      "ref": "k-1a2b3c4d",
+      "path": "/c/k-1a2b3c4d",
+      "severity": "critical",
+      "since": "2026-10-19T06:40:00Z",
+      "detected_at": "2026-10-19T07:00:40Z",
+      "notice_id": "n-1a2b3c4d-5e6f7a8b-9c0d1e2f-3a4b5c6d"
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `text` | The alert as one line of at most 440 characters |
+| `delivery_id` | New on every try. Use it to refuse replays, not to find repeats |
+| `install.mark` | Four check words for the key that signed the message |
+| `case.state` | `under_attack` or `blinded` |
+| `case.ref`, `case.path` | The case reference, and its page on your console. The body carries no console address |
+| `case.severity` | `critical`, `high`, `medium`, `low` or `info` |
+| `case.since` | When the case entered this state |
+| `case.detected_at` | When Warden detected it |
+| `case.notice_id` | The same on every try of one alert. Match repeats on `notice_id` and `since` together |
+
+When the safety check holds back an alert's details, the body is `{"text": "..."}` with fixed words and the case reference,
+and no `wardensec` object. Accept that shape too.
+
+## Defend on ECS
+
+For a Watch installation, first run the administrator base update with the Defend licence. The base update only checks
+the licence file. To install the licence, open **Settings › License** in the console. Choose **Add license** if the
+installation has no licence, or **Replace license** if it already has one, and have an approver sign it. Once it is in
+force, run `warden defend on` to review and sign the first of two passkey approvals. It prepares the Defend network and
+leaves Defend off. Run
+`warden defend on` again to review the AWS-assigned values and sign the activation approval. After signing, use the
+same command to check deployment, then check the verifier in the console. ECS needs no peering connection or
+security group rule from you.
+
 ## Defend on EKS
 
-Defend supports ECS on Fargate and EKS. On EKS, run `warden defend on` to review the private network and sign
-the first approval. For a Watch installation, first run the administrator base update with the Defend licence.
+Defend supports ECS on Fargate and EKS. The steps below add Defend to a Watch installation that covers a single account.
+
+An organization-scoped EKS installation cannot add Defend later or upgrade in place. The administrator base update stops
+with `BASE_UPDATE_ORG_SCOPE` and the upgrade stops with `UPGRADE_ORG_SCOPE`. Either change needs `warden uninstall` and
+a fresh setup. Keep the current installation running while you plan that with your AWS Organizations administrator.
+
+For a single-account Watch installation, first run the administrator base update with the Defend licence. The base
+update only checks the licence file. To install the licence, open **Settings › License** in the console. Choose
+**Add license** if the installation has no licence, or **Replace license** if it already has one, and have an approver
+sign it.
+
+Once the licence is in force, run `warden defend on` to review the private network and sign the first approval.
 It checks the return route tables even if you selected separate endpoint subnets.
 
 Once the peering connection is active, run `warden defend on` again. In the Region shown, add one inbound
@@ -162,7 +257,7 @@ Standing down Defend removes its cluster access and keeps the network for reuse.
 active actions. Run `warden uninstall --preview` to identify the rule, remove it from the cluster security group,
 then run `warden uninstall`. This also applies if you stopped after preparing the network.
 
-## Uninstall
+## Before you install
 
 To include Warden’s two trail alarms, configure a CloudTrail trail to deliver to CloudWatch Logs in the hub account and Region before installing. Setup checks the selected group's account and Region in the trail configuration. It does not check logging status or recent delivery. If it finds no matching destination, it installs without the two alarms.
 
@@ -176,8 +271,25 @@ To preview the plan, save your answers in setup first, then run
 `warden --root-sha256=<root-sha256> setup plan --to <release>`.
 Use `warden --root-sha256=<root-sha256> setup go --to <release>` to approve or resume a saved plan.
 
-Run `warden uninstall` as the AWS administrator. It never
-asks anyone to find a role or a template. Follow each removal step in the terminal or a redirected log. Long waits
+Keep the setup machine's data directory, or a backup of it, for as long as Warden is installed. Uninstall before the first
+signature and the restoration of shared settings both read it.
+
+Before you choose the network and the domain:
+
+- The console's two subnets take only private addresses (`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`). If the
+  cluster's VPC has no two free /26 ranges, add a secondary CIDR block that overlaps nothing associated with the VPC,
+  from the private range it already uses. When the VPC already holds that whole range, use a cluster in another VPC. A
+  block from `100.64.0.0/10` does not help. Setup on ECS makes its own network, for watching one account only.
+- If a private Route 53 zone covers the console or signing name, networks that resolve through that zone may not reach
+  the public record. Setup names each zone and the names it covers. It reads no record in the zone, so check what the
+  zone answers first. After setup, add an alias of the same load balancer for each covered name that has none.
+- The member StackSet never deploys to the organization's management account, so that account is not watched through it.
+- Live detection reads CloudTrail events, so an account or Region where no trail is logging has none. Scans still
+  read it and report the missing trail.
+
+## Uninstall
+
+Run `warden uninstall` as the AWS administrator. Follow each removal step in the terminal or a redirected log. Long waits
 print a reminder once a minute, including the last stack status when available. On a retry, lines marked
 “Earlier removal record” identify work recorded by the previous run. Keep the command running through the final report.
 
@@ -219,6 +331,56 @@ it checks the new proposal against the current stack and reads both templates ag
   so a second run after the hub is gone still names them and finishes what was left. With no names file it reports tagged leftovers and asks for the original approval.
 - **Not removed by it.** `wardensec-org`, member StackSets, the cluster's access entries and controllers, and this
   machine's journal. Both paths name them.
+  Member StackSets are of two kinds. `wardensec-member` belongs to `wardensec-org` and goes with it. The administrator of
+  `wardensec-member-defend` deletes its instances and then the StackSet before `warden uninstall` removes the hub.
+- **What Defend can leave.** A security group named `wardensec-isolation` in each VPC where Defend isolated an instance,
+  member accounts included. No stack declares it and the final search cannot list it, so the signed path and
+  `warden footprint --after-uninstall` print these commands. Once Defend has sealed the group it holds no rules. An
+  isolation interrupted earlier can leave the outbound rule AWS gives every new group. Defend also reuses a group it
+  finds with this tag, so a match does not prove who made it. In each account and Region where Defend acted:
+  1. Look in one VPC: `aws ec2 describe-security-groups --region <region> --filters Name=vpc-id,Values=<vpc-id>
+     Name=group-name,Values=wardensec-isolation Name=tag:wardensec:isolation,Values=<vpc-id>`.
+  2. Prove who created it: `aws cloudtrail lookup-events --region <region> --lookup-attributes
+     AttributeKey=ResourceName,AttributeValue=<group-id>`. Its `CreateSecurityGroup` event names the role
+     `Wardensec-Defend-Act` of that account. Event history goes back 90 days. Read your trail's own records for an older
+     group.
+  3. Check that nothing uses it: `aws ec2 describe-network-interfaces --region <region> --filters
+     Name=group-id,Values=<group-id>`, and `aws ec2 describe-security-groups --region <region> --filters
+     Name=ip-permission.group-id,Values=<group-id>`.
+  4. Only when its creation is proved and both checks are empty:
+     `aws ec2 delete-security-group --region <region> --group-id <group-id>`. Leave any other group alone.
+
+  Defend asks Kubernetes to delete the `wardensec-quarantine` network policy when a pod's isolation is undone, and
+  Kubernetes deletes it with the pod. The uninstall waits for every undo to be recorded. It does not read whether
+  Kubernetes has finished: a policy can remain while garbage collection is pending or a network controller's finalizer is
+  on it. Keep the cluster's network controllers running until
+  `kubectl get networkpolicies -A -l wardensec.ai/quarantine` lists none.
+- **What `wardensec-org` keeps doing.** Its policies keep denying after the uninstall, until that stack is deleted. The
+  no-data policy blocks your own self-managed StackSets in the attached accounts and OUs when they use the role name
+  `AWSCloudFormationStackSetExecutionRole`. No step of the uninstall removes the stack, and its policies guard
+  `wardensec-hub`, so keep it as it is until the hub is gone. Then remove it in this order:
+  1. Once `wardensec-hub` is gone, the management account administrator sets `HubGuards` to `lifted`. If the hub account
+     is inside a target OU, they delete `wardensec-org` at this point instead.
+  2. You run `warden uninstall` again. It reads the policies attached to this account, and stops with
+     `HubGuardsAttached` while the guards are still there.
+  3. When it finishes, they delete `wardensec-org`. Run `warden uninstall` once more to read that its policies are gone.
+  The stack also grants this account its read of those policies. When AWS refuses that read, the command removes what
+  it can, stops with `UNINSTALL_PROOF_NOT_READ` and does not report a finished uninstall. The management account
+  administrator allows `organizations:ListPoliciesForTarget` for this account in the organization's resource policy,
+  and you run the command again.
+- **Decoys.** `warden embers create` puts no tag on what it makes, so no uninstall removes or lists it, whether or not
+  its record was confirmed. Retire decoys by hand from the identifiers it showed once, as [Decoys](DECOYS.md) describes.
+- **The organization's resource policy.** When the stack made it (`ExistingResourcePolicy` is `no`), it goes with the
+  stack. When you merged Warden's statements into a policy of your own (`yes`), they stay in it. Record what you merged.
+  Before the stack is deleted, save its `ResourcePolicyStatements` output. Once `wardensec-hub` is gone, compare it with
+  `aws organizations describe-resource-policy` and remove only `WardensecHubReadsOrganization` and
+  `WardensecDefendGuardWalk`. Keep every other statement.
+- **If the install guard is not detached.** `GuardNotDetached` says what was read. When the attached policy is not proved
+  to be the approved one, do not detach a policy by its name. The management account administrator compares the attached
+  policies with `InstallGuardPolicy` of `wardensec-org` and restores the approved one, and you run the command again.
+- **Cluster settings you turned on for Warden stay on.** These are audit logging (CloudWatch Logs keeps charging for it), private
+  endpoint access and network policy enforcement. The signed path prints the command that turns each off. Access
+  entries cannot be turned off again.
 
 The removal session confirms when all writer readbacks have passed. The final summary gives the confirmation time and number of attempts. If another session is already checking the writers, the command shows its start time. Resume with `warden uninstall` when that attempt has ended or five minutes have elapsed. A replacement attempt repeats the readbacks.
 
@@ -243,7 +405,7 @@ the original Deploy role. These are permissions of the administrator running the
 
 #### Record the install before deleting anything
 
-Use Bash, AWS CLI v2, jq and Node.js 22 on Linux. Enter the account, home Region and install ID from your original setup record. For each
+Use Bash 5.1 or later, AWS CLI v2, jq and Node.js 22 on Linux. Run `bash` first: a failed check below ends that shell and clears its functions and values, but your terminal stays open. Write down every value you enter so you can load the blocks again. Where a step says to repeat a read, wrap it: `until <read>; do sleep 15; done`. Enter the account, home Region and install ID from your original setup record. For each
 stack, enter the exact ARN from the matching setup record or Warden's verified report. Keep those ARNs and the
 resource lists for retries and the final read. An unread or missing record is unresolved.
 
@@ -263,6 +425,7 @@ stack_read() {
   local name=$1 arn=$2 region=$home_region prefix suffix
   [[ $name != wardensec-hub-global ]] || region=us-east-1
   [[ $name != wardensec-member-audit-* ]] || region=${name#wardensec-member-audit-}
+  [[ $name != wardensec-defend-cluster-* ]] || region=$(cut -d: -f4 <<<"$arn")
   prefix="arn:aws:cloudformation:${region}:${account}:stack/${name}/"
   [[ $arn == "$prefix"* ]] || return 1
   suffix=${arn#"$prefix"}
@@ -281,6 +444,7 @@ stack_resources() {
   local name=$1 arn=$2 region=$home_region
   [[ $name != wardensec-hub-global ]] || region=us-east-1
   [[ $name != wardensec-member-audit-* ]] || region=${name#wardensec-member-audit-}
+  [[ $name != wardensec-defend-cluster-* ]] || region=$(cut -d: -f4 <<<"$arn")
   stack_read "$name" "$arn" >/dev/null || return 1
   aws cloudformation list-stack-resources --region "$region" --stack-name "$arn" --output json
 }
@@ -289,6 +453,7 @@ stack_template() {
   local name=$1 arn=$2 region=$home_region
   [[ $name != wardensec-hub-global ]] || region=us-east-1
   [[ $name != wardensec-member-audit-* ]] || region=${name#wardensec-member-audit-}
+  [[ $name != wardensec-defend-cluster-* ]] || region=$(cut -d: -f4 <<<"$arn")
   stack_read "$name" "$arn" >/dev/null || return 1
   aws cloudformation get-template --region "$region" --stack-name "$arn" --template-stage Original --output json
 }
@@ -325,8 +490,8 @@ Resolve any known holds using their recovery instructions before proceeding.
 This exit uses the administrator's AWS and cluster authority. Once removal starts, continue the removal from the
 saved inventory or finish it here; to use Warden again, install it again with fresh signatures. Earlier signed
 records stay locked for ten years from each write. Run `warden footprint --after-uninstall` to check what stays. After verifying
-terminal removal, remove the setup machine's local removal record before reinstalling:
-`rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/warden/estate/removal-started"`.
+terminal removal, move the setup machine's old install records to a private archive before reinstalling:
+`mv "${XDG_DATA_HOME:-$HOME/.local/share}/warden/estate" "$HOME/warden-estate-removed"`.
  Before stopping delivery, send the removal notice to the
 install's existing delivery topics and save the returned message IDs. If publication fails, record the refusal and continue
 on your recorded removal authority.
@@ -415,20 +580,28 @@ aws ecs describe-services --region "$region" --cluster "$cluster_arn" --services
     '(.failures | length) == 0 and (.services | length) == 1 and
      (.services[0] | .clusterArn == $cluster and .serviceArn == $service)'
 aws ecs update-service --region "$region" --cluster "$cluster_arn" --service "$service_arn" --desired-count 0
-aws ecs describe-services --region "$region" --cluster "$cluster_arn" --services "$service_arn" |
-  jq -e --arg cluster "$cluster_arn" --arg service "$service_arn" \
-    '(.failures | length) == 0 and (.services | length) == 1 and
-     (.services[0] | .clusterArn == $cluster and .serviceArn == $service and
-      .desiredCount == 0 and .runningCount == 0 and .pendingCount == 0)'
+for try in {1..20}; do
+  if aws ecs describe-services --region "$region" --cluster "$cluster_arn" --services "$service_arn" |
+    jq -e --arg cluster "$cluster_arn" --arg service "$service_arn" \
+      '(.failures | length) == 0 and (.services | length) == 1 and
+       (.services[0] | .clusterArn == $cluster and .serviceArn == $service and
+        .desiredCount == 0 and .runningCount == 0 and .pendingCount == 0)'; then break; fi
+  [[ $try -lt 20 ]] || { printf 'Still running after five minutes: %s\n' "$service_arn" >&2; exit 1; }
+  sleep 15
+done
 for desired in RUNNING STOPPED; do
   tasks=$(aws ecs list-tasks --region "$region" --cluster "$cluster_arn" --desired-status "$desired")
   jq -e '.taskArns | type == "array"' <<<"$tasks" >/dev/null
   jq -r '.taskArns[]' <<<"$tasks" | while IFS= read -r task; do
-    aws ecs describe-tasks --region "$region" --cluster "$cluster_arn" --tasks "$task" |
-      jq -e --arg task "$task" --arg cluster "$cluster_arn" \
-        '(.failures | length) == 0 and (.tasks | length) == 1 and
-         (.tasks[0] | .taskArn == $task and .clusterArn == $cluster and .lastStatus == "STOPPED")' ||
-      { printf 'Readback pending for %s\n' "$task" >&2; exit 1; }
+    for try in {1..20}; do
+      if aws ecs describe-tasks --region "$region" --cluster "$cluster_arn" --tasks "$task" |
+        jq -e --arg task "$task" --arg cluster "$cluster_arn" \
+          '(.failures | length) == 0 and (.tasks | length) == 1 and
+           (.tasks[0] | .taskArn == $task and .clusterArn == $cluster and .lastStatus == "STOPPED")'; then continue 2; fi
+      sleep 15
+    done
+    printf 'Still running after five minutes: %s\n' "$task" >&2
+    exit 1
   done
 done
 ```
@@ -459,14 +632,26 @@ if [[ $kind == deployment ]]; then
 else
   kubectl -n wardensec patch "$kind" "$name" --type=json -p "$change"
 fi
-kubectl -n wardensec get "$kind" "$name" -o json |
-  jq -e --arg uid "$approved_uid" --arg kind "$kind" '.metadata.uid == $uid and
-    (if $kind=="cronjob" then .spec.suspend==true and ((.status.active // [])|length)==0
-     else .spec.replicas==0 and .status.observedGeneration==.metadata.generation and
-       (.status.replicas // 0)==0 and (.status.readyReplicas // 0)==0 and (.status.availableReplicas // 0)==0 end)'
-kubectl -n wardensec get jobs,pods -o json |
-  jq -e 'all(.items[]; if .kind=="Pod" then (.status.phase=="Succeeded" or .status.phase=="Failed")
-    else any(.status.conditions[]?; .status=="True" and (.type=="Complete" or .type=="Failed")) end)'
+for try in {1..20}; do
+  if kubectl -n wardensec get "$kind" "$name" -o json |
+    jq -e --arg uid "$approved_uid" --arg kind "$kind" '.metadata.uid == $uid and
+      (if $kind=="cronjob" then .spec.suspend==true and ((.status.active // [])|length)==0
+       else .spec.replicas==0 and .status.observedGeneration==.metadata.generation and
+         (.status.replicas // 0)==0 and (.status.readyReplicas // 0)==0 and (.status.availableReplicas // 0)==0 end)'; then break; fi
+  [[ $try -lt 20 ]] || { printf 'Not verified after five minutes: %s\n' "$name" >&2; exit 1; }
+  sleep 15
+done
+# The Pods of a running Deployment fail this check, so run it once, after the last Deployment is at zero.
+read -r -p 'Is every CronJob suspended and every Deployment at zero? (yes/no) ' all_stopped
+if [[ $all_stopped == yes ]]; then
+  for try in {1..20}; do
+    if kubectl -n wardensec get jobs,pods -o json |
+      jq -e 'all(.items[]; if .kind=="Pod" then (.status.phase=="Succeeded" or .status.phase=="Failed")
+        else any(.status.conditions[]?; .status=="True" and (.type=="Complete" or .type=="Failed")) end)'; then break; fi
+    [[ $try -lt 20 ]] || { printf 'Jobs or Pods are still running after five minutes.\n' >&2; exit 1; }
+    sleep 15
+  done
+fi
 ```
 
 For each delivery topic recorded from the verified hub stack, use the existing topic ARN from the stack resource.
@@ -657,7 +842,7 @@ ecs_verify_gone() {
 }
 ```
 
-Before stack removal, run `ecs_snapshot "$ecs_arn" > revisions.json` and review the five families against the signed plan. Save this file with the stack inventory. After deleting the workload stacks, use the following commands in that same directory. If a write fails, the printed command retries only that approved ARN after the access or workload issue is resolved.
+Before stack removal, run `read -r -p 'Exact ECS stack ARN: ' ecs_arn`, then `ecs_snapshot "$ecs_arn" > revisions.json`, and review the five families against the signed plan. Save this file with the stack inventory. After deleting the workload stacks, use the following commands in that same directory. If a write fails, the printed command retries only that approved ARN after the access or workload issue is resolved.
 
 ```bash
 touch revisions.json.accepted
@@ -809,6 +994,8 @@ until the release stack is gone. If a read changes, stop and reconcile the origi
 
 | In-account stack | Before or after its delete |
 | --- | --- |
+| `wardensec-member-audit-<region>` | One for each Region in the hub's `RegionalAuditRegions`. Delete these first, each in its own Region. |
+| `wardensec-defend-cluster-<cluster>` | EKS with Defend only, one for each protected cluster, in that cluster's Region. Verify that all holds are clear, then delete it before the Defend stacks. |
 | `wardensec-edge` | Verify the recorded firewall and load balancer, disable protection through the console endpoint stack, then delete the stack. Keep access logs. |
 | `wardensec-address` | Save the zone ID and delegation records. Delete the retained empty zone only after the parent delegation and cached answers are gone. |
 | `wardensec-cluster` | Wait for the cluster owner to confirm that traffic has drained from the owned node group. Leave the stack in place until confirmed. Remove the cluster stack and its Defend access entry before the Defend roles. Keep the customer cluster, administrator access entries, retained OIDC provider and Pod Identity agent. |
@@ -816,8 +1003,8 @@ until the release stack is gone. If a read changes, stop and reconcile the origi
 | `wardensec-defend` | Verify that all holds are clear. On EKS, check for and remove the cluster rule that references the verifier group before deleting its network. |
 | `wardensec-hub-global` | Check in us-east-1. |
 | `wardensec-hub` | Save the `FirstNoticeBucket` and `LedgerLogGroup` identities. Restore shared private DNS and verify customer reachability first. Keep locked buckets and the ledger key and alias. The signing profile remains as a canceled record. Check the ledger log group, other retained buckets and secrets key after the stack settles. |
-| `wardensec-ecs` | Use ECS and Scheduler to verify that the owned tasks and schedules have stopped. Leave the stack in place if that state is unreadable. Record the approved revision inventory before deleting this stack. After its tasks and interfaces are gone, retire the revisions as described below. Keep the inactive cluster record and account service-linked role. |
-| `wardensec-gate` | Preserve the release receipt evidence. Empty the install's image cache before this delete. Keep the stack if using the signed uninstall's receipt cleanup. |
+| `wardensec-ecs` | Use ECS and Scheduler to verify that the owned tasks and schedules have stopped. Leave the stack in place if that state is unreadable. Record the approved revision inventory before deleting this stack. After its tasks and interfaces are gone, [retire the revisions](#fargate-task-definition-revisions). Keep the inactive cluster record and account service-linked role. |
+| `wardensec-gate` | Preserve the release receipt evidence. Keep the stack if using the signed uninstall's receipt cleanup. |
 | `wardensec-applier` | Record `DeploymentCustodianArn`, `DeploymentArtifacts` and `ApplierJournal`. Preserve their evidence before removing the function and roles. Keep the buckets until the last window closes. |
 | `wardensec-release` | Empty the approved repositories. On a legacy estate also empty its versioned bucket. On a fresh v2 estate keep the foundation bucket and journal through verified terminal readback. |
 | `wardensec-base-deploy` | On legacy installs, remove here after confirming all dependent stacks are gone and the deploy role has no attached or inline policies. On v2, defer removal until the base stack and its deploy role are gone. |
@@ -841,10 +1028,13 @@ read -r -p 'Verified stack name: ' stack_name
 read -r -p 'Recorded exact stack ARN: ' stack_arn
 case "$stack_name" in
   wardensec-edge|wardensec-address|wardensec-member-defend|wardensec-defend|wardensec-cluster|wardensec-hub-global|wardensec-hub|wardensec-ecs|wardensec-gate|wardensec-applier|wardensec-release|wardensec-base-deploy|wardensec-boundaries|wardensec-base-sign-in|wardensec-base|wardensec-release-foundation) ;;
+  wardensec-member-audit-*|wardensec-defend-cluster-*) ;;
   *) exit 1 ;;
 esac
 state=$(stack_read "$stack_name" "$stack_arn")
 region=$home_region
+[[ $stack_name != wardensec-member-audit-* ]] || region=${stack_name#wardensec-member-audit-}
+[[ $stack_name != wardensec-defend-cluster-* ]] || region=$(cut -d: -f4 <<<"$stack_arn")
 [[ $stack_name != wardensec-hub-global ]] || region=us-east-1
 status=$(jq -er .StackStatus <<<"$state")
 role=$(jq -r '.RoleARN // ""' <<<"$state")
@@ -855,7 +1045,7 @@ case "$stack_name" in
 esac
 [[ $status != DELETE_COMPLETE && $status != DELETE_IN_PROGRESS ]]
 case "$status" in
-  CREATE_COMPLETE|ROLLBACK_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|DELETE_FAILED) ;;
+  CREATE_COMPLETE|ROLLBACK_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|UPDATE_ROLLBACK_FAILED|DELETE_FAILED) ;;
   *) exit 1 ;;
 esac
 ```
@@ -934,7 +1124,7 @@ if [[ $role == "$role_arn" ]]; then
   marker_hash=$(printf '%s' "$marker_value" | sha256sum)
   marker_key="wardensec:window:stack:${marker_hash:0:16}"
   lease_key="wardensec:window:admin:$nonce"
-  expires=$(( $(date +%s) + 1200 ))
+  expires=$(( $(date +%s) + 3600 )) # The hub and Defend deletes can each take over 20 minutes.
   printf 'Record policy ARNs, keys, marker value and expiry:\n%s\n' \
     "${policies[@]}" "$marker_key" "$marker_value" "$lease_key" "$expires"
   read -r -p 'Type the window token to confirm that you saved this record: ' confirm_window
@@ -1041,8 +1231,12 @@ stack_read "$stack_name" "$stack_arn" |
   jq -e --arg role "$role" --arg status "$status" '
     (.RoleARN // "") == $role and .StackStatus == $status and (.EnableTerminationProtection // false) == false'
 aws cloudformation delete-stack --region "$region" --stack-name "$stack_arn" "${role_option[@]}"
-aws cloudformation wait stack-delete-complete --region "$region" --stack-name "$stack_arn"
-stack_read "$stack_name" "$stack_arn" | jq -e '.StackStatus == "DELETE_COMPLETE"'
+if aws cloudformation wait stack-delete-complete --region "$region" --stack-name "$stack_arn" &&
+  stack_read "$stack_name" "$stack_arn" | jq -e '.StackStatus == "DELETE_COMPLETE"'; then
+  printf 'Deleted %s\n' "$stack_name"
+else
+  printf 'Not deleted yet. Keep this shell open, wait for AWS to settle, then close the window below.\n' >&2
+fi
 ```
 
 For a role-backed operation only, close its window before continuing, including after a settled failure. After a lost session, restore the
@@ -1139,16 +1333,30 @@ fi
 [[ $(protection) == false ]]
 ```
 
+Close this window with the block above. Then select `wardensec-edge` again, open a new window and delete the stack.
+The update changed the stack's status, and the delete needs its own request token.
+
 After the console endpoint stack is deleted, an exact load balancer read must return `LoadBalancerNotFound`. Its association ends with it.
 After the boundaries stack removes the pool association and the sign-in stack removes the web ACL, the exact WAF read
 must return `WAFNonexistentItemException`. An access refusal or a successful read leaves removal open.
 
 ```bash
 check_account
-aws elbv2 describe-load-balancers --region "$home_region" --load-balancer-arns "$saved_alb"
+gone() {
+  local want=$1 out
+  shift
+  if out=$("$@" 2>&1); then printf 'Still present\n' >&2; return 1; fi
+  [[ $out == *"($want)"* ]] || { printf '%s\n' "$out" >&2; return 1; }
+}
+gone LoadBalancerNotFound aws elbv2 describe-load-balancers --region "$home_region" --load-balancer-arns "$saved_alb"
 aws wafv2 list-resources-for-web-acl --region "$home_region" --web-acl-arn "$saved_acl" --resource-type APPLICATION_LOAD_BALANCER --output json |
   jq -e --arg alb "$saved_alb" '(.ResourceArns|type)=="array" and (.ResourceArns|index($alb))==null'
-aws wafv2 get-web-acl --region "$home_region" --name "$acl_name" --id "$acl_id" --scope REGIONAL
+```
+
+After the sign-in stack is deleted, run:
+
+```bash
+gone WAFNonexistentItemException aws wafv2 get-web-acl --region "$home_region" --name "$acl_name" --id "$acl_id" --scope REGIONAL
 ```
 
 Use the exact retained `UserPool` ID from the original base stack after its deletion. The Cognito console can
@@ -1676,6 +1884,13 @@ check_scheduled_key() {
   aws kms describe-key --region "$home_region" --key-id "arn:aws:kms:${home_region}:${account}:key/$key" --output json |
     jq -e --arg id "$key" '.KeyMetadata | select(.KeyId==$id and .KeyState=="PendingDeletion" and .DeletionDate!=null) | {Arn,DeletionDate}'
 }
+read -r -p 'Recorded SbomKey ID (empty if none): ' sbom_key
+[[ -z $sbom_key ]] || check_scheduled_key wardensec-base "$base_arn" SbomKey "$sbom_key"
+read -r -p 'Recorded ConfirmKey ID (empty if none): ' confirm_key_id
+if [[ -n $confirm_key_id ]]; then
+  read -r -p 'Recorded boundaries stack ARN: ' boundaries_arn
+  check_scheduled_key wardensec-boundaries "$boundaries_arn" ConfirmKey "$confirm_key_id"
+fi
 ```
 
 #### Verify what is left
@@ -1723,8 +1938,12 @@ key until all evidence that depends on it has been disposed of. Retain the conso
 for deliveries that arrive after the endpoint is removed. AWS keeps the canceled signing profile at no running cost.
 The account's ECR pull-through cache service-linked role can survive the cache rule and remains available to other rules.
 
-Record every retained resource and any unread resource from the original inventory. Use AWS billing to check storage, key and log charges. If you cannot verify a deadline, cost or resource status, record it as unknown and leave the resource in place. The stack checks alone do not establish that the customer inventory is unchanged. Leave account-level resources such as service-linked roles in place for the account owner. Organization stacks and member StackSets require the management account's
-approved removal procedure.
+To finish:
+
+- Record every resource that stays and every resource you could not read. Leave both in place.
+- Check AWS billing for storage, key and log charges.
+- Leave service-linked roles to the account owner.
+- Organization stacks and member StackSets need the management account's approved removal procedure.
 
 ## Enroll or remove Defend in a member account
 

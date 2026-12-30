@@ -10,9 +10,10 @@ import { assertion, keeperId, Ledger, MIN, newKey } from "../../testing/authorit
 import { ALICE, consoleHarness } from "../__fixtures__/signing.js";
 import { SignOutcomes } from "../authority/decide.js";
 import { AUTHORITY_DRAFT_FORM } from "../authority/draft.js";
-import type { AuthorityConsoleDeps } from "../types.js";
+import type { AuthorityConsoleDeps, RequestContext } from "../types.js";
 import { claimViolations, plainViolations, remnantViolations, screenText } from "../words/plain.js";
 import { REVIEW_WORDS } from "../words/review.js";
+import { type RecordedInput, renderRecorded } from "./review.js";
 
 // The review page leads with the change in plain words, and the check words and the exact record sit under "Show the
 // exact record". The Recorded page says only what this release does, links back to the setting it changed and shows
@@ -153,7 +154,7 @@ describe("the Recorded page", () => {
     expect(main).toContain("Agents may read findings");
     expect(main).toContain('<p class="setting-value">Off</p>');
     // The row's states are the Settings page's own: what is proven, never more.
-    const settings = await t.h.get(ALICE, "/settings");
+    const settings = await t.h.get(ALICE, "/settings?tab=agents");
     // A signed row opens in full on Settings, its states under its value.
     const row =
       /<tr class="setting" id="s-llm-enabled"[\s\S]*?<span class="setting-note setting-states">([\s\S]*?)<\/span><\/td>/.exec(
@@ -172,5 +173,67 @@ describe("the Recorded page", () => {
     expect(plainViolations(text, { keepers: 1 })).toEqual([]);
     expect(remnantViolations(text)).toEqual([]);
     expect(claimViolations(text)).toEqual([]);
+  });
+});
+
+describe("the page after the first signature", () => {
+  const SIX = "amber brick cloud delta ember fjord";
+  const PASSKEY = { fingerprint: "ab".repeat(32), model: null };
+
+  async function drawn(over: Partial<RecordedInput>) {
+    const h = await consoleHarness();
+    const ctx = { nonce: "n", role: "keeper", deps: h.deps } as unknown as RequestContext;
+    const back = { href: "/genesis", label: REVIEW_WORDS.read_back };
+    return mainOf(renderRecorded(ctx, { seq: 0, words: SIX, back, row: null, ...over }).body);
+  }
+  const parts = (main: string) => {
+    const folds = main.match(/<details\b[\s\S]*?<\/details>/g) ?? [];
+    return { open: folds.reduce((left, fold) => left.replace(fold, ""), main), folds };
+  };
+
+  it("says it is done and leads on, with the record in a closed fold, for the first signature alone", async () => {
+    const main = await drawn({ firstSignature: true, firstPasskeys: [PASSKEY] });
+    const { open, folds } = parts(main);
+    expect(open.match(/<h1[^>]*>[\s\S]*?<\/h1>/g)).toEqual(["<h1>Done. You are the approver.</h1>"]);
+    // The first scan can still be running, so the page makes no claim about what is watched.
+    expect(screenText(open)).not.toMatch(/watch|protect/i);
+    expect(main.match(/class="button primary"[^>]*>[^<]*/g)).toEqual([
+      'class="button primary" href="/">See what Warden found',
+    ]);
+    // Two things worth a minute today: a second passkey, and how to tell a real mail.
+    expect(open).toContain("<h2>Do this today: add a second passkey</h2>");
+    expect(open).toContain('<a href="/settings#your-passkeys">Add a second passkey</a>');
+    expect(open).toContain("<h2>How to spot a fake Warden mail</h2>");
+    for (const word of SIX.split(" ")) expect(open).toContain(`>${word}</li>`);
+    // Everything about the record is one click away, and nowhere else.
+    expect(folds).toHaveLength(1);
+    expect(folds[0]).toMatch(/^<details class="fold"><summary>Details of your signature<\/summary>/);
+    for (const detail of [
+      "Recorded at position 0.",
+      "This passkey now belongs to",
+      "abababababababab",
+      "Read it back",
+    ]) {
+      expect(folds[0], detail).toContain(detail);
+      expect(open, detail).not.toContain(detail);
+    }
+    const text = screenText(main);
+    expect(plainViolations(text, { keepers: 1 })).toEqual([]);
+    expect(remnantViolations(text)).toEqual([]);
+    expect(claimViolations(text)).toEqual([]);
+
+    // Any other signature keeps the page of today.
+    const other = await drawn({ seq: 7, back: { href: "/settings#s-llm-enabled", label: "Back" } });
+    expect(other).toContain(
+      `<div class="card"><h1>Recorded</h1><p>${REVIEW_WORDS.recorded(7)} ${REVIEW_WORDS.recorded_words_label} <span class="mono">${SIX}</span>.</p><p><a class="button primary" href="/settings#s-llm-enabled">Back</a></p></div>`,
+    );
+    expect(other).not.toContain("See what Warden found");
+  });
+
+  it("leaves the card about mails out when there are no words to show", async () => {
+    const main = await drawn({ firstSignature: true, words: "" });
+    expect(main).toContain("<h1>Done. You are the approver.</h1>");
+    expect(main).not.toContain("How to spot a fake Warden mail");
+    expect(main).not.toContain("<ol");
   });
 });

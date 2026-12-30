@@ -1,5 +1,5 @@
-import { K8sApiError, K8sByteBudgetError } from "./client.js";
-import { buildItem, type PageCtx, type RunCtx } from "./collect.js";
+import { getWithRetry, K8sApiError, K8sByteBudgetError } from "./client.js";
+import { buildItem, type PageCtx, type RunCtx, retryOf } from "./collect.js";
 import { countError, emptyStats, type ListStats } from "./types.js";
 
 // k8s.metrics: the kube-apiserver `/metrics` exposition reduced to the service-account token counters V-012 reads
@@ -55,16 +55,10 @@ export function sharedAdmissionGaps(text: string): Set<string> {
 export async function collectMetrics(ctx: RunCtx): Promise<ListStats> {
   const stats = emptyStats(METRICS_API);
   try {
-    const res = await ctx.transport.get("/metrics", undefined, {
-      accept: "text/plain",
-      signal: ctx.signal,
-      maxBytes: Math.max(1, ctx.budget.limit - ctx.budget.used),
-    });
-    stats.api_calls = 1;
-    stats.bytes = res.bytes;
+    const get = { accept: "text/plain", signal: ctx.signal };
+    const res = await getWithRetry(ctx.transport, "/metrics", undefined, get, retryOf(ctx, stats));
     stats.pages = 1;
-    if (!ctx.budget.charge(res.bytes)) {
-      stats.capped = "ByteBudget";
+    if (stats.capped !== undefined) {
       stats.exhausted = false;
       return stats;
     }

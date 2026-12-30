@@ -155,12 +155,15 @@ it("progress keeps the owner column aligned across states and long names", () =>
     const rows = text.filter((line) => /^ {2}A[0-9]/.test(line));
     const statuses = rows.map((line) => line.slice(40, 50).trim());
     expect([...new Set(statuses)].sort()).toEqual([
-      "> NOW",
+      "blocked",
       "done",
       "hand-off",
       "off",
       "queued",
+      "running",
       "skipped",
+      "to adopt",
+      "to upgrade",
       "unverified",
     ]);
     expect(rows).toHaveLength(states.length);

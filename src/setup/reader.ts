@@ -26,12 +26,32 @@ export type ReaderConfig =
   | { readonly ok: false; readonly reasons: string[] };
 
 type Outputs = Readonly<Record<string, string>>;
+type HubRelease = { readonly account: string; readonly parameters: Outputs };
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+// The release the hub runs, from its stack parameters, so a reader can judge signed settings by that release's files.
+// Left out unless whole: the reader then folds as one that does not know its release.
+function readerRelease(from: HubRelease | undefined, install: string | undefined) {
+  const release_sha256 = from?.parameters.ReleaseSha256?.trim() ?? "";
+  const kernel_sha256 = from?.parameters.KernelSha256?.trim() ?? "";
+  const bucket = from?.parameters.ReleaseBucket?.trim() ?? "";
+  return SHA256.test(release_sha256) &&
+    SHA256.test(kernel_sha256) &&
+    bucket === `wardensec-release-${from?.account}-${install}`
+    ? { reader_release: { release_sha256, kernel_sha256, bucket } }
+    : {};
+}
 
 /**
  * The fixed keys are the in-cluster config's (gate-docs.ts); the cluster side is off and the one admission manager is
  * the gate's own hands. reader.test.ts holds the result to the deployed entry's schema.
  */
-export function readerConfig(outputs: { readonly base: Outputs | null; readonly hub: Outputs | null }): ReaderConfig {
+export function readerConfig(outputs: {
+  readonly base: Outputs | null;
+  readonly hub: Outputs | null;
+  readonly release?: HubRelease;
+}): ReaderConfig {
   if (outputs.base === null)
     return { ok: false, reasons: [`${STACK_NAMES.base} does not exist in this account and region`] };
   if (outputs.hub === null)
@@ -65,6 +85,7 @@ export function readerConfig(outputs: { readonly base: Outputs | null; readonly 
     authority: { generation },
     kubernetes: { enabled: false },
     admission: { managers: ["wardensec-gate"] },
+    ...readerRelease(outputs.release, instance_id),
   };
   return { ok: true, text: `${JSON.stringify(tree, null, 2)}\n` };
 }
@@ -112,7 +133,11 @@ export async function writeReaderConfig(d: ReaderDeps): Promise<{ ok: boolean; l
       shortCommand("setup", "plan"),
     );
   }
-  const c = readerConfig({ base: base?.outputs ?? null, hub: hub?.outputs ?? null });
+  const c = readerConfig({
+    base: base?.outputs ?? null,
+    hub: hub?.outputs ?? null,
+    ...(hub === null ? {} : { release: { account: d.account, parameters: hub.parameters } }),
+  });
   if (!c.ok) {
     return stop(
       raiseSetupRefusal("READER_CONFIG", "LOCAL"),

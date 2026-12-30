@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability (private)
+    url: https://github.com/agent-labs-dev/wardensec/security/advisories/new
+    about: Security vulnerabilities go through Private Vulnerability Reporting, never a public issue. See SECURITY.md.
+  - name: Product, licensing or installation help
+    url: mailto:support@wardensec.ai
+    about: Email support@wardensec.ai with the Warden version and what happened.
+  - name: Security policy
+    url: https://github.com/agent-labs-dev/wardensec/blob/main/SECURITY.md
+    about: Scope, supported versions and the enforced security properties.

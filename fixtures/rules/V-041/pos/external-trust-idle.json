@@ -374,8 +374,8 @@
       },
       {
         "eid": "e/CahqoKQy44Pc",
-        "ahash": "a4ad3dd77a2af2dd868d8e8c8b162d87f1674d0eeca4dae2003ec2a7db86df4f",
-        "vhash": "6edbd946da0700d5386196569abdc04928e4758bc1090be4a8d9c3fac5af96da",
+        "ahash": "7d032540d2bc5ef40139fbcc9b678a78dabb44e2529d00f44700d5628b977974",
+        "vhash": "12080612ad560ebf05f5978e9572b687937ff4ecabfd360cf428fff5c16dcb36",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -415,7 +415,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -434,11 +433,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-04-11T06:00:00.000Z",
             "Region": "us-east-1"
@@ -454,8 +453,8 @@
       },
       {
         "eid": "e/5DiWuPk2iMnu",
-        "ahash": "bb5ff9cea95d2dd6eda7ca31319ec366f2a41e1b9ee825bb514e37537bb3c154",
-        "vhash": "7e74ef146a1d0f284136d66d3e2b4d2e2d77a910ac0a9ee98788cb3360243e50",
+        "ahash": "2455b7646e152865b5f5a48bb42986deb2ee6f23d5251d2183a87b79ff941bad",
+        "vhash": "1b29b844f797f099786228be19c81483c9dc289406e8a0bd8e2df586d806bfeb",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -504,7 +503,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -523,11 +521,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-04-11T06:00:00.000Z",
             "Region": "us-east-1"

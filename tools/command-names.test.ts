@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { LAUNCHER_LOCAL, LAUNCHER_SETUP_TABLE } from "./setup-cmd.js";
 
 // (wiring audit 2, B14): every `wardensec...` command a template output or an act card tells a person to type is one
-// the launcher takes. The launcher's forms are its command table (tools/setup-cmd.ts, which launcher/launcher.test.ts
-// holds launcher/warden to) and its local commands; `setup` itself takes only options.
+// the launcher takes. The launcher's forms are its command table (tools/setup-cmd.ts, which
+// launcher/run-line-approved.test.ts holds launcher/warden to) and its local commands; `setup` itself takes only options.
 
 const ROOT = join(import.meta.dirname, "..");
 // What a person types for each row: the row's words, then the value its argv takes right after them (`door reissue

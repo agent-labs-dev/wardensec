@@ -287,7 +287,7 @@ describe("the kind index", () => {
     }
   });
 
-  it("picks the 72-hour row for the root decisions the design names", () => {
+  it("picks the root.long row for the root decisions the design names", () => {
     expect(lockRowFor("quorum.set", "root")).toBe("root");
     expect(lockRowFor("quorum.set", "root", { long: true })).toBe("root.long");
     expect(lockRowFor("release.adopt", "root", { long: true })).toBe("root.long");

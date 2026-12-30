@@ -11,12 +11,14 @@ import {
 import { manifestJson } from "../src/authority/kernel/kinds/release-adopt.js";
 import { POLICY_KEY_TABLE, POLICY_KEYS, type PolicyRow } from "../src/authority/kernel/policykeys.js";
 import { OWN_FOLD_RULES } from "../src/authority/kernel/trust.js";
+import { everySection } from "../src/console/__fixtures__/settings-pages.js";
 import { ALICE, consoleHarness } from "../src/console/__fixtures__/signing.js";
 import { SignOutcomes } from "../src/console/authority/decide.js";
 import { paramRows } from "../src/console/authority/params-form.js";
+import { opensOnOwnPage } from "../src/console/authority/policy-form.js";
 import { draftRouteClass } from "../src/console/authority/routes.js";
 import { K1, Ledger, newKey, run } from "../src/console/pages/__fixtures__/authority.js";
-import { rowId } from "../src/console/pages/settings/row.js";
+import { changeHref, rowId } from "../src/console/pages/settings/row.js";
 import { readInRelease } from "../src/console/pages/settings/state.js";
 import { KEEPER_CHOICE_PARAMS } from "../src/install/values.js";
 import { ORIGIN, RP_ID } from "../src/testing/authority-ledger.js";
@@ -195,15 +197,25 @@ describe("every value a customer can change has a control", () => {
       keeperOf: (identity) => (identity.email === ALICE ? K1 : null),
       outcomes: new SignOutcomes(),
     };
-    const res = await h.get(ALICE, "/settings");
+    const res = await everySection(h, ALICE);
     expect(res.status).toBe(200);
     const read = POLICY_KEYS.filter((k) => readInRelease(POLICY_KEY_TABLE[k] as PolicyRow));
+    // Waiting periods and approval limits open their forms on their own page, one row at a time; Settings links there.
+    const own = read.filter(opensOnOwnPage);
+    expect(own).toHaveLength(2);
     const missing = read.filter(
       (k) =>
         !res.body.includes(`id="${rowId(k)}"`) ||
-        (k !== "assets.embers" && k !== "assurance.second_path" && !res.body.includes(`name="key" value="${k}"`)),
+        (k !== "assets.embers" &&
+          k !== "assurance.second_path" &&
+          !res.body.includes(own.includes(k) ? `href="${changeHref(k)}"` : `name="key" value="${k}"`)),
     );
     expect(missing).toEqual([]);
+    for (const k of own) {
+      const page = await h.get(ALICE, changeHref(k));
+      expect(page.status, k).toBe(200);
+      expect(page.body, k).toContain(`name="key" value="${k}"`);
+    }
     expect(res.body).toContain('<code class="mono">warden embers create</code>');
     expect(res.body).toContain("Wait for the next full scan.");
     expect(res.body).not.toContain('name="key" value="assurance.second_path"');
@@ -231,7 +243,7 @@ describe("every value a customer can change has a control", () => {
     const legacy = new Ledger();
     legacy.genesis([newKey(K1)]);
     h.deps.authority = { ...h.deps.authority, fold: () => Promise.resolve(run(legacy)) };
-    const beforeAdoption = await h.get(ALICE, "/settings");
+    const beforeAdoption = await everySection(h, ALICE);
     expect(beforeAdoption.status).toBe(200);
     expect(beforeAdoption.body).not.toContain(`id="${rowId("agents.model_target")}"`);
     expect(beforeAdoption.body).not.toContain('name="key" value="agents.model_target"');

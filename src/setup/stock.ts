@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { pairingKey } from "../authority/genesis-pairing.js";
 import { AwsCallError, type AwsCaller } from "../install/aws-call.js";
-import { releaseObjectKey } from "../install/contract.js";
+import { isPinnedS3Version, releaseObjectKey } from "../install/contract.js";
 import { requireWalkObject, type WalkObjectProof } from "../install/setup-walk-proof.js";
 import {
   type CodeEntry,
@@ -12,6 +12,7 @@ import {
   MAX_STOCK_LINES,
   releaseCodeKey,
   stockKey,
+  stockSerialOk,
 } from "../release/stock.js";
 import type { VerifiedRelease } from "../release/verify.js";
 import { acceptSetupRefusals, raiseSetupRefusal } from "./refusal.js";
@@ -21,6 +22,7 @@ import { acceptSetupRefusals, raiseSetupRefusal } from "./refusal.js";
 
 export const EXIT_TAMPERED = 65;
 export const STOCK_PART_TIMEOUT_MS = 600_000;
+const MAX_LOAD_MANIFEST_BYTES = 1024 * 1024;
 
 export type StockCode =
   | "RELEASE_FILE_CHANGED"
@@ -104,17 +106,30 @@ function putOne(
   return putAt(deps, releaseObjectKey(sha256(bytes).toString("hex")), bytes, what, held);
 }
 
-/** Put one object at `key`, add-only, with its checksum; a 412 is reuse only when the object there is the same. */
-export async function putAt(
+const checksumOf = (bytes: Uint8Array): string => sha256(bytes).toString("base64");
+const tampered = (key: string, field: string): Stop =>
+  new Stop(raiseSetupRefusal("RELEASE_OBJECT_TAMPERED", "APPROVED"), `${key} ${field}`);
+
+/** What of the object's storage setup would not have written, or null. */
+const storageFault = (head: z.infer<typeof HeadOut>): "storage class" | "encryption" | null =>
+  head.StorageClass !== undefined && head.StorageClass !== "STANDARD"
+    ? "storage class"
+    : head.ServerSideEncryption !== "AES256" ||
+        head.SSECustomerAlgorithm !== undefined ||
+        head.SSEKMSKeyId !== undefined
+      ? "encryption"
+      : null;
+
+/** Put one object at `key`, add-only, with its checksum; or, on a 412, the head of the object already there. */
+async function putOrHead(
   deps: Omit<StockDeps, "read">,
   key: string,
   bytes: Uint8Array,
   what: string,
   proof?: WalkObjectProof,
-): Promise<StockedObject> {
-  const digest = sha256(bytes);
-  if (proof) requireWalkObject(deps.bucket, key, digest.toString("hex"), proof);
-  const checksum = digest.toString("base64");
+): Promise<{ put: StockedObject } | { held: z.infer<typeof HeadOut> }> {
+  if (proof) requireWalkObject(deps.bucket, key, sha256(bytes).toString("hex"), proof);
+  const checksum = checksumOf(bytes);
   try {
     const out = await deps.aws.call(
       "s3",
@@ -130,28 +145,58 @@ export async function putAt(
       PutOut,
       { timeoutMs: STOCK_PART_TIMEOUT_MS },
     );
-    return { key, what, state: "put", ...(out.VersionId === undefined ? {} : { version: out.VersionId }) };
+    return { put: { key, what, state: "put", ...(out.VersionId === undefined ? {} : { version: out.VersionId }) } };
   } catch (e) {
     if (!(e instanceof AwsCallError) || (e.httpStatus !== 412 && e.code !== "PreconditionFailed")) throw e;
   }
-  const head = await deps.aws.call(
+  const held = await deps.aws.call(
     "s3",
     "HeadObject",
     { Bucket: deps.bucket, Key: key, ChecksumMode: "ENABLED", ExpectedBucketOwner: deps.account },
     HeadOut,
   );
-  const field =
-    head.ChecksumSHA256 !== checksum
-      ? "checksum"
-      : head.StorageClass !== undefined && head.StorageClass !== "STANDARD"
-        ? "storage class"
-        : head.ServerSideEncryption !== "AES256" ||
-            head.SSECustomerAlgorithm !== undefined ||
-            head.SSEKMSKeyId !== undefined
-          ? "encryption"
-          : null;
-  if (field !== null) throw new Stop(raiseSetupRefusal("RELEASE_OBJECT_TAMPERED", "APPROVED"), `${key} ${field}`);
-  return { key, what, state: "present", ...(head.VersionId === undefined ? {} : { version: head.VersionId }) };
+  return { held };
+}
+
+/** Put one object at `key`, add-only, with its checksum; a 412 is reuse only when the object there is the same. */
+export async function putAt(
+  deps: Omit<StockDeps, "read">,
+  key: string,
+  bytes: Uint8Array,
+  what: string,
+  proof?: WalkObjectProof,
+): Promise<StockedObject> {
+  const at = await putOrHead(deps, key, bytes, what, proof);
+  if ("put" in at) return at.put;
+  const field = at.held.ChecksumSHA256 !== checksumOf(bytes) ? "checksum" : storageFault(at.held);
+  if (field !== null) throw tampered(key, field);
+  return { key, what, state: "present", ...(at.held.VersionId === undefined ? {} : { version: at.held.VersionId }) };
+}
+
+/**
+ * Put a release's load manifest, add-only. A release stocked under an earlier signed index keeps the manifest it has,
+ * which names that index: `read` fetches it, and `holds` judges the exact bytes its checksum covers. Any other object
+ * there is refused as putAt refuses it. `kept` says that the earlier manifest stands.
+ */
+export async function putLoadManifest(
+  deps: Omit<StockDeps, "read">,
+  key: string,
+  bytes: Uint8Array,
+  read: (key: string) => Promise<Uint8Array | null>,
+  holds: (held: Uint8Array) => Promise<boolean>,
+): Promise<StockedObject & { kept: boolean }> {
+  const what = "load manifest";
+  const at = await putOrHead(deps, key, bytes, what);
+  if ("put" in at) return { ...at.put, kept: false };
+  const { VersionId: version, ChecksumSHA256: checksum } = at.held;
+  const field = isPinnedS3Version(version) ? storageFault(at.held) : "version";
+  if (field !== null || version === undefined) throw tampered(key, field ?? "version");
+  const present = { key, what, state: "present", version } as const;
+  if (checksum === checksumOf(bytes)) return { ...present, kept: false };
+  const held = await read(key);
+  if (held === null || held.length > MAX_LOAD_MANIFEST_BYTES || checksumOf(held) !== checksum || !(await holds(held)))
+    throw tampered(key, "checksum");
+  return { ...present, kept: true };
 }
 
 /** A setup offer is also a checksummed, add-only object in release stock. */
@@ -184,26 +229,47 @@ export function stockManifestText(lines: readonly string[]): string {
     .join("");
 }
 
-/** Offer a fresh signed index for a release whose stock manifest is already immutable. */
+/** Refuses, before anything is put, a signature or a serial the gate could not read back from the write-once manifest. */
+function requireStockable(input: Pick<StockInput, "roots" | "indexes" | "sigs">): void {
+  const no = (why: string) => new Stop(raiseSetupRefusal("RELEASE_STOCK_INPUT", "APPROVED"), why);
+  if (!input.sigs.every((s) => KID.test(s.kid))) throw no("a signature's key id is not a key id");
+  if (!input.roots.every((r) => stockSerialOk(r.serial))) throw no("root serial");
+  if (!input.indexes.every((i) => stockSerialOk(i.serial))) throw no("index serial");
+}
+
+/**
+ * Offer a fresh signed index for a release whose stock manifest is already immutable, with the roots after root 1 that
+ * prove its signers: the install service refuses an index under a root it cannot prove.
+ */
 export async function stockIndexOffer(
   deps: Omit<StockDeps, "read">,
-  input: Pick<StockInput, "releaseJson" | "indexes" | "sigs">,
-): Promise<void> {
-  const sigs = input.sigs.filter((s) => s.file === "index.txt");
-  if (input.indexes.length === 0 || sigs.length === 0 || input.indexes.length + sigs.length + 1 > MAX_STOCK_LINES)
+  input: Pick<StockInput, "releaseJson" | "indexes" | "sigs"> & Partial<Pick<StockInput, "roots">>,
+): Promise<StockedObject> {
+  const roots = input.roots ?? [];
+  const sigs = input.sigs.filter((s) => s.file === "index.txt" || (s.file === "root" && roots.length > 0));
+  if (
+    input.indexes.length === 0 ||
+    !sigs.some((s) => s.file === "index.txt") ||
+    input.indexes.length + roots.length + sigs.length + 1 > MAX_STOCK_LINES
+  )
     throw new Stop(raiseSetupRefusal("RELEASE_STOCK_INPUT", "APPROVED"), "no bounded signed index chain");
+  requireStockable({ roots, indexes: input.indexes, sigs });
   const lines = [`json sha256:${sha256(input.releaseJson).toString("hex")}`];
-  for (const r of input.indexes) {
-    const stocked = await putOne(deps, r.bytes, `index ${r.serial}`);
-    lines.push(`index ${r.serial} sha256:${stocked.key.slice(7)}`);
+  for (const [kind, list] of [
+    ["root", roots],
+    ["index", input.indexes],
+  ] as const) {
+    for (const r of list) {
+      const stocked = await putOne(deps, r.bytes, `${kind} ${r.serial}`);
+      lines.push(`${kind} ${r.serial} sha256:${stocked.key.slice(7)}`);
+    }
   }
   for (const s of sigs) {
-    if (!KID.test(s.kid)) throw new Stop(raiseSetupRefusal("RELEASE_STOCK_INPUT", "APPROVED"), "invalid index signer");
-    const stocked = await putOne(deps, s.bytes, "index signature");
-    lines.push(`sig index.txt ${s.kid} sha256:${stocked.key.slice(7)}`);
+    const stocked = await putOne(deps, s.bytes, s.file === "root" ? "root signature" : "index signature");
+    lines.push(`sig ${s.file} ${s.kid} sha256:${stocked.key.slice(7)}`);
   }
   const bytes = new TextEncoder().encode(stockManifestText(lines));
-  await putAt(deps, `stock/index/${sha256(bytes).toString("hex")}.txt`, bytes, "index offer");
+  return putAt(deps, `stock/index/${sha256(bytes).toString("hex")}.txt`, bytes, "index offer");
 }
 
 export async function stockObjects(deps: StockDeps, input: StockInput): Promise<StockResult> {
@@ -212,6 +278,7 @@ export async function stockObjects(deps: StockDeps, input: StockInput): Promise<
     if (sha256(input.releaseText).toString("hex") !== release.release_sha256) {
       throw new Stop(raiseSetupRefusal("RELEASE_FILE_CHANGED", "APPROVED"), "release.txt");
     }
+    requireStockable(input);
     const stocked: StockedObject[] = [];
     const proof = (key: string, digest: string, receipt = false): WalkObjectProof | undefined =>
       deps.walk && {
@@ -240,8 +307,6 @@ export async function stockObjects(deps: StockDeps, input: StockInput): Promise<
 
     const lines: string[] = [`json sha256:${sha256(input.releaseJson).toString("hex")}`];
     for (const s of input.sigs) {
-      if (!KID.test(s.kid))
-        throw new Stop(raiseSetupRefusal("RELEASE_STOCK_INPUT", "APPROVED"), "a signature's key id is not a key id");
       const o = await putRelease(s.bytes, `sig ${s.file} ${s.kid}`);
       stocked.push(o);
       lines.push(`sig ${s.file} ${s.kid} sha256:${o.key.slice(7)}`);
@@ -251,8 +316,6 @@ export async function stockObjects(deps: StockDeps, input: StockInput): Promise<
       ["index", input.indexes],
     ] as const) {
       for (const r of list) {
-        if (!Number.isSafeInteger(r.serial) || r.serial < 1)
-          throw new Stop(raiseSetupRefusal("RELEASE_STOCK_INPUT", "APPROVED"), `${kind} serial`);
         const o = await putRelease(r.bytes, `${kind} ${r.serial}`);
         stocked.push(o);
         lines.push(`${kind} ${r.serial} sha256:${o.key.slice(7)}`);

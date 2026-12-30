@@ -1,8 +1,10 @@
 import { installedInvestigationLanes } from "../authority/scanner-ai.js";
 import { errorInfo } from "../obs/errors.js";
+import { namedCases } from "./decoy-callers.js";
 import { displayReadOwner } from "./display-reads.js";
-import { type LiveSnapshot, readSnapshot } from "./model/cases.js";
+import { type LiveSnapshot, readStoredSnapshot } from "./model/cases.js";
 import { RECORD_WORDS } from "./model/live-state.js";
+import type { HourlyRead } from "./model/scan-counts.js";
 import { isRulesActivity } from "./scanner-ai.js";
 import type { RequestContext } from "./types.js";
 
@@ -23,7 +25,8 @@ export const UNREAD_WORDS = RECORD_WORDS.unread;
 /** Reads the live snapshot through the seam, as /live.json does: a refused snapshot is never drawn. */
 export async function readLive(ctx: {
   readForCase?: () => Promise<LiveRead>;
-  deps: Pick<RequestContext["deps"], "live" | "log"> & Partial<Pick<RequestContext["deps"], "config" | "authority">>;
+  deps: Pick<RequestContext["deps"], "live" | "log"> &
+    Partial<Pick<RequestContext["deps"], "store" | "config" | "authority">>;
 }): Promise<LiveRead> {
   if (ctx.readForCase !== undefined) return ctx.readForCase();
   const source = ctx.deps.live;
@@ -36,16 +39,17 @@ export async function readLive(ctx: {
       caseLists.delete(displayReadOwner(source));
       return { kind: "none" };
     }
-    const read = readSnapshot(raw);
+    const read = readStoredSnapshot(raw);
     if (read.ok) {
+      const snap = await namedCases(ctx.deps, read.value);
       caseLists.set(displayReadOwner(source), { at: read.value.at, ids: read.value.cases.map((c) => c.case_id) });
       if (ctx.deps.config?.installedScanner) {
         const fold = await Promise.resolve()
           .then(() => ctx.deps.authority?.fold())
           .catch(() => null);
-        if (!installedInvestigationLanes(fold)) return { kind: "ok", snap: installedView(read.value) };
+        if (!installedInvestigationLanes(fold)) return { kind: "ok", snap: installedView(snap) };
       }
-      return { kind: "ok", snap: read.value };
+      return { kind: "ok", snap };
     }
     ctx.deps.log.warn("console.read.failed", { read: "live_snapshot_refused" });
   } catch (e) {
@@ -69,4 +73,11 @@ function installedView(snap: LiveSnapshot): LiveSnapshot {
     features: snap.features.filter((f) => !f.feature_id.startsWith("bedrock-")),
     harden: (snap.harden ?? []).filter((r) => r.kind === "posture.fix" && r.fix !== null),
   };
+}
+
+// The recording keeps the change-check summaries, but no older per-finding boards.
+export function displayedHistory(read: HourlyRead | null | undefined, live: LiveRead | null): HourlyRead | null {
+  return read?.incomplete && !read.earlierFailure && live?.kind === "ok" && live.snap.label
+    ? { ...read, summariesOnly: true }
+    : (read ?? null);
 }

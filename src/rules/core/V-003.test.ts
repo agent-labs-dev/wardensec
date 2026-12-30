@@ -198,6 +198,24 @@ describe("V-003 new / privileged principals", () => {
     expect(noRecord.coverage_note).toBe(`${NOTES.attach}; ${NOTES.inline}`);
   });
 
+  it("leaves the inline step undecided when an inline policy was not read, unless one that was grants administration", () => {
+    const star = { PolicyDocument: { Statement: [{ Effect: "Allow", Action: ["*"], Resource: ["*"] }] } };
+    for (const [list, facts] of [
+      [null, { inline_unobserved: true }],
+      [[null], { inline_unobserved: true }],
+      [[null, star], { inline_star: true }],
+    ] as const) {
+      const bob = userRecord("AIDAEXAMPLE000000019", BOB_ID_H, { createDate: T0 });
+      Object.assign(bob.material, { UserPolicyList: list });
+      const events = [
+        caller({ tid: tidAt(0x5201), name: "CreateUser", time: T0, request: { userName: BOB } }),
+        caller({ tid: tidAt(0x5202), name: "PutUserPolicy", time: at(T0, 20), request: { userName: BOB } }),
+      ];
+      const out = run({ evidence: [bob], events, changes: newChange([bob]) }).findings;
+      expect(out[0]?.facts, JSON.stringify(list)).toMatchObject(facts);
+    }
+  });
+
   it("decides the chain for iam:*, *:* and NotAction admin grants, not only a literal star", () => {
     const docs: Record<string, unknown>[] = [
       { Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: ["iam:*"], Resource: ["*"] }] },
@@ -1458,7 +1476,7 @@ describe("signed policy versions", () => {
   const keyed = keyedHasher();
   const name = "Wardensec-Boundary-Console";
   const arn = `arn:aws:iam::${ACCOUNT}:policy/${name}`;
-  const expected = renderPolicy(name, "eks", {
+  const map = {
     refs: {
       StateBucket: `wardensec-state-${ACCOUNT}-abcdefgh`,
       InstallId: "abcdefgh",
@@ -1469,7 +1487,8 @@ describe("signed policy versions", () => {
     pseudo: { "AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": REGION },
     conditions: { IncludesDefend: true, HasFlowLogBucket: false },
     getAtts: {},
-  });
+  };
+  const expected = renderPolicy(name, "eks", map);
   if (!expected) throw new Error("unresolved release document");
   const doc = JSON.stringify(expected);
   const hash = policyDocumentKey(expected, keyed) ?? "";
@@ -1483,10 +1502,12 @@ describe("signed policy versions", () => {
       version?: string;
       target?: string;
       noSettings?: boolean;
+      released?: string[];
       missing?: boolean;
       detached?: boolean;
       eventName?: string;
       oldRead?: boolean;
+      changeCheck?: boolean;
     } = {},
   ) {
     const handles = new HandleTable();
@@ -1550,7 +1571,11 @@ describe("signed policy versions", () => {
       ],
       regions_by_account: { [ACCOUNT]: [REGION], [OTHER_ACCOUNT]: [REGION] },
       evidence: opts.missing ? [] : [live.record],
-      run: { ...baseInput().run, self_policy_documents_h: opts.noSettings ? {} : { [keyed(arn)]: hash } },
+      run: {
+        ...baseInput().run,
+        ...(opts.changeCheck ? { profile: "log" as const } : {}),
+        self_policy_documents_h: opts.noSettings ? {} : { [keyed(arn)]: opts.released ?? [hash] },
+      },
     });
     expect(out.findings).toHaveLength(1);
     return out.findings[0] as Finding;
@@ -1564,6 +1589,69 @@ describe("signed policy versions", () => {
       });
       expect(heldBack(f, {} as never)).toBe(true);
     }
+  });
+  // Live: the change check after the printed administrator update filed a Critical on the install's own console ceiling,
+  // and the console opened with an attack.
+  it("knows the signed document in a change check, which reads no IAM", () => {
+    for (const f of [judge({ changeCheck: true, missing: true }), judge({ changeCheck: true, oldRead: true })]) {
+      expect(f).toMatchObject({
+        title: TITLES.install_policy_version,
+        severity: { assigned: "info" },
+        facts: { install_own: true },
+      });
+      expect(heldBack(f, {} as never)).toBe(true);
+    }
+  });
+  it("knows either document the release has for a policy, and only when the one written is the one live", () => {
+    const watch = renderPolicy(name, "eks", { ...map, conditions: { IncludesDefend: false, HasFlowLogBucket: false } });
+    const other = JSON.stringify(watch);
+    const released = [policyDocumentKey(watch, keyed) ?? "", hash];
+    expect(new Set(released).size).toBe(2);
+    for (const opts of [
+      {},
+      { changeCheck: true, missing: true },
+      { request: other, live: other },
+      { request: other, changeCheck: true, missing: true },
+    ])
+      expect(judge({ released, ...opts })).toMatchObject({
+        severity: { assigned: "info" },
+        facts: { install_own: true },
+      });
+    const widened = other.replace(/"arn:aws:s3:::[^"]+"/, '"*"');
+    expect(widened).not.toBe(other);
+    for (const opts of [
+      { request: other },
+      { live: other },
+      { request: widened, live: widened },
+      { request: widened, changeCheck: true },
+      { request: other, live: other, direct: true },
+      { request: other, live: other, account: OTHER_ACCOUNT },
+    ]) {
+      const f = judge({ released, ...opts });
+      expect(f.severity.assigned).toBe("critical");
+      expect(f.facts.install_own).toBeUndefined();
+    }
+    // An install held to one product does not take the other's document as its own.
+    expect(judge({ request: other, live: other }).severity.assigned).toBe("critical");
+  });
+  it("keeps every other change critical in a change check", () => {
+    const widened = doc.replace(/"arn:aws:s3:::[^"]+"/, '"*"');
+    for (const opts of [
+      { request: widened },
+      { request: doc.replace('"Action":[', '"Action":["iam:CreateUser",') },
+      { request: "bad" },
+      { request: `{"Version":"1",${doc.slice(1)}` },
+      { direct: true },
+      { account: OTHER_ACCOUNT },
+      { noSettings: true },
+      { eventName: "SetDefaultPolicyVersion" },
+      { target: `${arn}-other` },
+    ])
+      for (const missing of [true, false]) {
+        const f = judge({ ...opts, missing, changeCheck: true });
+        expect(f.severity.assigned).toBe("critical");
+        expect(f.facts.install_own).toBeUndefined();
+      }
   });
   it("keeps unproven changes critical even if the two observed documents agree", () => {
     const action = doc.replace('"Action":[', '"Action":["iam:CreateUser",');

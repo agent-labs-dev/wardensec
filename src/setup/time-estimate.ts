@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { lockSeconds } from "../authority/kernel/classes.js";
 import { HELD_CAP_MS } from "../install/deploy-window.js";
-import { WINDOW_CLOSE_BUDGET_MS } from "../install/deploy-window-caller.js";
+import { networkRoundTripMs } from "../install/network-profile.js";
 import { ACT, ECS_CLOSE } from "./act-record.js";
 import type { WatchScope } from "./answers.js";
 import type { PlanAct, WholePlan } from "./go-plan.js";
 import type { HostingKind } from "./hosting-view.js";
 import { HELD_PLAN } from "./plan.js";
-import { actStepBudget, ECS_CLOSE_WORK_MS } from "./session-budget.js";
+import { actStepBudget, closeBudgetMs, ECS_CLOSE_WORK_MS } from "./session-budget.js";
 
 const MINUTE = 60_000;
 const RENEWAL_RESERVE_MS = 5 * MINUTE;
@@ -48,13 +48,18 @@ export function setupWorkMs(hosting: HostingKind, scope: WatchScope, id: string,
   return minutes === undefined ? fallback : minutes * MINUTE;
 }
 
-/** Human response has no finite estimate. The Defend lock, when requested, is a separate fixed wait. */
+/**
+ * Human response has no finite estimate. The Defend lock, when requested, is a separate fixed wait. The time shown to a
+ * person follows the measured network. The one an approval hashes takes APPROVED_ROUND_TRIP.
+ */
 export function estimateRunDuration(
   plan: Pick<WholePlan, "acts" | "regional_audit">,
   hosting: HostingKind,
   scope: WatchScope,
   typical: ReadonlyMap<string, number> = new Map(),
+  rttMs = networkRoundTripMs(),
 ) {
+  const closeMs = closeBudgetMs(rttMs);
   const baseline = baselineFor(hosting, scope);
   const shared = plan.acts.some((act) => act.deploy_window === HELD_PLAN);
   const regions = plan.regional_audit?.deployment === "planned" ? plan.regional_audit.regions.length : 0;
@@ -65,7 +70,7 @@ export function estimateRunDuration(
     const workMs = shared && measuredMs ? measuredMs : Math.ceil(Math.max(measuredMs, fallback) / MINUTE) * MINUTE;
     return { id: act.id, workMs, settles: 0, measured: measuredMs > 0, regionalMs: act.id === "A06" ? regionalMs : 0 };
   });
-  const capacity = HELD_CAP_MS - WINDOW_CLOSE_BUDGET_MS;
+  const capacity = HELD_CAP_MS - closeMs;
   let elapsed = 0;
   let last: (typeof steps)[number] | undefined;
   function close() {
@@ -82,16 +87,16 @@ export function estimateRunDuration(
     } else if (act.deploy_window || act.id === "A02" || act.id === ACT.gateLearnsHub || act.id === ECS_CLOSE) {
       close();
       // Legacy bootstrap still uses proposal and execution windows for its three protected operations.
-      const budget = actStepBudget(act, step.workMs);
+      const budget = actStepBudget(act, step.workMs, false, rttMs);
       if (act.id === ECS_CLOSE || act.id === ACT.gateLearnsHub) step.workMs = budget.workMs;
-      step.settles = act.id === "A02" ? 3 * 2 : budget.closeMs / WINDOW_CLOSE_BUDGET_MS;
+      step.settles = act.id === "A02" ? 3 * 2 : budget.closeMs / closeMs;
     }
     if (last) elapsed += step.workMs + step.regionalMs;
   }
   close();
   const independentAudit = regions && !plan.acts.some((a) => a.id === "A06" && a.deploy_window === HELD_PLAN);
   const settleCount = steps.reduce((sum, step) => sum + step.settles, independentAudit ? 1 : 0);
-  const settleMs = settleCount * WINDOW_CLOSE_BUDGET_MS;
+  const settleMs = settleCount * closeMs;
   const stepMs = steps.reduce((sum, step) => sum + step.workMs, regionalMs);
   const renewals = Math.max(0, Math.ceil((stepMs + settleMs) / (60 * MINUTE)) - 1);
   const renewalMs = renewals * RENEWAL_RESERVE_MS;

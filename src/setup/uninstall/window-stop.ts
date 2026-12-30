@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { stackSetOf } from "../../footprint/expected.js";
 import { isAwsPlace } from "../../footprint/record.js";
 import type { PlanStep, UninstallPlan } from "../../footprint/uninstall-plan.js";
 import { attemptKey, confirmationSummary } from "../../gate/retire/freeze-attempt.js";
@@ -49,6 +50,7 @@ import type { UninstallEntryDeps, UninstallEntryResult } from "../uninstall-entr
 import { ORIGINAL_MACHINE } from "../uninstall-words.js";
 import { windowCommandDoor } from "../window-status.js";
 import { approvalFile, PreviousApprovalVersion } from "./local-approval.js";
+import { isMemberStackSetStep, memberStackSetsLeft } from "./member-stacksets.js";
 import { nodeNamesIo } from "./names.js";
 import { ADMINISTRATOR_REMOVAL_GUIDE } from "./read-report.js";
 import { recoverStoppedSerialWindow } from "./serial-removal.js";
@@ -288,7 +290,7 @@ export function unconfirmedSteps(plan: UninstallPlan, done: (n: number) => boole
   return plan.steps
     .filter((step) => step.by !== "keeper" && !done(step.n))
     .map((step) => {
-      const target = !step.quarantined && (operand(step.id ?? "") || operand(step.target));
+      const target = !step.quarantined && (operand(step.id ?? "") || operand(stackSetOf(step.target) ?? step.target));
       const label = target || `step ${step.n} (identifier withheld)`;
       const command =
         step.action === "after_uninstall_proof" ? "warden footprint --after-uninstall" : "warden uninstall";
@@ -345,10 +347,6 @@ async function manualStep(
   const aws = `aws --region ${region}`;
   if (step.action === "after_uninstall_proof") return [PROOF_LINE];
   const inspect = `Step ${step.n} (${step.action}) is unconfirmed. Run \`warden footprint --after-uninstall\` to inspect what remains.`;
-  if ((step.action === "delete_stackset_instances" || step.action === "delete_stackset") && operand(step.target))
-    return [
-      `Inspect ${step.target} from the management account with \`${aws} cloudformation list-stack-instances --stack-set-name ${step.target}\` and \`${aws} cloudformation describe-stack-set --stack-set-name ${step.target}\`.`,
-    ];
   if (id === undefined) return [inspect];
   if (step.action === "delete_trail")
     return [
@@ -452,7 +450,7 @@ async function manualStep(
     : [`Removal of ${id} is unconfirmed. After verifying it still belongs to this install, run \`${aws} ${command}\`.`];
 }
 
-const EXPIRED_INTRO = (account: string) => [
+export const EXPIRED_INTRO = (account: string) => [
   "The signed removal window ended. The hub is gone, so Warden cannot obtain a fresh approval. Warden started no further AWS changes after the window ended.",
   `Use an AWS administrator session in account ${account} to inspect the remaining plan and complete it manually.`,
   ADMINISTRATOR_REMOVAL_GUIDE,
@@ -557,8 +555,12 @@ export async function expiredAfterHubReport(
     );
     return out;
   };
+  for (const set of await memberStackSetsLeft(aws, plan.steps, scope)) {
+    lines.push(...set.lines);
+    open.push(...set.steps.map((n) => `step ${n}`));
+  }
   for (const step of plan.steps) {
-    if (step.by === "keeper" || done(step.n)) continue;
+    if (step.by === "keeper" || isMemberStackSetStep(step) || done(step.n)) continue;
     const said = await stepLines(step);
     lines.push(...said);
     if (said.length > 0 && step.action !== "after_uninstall_proof") open.push(`step ${step.n}`);

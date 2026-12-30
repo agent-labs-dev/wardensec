@@ -3,7 +3,6 @@ import { messagePage, shell, standalonePage } from "../html.js";
 import { html, redirect } from "../http.js";
 import { snapOf } from "../live-read.js";
 import { inertJson } from "../model/live.js";
-import { headerLiveAudit } from "../model/live-audit.js";
 import { CHAT_STATE_WORDS } from "../model/live-state.js";
 import {
   ask,
@@ -17,7 +16,7 @@ import {
   recordsOnly,
   turnHtml,
 } from "../pages/chat.js";
-import { headClock, liveHead } from "../pages/now.js";
+import { headClock } from "../pages/now.js";
 import { accountAliases } from "../pages/plan.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
 import { ID_QUESTIONS } from "../words/code-chat.js";
@@ -56,10 +55,6 @@ const page: Route = {
             : null;
     const warning = board?.failed === true ? dashboardReadWarning(ctx, "/chat", board.board) : "";
     const retry = wait?.waiting === "unknown" ? '<p><a href="/chat">Retry chat</a></p>' : "";
-    const audit =
-      snapshot === null
-        ? undefined
-        : await headerLiveAudit(ctx.deps, nowMs, { notWatching: snapshot.now.state === "not_watching" });
     return html(
       200,
       shell({
@@ -82,7 +77,7 @@ const page: Route = {
           retry,
         // The scenario label, once, in the page head.
         demoLabel: snapOf(read)?.label ?? null,
-        headRight: snapshot === null ? headClock(nowMs) : liveHead(snapshot, nowMs, false, undefined, null, audit),
+        headRight: headClock(nowMs),
       }),
     );
   },

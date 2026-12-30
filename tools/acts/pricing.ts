@@ -135,6 +135,8 @@ function* priceProfiles(globalStack: boolean) {
               WhereDnsLives: dns,
               PublicZoneName: dns === "elsewhere" ? "wardensec.example.com" : "",
               DefendEnabled: defend ? "yes" : "no",
+              // The administrator boundaries make the confirmation key for this product, before Defend is turned on.
+              DefendProduct: defend ? "defend" : "watch",
               ReuseEndpointIds: network === "eks" ? "" : "reused-endpoints",
             },
           };

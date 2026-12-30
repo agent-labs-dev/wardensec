@@ -1,13 +1,12 @@
 import type { IncomingMessage } from "node:http";
 import { Agent, request as httpsRequest } from "node:https";
 import { createSecureContext, type TLSSocket } from "node:tls";
-import { awsProxyFor, ConnectTunnelAgent, type ProxyEnv, TunnelRefused } from "./proxy.js";
+import { awsProxyFor, ConnectTunnelAgent, type ProxyEnv, retire, type TunnelOptions, TunnelRefused } from "./proxy.js";
 
 // One HTTPS exchange with AWS, bounded, and the errors every awslite call shares. Redirects are never followed. TLS
-// verification is always on, whatever NODE_TLS_REJECT_UNAUTHORIZED says. The transport uses its own agents, which Node's
-// proxy support does not reach, so it resolves HTTPS_PROXY and NO_PROXY itself with the scanner's resolver
-// (shared, ./proxy.ts): a host not in NO_PROXY goes through a CONNECT tunnel to the egress proxy, TLS and the signature
-// stay end to end.
+// verification is always on, whatever NODE_TLS_REJECT_UNAUTHORIZED says. Node's proxy support does not reach the
+// transport's own agents, so it reads HTTPS_PROXY and NO_PROXY with the scanner's resolver (./proxy.ts): a host not in
+// NO_PROXY goes through a CONNECT tunnel, with TLS and the signature end to end.
 
 export interface HttpRequest {
   readonly method: string;
@@ -21,6 +20,7 @@ export interface HttpRequest {
   readonly deadlineMs: number;
   // A shorter deadline for opening the connection (TCP and TLS), within deadlineMs.
   readonly connectDeadlineMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface HttpResponse {
@@ -45,7 +45,7 @@ export const LIST_PAGE_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_DEADLINE_MS = 10_000;
 export const KEEPALIVE_IDLE_MS = 30_000;
 const FREE_SOCKET_TIMEOUT_MS = 4_000;
-// How long the egress proxy has to answer a CONNECT; the request's own deadlines cut it shorter.
+// How long a tunnel through the egress proxy has to open, TLS included; the request's own deadlines cut it shorter.
 const PROXY_CONNECT_MS = 5_000;
 
 export type TransportFailure = "bad_request" | "deadline" | "too_large" | "network";
@@ -84,7 +84,32 @@ export class ProxyRefusedError extends TransportError {
   }
 }
 
-// What a caller can act on. "throttled" is never an empty result: a caller that is throttled knows it.
+/** What is wrong with the session itself, not with what it may do: AWS answers these with the status of a denial. */
+export type SessionProblem = "expired" | "clock" | "credentials";
+
+const SESSION_CODES: ReadonlyMap<string, SessionProblem> = new Map([
+  ["ExpiredToken", "expired"],
+  ["ExpiredTokenException", "expired"],
+  ["RequestExpired", "expired"],
+  ["TokenRefreshRequired", "expired"],
+  ["RequestTimeTooSkewed", "clock"],
+  ["RequestInTheFuture", "clock"],
+  ["InvalidAccessKeyId", "credentials"],
+  ["InvalidClientTokenId", "credentials"],
+  ["InvalidSignatureException", "credentials"],
+  ["InvalidToken", "credentials"],
+  ["SignatureDoesNotMatch", "credentials"],
+  ["UnrecognizedClientException", "credentials"],
+]);
+
+const SESSION_WORDS: Readonly<Record<SessionProblem, string>> = {
+  expired: "the session has expired",
+  clock: "this machine's clock differs from AWS's",
+  credentials: "AWS did not accept the credentials",
+};
+
+// What a caller can act on. "throttled" is never an empty result: a caller that is throttled knows it. A session problem
+// is "client": AWS refused the call, and no permission would change that.
 export type AwsErrorKind =
   | "denied"
   | "not_found"
@@ -94,6 +119,9 @@ export type AwsErrorKind =
   | "client"
   | "server"
   | "malformed";
+
+const sessionProblemOf = (kind: AwsErrorKind, code: string): SessionProblem | null =>
+  kind === "client" ? (SESSION_CODES.get(code) ?? null) : null;
 
 // AWS answered, and the answer was an error or could not be read. `code` is AWS's error code when it has the shape of
 // one, otherwise "Unrecognised". The provider message is accessible only to explicit diagnostic readers.
@@ -109,8 +137,16 @@ export class AwsError extends Error {
     readonly requestId: string | null,
     providerMessage: string | null = null,
   ) {
-    super(`${service} ${operation} failed: ${kind} (HTTP ${status}, ${code})`);
+    const problem = sessionProblemOf(kind, code);
+    super(
+      `${service} ${operation} failed: ${problem === null ? kind : SESSION_WORDS[problem]} (HTTP ${status}, ${code})`,
+    );
     this.#providerMessage = providerMessage;
+  }
+
+  /** Set when the session or the clock is at fault, so a caller never reports it as a missing permission. */
+  get sessionProblem(): SessionProblem | null {
+    return sessionProblemOf(this.kind, this.code);
   }
 
   get providerMessage(): string | null {
@@ -157,6 +193,7 @@ export const REFUSAL_CODES: ReadonlySet<string> = new Set([
 
 export function errorKind(status: number, code: string): AwsErrorKind {
   if (status === 429 || THROTTLE_CODES.has(code)) return "throttled";
+  if ((status === 400 || status === 401 || status === 403) && SESSION_CODES.has(code)) return "client";
   if (status === 403 || (status === 400 && REFUSAL_CODES.has(code))) return "denied";
   if (status === 404 || (status === 400 && (code === "ResourceNotFoundException" || code === "NotFoundException")))
     return "not_found";
@@ -348,7 +385,7 @@ function proxyRefusal(e: unknown, host: string): ProxyRefusedError | null {
 }
 
 export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
-  // The transport's own agents, no shared global state: one direct, and one tunnel per proxy URL the environment names.
+  // No shared global state: one direct agent, and one tunnel agent per proxy URL the environment names.
   const timeout = opts.freeSocketTimeoutMs ?? FREE_SOCKET_TIMEOUT_MS;
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_DEADLINE_MS) throw new RangeError("idle timeout");
   const pool = { keepAlive: true, maxSockets: opts.maxSockets ?? 16, timeout };
@@ -368,6 +405,7 @@ export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
   return (req) =>
     new Promise<HttpResponse>((resolve, reject) => {
       checkHttpRequest(req);
+      req.signal?.throwIfAborted();
       const headers: Record<string, string> = { ...req.headers };
       if (req.body.length > 0 || req.method === "PUT" || req.method === "POST") {
         headers["content-length"] = String(req.body.length);
@@ -380,6 +418,8 @@ export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
         settled = true;
         clearTimeout(timer);
         clearTimeout(connectTimer);
+        req.signal?.removeEventListener("abort", onAbort);
+        retire(agent, outgoing);
         fn();
       };
       let outgoing: ReturnType<typeof httpsRequest>;
@@ -387,8 +427,8 @@ export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
       try {
         agent = agentFor(req.host);
       } catch {
-        reject(new TransportError("bad_request", `the proxy for ${req.host} is not usable`, req.host));
-        return;
+        const message = `the proxy for ${req.host} is not usable: write it as http://host:port`;
+        throw new TransportError("bad_request", message, req.host);
       }
       try {
         outgoing = httpsRequest({
@@ -399,6 +439,7 @@ export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
           method: req.method,
           path: req.queryString === "" ? req.path : `${req.path}?${req.queryString}`,
           headers,
+          wanted: () => !settled,
           rejectUnauthorized: true,
           ...(opts.ca === undefined ? {} : { ca: opts.ca }),
           minVersion: "TLSv1.2",
@@ -406,43 +447,33 @@ export function httpsTransport(opts: HttpsTransportOptions = {}): Transport {
           // Stated, not inherited: --insecure-http-parser or --max-http-header-size cannot loosen the reader.
           insecureHTTPParser: false,
           maxHeaderSize: MAX_RESPONSE_HEADER_BYTES,
-        });
+        } as TunnelOptions);
       } catch {
         // Node refused the request before sending it. Its message may quote what it refused, so it is not kept.
-        reject(new TransportError("bad_request", `request to ${req.host} could not be built`, req.host));
-        return;
+        throw new TransportError("bad_request", `request to ${req.host} could not be built`, req.host);
       }
       // Once assigned, the socket is governed by the request and connection deadlines below.
       outgoing.once("socket", (socket) => socket.setTimeout(0).setKeepAlive(true, KEEPALIVE_IDLE_MS));
-      timer = setTimeout(() => {
-        const err = new TransportError(
-          "deadline",
-          `no whole response from ${req.host} within ${req.deadlineMs} ms`,
-          req.host,
-        );
-        outgoing.destroy(err);
-        finish(() => reject(err));
-      }, req.deadlineMs);
-      const { connectDeadlineMs: connectMs, host } = req;
-      // Time proxy CONNECT and fresh sockets. A kept-alive socket has already connected.
+      const { connectDeadlineMs: connectMs, deadlineMs, host } = req;
+      const giveUp = (e: unknown) => {
+        outgoing.destroy(e as Error);
+        finish(() => reject(e));
+      };
+      const late = (message: string, early: boolean) => giveUp(new TransportError("deadline", message, host, early));
+      const onAbort = () => giveUp(req.signal?.reason);
+      req.signal?.addEventListener("abort", onAbort);
+      timer = setTimeout(() => late(`no whole response from ${host} within ${deadlineMs} ms`, false), deadlineMs);
+      // Time a new connection from its start to the end of its TLS handshake. The tunnel agent hands over a socket only
+      // once both are done, and a request still queued for a socket has not begun to connect.
       const armConnectionDeadline = (ms: number) => {
         clearTimeout(connectTimer);
-        connectTimer = setTimeout(() => {
-          const err = new TransportError("deadline", `no connection to ${host} within ${ms} ms`, host, true);
-          outgoing.destroy(err);
-          finish(() => reject(err));
-        }, ms);
+        connectTimer = setTimeout(() => late(`no connection to ${host} within ${ms} ms`, true), ms);
       };
-      if (connectMs !== undefined && agent !== direct) {
-        armConnectionDeadline(connectMs);
-        outgoing.once("socket", (socket) => {
-          if (typeof (socket as TLSSocket).getProtocol === "function" && (socket as TLSSocket).getProtocol() === null) {
-            socket.once("secureConnect", () => clearTimeout(connectTimer));
-          } else clearTimeout(connectTimer);
-        });
-      }
       if (connectMs !== undefined) {
-        outgoing.on("socket", (socket) => {
+        const queued = Object.values(agent.requests).flat().includes(outgoing);
+        if (agent !== direct && !queued) armConnectionDeadline(connectMs);
+        outgoing.once("socket", (socket) => {
+          clearTimeout(connectTimer);
           if (!socket.connecting) return;
           armConnectionDeadline(connectMs);
           socket.once("secureConnect", () => clearTimeout(connectTimer));

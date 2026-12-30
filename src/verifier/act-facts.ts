@@ -5,6 +5,7 @@
 // src/analytics/defend-acts.ts hands the same fold to the analytics hook. It lives here, beside the ledger, because analytics may not
 // be imported by anything that detects, decides or delivers.
 
+import { ACT_ALERT_WORDS } from "../defend/words.js";
 import type { LedgerState } from "./ledger.js";
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
@@ -169,7 +170,8 @@ export function defendActFacts(i: ActFactsInput, since_seq: number): ActFacts {
         break;
       case "revert_held":
       case "held_contested":
-        a.end = "held";
+        // An alert's outcome says what a person should look at: the act goes on, and a later entry ends it.
+        if (!Object.hasOwn(ACT_ALERT_WORDS, String((e.call as Obj | undefined)?.outcome))) a.end = "held";
         break;
       case "undone_externally":
         a.end = "undone_externally";

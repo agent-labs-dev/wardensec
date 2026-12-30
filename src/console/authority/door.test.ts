@@ -109,6 +109,46 @@ describe("an invite carries its address to the notary, sealed", () => {
     expect(t.sent[0]).toMatchObject({ op: "submit", door: DEE });
   });
 
+  it("refuses an address past 254 characters where it is typed, and names the email field", async () => {
+    const t = await setup();
+    // 64 characters before the @ and 189 or 190 after it, each label within its own limit.
+    const domain = (last: number) => `${"d".repeat(63)}.${"e".repeat(63)}.${"f".repeat(last)}`;
+    const longest = `${"a".repeat(64)}@${domain(61)}`;
+    const over = `${"a".repeat(64)}@${domain(62)}`;
+    expect([longest.length, over.length]).toEqual([254, 255]);
+    expect((await draftInvite(t, longest)).status).toBe(200);
+    const viewer = (email: string) =>
+      t.h.post(
+        ALICE,
+        "/authority/people.set/draft",
+        { class: "access", email, display: "Dee", note: "Read access." },
+        AUTHORITY_DRAFT_FORM,
+      );
+    expect((await viewer(longest)).status).toBe(200);
+    for (const bad of [over, "a".repeat(400), "dee@", ""]) {
+      for (const res of [await draftInvite(t, bad), await viewer(bad)]) {
+        expect(res.status, bad).toBe(422);
+        expect(res.body, bad).toContain("Check the email address");
+        expect(res.body, bad).toContain("254 characters");
+        expect(res.body, bad).not.toContain("not a decision the console can draft");
+      }
+    }
+    expect(t.sent).toEqual([]);
+  });
+
+  it("holds each invite form to the same length without cutting a pasted address", async () => {
+    const t = await setup();
+    const page = (await t.h.get(ALICE, "/settings?tab=people")).body;
+    const fields = [...page.matchAll(/<input type="email"[^>]* name="email"[^>]*>/g)].map((m) => m[0]);
+    expect(fields).toHaveLength(2);
+    for (const field of fields) {
+      expect(field).toContain('pattern=".{1,254}"');
+      expect(field).toContain('title="At most 254 characters."');
+      // maxlength would shorten a paste, and a shortened address can be somebody else's.
+      expect(field).not.toContain("maxlength");
+    }
+  });
+
   it("records an invite whose reply carries no door, and sends the notary none", async () => {
     const t = await setup();
     const link = linkOf((await draftInvite(t, DEE)).body);

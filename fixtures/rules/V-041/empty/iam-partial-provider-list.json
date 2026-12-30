@@ -304,7 +304,7 @@
         "resource": {
           "type": "AWS::Organizations::Organization",
           "stable_id_h": "a58862b56c3d90db4f0b8fc079b24d8b",
-          "handle": "res-117"
+          "handle": "res-118"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -334,7 +334,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "2a33349e7e606a8ad2e30e3c84521f93",
-          "handle": "res-118"
+          "handle": "res-119"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -368,7 +368,7 @@
         "resource": {
           "type": "AWS::Organizations::Account",
           "stable_id_h": "fbc809103c8e6620641bab4ff052a20f",
-          "handle": "res-119"
+          "handle": "res-120"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -388,8 +388,8 @@
       },
       {
         "eid": "e/2NtsQSRP4uYD",
-        "ahash": "9dda3e040f6b8bbff92bd116eb78ef1718e5a84e569a9f06f80bfafa584a8688",
-        "vhash": "286fc76eda9f0deab7a6042e3e59577dbdbe9962d01d34d25bc9ca4f65d3965a",
+        "ahash": "b01d2fce6afb314fdcd117e09f401ccd6a1f5081e6eb328d218a9ead329c765e",
+        "vhash": "0d87356c631683815a360368af0f8f371fdf3ca2ef3f465232f8aa2ddfb6c6bc",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -402,7 +402,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "f0a1916357d17f929dd8052927db0b2c",
-          "handle": "res-120"
+          "handle": "res-121"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -429,7 +429,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -448,11 +447,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-02-20T06:00:00.000Z",
             "Region": "us-east-1"
@@ -468,8 +467,8 @@
       },
       {
         "eid": "e/GjkrztfhztRQ",
-        "ahash": "381756bde1397a1d31f63f8c79838b36dc5225c47fda7c2bf040bf23e7706de3",
-        "vhash": "ebc950186d6d913a454640ac3e04705ab7d2b5b4981a264cb7ef9207d1469279",
+        "ahash": "30b6fe81255f372191135fc1553db126d8e5e7afb88de3f3a41a3929fc01931f",
+        "vhash": "bb6132aa4aae53095c52252ac9d2d0cbe3384134166269f0549e24f952166805",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -482,7 +481,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "809b2a9817b01a93086cb8e0a5286bba",
-          "handle": "res-121"
+          "handle": "res-122"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -505,7 +504,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -524,11 +522,12 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.RoleName": "STR#0701",
           "material.Path": "STR#0702"
@@ -539,8 +538,8 @@
       },
       {
         "eid": "e/AaKck8p4GczM",
-        "ahash": "91a70cf9b9b7d066595f7d193e8fce1873cbcddc2f1a0060c160b59d0353f77d",
-        "vhash": "bfb240344c394114842085427d35bb7a398d9720d39de3eaf59479e0efe6c6fb",
+        "ahash": "326df468755cc18859a37ec4cb032459da26f20bc03d0fd73371af410602931d",
+        "vhash": "cefc95b9883287360e39a4661073fe85d31fd47b41fc027bf67823f18f2b9b23",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -553,7 +552,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "b0dceaf3400a192aebdc6c99b9da84e5",
-          "handle": "res-122"
+          "handle": "res-123"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -576,7 +575,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -604,6 +602,7 @@
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-04-11T06:00:00.000Z",
             "Region": "us-east-1"
@@ -633,7 +632,7 @@
         "resource": {
           "type": "AWS::IAM::InstanceProfile",
           "stable_id_h": "a674e513dd26f0e89834e3359269860a",
-          "handle": "res-123"
+          "handle": "res-124"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -671,7 +670,7 @@
         "resource": {
           "type": "AWS::EC2::Instance",
           "stable_id_h": "9a5d3aa8e01eb6994f9a3aa3b3c55917",
-          "handle": "res-124"
+          "handle": "res-125"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -705,7 +704,7 @@
         "resource": {
           "type": "AWS::EC2::IamInstanceProfileAssociation",
           "stable_id_h": "577d1a409eadee70c553bcf1429557fc",
-          "handle": "res-125"
+          "handle": "res-126"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -723,8 +722,8 @@
       },
       {
         "eid": "e/89TMDfHD4YZv",
-        "ahash": "e5a4cc0e7afec2e3a3cb03929ba112d70a668c8cf3a81c01c71299af17e07281",
-        "vhash": "fffa173ccb6e4138163055033da5b877890f3e98c3251257e80b385c1d154253",
+        "ahash": "8a9e73415884450e5880485b77a795bd8e8bb9046e248cdc9098c384ede95853",
+        "vhash": "ecba6af1e4199d81425e434cb31c46f1ebf9e5889872d2d6f3183c43ddd7b96e",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -737,7 +736,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "2f13f8c5da5d65c600480b1363d5fe26",
-          "handle": "res-126"
+          "handle": "res-127"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -750,12 +749,8 @@
               {
                 "Effect": "Allow",
                 "Principal": {
-                  "AWS": [
-                    {
-                      "h": "340eece8d8aa9d8e312ae01f52aca63a",
-                      "account": "123456789012",
-                      "kind": "root"
-                    }
+                  "Service": [
+                    "ec2.amazonaws.com"
                   ]
                 },
                 "Action": [
@@ -769,12 +764,12 @@
               "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
             }
           ],
-          "RolePolicyList": [],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
-        "volatile": {},
+        "volatile": {
+          "PolicyDocumentsComplete": true
+        },
         "untrusted": {
           "material.RoleName": "STR#0701",
           "material.Path": "STR#0702"
@@ -785,8 +780,8 @@
       },
       {
         "eid": "e/3BKfLoAZZAQD",
-        "ahash": "23a9bc81dae79330549281cdd098bf975f4796a26b7a0b26e505c37d1bc5531a",
-        "vhash": "106234b8a50be57782f7582c74facb18e536b9259812fccdba03e3db8e6f3c3c",
+        "ahash": "97f947f7ae85e74baef40e25e432960fbc6305e0d6bf5a7d5ceab82dea159a3d",
+        "vhash": "f6684162aca1a8677ced07d5c0009b2d5a35309acfec486ba5c528f5116295d7",
         "kind": "iam.role",
         "source": {
           "api": "iam:GetAccountAuthorizationDetails",
@@ -799,7 +794,7 @@
         "resource": {
           "type": "AWS::IAM::Role",
           "stable_id_h": "3ad26dbefdcca10b2a96221e479fd109",
-          "handle": "res-127"
+          "handle": "res-128"
         },
         "observed_at": "2026-09-08T06:00:00Z",
         "material": {
@@ -825,7 +820,6 @@
               }
             ]
           },
-          "AttachedManagedPolicies": [],
           "RolePolicyList": [
             {
               "PolicyDocument": {
@@ -845,11 +839,11 @@
               }
             }
           ],
-          "InstanceProfileList": [],
           "RoleLastUsedRead": true,
           "RoleClass": "customer"
         },
         "volatile": {
+          "PolicyDocumentsComplete": true,
           "RoleLastUsed": {
             "LastUsedDate": "2026-09-04T06:00:00.000Z",
             "Region": "us-east-1"

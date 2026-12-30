@@ -40,7 +40,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-043", title: "A principal used a privilege tier for the first time" }],
+      expect: [{ rule: "V-043", title: "A principal used a privilege tier for the first time", min: "medium" }],
     },
   ],
 };

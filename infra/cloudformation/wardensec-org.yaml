@@ -14,11 +14,18 @@ Metadata:
           four organization policies: the guard's hub copy and the install guard on the hub account, the guard's
           member copy on the target OUs, and the no-data resource control policy on both. They deny; they grant
           nothing. Count your own policies first: an account or OU holds at most five service control policies.
+          The two on the hub account also deny its administrator the last steps of removing Warden. During a removal,
+          once the decommission is in force and wardensec-hub is gone, set HubGuards to lifted, then finish the
+          removal. Never lift them while Warden still runs.
         AWS::Organizations::ResourcePolicy: >-
-          lets the hub's read role, and nothing else in the hub, read the organization's structure and policies.
+          lets the hub's read role, and nothing else in the hub, read the organization's structure and policies. An
+          organization holds one resource policy. If yours already has one, set ExistingResourcePolicy to yes and merge
+          the two statements in this stack's ResourcePolicyStatements output into it.
         AWS::CloudFormation::StackSet: >-
-          wardensec-member in every account of the target OUs except the hub, in the regions you name: a read role
-          that writes nothing, and the forwarder that carries each account's CloudTrail writes to the hub.
+          wardensec-member in every account of the target OUs except the hub, in the global region, the hub's region
+          and every region you name in MemberRegions: a read role that writes nothing, and the forwarder that carries
+          each account's CloudTrail writes to the hub. An account that fails does not stop the others, so read the
+          failed accounts with the command in the FailedMemberStacks output.
 Parameters:
   DeployRoleSuffix: {Type: String, Default: "", AllowedValues: ["", V2]}
   HubAccountId:
@@ -55,6 +62,32 @@ Parameters:
     AllowedPattern: "^([0-9]{12})?$"
     ConstraintDescription: empty, or a 12-digit account id
     Description: The member account whose stack makes the SBOM export role; empty for none.
+  # No default: a region left out here has no live detection in any member account, so the administrator names them.
+  MemberRegions:
+    Type: CommaDelimitedList
+    AllowedPattern: "^(none|[a-z]{2}(-[a-z]+)+-[0-9])$"
+    ConstraintDescription: region names separated by commas, without spaces, or none
+    Description: >-
+      Every other region Warden watches in the member accounts, without GlobalRegion and HubRegion, which are always
+      included. A region left out has no live detection there. Enter none if there are no others.
+  # An update keeps the policy this stack made. A new stack fails if the organization already has another one.
+  ExistingResourcePolicy:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: >-
+      Keep no when you update a Warden organization stack. Answering yes there deletes the policy the stack made, and
+      Warden loses its organization access. For a new stack, answer yes only if aws organizations
+      describe-resource-policy shows a policy. The ResourcePolicyStatements output then holds the two statements to
+      merge into it.
+  HubGuards:
+    Type: String
+    Default: attached
+    AllowedValues: [attached, lifted]
+    Description: >-
+      Keep attached. During a removal only, after wardensec-hub is gone, lifted detaches Wardensec-Install-Guard and
+      Wardensec-Guard-Hub from the hub account so its administrator can delete the remaining Warden stacks. If the hub
+      account is inside a target OU, delete this stack at that point instead.
   TargetOus:
     Type: CommaDelimitedList
     Description: The OUs whose accounts Warden watches; the guard's member copy attaches to each.
@@ -109,9 +142,13 @@ Conditions:
   MemberOnly: !Equals [!Ref MemberAccountFilter, INTERSECTION]
   MemberListed: !Not [!Equals [!Join [",", !Ref MemberAccounts], ""]]
   # The member StackSet deploys to the IAM region first, where each member's forward role is made, then the hub's
-  # region, whose rules name that role (one region when they are the same).
+  # region, whose rules name that role (one region when they are the same), then every other watched region.
   OneRegion: !Equals [!Ref HubRegion, !Ref GlobalRegion]
   HasFlowLogBucket: !Not [!Equals [!Ref FlowLogBucket, ""]]
+  MemberRegionsNone: !Equals [!Join [",", !Ref MemberRegions], none]
+  CreateResourcePolicy: !Equals [!Ref ExistingResourcePolicy, "no"]
+  MergeResourcePolicy: !Equals [!Ref ExistingResourcePolicy, "yes"]
+  HubGuardsAttached: !Equals [!Ref HubGuards, attached]
 Resources:
   # The guard's hub copy: no StackSet role is exempt anywhere, because nothing of Warden's reaches the hub by
   # StackSet and a StackSet aimed at the hub's OU runs there as stacksets-exec-* (3.11.6, H6).
@@ -131,7 +168,7 @@ Resources:
       Name: Wardensec-Guard-Hub
       Description: Warden guard, hub copy
       Type: SERVICE_CONTROL_POLICY
-      TargetIds: [!Ref HubAccountId]
+      TargetIds: !If [HubGuardsAttached, [!Ref HubAccountId], !Ref "AWS::NoValue"]
       Content: {"Version":"2012-10-17","Statement":[
          {"Sid":"ProtectRoles","Effect":"Deny","Action":["iam:CreateRole", "iam:PutRole*", "iam:DeleteRole*", "iam:UpdateRole", "iam:UpdateRoleDescription", "iam:UpdateAssumeRolePolicy", "iam:CreatePolicy", "iam:DeletePolicy", "iam:SetDefaultPolicyVersion"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*", !Sub "arn:${AWS::Partition}:iam::*:role/${SpokeRoleName}", !Sub "arn:${AWS::Partition}:iam::*:policy/Wardensec-*", !Sub "arn:${AWS::Partition}:iam::*:policy/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}"]}}},
          {"Sid":"ProtectDeployWindow","Effect":"Deny","Action":["iam:AttachRolePolicy","iam:DetachRolePolicy","iam:TagRole","iam:UntagRole"],"Resource":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec-*",!Sub "arn:${AWS::Partition}:iam::*:role/wardensec/*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Deploy${DeployRoleSuffix}",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]},"DateGreaterThan":{"aws:CurrentTime":!Ref AdminDoorUntil}}},
@@ -191,7 +228,7 @@ Resources:
       Name: Wardensec-Install-Guard
       Description: Warden install guard
       Type: SERVICE_CONTROL_POLICY
-      TargetIds: [!Ref HubAccountId]
+      TargetIds: !If [HubGuardsAttached, [!Ref HubAccountId], !Ref "AWS::NoValue"]
       Content: {"Version":"2012-10-17","Statement":[
          {"Sid":"OnlyGateDrivesStacks","Effect":"Deny","Action":["cloudformation:CreateChangeSet","cloudformation:ExecuteChangeSet","cloudformation:CreateStack","cloudformation:UpdateStack","cloudformation:DeleteStack","cloudformation:SetStackPolicy","cloudformation:UpdateTerminationProtection","cloudformation:ContinueUpdateRollback","cloudformation:RollbackStack","cloudformation:CancelUpdateStack","cloudformation:TagResource","cloudformation:UntagResource","cloudformation:CreateStackRefactor","cloudformation:ExecuteStackRefactor"],"Resource":[!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-address?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-base*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-boundaries/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-cluster*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-defend*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-ecs/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-edge?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-gate?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-hub?*/*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-member*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-org*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-release*",!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-spoke*"],"Condition":{"ArnNotLike":{"aws:PrincipalArn":[!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Applier",!Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-BootstrapDeployment",!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-Gate-Retire"]}}},
          {"Sid":"OnlyReviewerStagesEcsNetwork","Effect":"Deny","Action":["cloudformation:CreateChangeSet","cloudformation:TagResource","cloudformation:DeleteChangeSet"],"Resource":!Sub "arn:${AWS::Partition}:cloudformation:*:*:stack/wardensec-ecs-network/*","Condition":{"ArnNotLike":{"aws:PrincipalArn":!Sub "arn:${AWS::Partition}:iam::*:role/Wardensec-EcsBootstrap"}}},
@@ -234,6 +271,7 @@ Resources:
          {"Sid":"OnlyTheHubBecomesStackSetExec","Effect":"Deny","Principal":"*","Action":"sts:AssumeRole*","Resource": !Sub "arn:${AWS::Partition}:iam::*:role/AWSCloudFormationStackSetExecutionRole","Condition":{"ArnNotLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/AWSCloudFormationStackSetAdministrationRole"}}}]}
   Delegation:
     Type: AWS::Organizations::ResourcePolicy
+    Condition: CreateResourcePolicy
     Properties:
       Content: {"Version":"2012-10-17","Statement":[
          {"Sid":"WardensecHubReadsOrganization","Effect":"Allow","Principal":{"AWS": !Ref HubAccountId},"Action":["organizations:DescribeOrganization","organizations:DescribeAccount","organizations:DescribeOrganizationalUnit","organizations:DescribePolicy","organizations:DescribeEffectivePolicy","organizations:ListAccounts","organizations:ListAccountsForParent","organizations:ListRoots","organizations:ListOrganizationalUnitsForParent","organizations:ListChildren","organizations:ListParents","organizations:ListPolicies","organizations:ListPoliciesForTarget","organizations:ListTargetsForPolicy","organizations:ListAWSServiceAccessForOrganization","organizations:ListDelegatedAdministrators","organizations:ListDelegatedServicesForAccount","organizations:ListTagsForResource"],"Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn": !Sub "arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"}}},
@@ -251,10 +289,19 @@ Resources:
       ManagedExecution: {Active: true}
       Capabilities: [CAPABILITY_NAMED_IAM]
       OperationPreferences:
-        FailureToleranceCount: 0
+        # Percentages round down, so anything less stops a small organization at its first failed account.
+        FailureTolerancePercentage: 100
         MaxConcurrentPercentage: 25
         RegionConcurrencyType: SEQUENTIAL
-        RegionOrder: !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+        RegionOrder: !If
+          - MemberRegionsNone
+          - !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+          - !Split
+            - ","
+            - !Join
+              - ","
+              - - !If [OneRegion, !Ref GlobalRegion, !Sub "${GlobalRegion},${HubRegion}"]
+                - !Join [",", !Ref MemberRegions]
       Parameters:
         - {ParameterKey: InstallId, ParameterValue: !Ref InstallId}
         - {ParameterKey: HubAccountId, ParameterValue: !Ref HubAccountId}
@@ -283,7 +330,15 @@ Resources:
                   - !Split [",", !Join [",", [!Ref HubAccountId, !Join [",", !Ref MemberAccounts]]]]
                   - [!Ref HubAccountId]
               AccountFilterType: !If [MemberOnly, INTERSECTION, DIFFERENCE]
-            Regions: !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+            Regions: !If
+              - MemberRegionsNone
+              - !If [OneRegion, [!Ref GlobalRegion], [!Ref GlobalRegion, !Ref HubRegion]]
+              - !Split
+                - ","
+                - !Join
+                  - ","
+                  - - !If [OneRegion, !Ref GlobalRegion, !Sub "${GlobalRegion},${HubRegion}"]
+                    - !Join [",", !Ref MemberRegions]
       TemplateBody: |
         AWSTemplateFormatVersion: "2010-09-09"
         Description: >-
@@ -788,3 +843,11 @@ Resources:
           SpokeRoleArn:
             Condition: ReadRoleHere
             Value: !GetAtt SpokeRole.Arn
+Outputs:
+  FailedMemberStacks:
+    Description: Lists the member accounts and regions whose stack failed. They have no live detection until it succeeds.
+    Value: !Sub "aws cloudformation list-stack-instances --region ${AWS::Region} --call-as ${CallAs} --stack-set-name wardensec-member --filters Name=DETAILED_STATUS,Values=FAILED"
+  ResourcePolicyStatements:
+    Condition: MergeResourcePolicy
+    Description: Merge both statements into your organization's resource policy. The hub cannot read the organization without them.
+    Value: !Sub '[{"Sid":"WardensecHubReadsOrganization","Effect":"Allow","Principal":{"AWS":"${HubAccountId}"},"Action":["organizations:DescribeOrganization","organizations:DescribeAccount","organizations:DescribeOrganizationalUnit","organizations:DescribePolicy","organizations:DescribeEffectivePolicy","organizations:ListAccounts","organizations:ListAccountsForParent","organizations:ListRoots","organizations:ListOrganizationalUnitsForParent","organizations:ListChildren","organizations:ListParents","organizations:ListPolicies","organizations:ListPoliciesForTarget","organizations:ListTargetsForPolicy","organizations:ListAWSServiceAccessForOrganization","organizations:ListDelegatedAdministrators","organizations:ListDelegatedServicesForAccount","organizations:ListTagsForResource"],"Resource":"*","Condition":{"ArnLike":{"aws:PrincipalArn":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Hub-ReadOnly"}}},{"Sid":"WardensecDefendGuardWalk","Effect":"Allow","Principal":{"AWS":"${HubAccountId}"},"Action":["organizations:DescribeOrganization","organizations:ListParents","organizations:ListPoliciesForTarget"],"Resource":"*","Condition":{"ArnEquals":{"aws:PrincipalArn":"arn:${AWS::Partition}:iam::${HubAccountId}:role/Wardensec-Defend-Verifier"}}}]'

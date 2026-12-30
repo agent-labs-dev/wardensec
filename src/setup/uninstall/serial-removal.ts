@@ -5,6 +5,7 @@ import { AwsCallError, type AwsCaller } from "../../install/aws-call.js";
 import { RELEASE_FOUNDATION_STACK, RELEASE_STACK, STACK_NAMES } from "../../install/contract.js";
 import {
   inProgress,
+  type MarkedStack,
   markerKey,
   markerRef,
   markerValue,
@@ -47,6 +48,7 @@ import {
 } from "../../install/window-journal-caller.js";
 import { redactString } from "../../redact/log-text.js";
 import { canonicalJson } from "../../release/canon.js";
+import { shortCommand } from "../../release/command.js";
 import { canResumeSealedClose, type Described, setupHistoryReader, setupSerialWindow } from "../a02.js";
 import { recoverInstallerWindow } from "../recover-window.js";
 import { outputs, type StoppedDeps } from "./kept.js";
@@ -81,6 +83,21 @@ export function stoppedRemovalScope(
       };
 }
 
+/** The signed removal a window belongs to: its record's body hash, as the install service writes it, and its end. */
+export interface SignedRetirement {
+  readonly ref: string;
+  readonly until: number;
+}
+
+/** Read when a window opens: the signature can arrive after the ports are built. */
+export function signedRetirement(
+  record: { readonly body_sha256: string; readonly until_ms: number | null } | undefined,
+): SignedRetirement {
+  if (record?.until_ms == null)
+    throw new WindowJournalHold("The signed removal this deploy window belongs to could not be verified.");
+  return { ref: record.body_sha256, until: record.until_ms };
+}
+
 export function serialAdminRemovalWindow(
   raw: WindowPort,
   aws: AwsCaller,
@@ -93,7 +110,8 @@ export function serialAdminRemovalWindow(
   },
   run: () => string,
   beforeWrite: () => void,
-  retirement?: { ref: string; until: number },
+  /** The signed removal the install service's own window names. Null only for a step no signed removal covers. */
+  retirement: (() => SignedRetirement) | null,
 ) {
   const scoped = callerWindowPort({
     aws,
@@ -145,18 +163,20 @@ export function serialAdminRemovalWindow(
       )
         throw new Error("The fresh deploy role requires the administrator's verified expiry-bearing removal session.");
       const approval = run();
-      const plan = retirement?.ref ?? serialDigest(["uninstall", approval, scope.install]);
+      const signed = retirement?.();
+      const plan = signed?.ref ?? serialDigest(["uninstall", approval, scope.install]);
       const selected = await setupSerialWindow(aws, scope, scoped, {
         run: serialRunId(plan),
         plan,
-        identity: retirement?.ref ?? approval,
+        identity: signed?.ref ?? approval,
         verify() {
           beforeWrite();
-          if (run() !== approval) throw new Error("The signed removal scope changed.");
+          if (run() !== approval || retirement?.().ref !== signed?.ref)
+            throw new Error("The signed removal scope changed.");
           return Promise.resolve({
             ...(issued === undefined ? {} : { issued }),
-            expires: Math.min(expires, retirement?.until ?? expires),
-            approvalExpires: retirement?.until ?? expires,
+            expires: Math.min(expires, signed?.until ?? expires),
+            approvalExpires: signed?.until ?? expires,
           });
         },
       });
@@ -235,6 +255,18 @@ async function removalWriter(close: CloseStore, head: SerialHead, scope: Removal
   return { lease, tags, sealedWrites };
 }
 
+/**
+ * The two records an administrator window can hold for one exact request. An opener that verifies its close saves the
+ * reference with its lease's own identifier (openWindow); a handoff inside the lease saves it without one. A role tag
+ * never carries that identifier for an exact stack, so it comes from the lease the journal names: any other owner,
+ * stack, token or request still differs.
+ */
+function claimRequests(id: string, ref: MarkedStack, bytes: Buffer, lease: string): readonly string[] {
+  const request = bytes.toString("base64");
+  const owner = lease.slice(lease.lastIndexOf(":") + 1);
+  return [canon({ id, ref, request }), canon({ id, ref: { ...ref, owner }, request })];
+}
+
 /** An admin lease is one administrator DeleteStack, never the gate's delete of the hub.
  * Match the signed target, local pre-send receipt, journal request and AWS's latest root event. */
 async function administratorDeletion(
@@ -242,6 +274,7 @@ async function administratorDeletion(
   scope: RemovalScope,
   head: SerialHead,
   close: CloseStore,
+  lease: string,
   tags: Record<string, string>,
   saved: SignedRemoval,
 ): Promise<OperationRef> {
@@ -279,8 +312,7 @@ async function administratorDeletion(
       claim.state === "granted" ||
       claim.target !== serialDigest([scope.region, stack]) ||
       claim.arn !== windowCloseDigest(Buffer.from(id)) ||
-      (await close.blobs.get(claim.request)).toString("utf8") !==
-        canon({ id: claim.id, ref, request: request.toString("base64") })
+      !claimRequests(claim.id, ref, request, lease).includes((await close.blobs.get(claim.request)).toString("utf8"))
     )
       throw invalid;
   } else if (head.state.phase === "active" || head.state.phase === "closing") throw invalid;
@@ -396,6 +428,12 @@ async function retirementDeletions(
   return deleting;
 }
 
+/** What to run, and when, for a window this removal could not settle by itself. */
+function heldWindowNext(until: number, now: number): string {
+  const at = new Date(until).toISOString();
+  return `The deploy window's hold ${until <= now ? `ended at ${at}. Run` : `ends at ${at}. At or after that time, run`} ${RECOVER_WINDOW_COMMAND} in the administrator session, then warden uninstall. ${shortCommand("setup", "window-status")} shows what holds it.`;
+}
+
 /** Finish a sealed close or fence exactly the interrupted writer before the next deploy-role operation. */
 export async function settleRetirementWindow(
   aws: AwsCaller,
@@ -408,8 +446,7 @@ export async function settleRetirementWindow(
   saved: SignedRemoval,
 ) {
   const estate = await readSerialWindowEstate(aws, scope);
-  const openingPort = window.openingPort;
-  if (scope.deployRoleSuffix !== "V2" || window.roleGeneration !== "2" || !estate?.close || !openingPort)
+  if (scope.deployRoleSuffix !== "V2" || window.roleGeneration !== "2" || !estate?.close || !window.openingPort)
     throw new WindowJournalHold("The serial removal journal is unavailable.");
   const head = await estate.journal.read();
   if (!head || head.state.baseUpdate || head.state.frozen)
@@ -421,6 +458,33 @@ export async function settleRetirementWindow(
       throw new WindowJournalHold("The deploy role is held outside the signed removal journal.");
     return;
   }
+  const until = recoveryDeadline(head) + 1000;
+  try {
+    await settleHeldRetirement(aws, scope, window, plan, hub, verify, receipt, saved, estate, head);
+  } catch (error) {
+    // A timed wait carries its own time. A conflict or a changed approval is no window to recover.
+    if (!(error instanceof WindowJournalHold) || error instanceof WindowSettling) throw error;
+    throw new WindowJournalHold(`${error.message} ${heldWindowNext(until, window.now())}`, { cause: error });
+  }
+}
+
+type RetirementEstate = NonNullable<Awaited<ReturnType<typeof readSerialWindowEstate>>>;
+
+async function settleHeldRetirement(
+  aws: AwsCaller,
+  scope: RemovalScope,
+  window: WindowPort,
+  plan: string,
+  hub: OperationRef | null,
+  verify: () => Promise<void>,
+  receipt: (lines: string[]) => void,
+  saved: SignedRemoval,
+  estate: RetirementEstate,
+  head: SerialHead,
+) {
+  const { state } = head;
+  const openingPort = window.openingPort;
+  if (!estate.close || !openingPort) throw new WindowJournalHold("The serial removal journal is unavailable.");
   if (
     state.plan !== plan ||
     state.run !== serialRunId(plan) ||
@@ -434,7 +498,7 @@ export async function settleRetirementWindow(
   if (!(admin && hub) && !RETIRE_LEASE.test(lease))
     throw new WindowJournalHold("The deploy window belongs to a different removal.");
   await verify();
-  const operation = admin ? await administratorDeletion(aws, scope, head, estate.close, tags, saved) : hub;
+  const operation = admin ? await administratorDeletion(aws, scope, head, estate.close, lease, tags, saved) : hub;
   if (operation && tags[markerKey(operation)] !== markerValue(operation))
     throw new WindowJournalHold("The deploy window does not name the approved deletion.");
   const sealed = await journal.current(head);

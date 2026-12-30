@@ -4,7 +4,7 @@ import { type Json, parseStrict } from "../authority/kernel/strictjson.js";
 import { INTEGRITY_RULE_NAMES, INTEGRITY_TRAIL_NAMES, NOISE_NAMES } from "../lane/noise.js";
 import type { LaneReceipt } from "../lane/receipt.js";
 import type { AccountId, RegionOrGlobal } from "../model/index.js";
-import { LANE_TRAIL_TYPES, laneRouteId, RECON_PATTERN } from "../model/lane-forward.js";
+import { LANE_TRAIL_TYPES, laneRouteId, MANAGEMENT_ONLY, RECON_PATTERN } from "../model/lane-forward.js";
 import type { SelfSignal } from "../rules/types.js";
 import type { SelfCheckReceipt } from "./receipt.js";
 
@@ -454,11 +454,22 @@ function livePattern(raw: string | null): string | null {
   return r.ok ? canonical(r.value as Json) : null;
 }
 
+/**
+ * The write forwarder as a later release renders it, with data events left out at the source. Accounts update one by
+ * one and an update can be rolled back, so both forms are Warden's own; the hub bus drops the same events either way.
+ */
+function withoutDataEvents(want: ForwarderRule): string | null {
+  if (want.name !== TRAIL_BUS) return null;
+  const pattern = JSON.parse(want.eventPattern) as { readonly detail: object };
+  return canonical({ ...pattern, detail: { ...pattern.detail, eventCategory: MANAGEMENT_ONLY } });
+}
+
 /** The whole rule compared: a difference in pattern, state, target or role is tampering, whatever it changed. */
 export function driftOf(want: ForwarderRule, live: LiveRule | null): DriftKind[] {
   if (live === null) return ["missing"];
   const out: DriftKind[] = [];
-  if (livePattern(live.eventPattern) !== want.eventPattern) out.push("pattern");
+  const pattern = livePattern(live.eventPattern);
+  if (pattern !== want.eventPattern && (pattern === null || pattern !== withoutDataEvents(want))) out.push("pattern");
   if (live.state !== want.state) out.push("state");
   const t = live.targets;
   if (

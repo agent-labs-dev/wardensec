@@ -518,6 +518,56 @@ function securityLabels(object: KubeObject): string {
   );
 }
 
+const VERSION_LABEL = /(\["pod-security\.kubernetes\.io\/(?:enforce|warn|audit)-version",)"v1\.\d+"\]/g;
+
+/** Whether two label sets have the same keys and values apart from the minor each version label names. */
+function sameButMinor(a: string, b: string): boolean {
+  const [left, right] = [a, b].map((labels) => labels.replace(VERSION_LABEL, "$1]"));
+  // A version label left with a value names something other than a minor.
+  return left === right && left !== undefined && !left.includes('-version","');
+}
+
+/**
+ * The namespace's Pod Security labels follow the cluster's minor. "receipt": the cluster holds the manifest's labels
+ * and only the receipt trails by its versions. "update": the cluster holds the recorded labels and the manifest names
+ * another minor. Any other difference is "refused".
+ */
+function labelState(
+  receipt: string | null,
+  live: string,
+  manifest: string,
+): "equal" | "receipt" | "update" | "refused" {
+  if (receipt === null) return "refused";
+  if (live === manifest) return receipt === live ? "equal" : sameButMinor(receipt, live) ? "receipt" : "refused";
+  return live === receipt && sameButMinor(live, manifest) ? "update" : "refused";
+}
+
+const VERSION_KEY = /^pod-security\.kubernetes\.io\/(?:enforce|warn|audit)-version$/;
+const labelsOf = (o: KubeObject) => (isObject(o.metadata) && isObject(o.metadata.labels) ? o.metadata.labels : {});
+
+/**
+ * The labels either manifest declares, the three versions aside, that are not the same in both and on the cluster. A
+ * label neither manifest declares is the customer's.
+ */
+function changedLabels(original: KubeObject | undefined, manifest: KubeObject | undefined, live: KubeObject): string[] {
+  const [before, after, now] = [original ? labelsOf(original) : {}, manifest ? labelsOf(manifest) : {}, labelsOf(live)];
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((k) => !VERSION_KEY.test(k) && (before[k] !== after[k] || after[k] !== now[k]))
+    .sort();
+}
+
+/** The live namespace with only its three version labels taken from the manifest. */
+function withVersionLabels(live: KubeObject, manifest: KubeObject): KubeObject {
+  const versions = Object.entries(labelsOf(manifest)).filter(([k]) => VERSION_KEY.test(k));
+  return {
+    ...live,
+    metadata: {
+      ...(isObject(live.metadata) ? live.metadata : {}),
+      labels: { ...labelsOf(live), ...Object.fromEntries(versions) },
+    },
+  };
+}
+
 type AccessRead = {
   get(ref: KubeRef): Promise<KubeObject | null>;
   dryRunApply?: KubeClient["dryRunApply"];
@@ -604,7 +654,9 @@ export async function createEksAccess(
   if (objects.some(declaresPolicyVariables))
     return "The reviewed manifest declares unsupported admission policy variables.";
   const pending: KubeObject[] = [];
-  const carried: { object: KubeObject; uid: string; version?: string }[] = [];
+  const carried: { object: KubeObject; uid: string; version?: string; write?: KubeObject }[] = [];
+  // Recorded only after every object was compared.
+  const trailing: (() => void)[] = [];
   const key = (r: KubeRef) => [r.kind, r.namespace ?? "", r.name].join("/");
   const earlier = new Map<string, KubeObject>();
   if (previous) {
@@ -627,45 +679,49 @@ export async function createEksAccess(
     if (oldUid != null && uid !== null && oldUid !== uid) return `The creation receipts for ${name} disagree.`;
     if (original && oldUid != null && uid === null) {
       if (!live || uidOf(live) !== oldUid) return `Recorded object ${name} is missing or replaced. Creation stopped.`;
-      if (
-        ref.kind === "Namespace" &&
-        (previous?.receipts.securityLabels(ref) !== securityLabels(live) ||
-          securityLabels(object) !== securityLabels(live))
-      )
-        return "The namespace security labels differ from the creation receipt.";
+      const labels =
+        ref.kind === "Namespace"
+          ? labelState(previous?.receipts.securityLabels(ref) ?? null, securityLabels(live), securityLabels(object))
+          : "equal";
+      if (labels === "refused") return "The namespace security labels differ from the creation receipt.";
       if (findUndeclared(ref.kind, object, live).length === 0) carried.push({ object, uid: oldUid });
       else {
         const version = isObject(live.metadata) && live.metadata.resourceVersion;
+        // The cluster moved up a minor since the earlier creation: the namespace's version labels follow it.
+        const write = labels === "update" ? withVersionLabels(live, object) : object;
         if (
-          ref.kind !== "ValidatingAdmissionPolicy" ||
+          (ref.kind !== "ValidatingAdmissionPolicy" && labels !== "update") ||
           !client.replaceAccessObject ||
           typeof version !== "string" ||
           !version ||
-          findUndeclared(ref.kind, original, live).length
+          (labels === "update" ? findUndeclared(ref.kind, object, write) : findUndeclared(ref.kind, original, live))
+            .length
         )
           return `Recorded object ${name} changed. Creation stopped.`;
-        carried.push({ object, uid: oldUid, version });
+        carried.push({ object, uid: oldUid, version, write });
       }
       continue;
     }
     if (uid !== null) {
-      if (
-        ref.kind === "Namespace" &&
-        (!live ||
-          receipts.securityLabels(ref) !== securityLabels(live) ||
-          securityLabels(object) !== securityLabels(live))
-      )
-        return "The namespace security labels differ from the creation receipt.";
+      if (ref.kind === "Namespace") {
+        const labels = live && labelState(receipts.securityLabels(ref), securityLabels(live), securityLabels(object));
+        // This manifest's own namespace is never moved to another minor here: updateEksAccess does that.
+        if (labels !== "equal" && labels !== "receipt")
+          return "The namespace security labels differ from the creation receipt.";
+        if (labels === "receipt") trailing.push(() => receipts.recordLabels(ref, securityLabels(object)));
+      }
       if (live === null || uidOf(live) !== uid || findUndeclared(ref.kind, object, live).length > 0)
         return `Recorded object ${name} is missing, replaced or changed. Creation stopped.`;
     } else if (live !== null) return `${name} already exists. Creation stopped without adopting it.`;
     else pending.push(object);
   }
   if (earlier.size) return "The new manifest omits an earlier cluster access identity.";
-  for (const { object, uid, version } of carried) {
+  for (const record of trailing) record();
+  for (const { object, uid, version, write = object } of carried) {
     const ref = refOf(object);
     if (version !== undefined) {
-      const stored = await client.replaceAccessObject?.(object, uid, version);
+      const answered = await client.replaceAccessObject?.(write, uid, version);
+      const stored = ref.kind === "Namespace" ? await client.get(ref) : answered;
       if (!stored || uidOf(stored) !== uid || findUndeclared(ref.kind, object, stored).length)
         return `Cannot verify updated ${key(ref)}.`;
     }
@@ -738,14 +794,18 @@ export async function updateEksAccess(
     const r = refOf(obj);
     return [r.kind, r.namespace ?? "", r.name].join("/");
   };
-  const prior = new Set(objects(original).map(key));
+  const seeded = objects(original);
+  const prior = new Set(seeded.map(key));
   const next = objects(manifest);
   if (!completeDefendAccess(next)) throw new Error("The Defend access manifest is incomplete or out of order.");
   if (next.some(declaresPolicyVariables))
     throw new Error("The updated manifest declares unsupported admission policy variables.");
   if (next.length !== prior.size || next.some((o) => !prior.delete(key(o))))
     throw new Error("The update changes the set of bootstrap identities.");
+  const [namespaceBefore, namespaceNext] = [seeded, next].map((all) => all.find((o) => o.kind === "Namespace"));
   const changes = [];
+  // Written only after every object was compared.
+  let trailing: (() => void) | undefined;
   for (const obj of next) {
     const ref = refOf(obj),
       uid = receipts.uid(ref);
@@ -759,8 +819,18 @@ export async function updateEksAccess(
     )
       throw new Error(`Cannot verify original UID for ${key(obj)}. Update stopped.`);
     if (ref.kind === "Namespace") {
-      if (receipts.securityLabels(ref) !== securityLabels(live) || securityLabels(live) !== securityLabels(obj))
+      const state = labelState(receipts.securityLabels(ref), securityLabels(live), securityLabels(obj));
+      if (state === "refused")
         throw new Error("The namespace Pod Security labels differ from the approved manifest or receipt.");
+      const changed = changedLabels(namespaceBefore, namespaceNext, live);
+      if (changed.length)
+        throw new Error(
+          `The namespace labels differ from the approved manifest: ${changed.join(", ")}. Update stopped.`,
+        );
+      if (state === "receipt") trailing = () => receipts.recordLabels(ref, securityLabels(obj));
+      // The live object carries what the gate and the customer added. The manifest's copy does not.
+      if (state === "update")
+        changes.push({ obj: withVersionLabels(live, obj), ref, uid, rv: live.metadata.resourceVersion });
       continue;
     }
     if (findUndeclared(ref.kind, obj, live).length) changes.push({ obj, ref, uid, rv: live.metadata.resourceVersion });
@@ -768,22 +838,29 @@ export async function updateEksAccess(
   if (!changes.length) {
     const issue = await policyReadback(next, (ref) => client.get(ref), receipts);
     if (issue) throw new Error(issue);
+    trailing?.();
     return "equal";
   }
   if (!client.replaceAccessObject) return "different";
+  trailing?.();
   for (const { obj, ref, uid, rv } of changes) {
     if (defendAccessIndex(ref) >= 0 && ref.kind.startsWith("ClusterRole")) {
       const issue = await defendReady(next, client, receipts, ref);
       if (issue) throw new Error(issue);
     }
-    const stored = await client.replaceAccessObject(obj, uid, rv);
+    const answered = await client.replaceAccessObject(obj, uid, rv);
+    const stored = ref.kind === "Namespace" ? await client.get(ref) : answered;
     if (
+      !stored ||
       uidOf(stored) !== uid ||
       !isObject(stored.metadata) ||
       typeof stored.metadata.resourceVersion !== "string" ||
-      findUndeclared(ref.kind, obj, stored).length
+      (ref.kind === "Namespace"
+        ? securityLabels(stored) !== securityLabels(obj) || changedLabels(namespaceBefore, namespaceNext, stored).length
+        : findUndeclared(ref.kind, obj, stored).length)
     )
       throw new Error(`Cannot verify updated ${key(obj)}.`);
+    if (ref.kind === "Namespace") receipts.recordLabels(ref, securityLabels(obj));
     record(ref, stored.metadata.resourceVersion);
   }
   const issue = await policyReadback(next, (ref) => client.get(ref), receipts);
@@ -961,7 +1038,8 @@ export async function checkEksAccess(
         !policyChecked(live) ||
         (ref.kind === "Namespace" &&
           (securityLabels(object) !== securityLabels(live) ||
-            (receipts && receipts.securityLabels(ref) !== securityLabels(live)))) ||
+            (receipts &&
+              labelState(receipts.securityLabels(ref), securityLabels(live), securityLabels(object)) === "refused"))) ||
         (receipts !== undefined && (uidOf(live) === null || uidOf(live) !== receipts.uid(ref))) ||
         findUndeclared(ref.kind, object, live).length > 0
       )

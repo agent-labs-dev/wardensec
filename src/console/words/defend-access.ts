@@ -5,7 +5,7 @@ export const DEFEND_ACCESS_WORDS = Object.freeze({
   title: "Defend is locked on this install",
   /** The Defend page's state tile beside its title, as it says On or Off; the card under it says the rest. */
   tile: "Locked",
-  what: "Defend contains an attack while it happens: for each case it prepares a response plan (deactivate the keys the attacker created, block the identities they used, isolate an instance), each step dry-run, time-boxed and undone by itself, and runs nothing until one of the people who approve signs it with a passkey.",
+  what: "Defend contains an attack while it happens: for each case it prepares a response plan (deactivate the keys the attacker created, block the identities they used, isolate an instance), each step checked live against its target, time-boxed and undone by itself, and runs nothing until one of the people who approve signs it with a passkey.",
   locked:
     "This install needs a Defend licence. An approver can then turn on Defend in Settings. Turning it on does not approve a plan or standing order.",
   setup_intro:
@@ -27,7 +27,7 @@ export const DEFEND_ACCESS_WORDS = Object.freeze({
   refused_title: "Defend is locked",
   refused:
     "Defend turns on only with a Defend licence, and this install has none, so nothing was written. Settings › Defend shows how to get a licence.",
-  preview_dry: "Dry run: not run.",
+  preview_dry: "Live check: not run.",
   preview_box: (box: string) => `Would last ${box}, then end by itself.`,
   preview_held: "waits for a second reading",
   preview_now: "would run when signed",

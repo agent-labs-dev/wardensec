@@ -320,9 +320,19 @@ describe("gate outbound (G10)", () => {
     expect(gateCodes(gateOutbound("x".repeat(40_000), { canaries: values, packs: ["core"] }))).toContain(
       "G10:PAYLOAD_TOO_LARGE",
     );
+    // Refused on its size without a sweep, so a payload of any size costs its length.
+    expect(
+      gateCodes(gateOutbound(`key AKIAEXAMPLE000000001 ${"x ".repeat(40_000)}`, { canaries: values, packs: ["core"] })),
+    ).toEqual(["G10:PAYLOAD_TOO_LARGE"]);
     expect(gateCodes(gateOutbound("key AKIAEXAMPLE000000001", { canaries: values, packs: ["core"] }))).toContain(
       "G10:SWEEP_HIT",
     );
+    // A synthetic secret in it is still told: it got past the redaction, whatever refused the payload.
+    const [seeded = ""] = values;
+    expect(gateCodes(gateOutbound(`${seeded} ${"x ".repeat(40_000)}`, { canaries: values, packs: ["core"] }))).toEqual([
+      "G10:PAYLOAD_TOO_LARGE",
+      "G10:SYNTHETIC_SECRET",
+    ]);
     const survivor = syntheticSecrets("other")[0]?.value ?? "";
     expect(gateCodes(gateOutbound(`x ${survivor}`, { canaries: [survivor], packs: ["core"] }))).toEqual(
       expect.arrayContaining(["G10:SWEEP_HIT", "G10:SYNTHETIC_SECRET"]),

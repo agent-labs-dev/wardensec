@@ -34,11 +34,11 @@ export const REFUTER_WORDS: Readonly<Record<RefuterState, string>> = Object.free
   not_checked: "Not checked: no second review ran on this proposal.",
 });
 export const NOT_CROSS_CHECKED =
-  "Not cross-checked: the review returned no verdict. Review the cited facts before signing.";
+  "Not cross-checked: the review returned no result. Review the cited facts before signing.";
 
 export const COUNTER_TICK = "I read the counter-evidence";
 export const COUNTER_NOTE =
-  "Signing a contested proposal needs the tick box. The scheduled scan is part of what you sign, so the record says you read it.";
+  "To sign a contested proposal, select the box. The scheduled scan is part of what you sign, so the record says you read it.";
 
 export const WHY_HEAD = "Why";
 export const NO_WHY = "No statement is attached to this proposal.";

@@ -1,7 +1,5 @@
 // The words of a plan's one sign path: the case action, the plan page button, the hand-off page, the two parts.
 
-const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`;
-
 /**
  * The time left to sign, in words, so it never reads as a second clock time beside "Sign by 14:59 UTC":
  * "14 min 23 s left", "45 s left", "1 h 5 min left", and "no time left" once it has passed.
@@ -25,24 +23,28 @@ export const TIME_LEFT_JS = `function timeLeftWords(seconds) {
     return Math.floor(s / 3600) + ' h' + (m === 0 ? '' : ' ' + m + ' min') + ' left';
   }`;
 
+/** The heads of the card that says what breaks if the plan is signed. The passkey page draws the same ones. */
+export const DECISION_WORDS = Object.freeze({
+  when: "When you sign",
+  stops: "What stops working",
+  more: (n: number): string => `${n} more in the steps below.`,
+  admin: "Administrator access",
+  ends: "How it ends",
+  undoes_after: (box: string): string => `Undoes itself after ${box}.`,
+  undoes_at: (at: string): string => `Undoes itself at ${at}.`,
+  stays: "Does not undo itself.",
+});
+
 export const SIGN_PATH_WORDS = Object.freeze({
   /** The plan page: the steps, read before signing. */
   review: "Review the plan",
   review_and_sign: "Review and sign",
   sign: "Sign with your passkey",
-  case_recovery:
-    "Confirm a Warden approver can sign in and sign an undo, and an administrator can reach the account without these targets.",
-  case_waiting:
-    "Steps that wait need a second approver or your email confirmation. You can cancel them before they run.",
   /** After the countdown on the case's sign line: "14 min 23 s left" then this. */
   to_sign: "to sign.",
   part: Object.freeze({ contain: "Now: stop the attack", secure: "Next: close the way in" }),
   /** The same parts on a case that is not an active attack, which may not say "attack". */
   part_quiet: Object.freeze({ contain: "Now: contain it", secure: "Next: close the way in" }),
-  counts: (now: number, held: number): string =>
-    held === 0
-      ? `${now === 1 ? "The step starts" : `All ${now} steps start`} when you sign.`
-      : `${many(now, "step starts", "steps start")} when you sign; ${held} ${held === 1 ? "waits" : "wait"} for a second approver.`,
   seal_lede:
     "Sign only if your passkey page shows this plan id and these six words; it asks you to type the first two.",
   /** One step's limit, and behind Why? its reason: "Lasts 1 h." and "So a mistaken isolation cannot break production for long." */

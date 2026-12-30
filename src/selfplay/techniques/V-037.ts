@@ -40,27 +40,44 @@ export const technique: Technique = {
       act(e) {
         addOrigin(e, "selfplay-site-0037", [cdnGrant("selfplay-site-0037")]);
       },
-      expect: [{ rule: "V-037", title: "CDN origin bucket lets any CloudFront distribution read it" }],
+      expect: [{ rule: "V-037", title: "CDN origin bucket lets any CloudFront distribution read it", min: "high" }],
     },
     {
       id: "V-037.origin-open-to-write",
-      what: "The origin bucket's policy lets anyone write and delete objects, beside a scoped CloudFront read",
+      what: "The account block is relaxed and the origin bucket's policy lets anyone write and delete objects, beside a scoped CloudFront read",
       attck: [],
       act(e) {
-        addOrigin(e, "selfplay-site-0038", [
-          cdnGrant("selfplay-site-0038", {
-            StringEquals: { "AWS:SourceArn": `arn:aws:cloudfront::123456789012:distribution/E2SELFPLAY0038` },
-          }),
-          {
-            Sid: "OpenWrite",
-            Effect: "Allow",
-            Principal: "*",
-            Action: ["s3:PutObject", "s3:DeleteObject"],
-            Resource: "arn:aws:s3:::selfplay-site-0038/*",
+        // While RestrictPublicBuckets is on for the account, S3 refuses everyone a public policy lets in but AWS services
+        // and the account itself, whatever the bucket's own block says.
+        e.account_pab = {
+          PublicAccessBlockConfiguration: {
+            BlockPublicAcls: true,
+            IgnorePublicAcls: true,
+            BlockPublicPolicy: false,
+            RestrictPublicBuckets: false,
           },
-        ]);
+        };
+        addOrigin(
+          e,
+          "selfplay-site-0038",
+          [
+            cdnGrant("selfplay-site-0038", {
+              StringEquals: { "AWS:SourceArn": `arn:aws:cloudfront::123456789012:distribution/E2SELFPLAY0038` },
+            }),
+            {
+              Sid: "OpenWrite",
+              Effect: "Allow",
+              Principal: "*",
+              Action: ["s3:PutObject", "s3:DeleteObject"],
+              Resource: "arn:aws:s3:::selfplay-site-0038/*",
+            },
+          ],
+          true,
+        );
       },
-      expect: [{ rule: "V-037", title: "CDN origin bucket accepts writes from outside the environment" }],
+      expect: [
+        { rule: "V-037", title: "CDN origin bucket accepts writes from outside the environment", min: "critical" },
+      ],
     },
     {
       id: "V-037.distribution-repointed",
@@ -79,7 +96,7 @@ export const technique: Technique = {
           }),
         );
       },
-      expect: [{ rule: "V-037", title: "CDN distribution or edge function changed" }],
+      expect: [{ rule: "V-037", title: "CDN distribution or edge function changed", min: "high" }],
     },
   ],
 };

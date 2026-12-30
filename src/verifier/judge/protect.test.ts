@@ -106,6 +106,13 @@ describe("the protected set", () => {
     );
   });
 
+  it("protects the principal behind a cluster access entry when only its unique id was signed", () => {
+    const target = entry(`arn:aws:iam::${ACCT}:role/plain-name`);
+    const ids = new Set(["AROAPROTECTED0000000"]);
+    expect(identityProtected(target, ids, "AROAPROTECTED0000000")).toBe(true);
+    expect(identityProtected(target, ids, "AROAOTHERADMIN000000")).toBe(false);
+  });
+
   it("names every source, the deploy role's assumers among them", () => {
     expect([...PROTECTED_SOURCES].sort()).toEqual(Object.keys(SOURCES).sort());
   });

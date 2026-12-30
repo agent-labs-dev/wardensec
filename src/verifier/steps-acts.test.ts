@@ -4,6 +4,7 @@ import * as classes from "../authority/kernel/classes.js";
 import { formatUtcSeconds, fromLastModified } from "../authority/kernel/clock.js";
 import { fold } from "../authority/kernel/fold.js";
 import type { Json } from "../authority/kernel/strictjson.js";
+import { ACT_MAIL_WORDS, UPGRADE_GAP_WORDS } from "../defend/words.js";
 import { s3Error } from "../testing/__fixtures__/awslite-bucket.js";
 import { MIN } from "../testing/authority-ledger.js";
 import { ADOPTED_KERNEL, actKey, body } from "../testing/defend-authority.js";
@@ -18,6 +19,7 @@ import { HELD_GRACE_S } from "./judge/quorum.js";
 import { verifierWake } from "./main.js";
 import { ACTS_PREFIX, requestHours } from "./steps-acts.js";
 import { DefendStore } from "./store.js";
+import { pauseAs, pauseLedger, signResume } from "./testing/__fixtures__/pause.js";
 import { VerifierWorld } from "./testing/__fixtures__/world.js";
 import { keeper, passkey, signAct, terminalKey, roster as testRoster } from "./testing/judge.js";
 import { answeredApply, answerOf, fileRequest, refusalOf, signsAnswer } from "./testing/requests.js";
@@ -154,6 +156,380 @@ async function confirm(
   );
   w.state.clock = null;
 }
+
+/** The same sweep run by a verifier whose own release is not the adopted one. */
+async function gapAt(w: VerifierWorld, ms: number, memos: ReturnType<VerifierWorld["memos"]>) {
+  w.at = ms;
+  w.state.clock = () => ms;
+  const wiring = w.wiring(
+    { standing_orders: () => Promise.resolve("ok"), plan_requests: () => Promise.resolve("ok") },
+    memos,
+  );
+  const r = await verifierWake({ ...wiring, env: () => ({ ...w.env, WD_RELEASE: "v9.9.9" }) });
+  w.state.clock = null;
+  return r;
+}
+
+describe("between a release's adoption and its stack step", () => {
+  /** A confirmed solo quarantine, held out and applied by the adopted verifier. */
+  async function applied() {
+    const { w, b, hash, k, filed } = signed();
+    const memos = w.memos();
+    await confirm(w, hash, k, b, filed + MIN);
+    await sweepAt(w, filed + 2 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    await sweepAt(w, until + 2 * MIN, memos);
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+    const accepted = entriesOf(w).find((e) => e.kind === "accepted");
+    return { w, b, hash, memos, until, expires: Date.parse(String(accepted?.expires_at)), accepted };
+  }
+
+  it("confirms a live act and undoes it at its box's end, under the build that applied it", async () => {
+    const { w, memos, expires, accepted } = await applied();
+    const from = entriesOf(w).length;
+    await gapAt(w, expires - 10 * MIN, memos);
+    const r = await gapAt(w, expires + MIN, memos);
+    // The authority still says this verifier is not the adopted one, and the live hold ends all the same.
+    expect(r.result).toMatchObject({ outcomes: { reverts: "ok", confirmations: "ok" } });
+    expect(attached(w)).toEqual([]);
+    const later = entriesOf(w).slice(from);
+    expect(later.map((e) => e.kind)).toEqual(expect.arrayContaining(["confirmed", "revert_intent", "reverted"]));
+    expect(new Set(later.map((e) => e.verifier_build))).toEqual(new Set([accepted?.verifier_build]));
+  });
+
+  it("still checks a live hold, and leaves putting it back to the adopted verifier", async () => {
+    const { w, hash, memos, until } = await applied();
+    await w.actor("arn:aws:iam::444455556666:role/Intruder").detachRolePolicy("ci-deployer", DENY_ALL_ARN);
+    const r = await gapAt(w, until + 5 * MIN, memos);
+    expect(r.result).toMatchObject({ outcomes: { hold_check: "ok" } });
+    expect(attached(w)).toEqual([]);
+    // The undone hold pages once, however long the gap lasts.
+    const pages = () => w.published.filter((m) => m.message.includes(UPGRADE_GAP_WORDS.hold_undone));
+    expect(pages().map((m) => m.subject)).toEqual([`Warden ALERT ${hash.slice(0, 12)}`]);
+    await gapAt(w, until + 5 * MIN + 30_000, memos);
+    expect(pages()).toHaveLength(1);
+    await sweepAt(w, until + 6 * MIN, memos);
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+  });
+
+  it("renews a live act on a signature the verifier answered before the adoption", async () => {
+    const { w, b, hash, memos, until } = await applied();
+    const ren = signed(await requested(w, memos, b, hash, "renew", until + 2 * MIN), w, until + 3 * MIN);
+    await gapAt(w, ren.filed + MIN, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "renewed")).toHaveLength(1);
+    expect(entriesOf(w).filter((e) => e.kind === "refused")).toEqual([]);
+  });
+
+  it("undoes a live act on a signed early undo, after the hold a solo undo waits", async () => {
+    const { w, b, hash, memos, until } = await applied();
+    const rev = signed(await requested(w, memos, b, hash, "revert", until + 2 * MIN), w, until + 3 * MIN);
+    await confirm(w, rev.hash, rev.k, rev.b, rev.filed + MIN);
+    await gapAt(w, rev.filed + 2 * MIN, memos);
+    const revUntil = Date.parse(String(objectOf(w, `defend/holds/${rev.hash}.json`)?.hold_until));
+    expect(revUntil).toBeGreaterThanOrEqual(rev.filed + 30 * MIN);
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+    await gapAt(w, revUntil + 2 * MIN, memos);
+    expect(attached(w)).toEqual([]);
+  });
+
+  it("answers a keeper's new undo in the gap, under the build the act was taken with, and runs it once signed", async () => {
+    const { w, b, hash, memos, until, accepted } = await applied();
+    const ask = until + 3 * MIN;
+    const id = fileRequest(w, ask, "revert", hash, (b.plan as Obj).items as Json[], String(b.instance_id));
+    w.at = ask + 20_000;
+    w.state.clock = () => w.at;
+    const wiring = w.wiring({ standing_orders: () => Promise.resolve("ok") }, memos);
+    await verifierWake({ ...wiring, env: () => ({ ...w.env, WD_RELEASE: "v9.9.9" }) });
+    w.state.clock = null;
+    const answer = answerOf(w, id);
+    if (answer === null) throw new Error(`no answer: ${JSON.stringify(refusalOf(w, id))}`);
+    expect(answer).toMatchObject({ intent: "revert", verifier_build: accepted?.verifier_build });
+    const rev = signed(signsAnswer(answer, hash), w, ask + MIN);
+    await confirm(w, rev.hash, rev.k, rev.b, rev.filed + MIN);
+    await gapAt(w, rev.filed + 2 * MIN, memos);
+    const revUntil = Date.parse(String(objectOf(w, `defend/holds/${rev.hash}.json`)?.hold_until));
+    await gapAt(w, revUntil + 2 * MIN, memos);
+    expect(attached(w)).toEqual([]);
+  });
+
+  it("leaves an accepted act that made no call to the adopted verifier", async () => {
+    const { w, b, hash, k, filed } = signed();
+    const memos = w.memos();
+    await confirm(w, hash, k, b, filed + MIN);
+    await sweepAt(w, filed + 2 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    // Accepted, and its act session refused before the first call.
+    w.stsWorks = false;
+    await sweepAt(w, until + 2 * MIN, memos);
+    w.stsWorks = true;
+    expect(ledgerKinds(w).at(-1)).toBe("accepted");
+    await gapAt(w, until + 3 * MIN, memos);
+    expect(ledgerKinds(w).at(-1)).toBe("accepted");
+    expect(writes(w)).toEqual([]);
+    await sweepAt(w, until + 4 * MIN, memos);
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+  });
+
+  it("leaves the item of a begun act that made no call to the adopted verifier", async () => {
+    const world = new VerifierWorld({ held: "account" });
+    const ops = world.fake.addRole("ops-runner");
+    const { w, b, hash, k, filed } = signed((x) => {
+      const plan = x.plan as Obj;
+      const [item] = plan.items as Obj[];
+      const second = JSON.parse(
+        JSON.stringify(item).replaceAll("ci-deployer", "ops-runner").replaceAll("AROAEXAMPLEROLEID0001", ops.id),
+      );
+      return { ...x, plan: { ...plan, items: [item as Obj, second] } };
+    }, world);
+    const memos = w.memos();
+    await confirm(w, hash, k, b, filed + MIN);
+    await sweepAt(w, filed + 2 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    // The first item is contained; no session opens after its call, so the second makes none.
+    w.fake.intercept = ({ operation }, run) => {
+      if (operation === "AttachRolePolicy") w.stsWorks = false;
+      return run();
+    };
+    await sweepAt(w, until + 2 * MIN, memos);
+    w.fake.intercept = (_req, run) => run();
+    w.stsWorks = true;
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+    await gapAt(w, until + 3 * MIN, memos);
+    expect(entriesOf(w).filter((e) => e.kind === "intent" && (e.call as Obj).item !== 0)).toEqual([]);
+    expect(ops.attached).toEqual([]);
+    await sweepAt(w, until + 4 * MIN, memos);
+    expect(ops.attached).toEqual([DENY_ALL_ARN]);
+  });
+
+  it("keeps a signed renewal waiting, not refused, while a cold process cannot read the authority", async () => {
+    const { w, b, hash, memos, until } = await applied();
+    const ren = signed(await requested(w, memos, b, hash, "renew", until + 2 * MIN), w, until + 3 * MIN);
+    const aws = w.aws.bind(w);
+    w.aws = (...a) => ({ ...aws(...a), iam: { listRoleTags: () => Promise.reject(new Error("throttled")) } });
+    const r = await sweepAt(w, ren.filed + MIN, w.memos());
+    expect(r.result).toMatchObject({ outcomes: { fold: "failed" } });
+    expect(entriesOf(w).filter((e) => e.kind === "refused" || e.kind === "renewed")).toEqual([]);
+    expect(objectOf(w, `defend/verdicts/${ren.hash}.json`)).toBeUndefined();
+    w.aws = aws;
+    await sweepAt(w, ren.filed + 2 * MIN, w.memos());
+    expect(entriesOf(w).filter((e) => e.kind === "renewed")).toHaveLength(1);
+  });
+
+  it("starts no new act, and refuses none: the signed request waits for the adopted verifier", async () => {
+    const { w, b, hash, k, filed } = signed();
+    const memos = w.memos();
+    await sweepAt(w, filed + MIN, memos);
+    await confirm(w, hash, k, b, filed + 2 * MIN);
+    const before = ledgerKinds(w);
+    await gapAt(w, filed + 3 * MIN, memos);
+    expect(ledgerKinds(w)).toEqual(before);
+    expect(objectOf(w, `defend/verdicts/${hash}.json`)).toBeUndefined();
+    expect(objectOf(w, `defend/holds/${hash}.json`)).toBeUndefined();
+    expect(writes(w)).toEqual([]);
+    await sweepAt(w, filed + 4 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    await gapAt(w, until + 2 * MIN, memos);
+    expect(writes(w)).toEqual([]);
+    await sweepAt(w, until + 3 * MIN, memos);
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+  });
+});
+
+describe.each(["the verifier's own", "a signed"] as const)("under %s pause", (whose) => {
+  /** A confirmed solo quarantine, held out, and the sweep that accepts it. */
+  async function accepted(sessions = true) {
+    const { w, b, hash, k, filed } = signed();
+    const memos = w.memos();
+    await confirm(w, hash, k, b, filed + MIN);
+    await sweepAt(w, filed + 2 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    w.stsWorks = sessions;
+    await sweepAt(w, until + 2 * MIN, memos);
+    w.stsWorks = true;
+    return { w, hash, until, memos };
+  }
+
+  it("makes no first call of an act accepted before it, ends it unchanged and says to sign it again", async () => {
+    const { w, hash, until } = await accepted(false);
+    expect(ledgerKinds(w).at(-1)).toBe("accepted");
+    await pauseAs(w, whose, until + 2 * MIN + 10_000);
+    await sweepAt(w, until + 3 * MIN, w.memos());
+    await sweepAt(w, until + 8 * MIN, w.memos());
+    expect(writes(w)).toEqual([]);
+    expect(ledgerKinds(w).filter((k) => k.startsWith("intent"))).toEqual([]);
+    await sweepAt(w, until + 13 * MIN, w.memos());
+    await sweepAt(w, until + 14 * MIN, w.memos());
+    expect(writes(w)).toEqual([]);
+    expect(entriesOf(w).filter((e) => e.kind === "compensated")).toMatchObject([
+      { act_hash: hash, call: { outcome: "NoMutation" } },
+    ]);
+    const mails = w.published.filter((m) => m.message.includes(ACT_MAIL_WORDS.never_started));
+    expect(mails.map((m) => m.subject)).toEqual([`Warden ALERT ${hash.slice(0, 12)}`]);
+  });
+
+  it("still undoes, at its box's end, what was in force before it", async () => {
+    const { w, until } = await accepted();
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+    const expires = Date.parse(String(entriesOf(w).find((e) => e.kind === "accepted")?.expires_at));
+    await pauseAs(w, whose, expires - 5 * MIN);
+    expect(expires).toBeGreaterThan(until);
+    await sweepAt(w, expires + MIN, w.memos());
+    expect(attached(w)).toEqual([]);
+  });
+
+  it("finishes the remaining steps of an act that had made a call, so none is left half applied", async () => {
+    const { w, b, hash, k, filed } = signed();
+    const memos = w.memos();
+    await confirm(w, hash, k, b, filed + MIN);
+    await sweepAt(w, filed + 2 * MIN, memos);
+    const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+    // No session opens after the first write.
+    w.fake.intercept = (_req, run) => {
+      if (writes(w).length > 0) w.stsWorks = false;
+      return run();
+    };
+    await sweepAt(w, until + 2 * MIN, memos);
+    w.fake.intercept = (_req, run) => run();
+    w.stsWorks = true;
+    const steps = new Set(entriesOf(w).flatMap((e) => (e.kind === "intent" ? [(e.call as Obj).step] : [])));
+    expect(steps).toEqual(new Set([0]));
+    await pauseAs(w, whose, until + 2 * MIN + 10_000);
+    await sweepAt(w, until + 4 * MIN, w.memos());
+    expect(attached(w)).toEqual([DENY_ALL_ARN]);
+    expect(ledgerKinds(w).some((x) => x.startsWith("read_back_ok"))).toBe(true);
+  });
+});
+
+type Bar = "the verifier's own pause" | "a signed pause" | "an unfinished upgrade";
+const attached = (w: VerifierWorld) => w.fake.roles.get("ci-deployer")?.attached;
+const calls = (w: VerifierWorld) => writes(w).filter((c) => c.operation === "AttachRolePolicy").length;
+
+/** An act whose first call's intent is stored and whose answer never came, then the bar. `landed`: IAM made it. */
+async function unanswered(landed: boolean, bar: Bar) {
+  const { w, b, hash, k, filed } = signed();
+  const memos = w.memos();
+  await confirm(w, hash, k, b, filed + MIN);
+  await sweepAt(w, filed + 2 * MIN, memos);
+  const until = Date.parse(String(objectOf(w, `defend/holds/${hash}.json`)?.hold_until));
+  w.fake.intercept = async (req, run) => {
+    if (/^(Get|List)/.test(req.operation)) return run();
+    if (landed) await run();
+    w.stsWorks = false;
+    throw new Error("no answer");
+  };
+  await sweepAt(w, until + 2 * MIN, memos);
+  w.fake.intercept = (_req, run) => run();
+  w.stsWorks = true;
+  expect(ledgerKinds(w).slice(-2)).toEqual(["accepted", "intent:attach_role_policy"]);
+  expect(attached(w)).toEqual(landed ? [DENY_ALL_ARN] : []);
+  if (bar === "the verifier's own pause") await pauseAs(w, "the verifier's own", until + 2 * MIN + 10_000);
+  if (bar === "a signed pause") await pauseAs(w, "a signed", until + 2 * MIN + 10_000);
+  const at = (min: number) => (bar === "an unfinished upgrade" ? gapAt : sweepAt)(w, until + min * MIN, w.memos());
+  return { w, hash, until, at };
+}
+
+describe.each(["the verifier's own pause", "a signed pause", "an unfinished upgrade"] as const)("under %s", (bar) => {
+  it("does not send a first call again that changed nothing, and ends its item with the start window", async () => {
+    const { w, hash, at } = await unanswered(false, bar);
+    for (const min of [3, 7, 9, 11]) await at(min);
+    expect(calls(w)).toBe(1);
+    expect(ledgerKinds(w).filter((k) => k.startsWith("applied"))).toEqual([]);
+    for (const min of [13, 16]) await at(min);
+    expect([calls(w), attached(w)]).toEqual([1, []]);
+    expect(entriesOf(w).filter((e) => e.kind === "compensated")).toMatchObject([{ act_hash: hash }]);
+  });
+
+  it("finds the change a first call made though its answer was lost, and keeps it", async () => {
+    const { w, at } = await unanswered(true, bar);
+    for (const min of [3, 7, 13]) await at(min);
+    expect([calls(w), attached(w)]).toEqual([1, [DENY_ALL_ARN]]);
+    expect(ledgerKinds(w).slice(-2)).toEqual(["applied:attach_role_policy", "read_back_ok:attach_role_policy"]);
+  });
+});
+
+it("sends an unproven first call again once the upgrade finishes inside its start window", async () => {
+  const { w, at, until } = await unanswered(false, "an unfinished upgrade");
+  for (const min of [3, 8]) await at(min);
+  expect(attached(w)).toEqual([]);
+  await sweepAt(w, until + 9 * MIN, w.memos());
+  expect([calls(w), attached(w)]).toEqual([2, [DENY_ALL_ARN]]);
+});
+
+describe("the pause the verifier records after a wrong write", () => {
+  const HOUR = 60 * MIN;
+  const estateOf = (keepers: 1 | 2 = 1) => new VerifierWorld({ held: "account", witness: false, keepers });
+  const pauses = (w: VerifierWorld) =>
+    entriesOf(w).flatMap((e) => (e.kind === "paused" || e.kind === "resumed" ? [String(e.kind)] : []));
+
+  /** A signed act filed now, and the verdict of the sweep a minute later. */
+  async function actAt(w: VerifierWorld, ms: number) {
+    w.L.t = ms;
+    const s = signed((b) => b, w, ms);
+    await sweepAt(w, s.filed + MIN, w.memos());
+    return objectOf(w, `defend/verdicts/${s.hash}.json`);
+  }
+
+  it("refuses a new signed act as paused", async () => {
+    const w = estateOf();
+    await pauseLedger(w, w.at);
+    expect(await actAt(w, w.at + MIN)).toMatchObject({ verdict: "refused", why: "paused" });
+    expect(writes(w)).toEqual([]);
+  });
+
+  it("ends on one keeper's resume only after the four hours such a resume waits, and then acts are taken", async () => {
+    const w = estateOf();
+    const at = w.at;
+    await pauseLedger(w, at);
+    signResume(w, at + 10 * MIN);
+    // The fold applies the record after its own hour; the verifier's pause waits the longer one.
+    await sweepAt(w, at + 3 * HOUR, w.memos());
+    expect(pauses(w)).toEqual(["paused"]);
+    expect(await actAt(w, at + 3 * HOUR + 2 * MIN)).toMatchObject({ why: "paused" });
+    await sweepAt(w, at + 4 * HOUR + 15 * MIN, w.memos());
+    expect(pauses(w)).toEqual(["paused", "resumed"]);
+    // Written once, and the next signed act is judged on its own merits: it waits for its confirmation.
+    expect(await actAt(w, at + 4 * HOUR + 20 * MIN)).toBeUndefined();
+    expect(pauses(w)).toEqual(["paused", "resumed"]);
+    expect(ledgerKinds(w).at(-1)).toBe("pending_quorum");
+  });
+
+  it("ends at once on a resume two keepers signed", async () => {
+    const w = estateOf(2);
+    const at = w.at;
+    await pauseLedger(w, at);
+    signResume(w, at + 10 * MIN);
+    await sweepAt(w, at + 12 * MIN, w.memos());
+    expect(pauses(w)).toEqual(["paused", "resumed"]);
+  });
+
+  it("is not ended by a resume signed before a wrong write found under the pause", async () => {
+    const w = estateOf();
+    const at = w.at;
+    await pauseLedger(w, at);
+    signResume(w, at + 10 * MIN);
+    await pauseLedger(w, at + HOUR, "deviation");
+    await sweepAt(w, at + 8 * HOUR, w.memos());
+    expect(pauses(w)).toEqual(["paused"]);
+    signResume(w, at + 8 * HOUR + MIN);
+    await sweepAt(w, at + 12 * HOUR + 10 * MIN, w.memos());
+    expect(pauses(w)).toEqual(["paused", "resumed"]);
+  });
+
+  it("is not ended by a resume signed before it, nor by an older one once Defend pauses again", async () => {
+    const w = estateOf(2);
+    const at = w.at;
+    signResume(w, at);
+    await pauseLedger(w, at + 10 * MIN);
+    await sweepAt(w, at + 10 * HOUR, w.memos());
+    expect(pauses(w)).toEqual(["paused"]);
+    signResume(w, at + 10 * HOUR + MIN);
+    await sweepAt(w, at + 10 * HOUR + 5 * MIN, w.memos());
+    expect(pauses(w)).toEqual(["paused", "resumed"]);
+    await pauseLedger(w, at + 11 * HOUR);
+    await sweepAt(w, at + 20 * HOUR, w.memos());
+    expect(pauses(w)).toEqual(["paused", "resumed", "paused"]);
+  });
+});
 
 describe("one signed act, request to revert, through the verifier's entry", () => {
   it.each(["WDD1", "WDR1"] as const)(

@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { meetsFloor } from "../../authority/kernel/assurance.js";
 import { canon, parseCanonical } from "../../authority/kernel/canon.js";
+import { formatUtcSeconds } from "../../authority/kernel/clock.js";
 import { defendConfig, defendOn } from "../../authority/kernel/defend-on.js";
 import type { DefendOrderView, FoldState } from "../../authority/kernel/fold.js";
 import { isObject } from "../../authority/kernel/kinds/read.js";
@@ -8,6 +9,7 @@ import { entitlementsOf } from "../../authority/kernel/licstate.js";
 import { census } from "../../authority/kernel/quorum.js";
 import { SEAL_WORDS } from "../../authority/kernel/seal.js";
 import type { Json } from "../../authority/kernel/strictjson.js";
+import { wholeSecondNow } from "../../authority/time.js";
 import { type CaseResourceAsk, MAX_CASE_ACTORS, scanTarget } from "../../defend/case-input.js";
 import {
   actBodyText,
@@ -19,6 +21,7 @@ import {
   offersContain,
   type PlanDraftCode,
   type PlanReply,
+  readCasePlanAsk,
   readPlanReply,
   scopeForProof,
   signedPlanText,
@@ -30,6 +33,7 @@ import {
   PROTECTION_REASONS,
   planWords,
   planWordsMismatch,
+  stepOutcomeWords,
   targetWords,
 } from "../../defend/plan-words.js";
 import { proofScopeCheck } from "../../defend/proof-scope.js";
@@ -47,14 +51,28 @@ import { familySwitchedOff } from "../../verifier/actions/family.js";
 import { DEFEND_ACTIONS } from "../../verifier/actions/table.js";
 import { defendCensus, ordersInForce, pauseStands, readerOf, rosterOf } from "../../verifier/authority.js";
 import { ACT_TAG, act12, actHash, actSeal, CONFIRM_TAG, confirmHash } from "../../verifier/challenge.js";
-import { CONFIRM_ATTEMPTS, confirmFilingsDir, confirmRequestKey } from "../../verifier/confirm.js";
+import {
+  CONFIRM_ATTEMPTS,
+  CONFIRM_REQUESTS_PREFIX,
+  CONFIRM_SLOTS_PREFIX,
+  confirmFilingsDir,
+  confirmRequestKey,
+} from "../../verifier/confirm.js";
 import { HEARTBEAT_MAX_BYTES, HEARTBEAT_REL, isHeartbeat } from "../../verifier/heartbeat.js";
-import { cancelKey, holdKey, readHeldRecord } from "../../verifier/hold.js";
+import {
+  CANCEL_MAX_SPAN_S,
+  cancelDir,
+  cancelKey,
+  HOLD_SETTLE_S,
+  holdKey,
+  readHeldRecord,
+} from "../../verifier/hold.js";
 import { ECS_NO_CLUSTER } from "../../verifier/inputs.js";
 import { PERIMETER_ACTION, PERIMETER_WITHHELD } from "../../verifier/judge/actor-acts.js";
 import { effectiveLimits } from "../../verifier/judge/limits.js";
 import {
   floorFor,
+  heldRanOut,
   holdFor,
   judgeSignatures,
   verifyDefendSig,
@@ -64,6 +82,8 @@ import { soloKeeperHold } from "../../verifier/judge/suggest.js";
 import {
   DECIDING_KINDS,
   MAX_SPAN_S,
+  type PlanStepOutcome,
+  type PlanStepWhy,
   parseActRequest,
   parseStored,
   readActBody,
@@ -101,18 +121,30 @@ import { HANDOFF_JS, WAITING_JS } from "../client-plan.js";
 import { defendLocked } from "../defend-access.js";
 import { deploymentLine, deploymentOf, deploymentText } from "../defend-deployment.js";
 import { defendFirstDue, runTickMs, stateReports } from "../defend-first-due.js";
-import { readFold as foldOf, noteDisplayReadFailure, takeDisplayReadFailure } from "../display-reads.js";
+import {
+  readFold as foldOf,
+  noteDisplayReadCause,
+  noteDisplayReadFailure,
+  takeDisplayReadFailure,
+} from "../display-reads.js";
 import { messagePage, type NavKey, shell } from "../html.js";
 import { formValue, html, redirect } from "../http.js";
 import { DEFEND_INTENT_TTL_MS } from "../intent.js";
 import { readLive, snapOf } from "../live-read.js";
-import { caseResponseAsk, caseResponseIn, defendCaseCoverage, isCreatedResourcePlan } from "../model/case-response.js";
-import { sentenceHtml } from "../model/cases.js";
+import {
+  type CaseSincePlan,
+  caseResponseAsk,
+  caseResponseIn,
+  caseSincePlan,
+  defendCaseCoverage,
+  isCreatedResourcePlan,
+} from "../model/case-response.js";
+import { type PlanStepRun, type PlanStepStatus, sentenceHtml } from "../model/cases.js";
 import { creatorHistoryLines, creatorHistorySource } from "../model/creator-history.js";
 import { readCauseOf } from "../model/read-model.js";
 import { type SinglesTaken, type SingleTaken, singlesSince } from "../model/singles.js";
 import { type SingleHeld, type SinglePast, singlesFrom, singlesHeld, undoWords } from "../model/singles-held.js";
-import { readConsoleVerdict } from "../model/verdict-read.js";
+import { stateOrUnknown } from "../model/verdict-read.js";
 import { caseShort } from "../now.js";
 import { CASE_ID } from "../pages/case-words.js";
 import {
@@ -153,31 +185,50 @@ import { validDetail } from "../pages/health.js";
 import { statusWords } from "../pages/ledger.js";
 import { readLicense } from "../pages/license.js";
 import { containRolling } from "../pages/now.js";
-import { accountAliases, checkChips, planIdLine, planScript, signBoxHtml, signPlanPage } from "../pages/plan.js";
-import { defendChosenNotRun, orderAccess } from "../pages/settings/defend.js";
+import {
+  accountAliases,
+  checkChips,
+  type PlanCheck,
+  type PlanCheckInput,
+  type PlanProgress,
+  planConfirmHandoff,
+  planIdLine,
+  planScript,
+  signBoxHtml,
+  signPlanPage,
+} from "../pages/plan.js";
+import {
+  defendChosenNotRun,
+  defendNow,
+  orderAccess,
+  type VerifierPause,
+  verifierPauseNow,
+} from "../pages/settings/defend.js";
 import { type RehearsalRow, renderRehearsalReport } from "../pages/settings/defend-rehearsal.js";
 import { managedReview, type OrderActivity, renderTemplatePage } from "../pages/settings/defend-templates.js";
 import { timeWords } from "../pages/settings/row.js";
 import { verdictBanner } from "../pages/verdict-banner.js";
 import { listenerPolicyRoutes } from "../plan/listener-policy.js";
 import { verifyKeeperReply } from "../plan/sign.js";
-import type { AliasOf } from "../plan/words.js";
+import { type AliasOf, leakedKeySteps } from "../plan/words.js";
 import { LISTENER_POLICY_ROUTE } from "../route-registry.js";
 import { signingNeed } from "../signing-need.js";
 import type { ConsoleResponse, RequestContext, Route } from "../types.js";
 import { clockDayWords } from "../words/blocks.js";
-import { CASE_PLAN_REFUSED_WORDS } from "../words/case-response.js";
+import { CASE_PLAN_REFUSED_WORDS, POD_REFUSED_WORDS } from "../words/case-response.js";
 import { caseHeadline, readContain } from "../words/contain.js";
 import { DEFEND_ACCESS_WORDS } from "../words/defend-access.js";
 import { ACT_STATE_WORDS, ACT_TIMELINE_WORDS, DEFEND_PAGE_WORDS } from "../words/defend-page.js";
 import { DEFEND_CHOSEN_WORDS, DEFEND_SETUP_WORDS } from "../words/defend-setup.js";
 import { containGoneWords } from "../words/finding.js";
 import { ORDERS_TEMPLATES_WORDS } from "../words/orders.js";
+import { PLAN_CHECK_WORDS } from "../words/plan-check.js";
 import { readFailures } from "../words/read-failures.js";
 import { responseSummary } from "../words/response-summary.js";
 import { MEMBER_CUTOFF_WORDS } from "../words/session-cutoff.js";
 import { DEFEND_FORM_WORDS } from "../words/settings.js";
 import { SIGN_PATH_WORDS } from "../words/sign-path.js";
+import { STATUS_WORDS } from "../words/status.js";
 import { dateTimeWords } from "../words/when.js";
 import { practiceCard } from "./defend-practice.js";
 import { recoveryHtml, signedOrdersNow, waitingPlans } from "./defend-status.js";
@@ -205,6 +256,7 @@ export const pasteFormId = (a12: string): string => `defend:paste:${a12}`;
 export const confirmFormId = (a12: string): string => `defend:confirm:${a12}`;
 export const drillFormId = (planId: string): string => `defend:drill:${planId}`;
 const confirmedFormId = (confirmHashHex: string): string => `defend:confirmed:${confirmHashHex}`;
+export const planConfirmFormId = (planId: string): string => `defend:plan-confirm:${planId}`;
 export const undoFormId = (a12: string): string => `defend:undo:${a12}`;
 export const renewFormId = (a12: string): string => `defend:renew:${a12}`;
 export const UNDO_ALL_FORM = "defend:undo-all";
@@ -649,8 +701,7 @@ async function signingBlock(
   }
   if (cfg === null) return ACT_TIMELINE_WORDS.disabled;
   const now = ctx.now.getTime();
-  if (state.defend_paused_by_recovery || pauseStands(state, { early: now, late: now }))
-    return ACT_TIMELINE_WORDS.paused;
+  if (state.defend_paused_by_recovery || pauseStands(state, wholeSecondNow(now))) return ACT_TIMELINE_WORDS.paused;
   // The verifier refuses a new act while a signed removal is in force: nobody is asked to sign one it will refuse.
   const removal = removalInForce(state);
   if (removal !== undefined) return ACT_TIMELINE_WORDS.removal(timeWords(removal.until_ms ?? now));
@@ -670,8 +721,11 @@ async function reviewRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if (loaded.kind === "planning") return page(ctx, 200, "Planning", renderPlanning(id));
   if (loaded.kind === "refused") {
     // The verifier's own code and the request field it names, never a general pointer elsewhere.
-    const words = loaded.detail ?? (loaded.code === "unread" ? REQUEST_UNREAD_WORDS : undefined);
-    return page(ctx, 200, "Not planned", renderPlanRefused(id, loaded.code, words, loaded.field));
+    const pod = POD_REFUSED_WORDS[loaded.code];
+    const words = loaded.detail ?? (loaded.code === "unread" ? REQUEST_UNREAD_WORDS : pod);
+    // The pod was found, so the target field's hint to check that it still exists would mislead.
+    const field = pod === undefined ? loaded.field : null;
+    return page(ctx, 200, "Not planned", renderPlanRefused(id, loaded.code, words, field));
   }
   const evidence = loaded.request.evidence as Obj;
   const ref = loaded.plan.intent !== "apply";
@@ -845,6 +899,27 @@ function decideFormId(form: URLSearchParams | null): string {
 
 function isPrecondition(e: unknown): boolean {
   return e instanceof StateError && e.code === "STATE_PRECONDITION_FAILED";
+}
+
+/**
+ * What was just recorded for a plan, and one button to where the plan stands now. The plan's six check words stand
+ * here only when nothing is typed next: beside "type the four words of the mail" they are the wrong words to read.
+ */
+function planRecorded(
+  ctx: RequestContext,
+  x: { readonly plan_id: string; readonly hash: string },
+  title: string,
+  text: string,
+  o: { readonly button?: string; readonly seal?: boolean } = {},
+): ConsoleResponse {
+  const seal = o.seal === true ? `<p><b>${escHtml(planSeal(x.hash).words.join(" "))}</b></p>` : "";
+  return page(
+    ctx,
+    200,
+    title,
+    `<div class="card"><h1>${escHtml(title)}</h1><p>${escHtml(text)}</p>${seal}<p><a class="button primary" href="/defend/plans/${escHtml(x.plan_id)}">${escHtml(o.button ?? PLAN_CHECK_WORDS.open_plan)}</a></p><p class="muted">Plan <code>${escHtml(planLabel(x.hash))}</code></p></div>`,
+    "defend",
+  );
 }
 
 function recorded(ctx: RequestContext, hash: string, title: string, text: string): ConsoleResponse {
@@ -1091,6 +1166,12 @@ async function ledgerMarks(
   readonly recent: readonly LiveRow[];
   /** When each live item's effect was first read back, epoch ms, by `act12.n`. */
   readonly applied: ReadonlyMap<string, number>;
+  /** Whether the verifier's own pause stands, by the entries that prove it; undefined leaves it to the head. */
+  readonly paused: boolean | undefined;
+  /** That pause's times, each null when an entry that could change it was not read. */
+  readonly pause: VerifierPause;
+  /** An entry not read could hold a newer pause or resume, or this pause's times. */
+  readonly pause_incomplete: boolean;
 }> {
   const ending = new Set<string>();
   const states = new Map<string, ActState>();
@@ -1100,24 +1181,45 @@ async function ledgerMarks(
   const decided = new Set<string>();
   let checkedSince = Infinity;
   let gap = false;
+  const headSeq = Number(head.seq);
+  let read = false;
+  let paused: boolean | undefined;
+  let pause: VerifierPause = { paused_ms: null, wrong_ms: null };
+  let pause_incomplete = false;
   const recent: LiveRow[] = [];
   const active = Array.isArray(head.active) ? head.active.length : 0;
   if (!includeRecent && active === 0 && waiting.size === 0)
-    return { ending, states, quorum, decided, checkedSince, applied, recent };
+    return { ending, states, quorum, decided, checkedSince, applied, recent, paused, pause, pause_incomplete };
   const live = new Map(
     ((Array.isArray(head.active) ? head.active : []) as Obj[]).map((a) => [`${String(a.act12)}.${String(a.item)}`, a]),
   );
   const seen = new Map<string, (StateEntry & { at: number })[]>();
 
-  for (let seq = Number(head.seq) + LEDGER_AHEAD, reads = 0; seq >= 0 && reads < ENDING_READS; seq--, reads++) {
+  for (let seq = headSeq + LEDGER_AHEAD, reads = 0; seq >= 0 && reads < ENDING_READS; seq--, reads++) {
     const t = await readText(ctx, ledgerKey(seq)).catch(() => {
       gap = true;
       return null;
     });
     const e = t === null ? null : parseStored(t, readEntry, "entry");
     if (e?.ok !== true) {
-      if (t !== null || seq <= Number(head.seq)) gap = true;
+      // An absent entry past the head is the ledger's end, unless one after it was read.
+      if (t !== null || seq <= headSeq || read) gap = true;
+      if (gap && seq > headSeq) {
+        // Only entries that follow the head without a hole supersede it.
+        paused = undefined;
+        pause = { paused_ms: null, wrong_ms: null };
+        pause_incomplete = true;
+      } else if (gap && paused !== false && head.paused != null && pause.paused_ms === null) pause_incomplete = true;
       continue;
+    }
+    read = true;
+    const { kind: was } = e.value;
+    const at = gap ? null : ms(e.value.at);
+    if (was === "paused" || was === "deviation") pause = { ...pause, wrong_ms: pause.wrong_ms ?? at };
+    // Behind a hole the head's own word stands for every entry through its sequence.
+    if (paused === undefined && (!gap || seq > headSeq) && (was === "paused" || was === "resumed")) {
+      paused = was === "paused";
+      if (paused) pause = { ...pause, paused_ms: at };
     }
     if (!gap) checkedSince = seq === 0 ? -Infinity : ms(e.value.at);
     const decision = decidedRequest(e.value);
@@ -1154,7 +1256,7 @@ async function ledgerMarks(
       if (item.firstReadBack) applied.set(key, item.firstReadBack.at);
     }
   }
-  return { ending, states, quorum, decided, checkedSince, applied, recent };
+  return { ending, states, quorum, decided, checkedSince, applied, recent, paused, pause, pause_incomplete };
 }
 
 async function readHeadObj(ctx: RequestContext): Promise<Obj | null> {
@@ -1165,16 +1267,26 @@ async function readHeadObj(ctx: RequestContext): Promise<Obj | null> {
   return h.value;
 }
 
+/** The newest thing the ledger says of one step of a plan. */
+interface StepEnd {
+  readonly seq: number;
+  readonly at_ms: number;
+  readonly outcome: PlanStepOutcome;
+  readonly why?: PlanStepWhy;
+  readonly code?: string;
+}
+
 /**
  * The act's ledger entries, read by sequence number from the head down (and the few the head may lag), until an entry
- * predates the act's signature.
+ * predates the act's signature. For a plan also the newest outcome of each step.
  */
 async function actEntries(
   ctx: RequestContext,
   hash: string,
   signedMs: number,
-): Promise<{ entries: ActView["entries"]; complete: boolean }> {
+): Promise<{ entries: ActView["entries"]; complete: boolean; steps: ReadonlyMap<number, StepEnd> }> {
   const entries: ActView["entries"][number][] = [];
+  const steps = new Map<number, StepEnd>();
   let complete = true;
   const read = async (seq: number): Promise<Obj | "missing" | "unreadable"> => {
     const t = await readText(ctx, ledgerKey(seq));
@@ -1184,6 +1296,15 @@ async function actEntries(
   };
   const take = (e: Obj): void => {
     if (e.act_hash !== hash && e.request_hash !== hash) return;
+    const step = e.kind === "plan_step_outcome" ? (e.step as Obj) : undefined;
+    if (step !== undefined && (steps.get(Number(step.n))?.seq ?? -1) < Number(e.seq))
+      steps.set(Number(step.n), {
+        seq: Number(e.seq),
+        at_ms: ms(e.at),
+        outcome: step.outcome as PlanStepOutcome,
+        ...(typeof step.why === "string" ? { why: step.why as PlanStepWhy } : {}),
+        ...(typeof step.code === "string" ? { code: step.code } : {}),
+      });
     // a keeper task a revert left names the op left to a person (a closed step op).
     const t = e.kind === "keeper_task" ? (e.task as Obj | undefined) : undefined;
     entries.push({
@@ -1226,7 +1347,7 @@ async function actEntries(
     take(e);
   }
   if (seq >= 0 && reads >= LEDGER_TAIL) complete = false;
-  return { entries, complete };
+  return { entries, complete, steps };
 }
 
 function secondOf(state: FoldState, body: Obj): ActView["second"] {
@@ -1293,7 +1414,11 @@ async function loadAct(
 
 // whether the four words reached this approver, never an address. "Sent" needs a run at or before the verifier's
 // mail that read the subscription confirmed: a later confirm does not reach back to a mail already published.
-async function confirmMailOf(ctx: RequestContext, keeper: string | null, v: ActView): Promise<Pick<ActView, "mail">> {
+async function confirmMailOf(
+  ctx: RequestContext,
+  keeper: string | null,
+  v: Pick<ActView, "entries">,
+): Promise<Pick<ActView, "mail">> {
   if (keeper === null || ctx.deps.gateConfirm === undefined) return {};
   const runs = (await ctx.deps.gateConfirm().catch(() => null)) ?? [];
   const stateIn = (run: ConfirmRun | undefined) => run?.rows.find((r) => r.keeper_id === keeper)?.state;
@@ -1736,6 +1861,10 @@ export interface DefendHeld {
   readonly pending: readonly PendingRow[];
   /** False when not every recent act request was read. */
   readonly pending_complete: boolean;
+  /** The verifier's own pause: its ledger's entries past its head first, since that can lag; null when none stands. */
+  readonly verifier_pause?: VerifierPause | null;
+  /** An entry that could change it, or its times, was not read. */
+  readonly pause_incomplete?: boolean;
 }
 
 /**
@@ -1825,7 +1954,15 @@ async function heldFrom(
         : { origin: originOf(req.body, Number(a.item), names(req.sigs), record) }),
     });
   }
-  return { live, recent: marks?.recent ?? [], pending, pending_complete: pendingComplete };
+  const stands = marks?.paused ?? head?.paused != null;
+  return {
+    live,
+    recent: marks?.recent ?? [],
+    pending,
+    pending_complete: pendingComplete,
+    verifier_pause: stands ? (marks?.pause ?? { paused_ms: null, wrong_ms: null }) : null,
+    pause_incomplete: marks?.pause_incomplete === true,
+  };
 }
 
 /**
@@ -1843,7 +1980,10 @@ export async function defendHeld(
     const text = await readText(ctx, HEAD_KEY);
     if (text === null) return { live: [], pending: [], pending_complete: true };
     const parsed = parseStored(text, readHead, "head");
-    if (!parsed.ok) return null;
+    if (!parsed.ok) {
+      noteDisplayReadCause("defendHolds", "unreadable");
+      return null;
+    }
     const head = parsed.value;
     const record: LiveRead = await readLive(ctx).catch(() => null);
     return await heldFrom(ctx, state, head, record, pendingOf);
@@ -1970,7 +2110,7 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if (!("roster" in state)) return state;
   const now = ctx.now.getTime();
   const deployment = await deploymentOf(ctx, state);
-  const consoleVerdict = await readConsoleVerdict(ctx, { fold: state, deployment });
+  const consoleVerdict = await stateOrUnknown(ctx, { fold: state, deployment });
   const verdictHtml = verdictBanner(consoleVerdict);
   const { keepers, read } = rosterOf(state, new Map());
   const approvalFor = (cls: "critical" | "standard") => {
@@ -1997,10 +2137,12 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
       pending,
       pending_complete: pendingComplete,
       recent = [],
+      verifier_pause: ownPause = null,
+      pause_incomplete = false,
     } = on
       ? await heldFrom(ctx, state, head, record, "all")
       : { live: [], pending: [], pending_complete: true, recent: [] };
-    const paused = head?.paused !== null && head?.paused !== undefined ? (head.paused as Obj) : null;
+    const until = (head?.paused as Obj | null | undefined)?.until;
     let budget: DefendStatus["budget"] = null;
     let plansToday: DefendStatus["plans_today"] = null;
     let probed = false;
@@ -2030,6 +2172,7 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     if (ctx.deps.config.installedScanner && on && tick === null && !probed) {
       return page(ctx, 200, "Defend", `<h1>Defend</h1><p>${escHtml(DEFEND_SETUP_WORDS.unread)}</p>`, "defend");
     }
+    const signedPause = defendNow(state, now);
     status = {
       on,
       approval,
@@ -2039,7 +2182,17 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
             cases: defendCaseCoverage(snap, now),
           }
         : { chosen: defendChosenNotRun(state) }),
-      paused: paused === null ? null : { until_ms: typeof paused.until === "string" ? ms(paused.until) : null },
+      paused:
+        ownPause === null && !signedPause.paused
+          ? null
+          : {
+              until_ms: ownPause !== null && typeof until === "string" ? ms(until) : null,
+              lines: [
+                ...(ownPause === null ? [] : verifierPauseNow(state, ownPause, now).lines),
+                ...signedPause.pause_lines,
+              ],
+            },
+      pause_incomplete,
       tick_ms: tick,
       probed,
       first_due_ms: on && tick === null && !probed ? await firstReportDue(ctx, state, now) : null,
@@ -2094,6 +2247,7 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
             ],
     };
   }
+  const checks = status.on ? await planCheckCards(ctx, state).catch(() => "") : "";
   const rolling = status.on ? containRolling(await readContain(ctx)) : "";
   const memberCutoffs = status.on ? ((await ctx.deps.gateMemberFences?.().catch(() => undefined)) ?? []) : [];
   const coverage =
@@ -2107,7 +2261,7 @@ async function statusRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     200,
     "Defend",
     // the live script redraws Waiting from /live.json, so a plan drafted after this render appears without a reload.
-    `${renderDefendStatus(status, now, actionName, licensed, orders, access, verdictHtml, ctx.role !== "viewer")}${deploymentLine(deployment)}${coverage}${ctx.role === "keeper" && status.on && licensed ? `<p><a href="${LISTENER_POLICY_ROUTE.path}">${LISTENER_POLICY_ROUTE.name}</a></p>` : ""}${await practiceCard(ctx)}${rolling}${status.on ? `${planScript(ctx.nonce)}<script nonce="${escHtml(ctx.nonce)}">${WAITING_JS}</script>` : ""}`,
+    `${renderDefendStatus(status, now, actionName, licensed, orders, access, `${checks}${verdictHtml}`, ctx.role !== "viewer")}${deploymentLine(deployment)}${coverage}${ctx.role === "keeper" && status.on && licensed ? `<p><a href="${LISTENER_POLICY_ROUTE.path}">${LISTENER_POLICY_ROUTE.name}</a></p>` : ""}${await practiceCard(ctx)}${rolling}${status.on ? `${planScript(ctx.nonce)}<script nonce="${escHtml(ctx.nonce)}">${WAITING_JS}</script>` : ""}`,
     "defend",
   );
 }
@@ -2157,6 +2311,16 @@ async function confirmRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     words,
     not_after: String(v.body.not_after),
   };
+  return confirmHandoff(ctx, g, body, (seal, link) => renderSignHandoff({ seal, act12: act12(hash), link }));
+}
+
+/** The passkey page's link over a `defend.confirm` body, for this approver's own passkeys, on the page `draw` makes. */
+function confirmHandoff(
+  ctx: RequestContext,
+  g: Gate & { keeper: string },
+  body: Obj,
+  draw: (seal: string, link: string) => string,
+): ConsoleResponse {
   const c14n = canon(body);
   if (!parseStored(c14n, (x, p) => readConfirm(x, p, SEAL_WORDS), "confirm").ok) {
     return messagePage(ctx, 422, "Not drafted", "This confirmation could not be drafted. Nothing was drafted.");
@@ -2190,7 +2354,7 @@ async function confirmRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     ctx,
     200,
     "Confirm with your passkey",
-    renderSignHandoff({ seal: actSeal(hash).words.join(" "), act12: act12(hash), link: href }),
+    draw(actSeal(String(body.act_hash)).words.join(" "), href),
     "defend",
   );
 }
@@ -2239,16 +2403,44 @@ async function confirmDecideRoute(ctx: RequestContext): Promise<ConsoleResponse>
     return messagePage(ctx, 422, "Not recorded", "This confirmation names another install. Nothing was written.");
   }
   const hash = String(posted.body.act_hash);
-  const found = await findAct(ctx, act12(hash));
-  if (typeof found === "string" || found.hash !== hash)
-    return messagePage(
-      ctx,
-      409,
-      "Not recorded",
-      "The action could not be read. The action history is incomplete. Check Defend and Ledger.",
-    );
-  const act = await readFilingAct(ctx, g.state, found);
-  if ("status" in act) return act;
+  let plan: SignedPlan | null;
+  try {
+    plan = await signedPlanByHash(ctx, hash, Date.parse(String(posted.body.not_after)));
+  } catch (error) {
+    return messagePage(ctx, 503, "Not recorded", readFailures.stateWrite(readCauseOf(error)));
+  }
+  let act: { readonly body: Obj; readonly sigs: readonly Obj[] };
+  if (plan !== null) {
+    if (!confirmsPlans(g.state, g.keeper))
+      return messagePage(ctx, 403, "Not recorded", PLAN_CHECK_WORDS.not_yours, {
+        href: `/defend/plans/${plan.plan.plan_id}`,
+        label: PLAN_CHECK_WORDS.open_plan,
+      });
+    let block: string | null;
+    try {
+      block = await planConfirmBlock(ctx, g.state, plan, String(posted.body.not_after));
+    } catch (error) {
+      return messagePage(ctx, 503, "Not recorded", readFailures.stateWrite(readCauseOf(error)));
+    }
+    if (block !== null)
+      return messagePage(ctx, 409, "Not recorded", block, {
+        href: `/defend/plans/${plan.plan.plan_id}`,
+        label: PLAN_CHECK_WORDS.open_plan,
+      });
+    act = { body: { intent: "apply" }, sigs: plan.sigs };
+  } else {
+    const found = await findAct(ctx, act12(hash));
+    if (typeof found === "string" || found.hash !== hash)
+      return messagePage(
+        ctx,
+        409,
+        "Not recorded",
+        "The action could not be read. The action history is incomplete. Check Defend and Ledger.",
+      );
+    const read = await readFilingAct(ctx, g.state, found);
+    if ("status" in read) return read;
+    act = read;
+  }
   const renew = act.body.intent === "renew";
   const cred = String(posted.sig.credential_id);
   if (!ownCredentials(g.state, g.keeper, renew).includes(cred)) {
@@ -2285,8 +2477,19 @@ async function confirmDecideRoute(ctx: RequestContext): Promise<ConsoleResponse>
   const keeper = roster.keepers.find((k) => k.keeper_id === g.keeper);
   const signed = act.sigs.some((s) => keeper?.credentials.some((c) => c.credential_id === s.credential_id));
   const receipt = (duplicate: boolean) => {
-    if (signed && census(roster.keepers, null, floorFor("critical", roster.read)) > 1)
-      return recorded(ctx, hash, DEFEND_PAGE_WORDS.second_approver, DEFEND_PAGE_WORDS.own_confirmation);
+    const alone = !signed || census(roster.keepers, null, floorFor("critical", roster.read)) <= 1;
+    if (plan !== null)
+      return planRecorded(
+        ctx,
+        { plan_id: plan.plan.plan_id, hash },
+        !alone
+          ? DEFEND_PAGE_WORDS.second_approver
+          : duplicate
+            ? PLAN_CHECK_WORDS.receipt_again
+            : PLAN_CHECK_WORDS.receipt,
+        alone ? PLAN_CHECK_WORDS.receipt_next : PLAN_CHECK_WORDS.means_two,
+      );
+    if (!alone) return recorded(ctx, hash, DEFEND_PAGE_WORDS.second_approver, DEFEND_PAGE_WORDS.own_confirmation);
     return duplicate
       ? recorded(ctx, hash, "Already recorded", "This confirmation was already recorded.")
       : recorded(
@@ -2397,7 +2600,7 @@ async function rehearsalRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if (!("state" in g)) return g;
   const now = ctx.now.getTime();
   const hash = ctx.params.order ?? "";
-  const o = ordersInForce(g.state, { early: now, late: now }).find((x) => x.body_sha256 === hash);
+  const o = ordersInForce(g.state, wholeSecondNow(now)).find((x) => x.body_sha256 === hash);
   if (o === undefined) return messagePage(ctx, 404, "No such order", "No standing order with that hash is in force.");
   const source = creatorHistorySource(o.order);
   const [found, history] = await Promise.all([
@@ -2538,7 +2741,7 @@ async function ordersRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   }
   const now = ctx.now.getTime();
   const current = new Map(
-    ordersInForce(g.state, { early: now, late: now }).map((order) => [order.body_sha256, order.effective_at]),
+    ordersInForce(g.state, wholeSecondNow(now)).map((order) => [order.body_sha256, order.effective_at]),
   );
   const orders = g.state.decisions
     .filter((d) => d.kind === "defend.order")
@@ -2658,6 +2861,21 @@ export async function liveHolds(ctx: RequestContext): Promise<readonly LiveRow[]
   } catch {
     return null;
   }
+}
+
+/**
+ * What Defend holds, for a change that must not leave a hold behind: null also while the ledger runs past its head,
+ * because a sweep that stopped part way may have applied something the head does not list yet.
+ */
+export async function settledHolds(ctx: RequestContext): Promise<readonly LiveRow[] | null> {
+  try {
+    const head = await readHeadObj(ctx);
+    const next = head === null ? 0 : Number(head.seq) + 1;
+    if ((await readText(ctx, ledgerKey(next))) !== null) return null;
+  } catch {
+    return null;
+  }
+  return await liveHolds(ctx);
 }
 
 /** A keeper of this install, Defend on or off: what Defend holds still ends when a keeper undoes it. */
@@ -3112,9 +3330,15 @@ export interface ReadPlan {
 
 export type PlanRead =
   | { readonly state: "ready"; readonly read: ReadPlan }
-  | { readonly state: "preparing" }
+  /** `remainder_of` is the earlier plan that the ask follows; null for any other ask, or one that does not parse. */
+  | { readonly state: "preparing"; readonly remainder_of: string | null }
   /** the verifier answered the ask without a plan, for a closed reason (verifier/steps-plans.ts). */
-  | { readonly state: "refused"; readonly why: string; readonly detail?: string }
+  | {
+      readonly state: "refused";
+      readonly why: string;
+      readonly detail?: string;
+      readonly remainder_of: string | null;
+    }
   | { readonly state: "none" }
   | { readonly state: "unreadable" }
   | { readonly state: "words_differ"; readonly plan_hash: string }
@@ -3124,14 +3348,17 @@ export type PlanRead =
 export async function readPlanFor(ctx: RequestContext, id: string, hub: string | null): Promise<PlanRead> {
   if (!PLAN_ID.test(id)) return { state: "none" };
   let stored: string | null;
-  let asked: boolean;
+  let asked: string | null;
   try {
     stored = await readText(ctx, planKeys.plan(id), MAX_STORED_PLAN_BYTES);
-    asked = stored === null && (await readText(ctx, planKeys.ask(id), 8 * 1024)) !== null;
+    asked = stored === null ? await readText(ctx, planKeys.ask(id), 8 * 1024) : null;
   } catch {
     return { state: "unreachable" };
   }
-  if (stored === null && asked) {
+  if (stored === null && asked !== null) {
+    const ask = parseCanonical(asked);
+    const followed = ask.ok ? readCasePlanAsk(ask.value)?.remainder_of : null;
+    const remainder_of = typeof followed === "string" ? followed : null;
     let refused: string | null;
     try {
       refused = await readText(ctx, `defend/plans/refused/${id}.json`, 1024);
@@ -3143,7 +3370,7 @@ export async function readPlanFor(ctx: RequestContext, id: string, hub: string |
       const caseId = parsed.ok ? (parsed.value as Obj | null)?.case_id : null;
       if (typeof caseId === "string" && HEX64_RE.test(caseId)) {
         const detail = protectedRefusal(refused, { case_id: caseId, plan_id: id });
-        if (detail !== null) return { state: "refused", why: "protected_target", detail };
+        if (detail !== null) return { state: "refused", why: "protected_target", detail, remainder_of };
       }
     }
     const why =
@@ -3152,11 +3379,13 @@ export async function readPlanFor(ctx: RequestContext, id: string, hub: string |
         : (/^\{"case_id":"[0-9a-f]{64}",(?:"field":"(?:action|target|time_box_s)",)?"plan_id":"[0-9A-Z]{26}","v":1,"why":"([a-z_]{1,20})"\}$/.exec(
             refused,
           )?.[1] ?? "unreadable");
-    if (why !== null) return { state: "refused", why };
+    if (why !== null) return { state: "refused", why, remainder_of };
     // The verifier lists the asks of the current UTC hour and the two before it: one older is never answered now.
     const hour = 3_600_000;
     const listedUntil = (Math.floor(ulidTimeMs(id) / hour) + 3) * hour;
-    return ctx.now.getTime() >= listedUntil ? { state: "refused", why: "unread" } : { state: "preparing" };
+    return ctx.now.getTime() >= listedUntil
+      ? { state: "refused", why: "unread", remainder_of }
+      : { state: "preparing", remainder_of };
   }
   if (stored === null) return { state: "none" };
   const parsed = parsePlan(stored);
@@ -3419,9 +3648,396 @@ async function planApproval(ctx: RequestContext, read: ReadPlan, state: FoldStat
   return { history, sigs, terminal, undo, first, second };
 }
 
-function remainderForm(ctx: RequestContext, plan: ResponsePlan, label: string): string {
+// ---- the one more check of a signed plan. The steps that wait run after a second approver signs. Where one person
+// approves they run after that person types the four words Warden mailed, on the plan's own page: this reads where that
+// check stands, from what the console and the verifier wrote.
+
+const MINUTE_MS = 60_000;
+/** How long the page waits for Warden's answer to typed words before it offers the field again. */
+const CHECK_ANSWER_MS = 2 * MINUTE_MS;
+
+/** Where one step ends up on the page for each outcome the ledger can hold. */
+const OUTCOME_STATUS: Readonly<Record<PlanStepOutcome, PlanStepStatus>> = {
+  applied: "done",
+  already: "done",
+  target_gone: "done",
+  held_cap: "pending",
+  not_confirmed: "failed",
+  target_changed: "failed",
+  class_rose: "failed",
+  protected_now: "failed",
+  failed: "failed",
+  not_started: "stopped",
+  expired: "stopped",
+};
+
+type PlanHistory = Awaited<ReturnType<typeof actEntries>> | null;
+
+/** How far a signed plan is, step by step, from the ledger. Null when part of the ledger could not be read. */
+function planProgress(plan: ResponsePlan, history: PlanHistory): PlanProgress | null {
+  if (history === null || !history.complete) return null;
+  const heldStarted = history.entries.some((e) => e.heldTranche);
+  let running = 0;
+  const runs = plan.steps.map((s): PlanStepRun => {
+    const end = history.steps.get(s.n);
+    if (end === undefined && (s.tranche === "now" || heldStarted)) running += 1;
+    const status = end === undefined ? "pending" : OUTCOME_STATUS[end.outcome];
+    const ended = end !== undefined && (status === "done" || status === "failed");
+    return {
+      n: s.n,
+      status,
+      started_at: null,
+      finished_at: ended ? new Date(end.at_ms).toISOString() : null,
+      result: end === undefined || end.outcome === "applied" ? null : [stepOutcomeWords({ ...end, target: s.target })],
+      evidence: [],
+    };
+  });
+  const count = (status: PlanStepStatus) => runs.filter((r) => r.status === status).length;
+  const keys = leakedKeySteps(plan.steps);
+  const off = keys.every((s) => runs.find((r) => r.n === s.n)?.status === "done");
+  return {
+    runs,
+    total: runs.length,
+    done: count("done"),
+    running,
+    failed: count("failed"),
+    key: keys.length === 0 ? null : off ? "off" : "on",
+  };
+}
+
+const stepsThatWait = (plan: ResponsePlan) => plan.steps.filter((s) => s.tranche === "held");
+
+/** The seconds between the last check of a plan and its steps, as the signed policy has them. */
+const planHoldSeconds = (state: FoldState): number => holdFor({ cls: "critical", intent: "apply" }, readerOf(state));
+
+/** The minute the verifier's pass reaches steps whose hold starts at `from`. */
+const runMinute = (hold_ends_ms: number): number =>
+  Math.ceil((hold_ends_ms + HOLD_SETTLE_S * 1000) / MINUTE_MS) * MINUTE_MS;
+
+/** One person approves here, so the four words of the mail are the check a plan's steps wait for. */
+const checksByMail = (state: FoldState): boolean =>
+  soloOf(state) && state.policy["assurance.second_path"] !== "terminal";
+
+function checkMeans(state: FoldState): string {
+  if (state.policy["assurance.second_path"] === "terminal") return "";
+  return soloOf(state)
+    ? PLAN_CHECK_WORDS.means_one(Math.round(planHoldSeconds(state) / 60))
+    : PLAN_CHECK_WORDS.means_two;
+}
+
+/** Under a plan where some steps wait: what "one more check" is on this install; "" when that cannot be said. */
+export async function planCheckMeans(ctx: RequestContext): Promise<string> {
+  const state = await foldOf(ctx);
+  return state === null ? "" : checkMeans(state);
+}
+
+/** An approver whose own live passkey counts for a critical step, as the verifier counts people. */
+function confirmsPlans(state: FoldState, keeper: string | null): boolean {
+  if (keeper === null || state.install === null) return false;
+  const roster = rosterOf(state, new Map());
+  const floor = floorFor("critical", roster.read);
+  const me = roster.keepers.find((k) => k.keeper_id === keeper);
+  return me?.state === "confirmed" && me.credentials.some((c) => c.state === "live" && meetsFloor(c.key_class, floor));
+}
+
+interface TypedWords {
+  readonly at_ms: number;
+  readonly words: string;
+  readonly wrong: boolean;
+}
+
+/** The words typed for this plan so far, newest first, each held against the wrong tries the verifier recorded. */
+async function typedWordsOf(
+  ctx: RequestContext,
+  hash: string,
+): Promise<{ typed: TypedWords[]; tries: number; sent: boolean }> {
+  const dir = `${CONFIRM_SLOTS_PREFIX}${hash}/`;
+  const [slots, filings] = await Promise.all([listDir(ctx, dir), listDir(ctx, `${CONFIRM_REQUESTS_PREFIX}${hash}/`)]);
+  const taken = slots.filter((k) => /\/[0-9]\.json$/.test(k));
+  const wrong = new Set(
+    await Promise.all(
+      taken.map(async (k) => {
+        const p = parseCanonical((await readText(ctx, k.slice(prefix(ctx).length), 1024)) ?? "");
+        return p.ok ? String((p.value as Obj | null)?.confirmation_sha256) : "";
+      }),
+    ),
+  );
+  const typed = await Promise.all(
+    filings
+      .filter((k) => /\/[0-9a-f]{64}\.json$/.test(k))
+      .slice(0, 16)
+      .map(async (k): Promise<TypedWords> => {
+        const got = await ctx.deps.store.state.getBytesWithEtag(k, 16 * 1024, false);
+        const stored = Buffer.from(got?.bytes ?? new Uint8Array()).toString("utf8");
+        const p = parseCanonical(stored);
+        const words = p.ok ? ((p.value as Obj | null)?.body as Obj | undefined)?.words : undefined;
+        return {
+          at_ms: got?.lastModified ?? ctx.now.getTime(),
+          words: Array.isArray(words) ? words.join(" ") : "",
+          wrong: wrong.has(sha256Hex(stored)),
+        };
+      }),
+  );
+  typed.sort((a, b) => b.at_ms - a.at_ms);
+  return {
+    typed,
+    tries: Math.max(0, CONFIRM_ATTEMPTS - taken.length),
+    sent: slots.some((k) => k === `${prefix(ctx)}${dir}sent.json`),
+  };
+}
+
+/**
+ * Where the one more check of a signed plan stands. Null when nothing of it waits for four words: nothing is held,
+ * two people approve, the plan is not signed, was undone, or its last steps started.
+ */
+async function planCheckOf(
+  ctx: RequestContext,
+  read: ReadPlan,
+  state: FoldState,
+  approval: Awaited<ReturnType<typeof planApproval>>,
+  keeper: string | null,
+): Promise<PlanCheck | null> {
+  const { plan, plan_hash: hash } = read;
+  if (stepsThatWait(plan).length === 0 || plan.drill || approval.sigs !== 1 || !checksByMail(state)) return null;
+  if (approval.undo || approval.history?.entries.some((e) => e.heldTranche)) return null;
+  const now = ctx.now.getTime();
+  const expires = Date.parse(plan.expires_at);
+  const hold = planHoldSeconds(state) * 1000;
+  const ended = (why: "cancelled" | "refused" | "expired" | "over"): PlanCheck => ({
+    kind: "ended",
+    why,
+    at_ms: expires,
+  });
+  try {
+    if ((await listDir(ctx, cancelDir(hash))).length > 0) return ended("cancelled");
+    const stored = await readText(ctx, holdKey(hash), 16 * 1024);
+    const held = stored === null ? null : readHeldRecord(stored);
+    const { typed, tries, sent } = await typedWordsOf(ctx, hash);
+    if (tries === 0) return ended("refused");
+    if ((await readText(ctx, `defend/verdicts/${hash}.json`)) !== null) return ended("over");
+    if (held !== null && held.act_hash === hash) {
+      const until = ms(held.hold_until);
+      return heldRanOut(until, expires, { late: now })
+        ? ended("over")
+        : { kind: "confirmed", run_ms: runMinute(until) };
+    }
+    const newest = typed[0];
+    const open = newest !== undefined && !newest.wrong;
+    if (open && now - newest.at_ms < CHECK_ANSWER_MS)
+      return { kind: "checking", typed_ms: newest.at_ms, run_ms: runMinute(newest.at_ms + hold) };
+    if (now > expires) return ended("expired");
+    const mail = (await confirmMailOf(ctx, keeper, { entries: approval.history?.entries ?? [] })).mail;
+    return {
+      kind: "words",
+      run_ms: runMinute(now + hold),
+      until_ms: expires,
+      mail:
+        mail === "pending"
+          ? "pending"
+          : mail === "missing" || mail === "unproved"
+            ? "missing"
+            : sent
+              ? "sent"
+              : "coming",
+      wrong: newest?.wrong ? { typed: newest.words, tries } : null,
+      known: typed.filter((t) => t.wrong).map((t) => t.words),
+      late_ms: open ? newest.at_ms : null,
+    };
+  } catch {
+    return { kind: "unread" };
+  }
+}
+
+/** Why a plan's steps cannot be confirmed now although they wait: Defend is paused, off, or leaves. */
+const planCheckBlock = (ctx: RequestContext, state: FoldState, plan: ResponsePlan): Promise<string | null> =>
+  signingBlock(ctx, state, { intent: "apply", items: stepsThatWait(plan).map((s) => ({ action: s.act })) }, undefined);
+
+/** The passkey page's link over a `defend.cancel` body for the steps that wait; null when nothing can be signed. */
+function planCancelHref(ctx: RequestContext, state: FoldState, keeper: string, hash: string): string | null {
+  const signer = casePlanSigner(ctx, state, keeper);
+  if (signer.why !== undefined) return null;
+  const created = Math.floor(ctx.now.getTime() / 1000) * 1000;
+  const body = canon({
+    v: 1,
+    ctx: "wardensec.defend.v1",
+    kind: "defend.cancel",
+    instance_id: ctx.deps.config.config.instance_id,
+    hub_account_id: signer.install.hub_account_id,
+    created: formatUtcSeconds(created),
+    not_after: formatUtcSeconds(created + CANCEL_MAX_SPAN_S * 1000),
+    nonce: randomBytes(16).toString("base64url"),
+    note: PLAN_CHECK_WORDS.cancel_note,
+    act_hash: hash,
+  });
+  const classes = new Set(signer.keys.map((c) => c.key_class));
+  const link = {
+    v: 2,
+    body,
+    facts: {
+      install_sha256: signer.install.genesis_hash,
+      signer_key_class: classes.size === 1 ? (signer.keys[0]?.key_class ?? null) : null,
+    },
+    credentials: signer.keys.map((c) => ({ id: c.credential_id, key_class: c.key_class })),
+    return: "/defend/cancel/decide",
+    intent: defendIntent(ctx, cancelFormId(hash)),
+  };
+  return `https://${signer.signing}/warrant#${Buffer.from(JSON.stringify(link), "utf8").toString("base64url")}`;
+}
+
+interface SignedPlan {
+  readonly plan: ResponsePlan;
+  readonly hash: string;
+  readonly sigs: readonly Obj[];
+}
+
+const HOUR_MS = 3_600_000;
+
+/** The signed plan with this hash, filed under the hour it was created: at most two hours before `near_ms`. */
+async function signedPlanByHash(ctx: RequestContext, hash: string, near_ms: number): Promise<SignedPlan | null> {
+  if (!HEX64_RE.test(hash) || !Number.isFinite(near_ms)) return null;
+  for (let back = 0; back <= 2; back += 1) {
+    const stored = await readText(ctx, planKeys.signed(hash, near_ms - back * HOUR_MS), MAX_STORED_PLAN_BYTES);
+    if (stored !== null) return readSignedPlan(ctx, stored, hash);
+  }
+  return null;
+}
+
+function readSignedPlan(ctx: RequestContext, stored: string, hash: string): SignedPlan | null {
+  const p = parseCanonical(stored);
+  const o = p.ok ? (p.value as Obj | null) : null;
+  if (o === null || !Array.isArray(o.sigs) || !isObject(o.plan)) return null;
+  const c14n = canon(o.plan);
+  const plan = parsePlan(c14n);
+  if (!plan.ok || planHash(c14n) !== hash || plan.value.instance_id !== ctx.deps.config.config.instance_id) return null;
+  return { plan: plan.value, hash, sigs: o.sigs as readonly Obj[] };
+}
+
+/** On Defend, first: each plan signed in the last two hours that waits for the four words, or for its time to run. */
+async function planCheckCards(ctx: RequestContext, state: FoldState): Promise<string> {
+  if (!checksByMail(state)) return "";
+  const W = PLAN_CHECK_WORDS;
+  const now = ctx.now.getTime();
+  const dir = `${prefix(ctx)}console/defend/signed-plans/`;
+  const { keys } = await ctx.deps.store.state.listKeys(dir, {
+    maxPages: 1,
+    keepPartial: true,
+    startAfter: `${dir}${hourOf(now - 2 * HOUR_MS)}`,
+  });
+  const keeper = ctx.role === "viewer" ? null : (ctx.deps.authority?.keeperOf(ctx.identity, state) ?? null);
+  const you = confirmsPlans(state, keeper);
+  const card = async (key: string): Promise<string> => {
+    const hash = /\/([0-9a-f]{64})\.json$/.exec(key)?.[1] ?? "";
+    const stored = await readText(ctx, key.slice(prefix(ctx).length), MAX_STORED_PLAN_BYTES);
+    const signed = stored === null ? null : readSignedPlan(ctx, stored, hash);
+    if (signed === null || stepsThatWait(signed.plan).length === 0) return "";
+    const { plan } = signed;
+    const read: ReadPlan = { plan, c14n: canon(plan as unknown as Json), plan_hash: hash, words: planWords(plan) };
+    const check = await planCheckOf(ctx, read, state, await planApproval(ctx, read, state), keeper);
+    const waits = stepsThatWait(plan).length;
+    const name = planLabel(hash);
+    const at = (t: number) => clockDayWords(t, now);
+    const [title, line, button] =
+      check?.kind === "words"
+        ? [
+            W.card_words(name, waits, you),
+            you ? W.card_until(at(check.until_ms)) : "",
+            you ? W.type_words : W.open_plan,
+          ]
+        : check?.kind === "checking"
+          ? [W.card_checking(name), "", W.look_again]
+          : check?.kind === "confirmed"
+            ? [W.card_confirmed(name, waits, at(check.run_ms)), "", W.open_plan]
+            : ["", "", ""];
+    if (title === "") return "";
+    return `<section class="card" data-plan-check="${escHtml(check?.kind ?? "")}"><h2>${escHtml(title)}</h2>${line === "" ? "" : `<p>${escHtml(line)}</p>`}<p><a class="button primary" href="/defend/plans/${escHtml(plan.plan_id)}">${escHtml(button)}</a></p></section>`;
+  };
+  return (await Promise.all(keys.slice(-5).reverse().map(card))).join("");
+}
+
+/** Why a signed confirmation of this plan is not recorded: the plan's end, then an act's own checks; null when it is. */
+async function planConfirmBlock(
+  ctx: RequestContext,
+  state: FoldState,
+  { plan, hash }: SignedPlan,
+  not_after: string,
+): Promise<string | null> {
+  const W = PLAN_CHECK_WORDS;
+  const ends = Date.parse(plan.expires_at);
+  const now = ctx.now.getTime();
+  const waits = stepsThatWait(plan).length;
+  if (waits === 0 || plan.expires_at !== not_after) return W.not_waiting;
+  if (now > ends) return `${W.ended(clockDayWords(ends, now))} ${W.nothing_confirmed}`;
+  if ((await listDir(ctx, cancelDir(hash))).length > 0) return `${W.cancelled} ${W.never(waits)}`;
+  const read: ReadPlan = { plan, c14n: canon(plan as unknown as Json), plan_hash: hash, words: planWords(plan) };
+  if ((await planApproval(ctx, read, state)).undo)
+    return `${ACT_TIMELINE_WORDS.plan_ended_by_undo} ${W.nothing_confirmed}`;
+  if ((await supersessionOf(ctx, plan, plan.hub_account_id)).kind === "superseded")
+    return `${W.replaced} ${W.nothing_confirmed}`;
+  return planCheckBlock(ctx, state, plan);
+}
+
+/** The four words as typed, or what is wrong with them, in the words of the field's label. */
+function typedWordsFault(typed: string): string | null {
+  const W = PLAN_CHECK_WORDS;
+  const words = typed
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w !== "");
+  if (words.length === 0) return W.empty;
+  const strange = words.find((w) => !SEAL_WORDS.includes(w));
+  if (words.length !== 4) return `${W.wrong} ${W.typed(words.length)}`;
+  return strange === undefined ? null : `${W.wrong} ${W.spelling(strange)}`;
+}
+
+/** POST /defend/plans/:id/confirm: the four words of the mail, then the passkey page. */
+async function planConfirmRoute(ctx: RequestContext): Promise<ConsoleResponse> {
+  const g = await keeperGate(ctx, true);
+  if (!("state" in g)) return g;
+  const W = PLAN_CHECK_WORDS;
+  const r = await readPlanFor(ctx, ctx.params.id ?? "", g.state.install?.hub_account_id ?? null);
+  if (r.state === "unreachable") return messagePage(ctx, 503, "Not confirmed", readFailures.stateWrite("unavailable"));
+  if (r.state !== "ready")
+    return messagePage(ctx, 404, "No such plan", `No response plan has this id. ${W.nothing_confirmed}`);
+  const { plan, plan_hash } = r.read;
+  const back = { href: `/defend/plans/${plan.plan_id}`, label: W.open_plan };
+  if (!confirmsPlans(g.state, g.keeper)) return messagePage(ctx, 403, "Not confirmed", W.not_yours, back);
+  const check = await planCheckOf(ctx, r.read, g.state, await planApproval(ctx, r.read, g.state), g.keeper);
+  if (check === null) return messagePage(ctx, 409, "Not confirmed", W.not_waiting, back);
+  const replaced = (await supersessionOf(ctx, plan, g.state.install?.hub_account_id ?? null)).kind === "superseded";
+  if (check.kind !== "words" || replaced || (await planCheckBlock(ctx, g.state, plan)) !== null)
+    return planPageFor(ctx, g, r.read, { status: 409, again: true });
+  const typed = formValue(ctx.req.form, "words", MAX_WORDS_CHARS) ?? "";
+  const words = readTypedWords(typed);
+  const known = check.wrong !== null && check.known.includes(words?.join(" ") ?? "") ? check.wrong : null;
+  const why = known === null ? typedWordsFault(typed) : `${W.wrong} ${W.tries(known.tries)}`;
+  if (why !== null) return planPageFor(ctx, g, r.read, { status: 422, refused: { typed, why } });
+  const body = {
+    v: 1,
+    kind: "defend.confirm",
+    hub_account: plan.hub_account_id,
+    instance: plan.instance_id,
+    act_hash: plan_hash,
+    words,
+    not_after: plan.expires_at,
+  };
+  return confirmHandoff(ctx, g, body, (seal, link) =>
+    planConfirmHandoff({ typed: (words ?? []).join(" "), seal, plan: planLabel(plan_hash), link }),
+  );
+}
+
+/** Asks for one more plan of the plan's case: the whole case again, or only what it gained since this plan. */
+function planAgainForm(
+  ctx: RequestContext,
+  plan: ResponsePlan,
+  since: CaseSincePlan,
+  ask: "again" | "remainder",
+  note: string,
+): string {
   const intent = defendIntent(ctx, planAskFormId(plan.case_id));
-  return `<form method="post" action="/defend/plan-request" class="plan-remainder"><input type="hidden" name="intent" value="${escHtml(intent)}"><input type="hidden" name="case_id" value="${escHtml(plan.case_id)}"><input type="hidden" name="case_sha256" value="${escHtml(plan.case_sha256)}"><input type="hidden" name="remainder_of" value="${escHtml(plan.plan_id)}"><button type="submit" class="button">${escHtml(label)}</button></form>`;
+  const field = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escHtml(value)}">`;
+  const rest = ask === "remainder" ? field("remainder_of", plan.plan_id) : "";
+  const why = note === "" ? "" : `<p class="muted">${escHtml(note)}</p>`;
+  return `<form method="post" action="/defend/plan-request" class="plan-${ask}">${field("intent", intent)}${field("case_id", plan.case_id)}${field("case_sha256", since.case_sha256)}${rest}${why}<button type="submit" class="button">${escHtml(PLAN_CHECK_WORDS[ask])}</button></form>`;
 }
 
 async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> {
@@ -3433,10 +4049,26 @@ async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> 
     return messagePage(
       ctx,
       503,
-      "Not checked",
+      STATUS_WORDS.unknown,
       "The plan is hidden because the state read did not complete. Check access to the state bucket.",
     );
   if (r.state === "none") return messagePage(ctx, 404, "No such plan", "No response plan has this id.");
+  // Such an ask can find nothing left to do, so its pages promise no plan, and an empty answer is an ordinary one.
+  const followed = r.state === "preparing" || (r.state === "refused" && r.why === "no_steps") ? r.remainder_of : null;
+  if (followed !== null) {
+    const W = PLAN_CHECK_WORDS;
+    const [title, note] =
+      r.state === "preparing"
+        ? [W.remainder_checking, W.remainder_checking_note]
+        : [W.remainder_none, W.remainder_none_note];
+    return page(
+      ctx,
+      200,
+      title,
+      `<div class="card"><h1>${escHtml(title)}</h1><p>${escHtml(note)}</p><p><a class="button" href="/defend/plans/${escHtml(followed)}">${escHtml(W.remainder_back)}</a></p></div>`,
+      "defend",
+    );
+  }
   if (r.state === "preparing") {
     return page(
       ctx,
@@ -3448,6 +4080,8 @@ async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> 
   }
   if (r.state === "refused") {
     if (r.detail !== undefined) return messagePage(ctx, 200, "No plan", r.detail);
+    const pod = POD_REFUSED_WORDS[r.why];
+    if (pod !== undefined) return messagePage(ctx, 200, "No plan", `${pod} Nothing was changed.`);
     const text =
       r.why === "perimeter_unread"
         ? `the role perimeter is unavailable because ${PERIMETER_WITHHELD}. Check the role in the signed scope.`
@@ -3469,26 +4103,31 @@ async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> 
       `${PLAN_REFUSAL_WORDS.preview_mismatch} It is not shown or offered for signing.`,
     );
   }
-  const { plan, c14n, plan_hash } = r.read;
+  return planPageFor(ctx, g, r.read);
+}
+
+/** The plan page over the verifier's bytes; `post` when it answers a confirmation that was not taken. */
+async function planPageFor(
+  ctx: RequestContext,
+  g: Gate,
+  read: ReadPlan,
+  post: { readonly status?: number; readonly again?: boolean; readonly refused?: PlanCheckInput["refused"] } = {},
+): Promise<ConsoleResponse> {
+  const { plan, c14n, plan_hash } = read;
   const keeper = g.keeper !== null && ctx.role !== "viewer";
-  const {
-    history: left,
-    sigs,
-    terminal: ended,
-    undo,
-    first,
-    second: waitingSecond,
-  } = await planApproval(ctx, r.read, g.state);
+  const approval = await planApproval(ctx, read, g.state);
+  const { history: left, sigs, terminal: ended, undo, first, second: waitingSecond } = approval;
   const deployment = await deploymentOf(ctx, g.state);
   const newWork = keeper && defendOn(g.state) && !undo && (deployment === null || deployment.kind === "active");
   const expired = ctx.now.getTime() > Date.parse(plan.expires_at);
+  const check = await planCheckOf(ctx, read, g.state, approval, keeper ? g.keeper : null);
   const notes: string[] = [];
   if (undo) notes.push(`<p>${escHtml(ACT_TIMELINE_WORDS.plan_ended_by_undo)}</p>`);
   else if (sigs === null)
     notes.push(
       `<p class="muted">Whether this plan is signed could not be read. The plan read is incomplete. Check Ledger before acting.</p>`,
     );
-  else if (sigs > 0) notes.push(`<p class="plan-why">${escHtml(ACT_TIMELINE_WORDS.plan_signed)}</p>`);
+  else if (sigs > 0 && check === null) notes.push(`<p class="plan-why">${escHtml(ACT_TIMELINE_WORDS.plan_signed)}</p>`);
   // The latest published response for this case decides whether to offer signing.
   const sup = await supersessionOf(ctx, plan, g.state.install?.hub_account_id ?? null);
   const supersededBy = sup.kind === "superseded" && (first || waitingSecond) ? sup.by : null;
@@ -3496,8 +4135,28 @@ async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> 
   if (ended !== null) notes.push(terminalNoticeHtml(ended));
   // what a revert of this plan's steps left to a person, from the verifier's ledger.
   if (left !== null) notes.push(keeperTasksHtml(left.entries, left.complete));
-  if (newWork && !isCreatedResourcePlan(plan) && (expired || (sigs ?? 0) > 0))
-    notes.push(remainderForm(ctx, plan, "Plan the remainder"));
+  const canPlanAgain = newWork && !isCreatedResourcePlan(plan);
+  const newest =
+    sup.kind === "superseded"
+      ? `<p><a class="button primary" href="/defend/plans/${escHtml(sup.by)}">${escHtml(PLAN_CHECK_WORDS.newest)}</a></p>`
+      : "";
+  const over = expired || ended !== null;
+  const signed = (sigs ?? 0) > 0;
+  const asks =
+    check === null
+      ? over || signed
+      : check.kind === "ended" || (check.kind === "words" && check.mail !== "sent" && check.mail !== "coming");
+  const since = canPlanAgain && asks && newest === "" ? await caseSincePlan(ctx, plan) : null;
+  const again =
+    since === null ? "" : planAgainForm(ctx, plan, since, "again", signed ? PLAN_CHECK_WORDS.again_note : "");
+  // A plan that ended with steps left is planned again whole. One that did all it said is followed only if the case grew.
+  if (check === null && canPlanAgain && asks) {
+    const all = plan.steps.length;
+    const done = ended?.contained === all || planProgress(plan, left)?.done === all;
+    if (newest !== "") notes.push(supersededBy === null ? newest : "");
+    else if (over && !done) notes.push(again);
+    else if (since?.grown) notes.push(planAgainForm(ctx, plan, since, "remainder", PLAN_CHECK_WORDS.remainder_note));
+  }
   if (!undo) notes.push(await planEndingHtml(ctx, plan, plan_hash, keeper, left));
   const box =
     newWork && !expired && supersededBy === null && !supersessionUnknown && (first || waitingSecond)
@@ -3511,17 +4170,53 @@ async function responsePlanRoute(ctx: RequestContext): Promise<ConsoleResponse> 
   else if (!undo && keeper && !newWork) sign = escHtml(ACT_TIMELINE_WORDS.disabled);
   if (supersededBy === null && !supersessionUnknown && !keeper && first)
     sign = `<p class="plan-why" data-plan-field="sign">${escHtml(ACT_TIMELINE_WORDS.viewer_plan)}</p>`;
-  const second =
-    waitingSecond && box !== ""
-      ? `<section class="plan-second"><h2>${escHtml(ACT_TIMELINE_WORDS.plan_second)}</h2>${box}</section>`
+  const waits = stepsThatWait(plan).length;
+  const cancel = keeper && g.keeper !== null ? planCancelHref(ctx, g.state, g.keeper, plan_hash) : null;
+  const dropped = waitingSecond && (await listDir(ctx, cancelDir(plan_hash)).catch(() => [])).length > 0;
+  const second = dropped
+    ? `<section class="plan-second"><h2>${escHtml(`${PLAN_CHECK_WORDS.cancelled} ${PLAN_CHECK_WORDS.never(waits)}`)}</h2></section>`
+    : waitingSecond && box !== ""
+      ? `<section class="plan-second"><h2>${escHtml(ACT_TIMELINE_WORDS.plan_second)}</h2>${box}${cancel === null ? "" : `<p><a class="button" href="${escHtml(cancel)}">${escHtml(PLAN_CHECK_WORDS.cancel(waits))}</a></p>`}</section>`
       : "";
+  const you = keeper && confirmsPlans(g.state, g.keeper);
+  const replaced = sup.kind === "superseded" && check?.kind === "words";
+  const blocked = replaced
+    ? PLAN_CHECK_WORDS.replaced
+    : check?.kind === "words"
+      ? await planCheckBlock(ctx, g.state, plan)
+      : null;
+  const next = newest === "" ? again : newest;
+  const waiting = check?.kind === "words" || check?.kind === "checking";
+  const progress = sigs === 1 && !undo && soloOf(g.state) ? planProgress(plan, left) : null;
   return signPlanPage(ctx, {
     plan,
     plan_hash,
     sign,
     notes: notes.join(""),
     second,
-    waitingForApproval: supersededBy === null && !supersessionUnknown && (first || waitingSecond),
+    waitingForApproval:
+      waiting || (supersededBy === null && !supersessionUnknown && (first || (waitingSecond && !dropped))),
+    means: checkMeans(g.state),
+    ...(progress === null ? {} : { progress }),
+    ...(check === null
+      ? {}
+      : {
+          check: {
+            check,
+            waits,
+            you,
+            blocked,
+            intent:
+              you && check.kind === "words" && blocked === null
+                ? defendIntent(ctx, planConfirmFormId(plan.plan_id))
+                : null,
+            cancel: you && (waiting || check.kind === "confirmed") ? cancel : null,
+            next: keeper ? next : "",
+            ...(post.refused === undefined ? {} : { refused: post.refused }),
+            ...(post.again === true ? { again: true } : {}),
+          },
+        }),
+    ...(post.status === undefined ? {} : { status: post.status }),
   });
 }
 
@@ -3651,8 +4346,8 @@ async function signHandoffRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if (!approval.first && !approval.second) return back;
   const sup = await supersessionOf(ctx, plan, g.state.install?.hub_account_id ?? null);
   if (sup.kind === "unknown") {
-    const notice = `<div class="card sign-handoff" data-plan-supersession-unknown><h1>Not checked</h1><p>Whether this plan was replaced could not be read, so signing is not offered. The plan read is incomplete. Check Ledger before acting.</p><p><a href="/defend/plans/${escHtml(id)}">Review this plan</a></p></div>`;
-    return page(ctx, 200, "Not checked", notice, "defend");
+    const notice = `<div class="card sign-handoff" data-plan-supersession-unknown><h1>${STATUS_WORDS.unknown}</h1><p>Whether this plan was replaced could not be read, so signing is not offered. The plan read is incomplete. Check Ledger before acting.</p><p><a href="/defend/plans/${escHtml(id)}">Review this plan</a></p></div>`;
+    return page(ctx, 200, STATUS_WORDS.unknown, notice, "defend");
   }
   if (sup.kind === "superseded") {
     const notice = `<div class="card sign-handoff" data-plan-superseded><h1>This plan was replaced</h1><p>This plan can no longer be signed. The case has a current plan.</p><p><a href="/defend/plans/${escHtml(sup.by)}">Open the current plan</a></p></div>`;
@@ -3662,7 +4357,8 @@ async function signHandoffRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if ("why" in link) return back;
   const W = SIGN_PATH_WORDS;
   const body = `<section data-plan-id="${escHtml(plan.plan_id)}" data-case-id="${escHtml(plan.case_id)}" data-plan-state="drafted"><div class="card sign-handoff"><h1>${escHtml(W.handoff_title)}</h1><p>${escHtml(W.handoff_lede)}</p>${planIdLine(planLabel(plan_hash))}${checkChips(planSeal(plan_hash).words)}<p data-plan-field="gone" hidden>This plan was replaced and can no longer be signed. <a data-superseded-link href="/defend/plans/${escHtml(id)}">Open the current plan</a></p><p data-plan-field="sign"><a class="button primary" id="signer-handoff" href="${escHtml(link.href)}">${escHtml(W.sign)}</a> <a href="/defend/plans/${escHtml(id)}">${escHtml(W.review)}</a></p></div></section><script nonce="${escHtml(ctx.nonce)}">${HANDOFF_JS}</script>`;
-  return page(ctx, 200, W.handoff_title, body, "defend", plan.case_id);
+  // No case is named to the shell, so its red strip shows here too: this page exists only to stop the attack.
+  return page(ctx, 200, W.handoff_title, body, "defend");
 }
 
 /** A name the signer draws beside an account id (its ALIAS_NAME): plain text a person can compare, nothing else. */
@@ -3706,17 +4402,18 @@ async function planSignRoute(ctx: RequestContext): Promise<ConsoleResponse> {
   if (!r.ok) return messagePage(ctx, r.status, "Not recorded", r.text);
   const title =
     r.value === "already" ? "Already recorded" : r.value === "added" ? "Signature recorded" : "Signed and recorded";
+  const signed = { plan_id: reply.plan_id, hash: reply.plan_hash };
+  // One approver: the signature is not the end of it, so the receipt leads to the words.
+  const state = await foldOf(ctx);
+  const read = state === null ? null : await readPlanFor(ctx, reply.plan_id, null);
+  const waits = read?.state === "ready" && !read.read.plan.drill ? stepsThatWait(read.read.plan).length : 0;
+  if (state !== null && waits > 0 && checksByMail(state))
+    return planRecorded(ctx, signed, title, PLAN_CHECK_WORDS.mail_next(waits), { button: PLAN_CHECK_WORDS.type_words });
   const text =
     r.value === "already"
       ? "This signature was already recorded. Nothing new was written."
       : "Your signature over the plan is recorded. The verifier judges it next.";
-  return page(
-    ctx,
-    200,
-    title,
-    `<div class="card"><h1>${escHtml(title)}</h1><p>${escHtml(text)}</p><p><b>${escHtml(planSeal(reply.plan_hash).words.join(" "))}</b></p><p class="muted">Plan <code>${escHtml(planLabel(reply.plan_hash))}</code>: <a href="/defend/plans/${escHtml(reply.plan_id)}">/defend/plans/${escHtml(reply.plan_id)}</a>.</p></div>`,
-    "defend",
-  );
+  return planRecorded(ctx, signed, title, text, { seal: true });
 }
 
 /** "This plan expired ‹n› s ago. Here is the same response rebuilt now: ‹differences›", and one touch signs it. */
@@ -3821,6 +4518,11 @@ async function cancelDecideRoute(ctx: RequestContext): Promise<ConsoleResponse> 
     );
   }
   const actHashHex = String(posted.body.act_hash);
+  const plan = await signedPlanByHash(ctx, actHashHex, Date.parse(String(posted.body.created))).catch(() => null);
+  const receipt = (title: string, text: string, ofPlan = text) =>
+    plan === null
+      ? recorded(ctx, actHashHex, title, text)
+      : planRecorded(ctx, { plan_id: plan.plan.plan_id, hash: actHashHex }, title, ofPlan);
   try {
     await ctx.deps.store.state.putBytesConditional(
       prefix(ctx) + cancelKey(actHashHex, posted.hash),
@@ -3829,14 +4531,13 @@ async function cancelDecideRoute(ctx: RequestContext): Promise<ConsoleResponse> 
       { ifNoneMatch: true },
     );
   } catch (e) {
-    if (isPrecondition(e)) return recorded(ctx, actHashHex, "Already recorded", "This cancel was already recorded.");
+    if (isPrecondition(e)) return receipt("Already recorded", "This cancel was already recorded.");
     return messagePage(ctx, 503, "Not recorded", "The cancel could not be written to the state bucket. Try again.");
   }
-  return recorded(
-    ctx,
-    actHashHex,
+  return receipt(
     "Cancel recorded",
     "Your cancel is recorded. The held action or waiting step does not run once the verifier reads it.",
+    PLAN_CHECK_WORDS.cancel_recorded,
   );
 }
 
@@ -3959,6 +4660,15 @@ export const DEFEND_ROUTES: Route[] = [
     role: "keeper",
     form: (p) => planUndoFormId(p.id ?? ""),
     handle: planIntentRoute("revert"),
+  },
+  {
+    // The one more check of a signed plan, from the console's own page only, like an action's confirmation.
+    method: "POST",
+    pattern: new RegExp(`^/defend/plans/${RESPONSE_PLAN}/confirm$`),
+    template: "/defend/plans/:id/confirm",
+    role: "keeper",
+    form: (p) => planConfirmFormId(p.id ?? ""),
+    handle: planConfirmRoute,
   },
   {
     method: "POST",

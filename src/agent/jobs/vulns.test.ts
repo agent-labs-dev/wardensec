@@ -282,8 +282,8 @@ describe("the canned questions and the card's sentence", () => {
     const f = (rule_id: string, handle: string, facts: Record<string, unknown> = {}) => ({
       ...finding(),
       rule_id,
-      fingerprint: fingerprintFor(rule_id, 1, [EID, handle, String(facts.code ?? "")]),
-      finding_id: findingIdFor(fingerprintFor(rule_id, 1, [EID, handle, String(facts.code ?? "")])),
+      fingerprint: fingerprintFor(rule_id, 1, [EID, handle, JSON.stringify(facts)]),
+      finding_id: findingIdFor(fingerprintFor(rule_id, 1, [EID, handle, JSON.stringify(facts)])),
       resources: [{ handle, type: "AWS::IAM::User", asset_class: "identity" as const }],
       facts: facts as never,
     });
@@ -291,7 +291,10 @@ describe("the canned questions and the card's sentence", () => {
       findings: [
         f("V-017a", "user-7"),
         f("V-017", "res-1"),
-        f("V-029", "res-1", { code: "EXEC_OR_ATTACH" }),
+        f("V-029", "res-1", { code: "EXEC_OR_ATTACH", subresource: "exec" }),
+        // A port-forward or a proxy into the pod ran no command in it.
+        f("V-029", "res-1", { code: "EXEC_OR_ATTACH", subresource: "portforward" }),
+        f("V-029", "res-1", { code: "EXEC_OR_ATTACH", subresource: "proxy" }),
         // Another V-029 behaviour on the same pod is not a sign of use.
         f("V-029", "res-1", { code: "SECRET_LIST_BY_NON_CONTROL_PLANE" }),
         // A finding on another workload is not this one's.

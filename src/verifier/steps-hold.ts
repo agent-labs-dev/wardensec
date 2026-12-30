@@ -10,6 +10,7 @@
 //   made with its name, or the name in an account Warden did not build it in, is fought. An undo is
 //   DEFEND_HOLD_UNDONE (critical): the `reasserted` entry pages through the act mail (UNDONE), and the step logs
 //   `defend.hold.undone` with counts. Its re-applications ask the effect gate; the check itself runs after the cutoff.
+//   What was undone and not put back, or could not be read, pages through its `held_contested` entry (ALERT).
 //   A fixed policy a live act holds with whose default version is not the template's is DEFEND_POLICY_TAMPERED
 //   (critical): its `policy_tampered` entry pages through the act mail (ALERT), and the step logs it with a count.
 //   Organization holds still check fixed policies and cover actions outside the policy. Cluster drift only alerts.
@@ -37,7 +38,7 @@ import { undoneByOf } from "./undone-by.js";
 
 type Obj = { readonly [key: string]: Json };
 
-/** What a warm process keeps for these steps: each undo's grace, and when each key was last looked up. */
+/** What a warm process keeps for these steps: each undo's grace, each hold's reads, and each key's last lookup. */
 export interface HoldMemo {
   readonly waiting: Map<string, number>;
   readonly attempts: Map<string, number>;
@@ -53,6 +54,8 @@ export interface HoldStepPorts {
   readonly now: () => number;
   readonly log: ObsLine;
   readonly memo: HoldMemo;
+  /** Pages the items someone undid that only the adopted verifier may put back (upgrade-gap.ts). */
+  readonly undoneInGap?: (items: readonly string[]) => Promise<void>;
 }
 
 const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -139,8 +142,15 @@ export function holdSteps(p: HoldStepPorts, facts: SweepFacts): { hold_check: St
       if (s === null) return none();
       const entries = entriesNow(s);
       const items = holdItems(facts.config, entries);
+      // An isolated host asks once per step undone: one lookup answers them all.
+      const trails = new Map<string, ReturnType<typeof s.hands.trailOf.onTarget>>();
       const undoneBy = undoneByOf({
-        onTarget: s.hands.trailOf.onTarget,
+        onTarget(act_hash, item, since) {
+          const key = `${act_hash}/${item}/${since.getTime()}`;
+          const read = trails.get(key) ?? s.hands.trailOf.onTarget(act_hash, item, since);
+          trails.set(key, read);
+          return read;
+        },
         owner: s.hands.trailOf.owner,
         now: p.now,
         waiting: p.memo.waiting,
@@ -149,12 +159,14 @@ export function holdSteps(p: HoldStepPorts, facts: SweepFacts): { hold_check: St
         {
           ledger: s.ledger,
           allowFiring: s.allowFiring,
+          startsBarred: s.startsBarred,
           hands: s.hands,
           now: p.now,
           mayStartEffect: ctx.mayStartEffect,
           undoneBy,
           neverFought: neverFoughtOf(facts.config, (hash, n) => items.get(hash)?.get(n)?.account ?? ""),
           reassertItem: (hash, n) => items.get(hash)?.get(n)?.reassert === true,
+          memo: p.memo.waiting,
         },
         heldByReassertion(facts.config, entries, items),
       );
@@ -166,6 +178,7 @@ export function holdSteps(p: HoldStepPorts, facts: SweepFacts): { hold_check: St
           contested: r.contested.length,
         });
       }
+      if (facts.build === null) await p.undoneInGap?.(r.deferred);
       if (r.tampered.length > 0) {
         p.log.error("defend.hold.undone", { code: "DEFEND_POLICY_TAMPERED", count: r.tampered.length });
       }
@@ -194,6 +207,8 @@ export function holdSteps(p: HoldStepPorts, facts: SweepFacts): { hold_check: St
         },
         entriesNow(s),
       );
+      // Someone else's use of a fence policy is no wrong write of Warden's: it is stated, and pauses nothing.
+      if (r.fence_outside > 0) p.log.warn("defend.fence.outside", { count: r.fence_outside });
       const counts = new Map<ConfirmFinding, number>();
       for (const f of r.findings) counts.set(f.code, (counts.get(f.code) ?? 0) + 1);
       for (const [code, count] of counts) {

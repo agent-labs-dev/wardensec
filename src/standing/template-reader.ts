@@ -67,25 +67,34 @@ const ROOT = join(import.meta.dirname, "..", "..");
 
 /**
  * The verifier code a template's meaning rests on: its clauses, binders and their reach, the target derivation, the
- * freshness gate, the creator rule, the predicate and the evaluator that binds and holds. The registry pins these files
- * in full.
+ * freshness gate, the creator rule, the predicate, the evaluator that binds and holds, the protected set, the steps an
+ * act takes, and the once-per-event and budget claims with the slots they spend. Every runtime file under
+ * src/verifier/standing/ is here, and every file one of them imports but the few named with a reason in
+ * template-reader.test.ts. The registry pins these files in full.
  */
 export const TEMPLATE_CODE_FILES = Object.freeze([
   ...[
     "clauses",
     "caller-clauses",
     "caller-history",
+    "creator-history",
     "known-policies",
     "inventory",
+    "key-owner",
     "night-watch",
+    "night-baseline",
+    "night-page",
     "accept",
     "template-binders",
     "derive",
     "trigger",
+    "rewitness",
     "predicate",
     "managed",
+    "firing",
     "firing-history",
     "firing-act",
+    "firing-notice",
     "night-use",
     "step",
     "templates",
@@ -100,12 +109,29 @@ export const TEMPLATE_CODE_FILES = Object.freeze([
     "creation-history-record",
     "creation-history-scope",
     "creation-history-slice",
+    "trail-view",
+    "titles",
+    "V-004",
+    "LR-04",
   ].map((f) => `src/rules/clauses/${f}.ts`),
+  "src/authority/kernel/caps.ts",
+  "src/authority/kernel/kinds/order.ts",
   "src/awslite/svc/cloudtrail-lookup.ts",
   "src/defend/creation-history-contract.ts",
+  "src/lane/use-index.ts",
+  "src/verifier/actions/ipset.ts",
+  "src/verifier/actions/table.ts",
+  "src/verifier/judge/evidence.ts",
+  "src/verifier/judge/plan.ts",
+  "src/verifier/judge/protect.ts",
+  "src/verifier/challenge.ts",
+  "src/verifier/store.ts",
+  "src/verifier/intake/authentic.ts",
   "src/verifier/intake/index.ts",
   "src/verifier/intake/event-index.ts",
   "src/verifier/intake/store.ts",
+  "src/verifier/store/slots.ts",
+  "src/verifier/store/template-slots.ts",
   "src/verifier/steps-acts.ts",
   "src/verifier/ports.ts",
   "src/verifier/parse.ts",
@@ -360,10 +386,17 @@ const MANUAL_PLAN_CODES = new Set([
   "9e380639bf0ebe629a76ee6bbcd0d7ecfea06880b643faee236cf62a5837fdc7",
 ]);
 const STANDING_CODE_BEFORE_LISTENER = "c646788e4d1bef61ab7563b0a64cfe2174b0c58dc21ac7996bbfcf1fe7923941";
+// v0.1.1 keeps the reviewed meaning of every standing order signed on v0.1.0, so its exact code keeps those references.
+const V010_STANDING_CODE = "22d40de793d361b9e27f1bd40d35d28e135261e7b5e77a1a774a6b91defc21fc";
+const V011_SAME_MEANING_AS_V010 = new Set(["c6ae1d8c4fd87ef8ba8a754056a223840b348dd84bc1f639c6d85ca11dbb32ee"]);
 
 /** Hash the canonical template and its standing-order code identity. The raw code digest is pinned separately. */
 export function templateDigest(json: unknown, code_sha256: string = TEMPLATE_CODE_SHA256): string | null {
-  const identity = MANUAL_PLAN_CODES.has(code_sha256) ? STANDING_CODE_BEFORE_LISTENER : code_sha256;
+  const identity = MANUAL_PLAN_CODES.has(code_sha256)
+    ? STANDING_CODE_BEFORE_LISTENER
+    : V011_SAME_MEANING_AS_V010.has(code_sha256)
+      ? V010_STANDING_CODE
+      : code_sha256;
   const c = tryCanon({ code_sha256: identity, template: json } as never);
   return c.ok ? createHash("sha256").update(c.text, "utf8").digest("hex") : null;
 }

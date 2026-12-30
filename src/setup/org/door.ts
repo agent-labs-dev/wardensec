@@ -22,6 +22,15 @@ export const ORG_STACK = "wardensec-org";
 export const STACKSET_RCP_SCOPE =
   "In the attached accounts and OUs, Wardensec-NoData denies assuming any AWSCloudFormationStackSetExecutionRole unless the caller is the hub's AWSCloudFormationStackSetAdministrationRole. This includes unrelated self-managed StackSets that use this execution-role name. Check their targets and execution roles before rollout.";
 
+/** What the no-data policy breaks, how to find it, and when it ends. Said apart from the counts, before the apply step. */
+export const STACKSET_BREAKS: readonly string[] = Object.freeze([
+  "THIS CAN BREAK YOUR OWN STACKSETS  read this before you apply wardensec-org.",
+  `  ${STACKSET_RCP_SCOPE}`,
+  "  An update to such a StackSet then fails with access denied in those accounts. To see yours, run in each account and Region",
+  "  where you manage StackSets: aws cloudformation list-stack-sets --status ACTIVE",
+  "  The policy keeps denying after Warden is uninstalled, until wardensec-org is deleted.",
+]);
+
 export const ORG_STACK_WRITES = [
   ["cloudformation", "CreateChangeSet"],
   ["cloudformation", "ExecuteChangeSet"],
@@ -42,6 +51,11 @@ export const ORG_READS = [
   ["organizations", "ListAWSServiceAccessForOrganization"],
 ] as const satisfies readonly AwsActionPair[];
 
+/** Only `warden org` asks this: whether the organization's one resource policy is taken. */
+export const ORG_POLICY_READS = [
+  ["organizations", "DescribeResourcePolicy"],
+] as const satisfies readonly AwsActionPair[];
+
 export const ORG_SESSION_READS = [
   ["sts", "GetCallerIdentity"],
   ["iam", "GetRole"],
@@ -59,7 +73,11 @@ export const ORG_DOOR = [
  * The read-only org tree's door: `warden org` at launch counts and checks, and applying wardensec-org stays the
  * administrator's own act, so no change-set verb and no CloudFormation call is in it at all.
  */
-export const ORG_READ_DOOR = [...ORG_READS, ...ORG_SESSION_READS] as const satisfies readonly AwsActionPair[];
+export const ORG_READ_DOOR = [
+  ...ORG_READS,
+  ...ORG_POLICY_READS,
+  ...ORG_SESSION_READS,
+] as const satisfies readonly AwsActionPair[];
 
 /** The one action the org tree never needs: a session allowed it holds far more than this act. */
 export const NEVER_NEEDED = "iam:CreateUser";
@@ -181,6 +199,39 @@ export function orgSessionLines(power: SessionPower): string[] {
     return [`SESSION  this session can do far more than this step needs (${why}).`, advice, network];
   }
   return [`SESSION  could not be checked for ${NEVER_NEEDED} (${power.code}).`, advice, network];
+}
+
+// ---- the organization's one resource policy ----
+
+const ResourcePolicyRead = z.looseObject({
+  ResourcePolicy: z.looseObject({ Content: z.string().min(1) }),
+});
+
+/** Whether the organization already has its one resource policy, and what that means for ExistingResourcePolicy. */
+export async function orgResourcePolicyLines(aws: AwsCaller): Promise<string[]> {
+  const title = "RESOURCE POLICY  an organization holds one, and wardensec-org makes it unless you say it exists.";
+  try {
+    await aws.call("organizations", "DescribeResourcePolicy", {}, ResourcePolicyRead);
+  } catch (e) {
+    if (e instanceof AwsCallError && e.code === "ResourcePolicyNotFoundException")
+      return [
+        title,
+        "  This organization has none: keep ExistingResourcePolicy at no. The stack then owns the policy, and deleting the",
+        "  stack deletes it.",
+      ];
+    return [
+      title,
+      `  It was not read (${codeOf(e)}). Before you apply the stack, run: aws organizations describe-resource-policy`,
+    ];
+  }
+  return [
+    title,
+    "  This organization already has one. For a new wardensec-org stack, set ExistingResourcePolicy to yes, then merge the",
+    "  two statements in its ResourcePolicyStatements output into your policy. Left at no, a new stack fails.",
+    "  Record which statements you merged. Deleting wardensec-org leaves them in your policy: after wardensec-hub is",
+    "  gone, remove WardensecHubReadsOrganization and WardensecDefendGuardWalk from it and keep every other statement.",
+    "  If wardensec-org made this policy, keep no: yes deletes it, and Warden loses its organization access.",
+  ];
 }
 
 // ---- A15's per-target count, read through the door ----

@@ -8,9 +8,7 @@ import { HANDOFF_JS } from "./client-plan.js";
 import { CONSOLE_CSS } from "./css.js";
 import { INSTALL_CSS } from "./css-install.js";
 import { verdictOf } from "./model/verdict.js";
-import { liveHead, stateSection } from "./pages/now.js";
-import { verdictBanner } from "./pages/verdict-banner.js";
-import { STATUS_WORDS } from "./words/status.js";
+import { shellVerdictStrip } from "./pages/verdict-banner.js";
 
 const NOW_MS = Date.parse("2026-12-07T12:00:00Z");
 
@@ -26,47 +24,28 @@ describe("console UI polish regressions", () => {
       notWatching: true,
     });
     expect(v.kind).toBe("action_needed");
-    expect(v.label).not.toBe("Working");
-    expect(v.liveDetectionDegraded).toBe(true);
-    expect(v.gaps[0]?.key).toBe("not_watching");
-    const banner = verdictBanner(v, { compact: true });
-    expect(banner).not.toContain(">Working<");
-    expect(banner).toContain("Not watching");
+    expect(v.state).toBe("not-watching");
+    const box = shellVerdictStrip(v);
+    expect(box).toContain('data-warden-alert="not-watching"');
+    expect(box).toContain('data-verdict-label="Warden: not watching"');
+    expect(box).not.toMatch(/Warden is working/);
   });
 
-  it("M2: liveHead downgrades Health OK when the snapshot is not watching", () => {
-    const snap = {
-      now: { state: "not_watching", last_event_at: "2026-12-03T12:00:00Z", last_full_read_at: "2026-12-03T12:00:00Z" },
-    } as never;
-    const head = liveHead(snap, NOW_MS, false, undefined, null, undefined, STATUS_WORDS.ok);
-    expect(head).not.toContain("Health OK");
-    expect(head).toContain(`Health ${STATUS_WORDS.unknown}`);
-  });
-
-  it("L8: verdict banner does not repeat Action needed after the badge", () => {
-    const v = verdictOf({
+  it("draws no box while nothing is red, and never the words Action needed", () => {
+    const facts = {
       nowMs: NOW_MS,
       firstScanDone: true,
-      installWindow: { kind: "open" },
-      lane: { state: "ok" },
+      lane: { state: "ok", lastCycleAt: "2026-12-07T11:58:00Z" },
       forwarding: { receiving: 1, total: 1 },
-      defend: { state: "protecting" },
-    });
-    const html = verdictBanner(v, { compact: true });
-    expect(html).not.toContain("Action needed —");
-    expect(html).not.toContain("<b>Action needed");
-    expect(html).not.toContain("Warden needs attention");
-  });
-
-  it("L5: quiet Home separates scan facts into three labelled cells", async () => {
-    const sc = new DemoScenario("quiet", { wall: () => Date.parse("2026-09-12T10:00:20Z") });
-    const snap = await sc.snapshot();
-    const html = stateSection(snap, Date.parse(snap.at));
-    expect(html).toContain("watch-scope-cells");
-    expect(html).toContain(">Full scan<");
-    expect(html).toContain(">Last change check<");
-    expect(html).toContain(">Scope and missing reads<");
-    expect(html.match(/class="watch-scope-cell"/g)).toHaveLength(3);
+    } as const;
+    const calm = shellVerdictStrip(verdictOf({ ...facts, installWindow: { kind: "open" } }));
+    // The box is there for the page's script to fill, hidden and without a word.
+    expect(calm).toMatch(
+      /^<span hidden [^>]*><\/span><div class="warden-alert" role="status" data-warden-alert="" hidden><\/div>$/,
+    );
+    const red = shellVerdictStrip(verdictOf({ ...facts, alerts: "nobody" }));
+    expect(red).toContain("data-warden-alert");
+    expect(red).not.toMatch(/Action needed|needs attention/i);
   });
 
   it("M1: case swap preserves equivalent details, focus and announces at the reading position", () => {
@@ -88,23 +67,7 @@ describe("console UI polish regressions", () => {
     expect(CONSOLE_CSS).toContain("[hidden]{display:none!important}");
   });
 
-  it("M1 (stale Home): aging snapshot.at and last_full_read_at by four days, with stored state watching, downgrades header and verdict", async () => {
-    const sc = new DemoScenario("quiet", { wall: () => Date.parse("2026-09-12T10:00:20Z") });
-    const snap = await sc.snapshot();
-    const aged = {
-      ...snap,
-      at: new Date(Date.parse(snap.at) - 4 * 86_400_000).toISOString(),
-      now: {
-        ...snap.now,
-        state: "watching" as const,
-        last_full_read_at: new Date(Date.parse(snap.now.last_full_read_at ?? snap.at) - 4 * 86_400_000).toISOString(),
-      },
-    };
-    expect(aged.now.state).toBe("watching");
-    const head = liveHead(aged as never, Date.parse(snap.at), false, undefined, null, undefined, STATUS_WORDS.ok);
-    expect(head).not.toContain("Health OK");
-    expect(head).toContain(`Health ${STATUS_WORDS.unknown}`);
-
+  it("a live record from before the last scan is not the present, whatever state it stored", async () => {
     const h = await consoleHarness();
     h.clock.now = new Date(NOW.getTime() + 20_000);
     const quietSnap = await new DemoScenario("quiet", { wall: () => h.clock.now.getTime() }).snapshot();
@@ -129,36 +92,9 @@ describe("console UI polish regressions", () => {
     });
     const res = await h.get(ALICE, "/");
     expect(res.status).toBe(200);
-    expect(res.body).toContain("Not watching");
-    expect(res.body).toContain('data-verdict="action_needed"');
-    expect(res.body).not.toContain('data-verdict="working"');
-    expect(res.body).not.toContain("Health OK");
-    expect(res.body).toContain(`Health ${STATUS_WORDS.unknown}`);
-  });
-
-  it("M3: quiet cells say the change-check time is not recorded when the comparison is unavailable", async () => {
-    const sc = new DemoScenario("quiet", { wall: () => Date.parse("2026-09-12T10:00:20Z") });
-    const snap = await sc.snapshot();
-    const html = stateSection(snap, Date.parse(snap.at));
-    expect(html).toContain("watch-scope-cell");
-    // stateSection passes the board's finish as fullScanAt; with no board it is null, so no categorical absence is claimed.
-    const { quietScopeCells } = await import("./pages/quiet-scope.js");
-    const missing = quietScopeCells(snap, Date.parse(snap.at), null, null);
-    expect(missing).toContain("Change check time not recorded");
-    expect(missing).not.toContain("No change check since the full scan");
-    const missingRead = quietScopeCells(
-      { ...snap, now: { ...snap.now, last_full_read_at: null as never } },
-      Date.parse(snap.at),
-      snap.at,
-      null,
-    );
-    expect(missingRead).toContain("Change check time not recorded");
-  });
-
-  it("L3: liveHead does not throw when snapshot.now is missing", () => {
-    expect(() => liveHead({} as never, NOW_MS)).not.toThrow();
-    const head = liveHead({} as never, NOW_MS, false, undefined, null, undefined, STATUS_WORDS.ok);
-    expect(head).toContain("Last AWS event");
+    expect(res.body).toContain('data-warden-state="unknown"');
+    expect(res.body).toMatch(/data-rail-checks[^>]*>Warden: state unknown<\/a>/);
+    expect(res.body).not.toMatch(/Warden is working|No problems found/);
   });
 
   it("L1-L4, M4, L7: CSS holds the spacing, header, rail, licence and Risks fixes", () => {

@@ -36,6 +36,7 @@ import { adoptionWords } from "../words/install.js";
 import { kindLabel, LEDGER_WORDS } from "../words/ledger.js";
 import { durationWords, SETTING_HEADLINES, settingValueWords } from "../words/settings.js";
 import { dateTimeWords } from "../words/when.js";
+import { KEEPER_REFUSAL_WORDS } from "./keepers.js";
 import type { JournalEntry } from "./settings/state.js";
 
 export const STRAY_TEXT_MAX = 120;
@@ -200,7 +201,7 @@ export function ledgerBody(
   const install = state.status === "awaiting_genesis" ? null : state.install;
   if (install !== null) parts.push('<p><a href="/runbooks/R-object-lock">Check signed record retention</a></p>');
   if (install === null) {
-    parts.push("<p>Nobody has set up who approves yet, so the ledger holds no decisions.</p>");
+    parts.push("<p>Nobody has set up who approves yet, so the signed record holds no decisions.</p>");
   }
   const records = [...state.decisions].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || a.lm - b.lm);
   const organizationScoped = hubWatchOrganization(state.genesis?.params ?? []);
@@ -255,14 +256,14 @@ export function ledgerBody(
     const write = current ? writer.get(d.body_sha256) : undefined;
     const delivery =
       d.kind === "release.adopt" && d.status === "applied" && state.degraded === null
-        ? adoptionWords(adoptions?.get(d.body_sha256) ?? null, state, hosting)
+        ? adoptionWords(adoptions?.get(d.body_sha256) ?? null, state, nowMs, hosting)
         : null;
     if (write?.outcome === "refused") {
       const code = GATE_CODES.find((c) => c === write.refusal);
       writerRefused.push(
         row([
           escHtml(position(d.seq)),
-          escHtml(kindLabel(d.kind)),
+          escHtml(LEDGER_WORDS.refused_kind(d.kind)),
           `<span class="mono">${escHtml(sealWords(d.body_sha256))}</span>`,
           releaseInstructions(delivery ?? LEDGER_WORDS.parameter_refusal(code), organizationScoped),
         ]),
@@ -352,9 +353,13 @@ export function ledgerBody(
             ...state.refused.map((r) =>
               row([
                 escHtml(position(r.seq)),
-                escHtml(r.kind === undefined || r.kind === null ? LEDGER_WORDS.unread_type : kindLabel(r.kind)),
+                escHtml(
+                  r.kind === undefined || r.kind === null
+                    ? LEDGER_WORDS.unread_type
+                    : LEDGER_WORDS.refused_kind(r.kind),
+                ),
                 `<span class="mono">${escHtml(sealWords(r.body_sha256))}</span>`,
-                `<span class="mono">${escHtml(r.reason)}</span>`,
+                `${escHtml(refusedWhy(r.reason))}<details class="fold"><summary>${escHtml(LEDGER_WORDS.refused_code)}</summary><code>${escHtml(r.reason)}</code></details>`,
               ]),
             ),
             ...writerRefused,
@@ -381,7 +386,7 @@ export function ledgerBody(
     );
   }
   const keys = Object.keys(state.policy).sort();
-  parts.push("<h2>Policy values set by the ledger</h2>");
+  parts.push("<h2>Policy values set by the signed record</h2>");
   if (installedScanner) parts.push(installedAiLine(state));
   parts.push(
     keys.length === 0
@@ -403,6 +408,14 @@ export function ledgerBody(
   return `${head}${sections.join("")}`;
 }
 
+/** Why a record was refused, in a sentence: the ledger's own first, then the approver rules' where they name one. */
+function refusedWhy(code: string): string {
+  if (code !== "bad_body" && Object.hasOwn(KEEPER_REFUSAL_WORDS, code)) {
+    return KEEPER_REFUSAL_WORDS[code as keyof typeof KEEPER_REFUSAL_WORDS];
+  }
+  return LEDGER_WORDS.refused_why(code);
+}
+
 /**
  * Defend's actions are not records of this ledger: the verifier keeps its own, entry by entry, and Defend's pages read
  * it. The deployment status and link distinguish those events from the signed decisions on this page.
@@ -410,7 +423,7 @@ export function ledgerBody(
 function defendRecordCard(deployment: ObservedDefend | null): string {
   if (deployment === null) return "";
   const attention = deployment.kind === "active" || deployment.kind === "absent" ? "" : deploymentLine(deployment);
-  return `<section class="card" id="defend-record"><h2>Defend's actions</h2>${attention}<p>Each action Defend takes is recorded in Defend's own record, kept by Warden's verifier apart from this ledger: who signed it, its confirmation, when it took effect and when it ended. This ledger holds who may approve and the policy they set.</p><p><a href="/defend">See Defend's actions</a>, and open any one for its full record.</p></section>`;
+  return `<section class="card" id="defend-record"><h2>Defend's actions</h2>${attention}<p>Each action Defend takes is recorded in Defend's own record, kept by Warden's verifier apart from this signed record: who signed it, its confirmation, when it took effect and when it ended. This signed record holds who may approve and the policy they set.</p><p><a href="/defend">See Defend's actions</a>, and open any one for its full record.</p></section>`;
 }
 
 export type WhyOutcome = "applies" | "expired" | "no_longer_applies";
@@ -498,7 +511,7 @@ export function whyBody(why: Why, inert = false, policy: Readonly<Record<string,
   });
   return `<h1>${escHtml(SETTING_HEADLINES[why.key] ?? why.key)}</h1><p>${escHtml(current)}.</p><p><strong>Default</strong> ${escHtml(initial)}.</p><details class="fold"><summary>Details</summary><p><code>${escHtml(why.key)}</code> is <code>${valueText(why.value)}</code>.</p>${
     steps.length === 0 ? "<p>No signed change touched this setting.</p>" : `<ol>${steps.join("")}</ol>`
-  }</details><p><a href="/ledger">Back to the ledger</a></p>`;
+  }</details><p><a href="/ledger">Back to the signed record</a></p>`;
 }
 
 /** The answer when the ledger cannot be read: said as such, never as an empty ledger. */
@@ -580,15 +593,17 @@ export function recordCheck(seq: number, atMs: number | undefined, kind: string 
     ...(seq === 0
       ? []
       : [`${w.export} ${commandBlock("warden authority export --out ledger.export", LEDGER_WORDS.export_session)}`]),
-    `${w.verify} ${offline("warden authority verify --from ledger.export")}. ${w.clean}`,
-    `${at === null ? w.whole : w.at} ${offline(`warden authority show ${at === null ? "" : `--at ${at} `}--from ledger.export`)}. ${w.line} <code>${escHtml(line)}</code>.`,
+    `${w.verify} ${offline("warden authority verify --from ledger.export")} ${w.clean}`,
+    `${at === null ? w.whole : w.at} ${offline(`warden authority show ${at === null ? "" : `--at ${at} `}--from ledger.export`)} ${w.line} <code>${escHtml(line)}</code>.`,
   ];
   const who =
     seq === 0
-      ? "<p>Ask your auditor for the signed ledger export. Save it as <code>ledger.export</code> on the machine where you will verify the first signature.</p>"
+      ? "<p>Ask your auditor for the signed record export. Save it as <code>ledger.export</code> on the machine where you will verify the first signature.</p>"
       : discloseSentences(w.who, "Permissions needed");
   return `<section class="card" id="check-record"><h2>${w.head}</h2>${who}<ol>${steps.map((s) => `<li>${s}</li>`).join("")}</ol></section>`;
 }
+
+const DEFEND_ALSO = "Defend settings also signed: ";
 
 /** Both screens read the verified first signature, never the latest policy in place of its original choices. */
 export function firstSignatureLines(state: FoldState): readonly string[] | null {
@@ -613,6 +628,10 @@ export function firstSignatureLines(state: FoldState): readonly string[] | null 
               : firstValue(c.value);
         return `${item} · ${c.op} ${value}`.trim();
       });
+    }
+    if (line.startsWith(DEFEND_ALSO)) {
+      const names = line.slice(DEFEND_ALSO.length).split(", ");
+      return [DEFEND_ALSO + names.map((n) => LEDGER_WORDS.defend_field(n)).join(", ")];
     }
     return [line.replace(/^(Watchdog|Channels): not carried$/, "$1: not set at setup")];
   });
@@ -680,7 +699,12 @@ async function recordRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     const signed = text == null ? null : readBody(text);
     if (signed?.ok === true) rows.push(["Signed reason", signed.header.note]);
   }
-  const details = rows.map(([name, value]) => `<dt>${escHtml(name)}</dt><dd>${escHtml(value)}</dd>`).join("");
+  const details = rows
+    .map(
+      ([name, value]) =>
+        `<dt>${escHtml(name)}</dt><dd>${value === record.hash ? `<code>${escHtml(value)}</code>` : escHtml(value)}</dd>`,
+    )
+    .join("");
   const kind = escHtml(record.kind);
   const signed = seq === 0 ? firstSignatureLines(state) : null;
   const verified = signed?.length
@@ -690,7 +714,7 @@ async function recordRoute(ctx: RequestContext): Promise<ConsoleResponse> {
     ctx,
     200,
     title,
-    `<h1>${title}</h1><p>${seq === 0 ? `<a href="/genesis">${kind}</a>` : kind}</p><dl>${details}</dl>${verified}${recordCheck(seq, record.at, decision?.kind ?? null)}<p><a href="/ledger">Back to Ledger</a></p>`,
+    `<h1>${title}</h1><p>${seq === 0 ? `<a href="/genesis">${kind}</a>` : kind}</p><dl class="kv">${details}</dl>${verified}${recordCheck(seq, record.at, decision?.kind ?? null)}<p><a href="/ledger">Back to Ledger</a></p>`,
     "ledger",
   );
 }

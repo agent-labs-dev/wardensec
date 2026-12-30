@@ -623,7 +623,7 @@ describe("installed EC2 instance observer in step 11", () => {
   };
 
   it.each([
-    ["wardensec:install", ""],
+    ["wardensec:install", INSTALL_ID],
     ["eks:nodegroup-name", "WARDENSEC-control"],
     ["eks:nodegroup-name", "signed-nodes"],
     ["wardensec.ai/node-group", "dedicated-workers"],
@@ -651,6 +651,29 @@ describe("installed EC2 instance observer in step 11", () => {
     expect(objectText(w, `defend/plans/${id}.json`)).toBeNull();
     expect(objectText(w, `defend/plans/refused/${id}.json`)).toContain('"why":"protected_target"');
     expect(w.fake.calls.some((c) => c.operation === "DescribeNetworkInterfaces")).toBe(false);
+    // One page for the refusal, in fixed words, however often the ask is read again.
+    await sweep(w, w.at + 61_000);
+    const pages = w.published.filter((m) => m.subject === "Warden Defend request refused");
+    expect(pages.map((m) => m.message)).toEqual([
+      "Isolate instance (aws.ec2.instance.isolate) was refused because the host is protected.",
+    ]);
+  });
+
+  it.each([
+    ["wardensec:install", ""],
+    ["wardensec:install", "another"],
+    ["wardensec:edge", "private"],
+  ])("plans the isolation of a host whose tag is not this install's own (%s = %s)", async (key, value) => {
+    const { w } = world();
+    const vpc = "vpc-0123abcd";
+    const web = w.fake.addSecurityGroup(vpc, "web");
+    const host = w.fake.addInstance({ vpcId: vpc, subnetId: "subnet-0123abcd", interfaces: [[web.id]] });
+    host.tags.set(key, value);
+    const c = ec2Case(w, host.id, vpc);
+    handCase(w, c, w.at);
+    const id = ask(w, c, w.at, 1);
+    await sweep(w, w.at + 1000);
+    expect(objectText(w, `defend/plans/${id}.json`)).toContain('"act":"aws.ec2.instance.isolate"');
   });
 
   it("observes the live EC2 instance, binds VPC, per-ENI, and ASG ARNs, and omits standby outside a group", async () => {
@@ -791,7 +814,19 @@ describe("pod containment through signed cluster scope", () => {
   const other = `${cluster}-other`;
   const target: DefendTarget = { ...podTarget("api"), cluster_arn: cluster };
   const vpc = "vpc-0123abcd";
-  function scenario(mode: "ecs" | "outside" | "denied" | "missing" | "active" | "mixed") {
+  // An isolation is offered only after the namespace's other policies are read.
+  const policies = "/apis/networking.k8s.io/v1/namespaces/default/networkpolicies";
+  const podReads = [["/api/v1/namespaces/default/pods/api"], [policies]];
+  // Whether this selects the pod depends on the value of a label Warden has not written yet.
+  const byValue = {
+    podSelector: {
+      matchExpressions: [
+        { key: "wardensec.ai/quarantine", operator: "NotIn", values: [`${target.uid}-${"0".repeat(12)}`] },
+      ],
+    },
+    ingress: [{}],
+  };
+  function scenario(mode: "ecs" | "outside" | "denied" | "missing" | "value" | "active" | "mixed") {
     const w = new VerifierWorld({ held: "account", clusters: [mode === "outside" ? other : cluster] });
     const group = w.fake.addSecurityGroup(vpc, "workers");
     const host = w.fake.addInstance({ vpcId: vpc, subnetId: "subnet-0123abcd", interfaces: [[group.id]] });
@@ -811,6 +846,12 @@ describe("pod containment through signed cluster scope", () => {
           Object.assign(new Error("Kubernetes refused the request"), { kind: "client", code: "Kubernetes403" }),
         );
       if (mode === "missing") return Promise.resolve(null);
+      if (path === policies)
+        return Promise.resolve({
+          kind: "NetworkPolicyList",
+          metadata: {},
+          items: mode === "value" ? [{ spec: byValue }] : [],
+        });
       expect(path).toBe("/api/v1/namespaces/default/pods/api");
       return Promise.resolve({
         apiVersion: "v1",
@@ -837,7 +878,7 @@ describe("pod containment through signed cluster scope", () => {
     };
     return { run, getObject, host, w };
   }
-  it.each(["ecs", "outside", "denied", "missing"] as const)(
+  it.each(["ecs", "outside", "denied", "missing", "value"] as const)(
     "keeps manual pod and held node isolation plus IAM for %s",
     async (mode) => {
       const { run, getObject, host, w } = scenario(mode);
@@ -852,15 +893,15 @@ describe("pod containment through signed cluster scope", () => {
         }),
       );
       expect(plan.steps.some((s) => s.act === "k8s.pod.isolate")).toBe(false);
-      const attempts = mode === "denied" || mode === "missing" ? 1 : 0;
-      expect(getObject).toHaveBeenCalledTimes(attempts);
+      const attempts = mode === "ecs" || mode === "outside" ? 0 : 1;
+      expect(getObject).toHaveBeenCalledTimes(mode === "value" ? 2 : attempts);
       expect(w.assumes.filter((a) => a.roleArn.endsWith("Wardensec-Defend-K8s"))).toHaveLength(attempts);
     },
   );
   it("offers the observed pod in an active EKS cluster without node isolation", async () => {
     const { run, getObject } = scenario("active");
     const plan = await run();
-    expect(getObject).toHaveBeenCalledOnce();
+    expect(getObject.mock.calls).toEqual(podReads);
     expect(plan.steps).toContainEqual(expect.objectContaining({ act: "k8s.pod.isolate", target }));
     expect(plan.steps.some((s) => s.act === "aws.ec2.instance.isolate")).toBe(false);
     expect(plan.keeper_tasks.some((t) => t.code === "isolate_pod_yourself")).toBe(false);
@@ -869,7 +910,7 @@ describe("pod containment through signed cluster scope", () => {
   it("scopes observations to the exact pod when another cluster has the same UID", async () => {
     const { run, getObject } = scenario("mixed");
     const plan = await run();
-    expect(getObject).toHaveBeenCalledOnce();
+    expect(getObject.mock.calls).toEqual(podReads);
     expect(plan.steps.filter((s) => s.act === "k8s.pod.isolate").map((s) => s.target)).toEqual([target]);
     expect(plan.steps).toContainEqual(expect.objectContaining({ act: "aws.ec2.instance.isolate", tranche: "held" }));
     expect(plan.keeper_tasks).toContainEqual(
@@ -885,8 +926,9 @@ describe("pod containment through signed cluster scope", () => {
     const w = new VerifierWorld({ held: "account", clusters: [cluster] });
     const { namespace, ...base } = target;
     const resource = { ...base, kind, ...(kind === "Node" ? {} : { namespace }) };
-    const getObject = vi.fn(() =>
-      Promise.resolve({
+    const getObject = vi.fn((path: string): Promise<Obj> => {
+      if (path === policies) return Promise.resolve({ kind: "NetworkPolicyList", metadata: {}, items: [] });
+      return Promise.resolve({
         kind,
         apiVersion: kind === "CronJob" ? "batch/v1" : "v1",
         metadata: {
@@ -897,8 +939,8 @@ describe("pod containment through signed cluster scope", () => {
           ...(kind === "Node" ? {} : { namespace: "default" }),
         },
         spec: {},
-      }),
-    );
+      });
+    });
     const write = vi.fn();
     const aws = w.aws.bind(w);
     vi.spyOn(w, "aws").mockImplementation((...args) => ({ ...aws(...args), kubeAs: () => ({ getObject, write }) }));
@@ -922,8 +964,80 @@ describe("pod containment through signed cluster scope", () => {
     const plan = JSON.parse(objectText(w, `defend/plans/${id}.json`) ?? "{}");
     expect(plan.items?.[0]?.target).toEqual(resource);
     expect(plan.items[0].binding.forward.map((s: Obj) => s.op)).toEqual(ops);
-    expect(getObject).toHaveBeenCalledOnce();
+    expect(getObject).toHaveBeenCalledTimes(kind === "Pod" ? 2 : 1);
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe("a pod whose isolation is unproven, with nothing else to do", () => {
+  const cluster = `arn:aws:eks:us-east-1:${TARGET_ACCOUNT}:cluster/work`;
+  const target: DefendTarget = { ...podTarget("api"), cluster_arn: cluster };
+  const allow = (podSelector: Obj): Obj => ({ spec: { podSelector, ingress: [{}] } });
+  const values = [`${target.uid}-${"0".repeat(12)}`];
+  const byValue = allow({ matchExpressions: [{ key: "wardensec.ai/quarantine", operator: "NotIn", values }] });
+  const denied = Object.assign(new Error("Kubernetes refused the request"), { kind: "client", code: "Kubernetes403" });
+
+  /** One ask answered from the pod and the namespace's other policies: its refusal, with no plan and no write. */
+  async function refusal(kind: "action" | "case", pod: Obj | Error | null, items: Obj[] | Error): Promise<Obj> {
+    const w = new VerifierWorld({ held: "account", clusters: [cluster] });
+    const listed = items instanceof Error ? items : { kind: "NetworkPolicyList", metadata: {}, items };
+    const getObject = (path: string): Promise<Obj | null> => {
+      const found = path.endsWith("/networkpolicies") ? listed : pod;
+      return found instanceof Error ? Promise.reject(found) : Promise.resolve(found);
+    };
+    const write = vi.fn();
+    const aws = w.aws.bind(w);
+    vi.spyOn(w, "aws").mockImplementation((...args) => ({ ...aws(...args), kubeAs: () => ({ getObject, write }) }));
+    let id = ulidAt(w.at, 1);
+    if (kind === "case") {
+      // What the scan hands over for a pod: no node and no role, so no other step can stand in for it.
+      const c = caseOf([actor("pod", "workload", { kind: "k8s.pod", target, node: null, role: null })]);
+      handCase(w, c, w.at);
+      id = ask(w, c, w.at, 1);
+    } else {
+      const request = {
+        v: 1,
+        kind: "defend.plan",
+        instance_id: INSTALL_ID,
+        created: formatUtcSeconds(w.at),
+        actor_sub: "keeper@example.test",
+        intent: "apply",
+        items: [{ action: "k8s.pod.isolate", time_box_s: 600, target }],
+        evidence: { kind: "keeper_statement", statement: "Isolate the affected pod." },
+      };
+      put(w, `${PLAN_REQUESTS_PREFIX}${hourOf(w.at)}/${id}.json`, canon(request as unknown as Json), w.at);
+    }
+    await sweep(w, w.at + 1000);
+    expect(objectText(w, `defend/plans/${id}.json`)).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+    return JSON.parse(objectText(w, `defend/plans/refused/${id}.json`) ?? "{}");
+  }
+  const live = (spec: Obj = {}, uid = String(target.uid)): Obj => ({
+    apiVersion: "v1",
+    kind: "Pod",
+    metadata: { name: "api", namespace: "default", uid, resourceVersion: "1" },
+    spec,
+  });
+
+  it.each<[string, Obj, Obj[] | Error, string]>([
+    ["selects on the label's value", live(), [byValue], "policy_undecided"],
+    ["allows its traffic", live(), [allow({})], "policy_allows_pod"],
+    ["cannot be read", live(), denied, "policies_unread"],
+    ["cannot reach the host network", live({ hostNetwork: true }), [], "host_network"],
+  ])("names the reason for one action and for a case when a policy %s", async (_name, pod, items, why) => {
+    expect(await refusal("action", pod, items)).toMatchObject({ why, field: "target" });
+    const answered = await refusal("case", pod, items);
+    // Only the closed code: the shape every console already reads.
+    expect(Object.keys(answered).sort()).toEqual(["case_id", "plan_id", "v", "why"]);
+    expect(answered.why).toBe(why);
+  });
+
+  it("still says a pod that is gone or recreated is, and leaves its case's isolation to a person", async () => {
+    const recreated = live({}, "99999999-1234-1234-1234-123456789abc");
+    for (const pod of [null, recreated])
+      expect(await refusal("action", pod, [])).toMatchObject({ why: "target_identity_changed", field: "target" });
+    for (const pod of [null, recreated, denied])
+      expect(await refusal("case", pod, [])).toMatchObject({ why: "isolate_pod_yourself" });
   });
 });
 

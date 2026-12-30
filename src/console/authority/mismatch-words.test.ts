@@ -25,15 +25,15 @@ describe("the Not recorded words for a configuration mismatch", () => {
 
   it("names the install, the account or the generation the record carries", () => {
     expect(mismatchWords(record, "genesis", "foreign_instance")).toContain(
-      `another install (this record names install ${INSTANCE})`,
+      `a different install (this record names install ${INSTANCE})`,
     );
     expect(mismatchWords(record, "genesis", "foreign_account")).toContain(
-      `another AWS account (this record names ${ACCOUNT})`,
+      `a different AWS account (this record names ${ACCOUNT})`,
     );
     expect(mismatchWords(record, "genesis", "wrong_generation")).toContain(
-      "another ledger generation (this record names generation 1)",
+      "a different ledger generation (this record names generation 1)",
     );
-    expect(mismatchWords(record, "genesis", "foreign_instance")).toContain("Nothing of it was written.");
+    expect(mismatchWords(record, "genesis", "foreign_instance")).toContain("This genesis was not recorded");
   });
 
   it("leaves every other refusal, and an unreadable record, to the reason code", () => {

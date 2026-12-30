@@ -17,7 +17,7 @@ import type { CollectorReceipt, EvidenceRecord, Facts } from "../../model/index.
 import { type GlobRegistries, globRegistriesFor } from "../../normalise/globs.js";
 import type { GraphSummary } from "../../rules/ctx.js";
 import { canonicalJson } from "../../state/chain.js";
-import { OP_BUDGETS } from "../budgets.js";
+import { GRAPH_OP_SHARES, OP_BUDGETS } from "../budgets.js";
 import type { GraphTelemetry } from "../composition.js";
 import { compositionOf, hasComposition } from "../composition.js";
 import type { JewelReach } from "../jewel-reach.js";
@@ -154,14 +154,26 @@ export interface GraphInput {
   jewels?: readonly Jewel[];
 }
 
-// The AWS and Kubernetes edges under graph_ops, the mechanisms' statuses from this run's receipts, and the search.
+// Runs one phase under its own part of the budget, and charges the whole for what it spent.
+function under<T>(whole: OpCounter, ops: number, phase: (part: OpCounter) => T): T {
+  const part = opCounter(Math.max(0, ops));
+  const out = phase(part);
+  whole.used += part.used;
+  return out;
+}
+
+// The AWS and Kubernetes edges and the search, each under its part of graph_ops (GRAPH_OP_SHARES), and the mechanisms'
+// statuses from this run's receipts.
 export function buildGraph(i: GraphInput): GraphOutput {
-  const aws = buildAwsEdges({
-    evidence: i.evidence,
-    patterns: patternFacts(i.registries, i.resolution),
-    budget: i.budget,
-  });
-  const k8s = buildK8sEdges({ evidence: i.evidence, budget: i.budget });
+  const left = () => i.budget.limit - i.budget.used;
+  const held = Math.floor(left() * GRAPH_OP_SHARES.search);
+  const k8s = under(i.budget, Math.floor(left() * GRAPH_OP_SHARES.k8s_edges), (budget) =>
+    buildK8sEdges({ evidence: i.evidence, budget }),
+  );
+  const aws = under(i.budget, left() - held, (budget) =>
+    buildAwsEdges({ evidence: i.evidence, patterns: patternFacts(i.registries, i.resolution), budget }),
+  );
+  const complete = aws.complete && k8s.complete;
   const nodes = new Map<string, GraphNode>();
   for (const n of [...aws.nodes, ...k8s.nodes]) if (!nodes.has(n.node)) nodes.set(n.node, n);
   const edges = new Map<string, GraphEdge>();
@@ -174,11 +186,11 @@ export function buildGraph(i: GraphInput): GraphOutput {
   const result = searchPaths({
     run_id: i.run_id,
     graph,
+    graphCut: !complete,
     jewels,
     mechanisms: mechanismStatuses(i.receipts),
     budget: i.budget,
   });
-  const complete = aws.complete && k8s.complete;
   return {
     graph,
     complete,

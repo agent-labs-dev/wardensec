@@ -40,6 +40,7 @@ import {
 } from "./policy-docs.js";
 import { evaluate, glob, type Policy, type Request } from "./policy-eval.js";
 import { renderJson } from "./render-placeholders.js";
+import { type AttributeFilter, snsDelivers } from "./sns-filter.js";
 
 // The hub's parameters, its names and the state bucket's policy. The deploy role is the base stack's
 // Wardensec-Deploy, passed in by ARN; there is no per-tenant ExternalId and no operator-made role beside it; the
@@ -550,32 +551,45 @@ describe("the embers secret", () => {
   });
 });
 
-// (rule 4): the genesis readback goes to the owner address only. The push step publishes it on the notice topic with
-// the attribute audience=owner; the owner's subscription has no filter, and every other subscription on the notice
-// topic filters that attribute out, so no keeper notice slot ever receives it.
-describe("the notice topic's owner-only audience", () => {
-  const onNotice = Object.entries(resources).filter(
-    ([, r]) =>
-      r.Type === "AWS::SNS::Subscription" &&
-      JSON.stringify((r.Properties as CfnObject).TopicArn) === JSON.stringify({ Ref: "NoticeTopic" }),
-  );
+// Every address on the notice topic gets every notice: an alarm from CloudWatch, a notice of the run (both without a
+// message attribute) and the readback after the first signature, which names the owner as its reader.
+describe("the addresses of the notice and pager topics", () => {
+  const on = (topic: (arn: string) => boolean) =>
+    Object.entries(resources).filter(
+      ([, r]) =>
+        r.Type === "AWS::SNS::Subscription" && topic(JSON.stringify((r.Properties as CfnObject).TopicArn ?? "")),
+    );
+  const onNotice = on((arn) => arn === JSON.stringify({ Ref: "NoticeTopic" }));
+  const onPager = on((arn) => arn.includes(":wardensec-pager"));
+  const without = (subscriptions: typeof onNotice, attributes: Readonly<Record<string, string>>) =>
+    subscriptions
+      .filter(([, r]) => !snsDelivers((r.Properties as CfnObject).FilterPolicy as AttributeFilter, attributes))
+      .map(([id]) => id);
 
-  it("leaves the owner subscription unfiltered and filters audience out of every other notice subscription", () => {
-    expect(onNotice.length).toBe(10);
-    for (const [id, r] of onNotice) {
-      const p = r.Properties as CfnObject;
-      if (id === "OwnerSubscription") {
-        expect(p.FilterPolicy, id).toBeUndefined();
-        continue;
-      }
-      expect(p.FilterPolicyScope, id).toBe("MessageAttributes");
-      expect(p.FilterPolicy, id).toEqual({ audience: [{ exists: false }] });
+  it.each([
+    ["an alarm from CloudWatch", {}],
+    ["an attack notice of the run", {}],
+    ["the readback after the first signature", { audience: "owner" }],
+  ])("all get %s", (_mail, attributes) => {
+    expect(onNotice).toHaveLength(10);
+    expect(onPager).toHaveLength(5);
+    expect(without([...onNotice, ...onPager], attributes)).toEqual([]);
+  });
+
+  it("takes the filter of an earlier release off the nine addresses that had one", () => {
+    // CloudFormation deletes a filter when FilterPolicy is left out and FilterPolicyScope stays as it was:
+    // https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-sns-subscription.html
+    const slots = onNotice.filter(([id]) => id !== "OwnerSubscription");
+    expect(slots).toHaveLength(9);
+    for (const [id, r] of slots) {
+      expect(r.Properties, id).not.toHaveProperty("FilterPolicy");
+      expect((r.Properties as CfnObject).FilterPolicyScope, id).toBe("MessageAttributes");
     }
   });
 });
 
-// One address on two subscriptions of one SNS topic is one subscription, so NoticeSubscription's filter would
-// land on the owner's and drop the owner-only readback. In a default install no two hub subscriptions share an endpoint.
+// One address on two subscriptions of one SNS topic is one subscription, and two resources would fight over it. In a
+// default install no two hub subscriptions share an endpoint.
 describe("hub subscriptions in a default install", () => {
   const OWNER = "you@example.com";
   const base = Answers.parse({

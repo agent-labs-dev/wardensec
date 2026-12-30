@@ -12,7 +12,8 @@ import type { SideTableEntry } from "../normalise/handles.js";
 // every surface that draws a case, the account beside it rather than inside it, and a cited call by what it did.
 
 export interface Names {
-  expand(handle: string): SideTableEntry | undefined;
+  /** `words` stand for a thing whose name a case may not show (run/decoy-names.ts). */
+  expand(handle: string): (SideTableEntry & { readonly words?: string }) | undefined;
 }
 
 const MAX_ESTATE = 512;
@@ -66,6 +67,7 @@ const nameOf = (raw: string): Estate => bounded(admitValue(raw));
 /** A handle as an estate name: a principal by its display name, anything else by its display text, else the handle. */
 export function estateName(names: Names, ref: string): Estate {
   const e = names.expand(ref);
+  if (e?.words !== undefined) return estate(e.words);
   const shown = e?.display.text;
   if (shown === undefined || shown.length === 0) return nameOf(ref);
   return nameOf(e?.kind === "principal" ? principalName(shown, e.display.truncated).name : shown);
@@ -78,7 +80,9 @@ const RESOURCE_ARN = /^arn:[a-z-]{1,32}:[a-z0-9-]{1,64}:[a-z0-9-]*:[0-9]*:(.+)$/
 function targetName(names: Names, e: EventRecord): Estate | undefined {
   const handle = e.resources[0]?.handle;
   if (handle === undefined) return undefined;
-  const display = names.expand(handle)?.display;
+  const entry = names.expand(handle);
+  if (entry?.words !== undefined) return estate(entry.words);
+  const display = entry?.display;
   if (display === undefined || display.text.length === 0) return undefined;
   const part = RESOURCE_ARN.exec(display.text)?.[1] ?? display.text;
   // A display the side table cut short keeps its cut mark, so a cut id never reads as a whole one.
@@ -111,6 +115,7 @@ export function refParts(names: Names, ref: string, store?: EvidenceStore): (str
     return e === undefined ? ["a recorded call"] : callParts(names, e);
   }
   const entry = names.expand(ref);
+  if (entry?.words !== undefined) return [entry.words];
   if (entry?.kind !== "principal" || entry.display.text.length === 0) return [estateName(names, ref)];
   const p = principalName(entry.display.text, entry.display.truncated);
   if (p.kind === "root") return ["the account's root user"];

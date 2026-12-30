@@ -21,7 +21,10 @@ spec:
     matchLabels: {app: wardensec-console}
   template:
     metadata:
-      labels: {app: wardensec-console, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }}}
+      # Warden pods run one container each, and admission refuses a second: these keep service meshes and agents from adding one.
+      annotations: {linkerd.io/inject: disabled}
+      labels: {app: wardensec-console, app.kubernetes.io/part-of: wardensec, wardensec.ai/install-id: {{ .Values.aws.installId | quote }},
+               sidecar.istio.io/inject: "false", istio.io/dataplane-mode: none, admission.datadoghq.com/enabled: "false"}
     spec:
       serviceAccountName: wardensec-console
       automountServiceAccountToken: false

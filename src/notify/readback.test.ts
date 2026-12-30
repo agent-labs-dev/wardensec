@@ -38,7 +38,7 @@ describe("the genesis readback mail", () => {
     expect(genesisReadbackMail(state, true)?.lines.join(" ")).toContain("An AI checks grant is recorded.");
   });
 
-  it("goes to the owner address only, and lists only what differs from the defaults", () => {
+  it("names the owner as its reader, and lists only what differs from the defaults", () => {
     const s = founded({
       policy: [
         { key: "digest.max_items", op: "set", value: 10 },

@@ -8,17 +8,21 @@ import { RETIRE_LABEL, RETIRE_STACK_ORDER } from "../gate/retire/index.js";
 import { DEFEND_ACCESS } from "../install/kube/identity.js";
 import { FENCE_POLICY_PATH } from "../verifier/actions/fence.js";
 import {
+  asInstances,
   eksRemovalScan,
   HUB,
   inventory,
   MANAGEMENT,
   MEMBER_A,
+  MEMBER_B,
   partialEksRemoval,
   ROOT,
   templateBody,
 } from "./__fixtures__/uninstall.js";
-import { parseInventory } from "./record.js";
+import { type InstallInventory, parseInventory } from "./record.js";
+import { KEEP_CONTROLLERS, KEEP_CONTROLLERS_FOR_NAMESPACE, progressWords } from "./uninstall-controllers.js";
 import { withChartInventory } from "./uninstall-kube.js";
+import { namespaceCleanup } from "./uninstall-namespace.js";
 import {
   DELETION_PROTECTED,
   EMPTY_BEFORE_DELETE,
@@ -32,14 +36,14 @@ import {
   uninstallPlanText,
   WARDEN_LABEL,
 } from "./uninstall-plan.js";
-import { stepLine } from "./uninstall-progress.js";
+import { type Progress, stepLine } from "./uninstall-progress.js";
 import { SURVIVOR_SENTENCES } from "./uninstall-words.js";
 
 const KEPT = new Set(["Retain", "RetainExceptOnCreate"]);
 
 // (and 4.4; 2.7): the inventory becomes an ordered removal. Live Defend items refuse it (and the bulk revert is
-// offered); Defend disable and the signed decommission come next; then Kubernetes by label, the lazily created AWS
-// objects, the stacks in reverse with StackSet instances before StackSets and wardensec-base last; the survivors are
+// offered); Defend disable and the signed decommission come next; then Kubernetes by label, the
+// stacks in reverse with StackSet instances before StackSets and wardensec-base last; the survivors are
 // stated before anything starts; the after-uninstall proof runs last.
 
 const TRAIL = {
@@ -101,6 +105,22 @@ it.each([false, true])("keeps regional forwarders and the hub executor out of St
   const signed = plan({ inventory: scan, stack_targets: targets });
   for (const [name] of stacks) expect(signed.steps.find((s) => s.target === name)?.id).toBe(targets[name]);
 });
+
+it.each([false, true])(
+  "numbers Defend's StackSet once when the executor the scan records here is gone (ECS %s)",
+  (ecs) => {
+    const inv = asInstances(inventory({ ecs, defend: false }));
+    const executor = inventory({ chart: false }).rows.filter((r) => r.part === "member-defend");
+    const scan = { ...inv, rows: [...inv.rows, ...executor.map((row) => ({ ...row, place: HUB }))] };
+    const stack_targets = { "wardensec-member-defend": null };
+    const steps = plan({ inventory: scan, stack_targets }).steps;
+    expect(steps).toEqual(plan({ inventory: inv, stack_targets }).steps);
+    expect(steps.filter((s) => s.target === "wardensec-member-defend").map((s) => s.action)).toEqual([
+      "delete_stackset_instances",
+      "delete_stackset",
+    ]);
+  },
+);
 
 it("puts a verified Defend cluster before the edge even when the scan predates its stack", () => {
   const name = "wardensec-defend-cluster-blue";
@@ -184,9 +204,7 @@ describe("the order", () => {
   const phases = p.steps.map((s) => s.phase);
 
   it("runs the phases in B3.7's order and numbers the steps", () => {
-    const firsts = ["decommission", "kubernetes", "lazy_aws", "stacks", "proof"].map((ph) =>
-      phases.indexOf(ph as never),
-    );
+    const firsts = ["decommission", "kubernetes", "stacks", "proof"].map((ph) => phases.indexOf(ph as never));
     expect(firsts.every((v) => v >= 0)).toBe(true);
     expect([...firsts].sort((a, b) => a - b)).toEqual(firsts);
     // Phases never interleave.
@@ -195,17 +213,12 @@ describe("the order", () => {
     expect(p.steps.map((s) => s.n)).toEqual(p.steps.map((_, i) => i + 1));
   });
 
-  it("removes Kubernetes by label: quarantine policies, the namespace, the cluster-scoped objects", () => {
+  it("removes Kubernetes by label: the namespace, then the cluster-scoped objects", () => {
     const k = p.steps.filter((s) => s.phase === "kubernetes");
-    expect(k.map((s) => s.action)).toEqual([
-      "delete_quarantine_policy",
-      "remove_namespaced_objects",
-      "keep_cluster_scoped",
-    ]);
-    expect(k[0]).toMatchObject({ place: { cluster: "prod", namespace: "shop" }, target: "wd-quarantine" });
-    expect(k[1]).toMatchObject({ place: { cluster: "prod", namespace: null }, target: "wardensec" });
-    expect(k[2]?.target).toBe(WARDEN_LABEL);
-    expect(k[1]?.count).toBeGreaterThan(0);
+    expect(k.map((s) => s.action)).toEqual(["remove_namespaced_objects", "keep_cluster_scoped"]);
+    expect(k[0]).toMatchObject({ place: { cluster: "prod", namespace: null }, target: "wardensec" });
+    expect(k[1]?.target).toBe(WARDEN_LABEL);
+    expect(k[0]?.count).toBeGreaterThan(0);
     expect(WARDEN_LABEL).toBe(RETIRE_LABEL);
   });
 
@@ -225,42 +238,46 @@ describe("the order", () => {
     expect(step?.kube_objects).toEqual(rows.map((r) => `prod/${r.kind}//${r.name}/${r.uid}`).sort());
   });
 
-  it("removes Defend's lazily created AWS objects, each by its own verb", () => {
-    const a = p.steps.filter((s) => s.phase === "lazy_aws").map((s) => s.action);
-    expect(a.sort()).toEqual(["delete_block_set", "delete_fence_policy", "delete_isolation_group"]);
+  it("plans no step for what Defend made on demand, which no act removes", () => {
+    const made = inventory().rows.filter((r) => r.origin.startsWith("defend:"));
+    expect(made.map((r) => r.name).sort()).toEqual([
+      "BlockSetAddress",
+      "FencePolicy",
+      "IsolationGroup",
+      "QuarantinePolicy",
+    ]);
+    expect(p.steps).toEqual(plan({ inventory: inventory({ defend: false }) }).steps);
   });
 
   it("calls the session cutoff policy by one name in our lines, and keeps the signed undo lines' own words (the display layer draws them plainly)", () => {
-    const step = p.steps.find((s) => s.action === "delete_fence_policy");
-    if (step === undefined) throw new Error("no session cutoff step");
     const signed = [
       ACTION_WORDS["aws.iam.role.fence"].undo,
       ACTION_WORDS["aws.iam.user.fence"].undo,
       INVERSE_RULE_WORDS.remove_fence,
     ];
     for (const line of signed) expect(line).not.toContain("containment policy");
-    const ours = [stepText(step), stepLine({ ...step, quarantined: false, status: "pending" })];
-    for (const line of ours) {
-      expect(line).toContain("session cutoff policy");
-      expect(line).not.toContain("containment policy");
-    }
+    // Only a progress record an older release saved can still name this step.
+    const step = p.steps.find((s) => s.action === "after_uninstall_proof");
+    if (step === undefined) throw new Error("no last step");
+    const line = stepLine({ ...step, action: "delete_fence_policy", quarantined: false, status: "pending" });
+    expect(line).toContain("session cutoff policy");
+    expect(line).not.toContain("containment policy");
     expect(FENCE_POLICY_PATH).toMatch(/Defend-Fence$/);
   });
 
   it("deletes StackSet instances before their StackSet, StackSets before the hub stacks, wardensec-base last", () => {
-    const inst = stackStep(p, "delete_stackset_instances", "wardensec-member");
-    const set = stackStep(p, "delete_stackset", "wardensec-member");
+    // wardensec-member goes with wardensec-org, in the management account: it is no step of this removal.
+    expect(p.steps.filter((s) => s.target === "wardensec-member")).toEqual([]);
     const dinst = stackStep(p, "delete_stackset_instances", "wardensec-member-defend");
     const dset = stackStep(p, "delete_stackset", "wardensec-member-defend");
-    expect(inst).toBeGreaterThan(-1);
-    expect(inst).toBeLessThan(set);
+    expect(dinst).toBeGreaterThan(-1);
     expect(dinst).toBeLessThan(dset);
-    expect(p.steps[inst]?.count).toBe(2); // two member accounts
+    expect(p.steps[dinst]?.count).toBe(1); // the one member account Defend acts in
     // An EKS install: wardensec-ecs is not among its stacks.
     const hubStacks = RETIRE_STACK_ORDER.filter((n) => n !== "wardensec-ecs" && n !== "wardensec-member-defend").map(
       (n) => stackStep(p, "delete_stack", n),
     );
-    expect(hubStacks.every((i) => i > Math.max(set, dset))).toBe(true);
+    expect(hubStacks.every((i) => i > dset)).toBe(true);
     expect([...hubStacks].sort((a, b) => a - b)).toEqual(hubStacks);
     const gate = stackStep(p, "delete_stack", "wardensec-gate");
     const base = stackStep(p, "delete_stack", "wardensec-base");
@@ -268,6 +285,59 @@ describe("the order", () => {
     expect(p.steps.filter((s) => s.action === "delete_stack").at(-1)?.target).toBe("wardensec-base");
     expect(p.steps[base]?.by).toBe("administrator");
     expect(p.steps[gate]?.by).toBe("retire");
+  });
+
+  // CloudFormation names each instance's stack after its StackSet, with an id of its own.
+  it("plans the instances AWS names as their StackSets, apart from the stack of that name in Warden's account", () => {
+    const bare = inventory();
+    const named = asInstances(bare);
+    const steps = (inv: ReturnType<typeof inventory>) =>
+      plan({ inventory: inv }).steps.map(({ usd_month: _, ...s }) => s);
+    expect(steps(named)).toEqual(steps(bare));
+    expect(plan({ inventory: named }).handoff).toEqual(plan({ inventory: bare }).handoff);
+    expect(plan({ inventory: named }).handoff?.member_accounts).toEqual([MEMBER_A.account, MEMBER_B.account].sort());
+    // Beside Warden's own stack of that name, the instances stay the StackSet administrator's.
+    const executor = bare.rows.filter((r) => r.part === "member-defend").map((r) => ({ ...r, place: HUB }));
+    const both = plan({ inventory: { ...named, rows: [...named.rows, ...executor] } }).steps.filter(
+      (s) => s.target === "wardensec-member-defend",
+    );
+    expect(both.map((s) => [s.action, s.by, s.count])).toEqual([
+      ["delete_stackset_instances", "retire", 1],
+      ["delete_stackset", "retire", null],
+      ["delete_stack", "retire", executor.length],
+    ]);
+  });
+
+  // A removal approved under v0.1.0 is bound to its sequence. These are the steps v0.1.0's own planner numbered here.
+  it("numbers the organization's work as v0.1.0 did for a removal approved under it, and says whose it is", () => {
+    const inv = asInstances(inventory({ orgStack: true }));
+    const now = plan({ inventory: inv });
+    const earlier = plan({ inventory: inv, earlier_steps: true });
+    const set = (name: string) => `StackSet-${name}-2f1c5a80-0000-4000-8000-000000000001`;
+    const work = ({ action, by, target, count }: (typeof now.steps)[number]) => [action, by, target, count];
+    const from = earlier.steps.findIndex((s) => s.phase === "stacks");
+    expect(earlier.steps.slice(from, from + 5).map(work)).toEqual([
+      ["delete_stack", "administrator", "wardensec-org", 6],
+      ["delete_stackset_instances", "retire", set("wardensec-member-defend"), 1],
+      ["delete_stackset", "retire", set("wardensec-member-defend"), null],
+      ["delete_stackset_instances", "retire", set("wardensec-member"), 2],
+      ["delete_stackset", "retire", set("wardensec-member"), null],
+    ]);
+    // Every other step is the one this release plans, in the same order.
+    const rest = (steps: typeof now.steps) =>
+      steps.filter((s) => !/^(StackSet-)?wardensec-(org|member)/.test(s.target)).map(({ n: _, ...s }) => s);
+    expect(rest(earlier.steps)).toEqual(rest(now.steps));
+    expect(earlier.handoff).toEqual(now.handoff);
+
+    const text = uninstallPlanText(earlier).join("\n");
+    // The stack that guards the hub is never one to delete, or to take member stacks from, while the hub stands.
+    expect(text).toMatch(/Leave stack wardensec-org .*in place while wardensec-hub stands: its policies guard it\./);
+    expect(text).toContain("It goes with wardensec-org, which stays in place while wardensec-hub stands.");
+    expect(text).not.toMatch(/Delete stack wardensec-org|administrator of the wardensec-member StackSet deletes/);
+    expect(text).toContain("Once this approval has ended, run warden uninstall again");
+    expect(text).toContain("with some of this work among its numbered steps");
+    expect(text).not.toContain("none of it is a numbered step");
+    expect(uninstallPlanText(now).join("\n")).toContain("none of it is a numbered step");
   });
 
   it.each([false, true])("the administrator removes all measurement resources with the base (ECS %s)", (ecs) => {
@@ -312,17 +382,36 @@ describe("the order", () => {
     expect(text).not.toContain("last act");
   });
 
-  it("deletes the organization stack first, as the administrator's act in the management account", () => {
-    const o = uninstallPlan({ inventory: inventory({ orgStack: true }), defend: clear });
-    const org = stackStep(o, "delete_stack", "wardensec-org");
-    expect(org).toBe(idx(o, (s) => s.phase === "stacks"));
-    expect(o.steps[org]).toMatchObject({ by: "administrator", place: MANAGEMENT });
-    expect(org).toBeLessThan(stackStep(o, "delete_stackset_instances", "wardensec-member"));
-    const text = uninstallPlanText(o).find((l) => l.includes("Delete stack wardensec-org"));
-    expect(text).toContain("in the management account, where Warden holds no role");
-    expect(text).not.toContain("last act");
-    // Without an organisation stack nothing changes.
-    expect(stackStep(plan(), "delete_stack", "wardensec-org")).toBe(-1);
+  it("hands the organization's stack to its administrator after the hub, and makes none of it a step", () => {
+    const inv = inventory({ orgStack: true });
+    const o = uninstallPlan({ inventory: inv, defend: clear });
+    expect(o.steps.filter((s) => /^wardensec-(org|member)$/.test(s.target))).toEqual([]);
+    expect(
+      o.steps.filter((s) => s.place !== null && "account" in s.place && s.place.account === MANAGEMENT.account),
+    ).toEqual([]);
+    expect(o.handoff?.stack).toMatchObject({ place: MANAGEMENT });
+    expect(o.handoff?.policies.map((x) => x.name).sort()).toEqual([
+      "Wardensec-Guard-Hub",
+      "Wardensec-Guard-Member",
+      "Wardensec-Install-Guard",
+      "Wardensec-NoData",
+    ]);
+    expect(o.handoff?.member_accounts).toHaveLength(2);
+    // The guards stay while the hub stands: lifting them, then deleting the stack, follow it in that order.
+    const text = uninstallPlanText(o, inv).join("\n");
+    expect(text).not.toContain("Delete stack wardensec-org");
+    const order = [
+      "Keep the stack as it is while wardensec-hub stands",
+      "Once wardensec-hub is gone",
+      "HubGuards to lifted",
+      "you finish this uninstall",
+      "then they delete wardensec-org",
+      "inside a target OU, they delete wardensec-org as soon as wardensec-hub is gone",
+    ].map((line) => text.indexOf(line));
+    expect(order).not.toContain(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The rest of the removal is the same with and without the organization's stack in the scan.
+    expect(o.steps.map((s) => [s.action, s.target])).toEqual(plan().steps.map((s) => [s.action, s.target]));
   });
 
   it("turns off deletion protection, and empties what CloudFormation cannot delete full, before the stack", () => {
@@ -383,9 +472,11 @@ describe("the order", () => {
   it("ends with a search for what still carries the install's tag", () => {
     const last = p.steps.at(-1);
     expect(last).toMatchObject({ phase: "proof", action: "after_uninstall_proof", by: "administrator" });
-    expect(uninstallPlanText(p).at(-1)).toBe(
-      `${last?.n}. Run warden footprint --after-uninstall to check what still carries the install's tag.`,
-    );
+    expect(
+      uninstallPlanText(p)
+        .filter((line) => /^\d+\. /.test(line))
+        .at(-1),
+    ).toBe(`${last?.n}. Run warden footprint --after-uninstall to check what still carries the install's tag.`);
   });
 });
 
@@ -563,12 +654,13 @@ describe("warden footprint --uninstall-plan", () => {
     // stack's two pod roles and their boundaries. The applier's grants are two policies of its own stack since the
     // boundary split, the edge has its sign-in help listener rule, and the window fuse adds its policy, watcher,
     // and dedicated fuse-clock boundary, role, and function. The single-account base omits the two member
-    // administration resources and includes the shared model lane boundary. The hub adds the ledger watcher. The sign-in stack owns the
+    // administration resources and includes the shared model lane boundary. The hub adds the ledger and endpoint deletion watchers. The sign-in stack owns the
     // install log key and auditor role, and the deploy stack includes its temporary Defend policy.
     // Two reader resources and two function logs, without the optional export key and its managed policy.
     // The decoy EventBridge rule belongs to the hub stack on both hostings.
-    // The signer sign-out rule is present without the optional third signing network.
-    expect(partial.rows).toHaveLength(342);
+    // The signer sign-out rule is present without the optional third signing network. The global stack has the two
+    // watchers of the service roles and of their boundaries.
+    expect(partial.rows).toHaveLength(345);
     expect(partial.rows.some(({ name }) => name === "SignerSignOutThirdRangeRule")).toBe(false);
     expect(partial.rows.some(({ name }) => name === "SbomKey" || name === "SbomReadPolicy")).toBe(false);
     expect(partial.rows.some(({ name }) => name === "SignedModelEndpoint")).toBe(false);
@@ -696,11 +788,6 @@ describe("the console endpoint's part of the uninstall (warden edge remove)", ()
       expect(text).not.toContain("management account");
       expect(text).not.toContain("last act");
     }
-    // The organisation stack keeps its words.
-    const org = uninstallPlan({ inventory: inventory({ orgStack: true }), defend: clear }).steps.find(
-      (s) => s.action === "delete_stack" && s.target === "wardensec-org",
-    );
-    expect(org === undefined ? "" : stepText(org)).toContain("management account");
   });
 });
 
@@ -809,4 +896,37 @@ it.each([true, false])("gives a ledger key decision after removing the ledger lo
     const line = lines.find((line) => line.trimStart().startsWith(key));
     expect(line).toMatch(/protected the ledger log group.*schedule.*deletion.*Object Lock.*S3 encryption/);
   }
+});
+
+it("says before approval to keep the controllers a Kubernetes removal waits on, not on ECS or a resumed removal", () => {
+  const card = (inv: InstallInventory) => uninstallPlanText(plan({ inventory: inv }), inv);
+  const eks = card(inventory());
+  const at = eks.indexOf(`${KEEP_CONTROLLERS}.`);
+  expect(at).toBeGreaterThan(0);
+  expect(at).toBeLessThan(eks.findIndex((line) => line.startsWith("1. ")));
+  expect(card(inventory({ ecs: true })).join("\n")).not.toContain(KEEP_CONTROLLERS);
+  // The resumes after the hub's deletion print the saved plan alone, when nothing in the cluster waits any more.
+  expect(uninstallPlanText(plan()).join("\n")).not.toContain(KEEP_CONTROLLERS);
+});
+
+describe("the kept namespace's last lines", () => {
+  const lines = (others: string[]) => {
+    const namespace = { present: true, total: 2 + others.length, warden: 2, role: true, binding: true, others };
+    return progressWords({ steps: [], state: "done", proof: null, namespace } as unknown as Progress);
+  };
+  // Kubernetes puts these two in every namespace, so a finished removal always reads them.
+  const own = ["configmaps/kube-root-ca.crt", "serviceaccounts/default"];
+
+  it("say to keep the controllers only while an object they clear is in it, before the command that deletes it", () => {
+    expect(lines(own)).not.toContain(KEEP_CONTROLLERS_FOR_NAMESPACE);
+    for (const held of [
+      "externalsecrets/a",
+      "ingresses/a",
+      "networkpolicies/a",
+      "secretstores/a",
+      "services/a",
+      "targetgroupbindings/a",
+    ])
+      expect(lines([...own, held].sort()).slice(-2)).toEqual([KEEP_CONTROLLERS_FOR_NAMESPACE, namespaceCleanup]);
+  });
 });

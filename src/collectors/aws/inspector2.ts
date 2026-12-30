@@ -16,6 +16,8 @@ import { AccountId, type ApiName, type IamAction, type IsoDateTime, type Region 
 import { codeImpact } from "../../vulns/cwe.js";
 import { type PackageRaw, packageRaw } from "../../vulns/inventory.js";
 import { INSPECTOR_SCAN_REASONS, type ResourceReads, type ScanReason, scanReason } from "../../vulns/knowledge.js";
+import { normalisePath, underDistroPath } from "../../vulns/match/distro-paths.js";
+import { type Ecosystem, nameKey } from "../../vulns/purl.js";
 import { ReceiptBuilder } from "../receipt.js";
 import { lambdaRuntimeOfInspector } from "./lambda.js";
 import {
@@ -369,6 +371,34 @@ export function platformEcosystem(platform: unknown): PlatformEcosystem | null {
   return null;
 }
 
+// The language ecosystems whose modules a distro installs in directories of its own. Go and Rust programs are left out:
+// an image puts its own in /usr/bin beside the distro's.
+const DISTRO_INSTALLED: ReadonlySet<Ecosystem> = new Set<Ecosystem>(["pypi", "gem", "npm", "maven"]);
+
+/** Where a language package is installed, when a distro installs that directory; undefined for every other place. */
+function distroPathOf(ecosystem: Ecosystem, filePath: unknown): string | undefined {
+  if (!DISTRO_INSTALLED.has(ecosystem) || !underDistroPath(filePath)) return undefined;
+  return normalisePath(filePath) ?? undefined;
+}
+
+/**
+ * The rows with the path of each package a distro installed. One version can sit in several places, and one row stands
+ * for all of them: a copy anywhere else keeps the path off, so it is never judged as the distro's.
+ */
+function withInstallPaths(rows: readonly PackageRaw[], reported: readonly PackageRaw[]): PackageRaw[] {
+  const keyOf = (r: PackageRaw) => `${r.resource}\u0000${nameKey(r.purl)}\u0000${r.purl.version}`;
+  const paths = new Map<string, string | null>();
+  for (const r of reported) {
+    const seen = paths.get(keyOf(r));
+    if (r.path === undefined) paths.set(keyOf(r), null);
+    else if (seen === undefined || (seen !== null && r.path < seen)) paths.set(keyOf(r), r.path);
+  }
+  return rows.map(({ path: _one, ...row }) => {
+    const path = paths.get(keyOf(row));
+    return path === undefined || path === null ? row : { ...row, path };
+  });
+}
+
 type FindingPackage = NonNullable<NonNullable<Finding["packageVulnerabilityDetails"]>["vulnerablePackages"]>[number];
 
 // The installed version as the comparators read it: [epoch:]version[-release].
@@ -591,6 +621,7 @@ export function findingRaw(f: Finding, idx: CoverageIndex, capturedFallback: Iso
       captured_at: updated ?? capturedFallback,
       reported_by: "scanner",
     });
+    const path = distroPathOf(ecosystem, p.filePath);
     // The fix belongs to the finding, not to the installed package: one package can carry a different repair per
     // vulnerability, so the record's key carries it and none is lost.
     if (row === null) bad += 1;
@@ -598,6 +629,7 @@ export function findingRaw(f: Finding, idx: CoverageIndex, capturedFallback: Iso
       packages.push({
         ...row,
         ...(row.fixed_version === undefined ? {} : { key: `${row.key}\u0000${row.fixed_version}` }),
+        ...(path === undefined ? {} : { path }),
         ...(lambdaArn === undefined || lambdaChanged === undefined ? {} : { lambda_modified_at: lambdaChanged }),
       });
   }
@@ -698,7 +730,6 @@ const API = {
   findings: "inspector2:ListFindings",
 } as const satisfies Record<string, ApiName>;
 const action = (api: ApiName): IamAction => api;
-const BUCKET = "inspector2";
 
 function chunks<T>(xs: readonly T[], n: number): T[][] {
   const out: T[][] = [];
@@ -716,6 +747,8 @@ export async function collectInspector2(
 ): Promise<Inspector2Result> {
   if (ctx.region === "global") throw new TypeError("inspector2 reads a region, not the global scope");
   const region = ctx.region;
+  // AWS counts these calls per account and Region, so each has its own rate here, as in the other collectors.
+  const bucket = `inspector2/${ctx.account}/${region}`;
   const client = deps.clients.inspector2(ctx.account, region);
   const receipt = new ReceiptBuilder("inspector2", { account: ctx.account, region }, ctx.clock);
   const members = options.members === undefined ? null : [...new Set(options.members)].sort();
@@ -753,7 +786,7 @@ export async function collectInspector2(
     if (halted) break;
     const out = await callOnce(ctx, receipt, {
       api: API.status,
-      bucket: BUCKET,
+      bucket,
       request: statusReq,
       send: () => client.send(new BatchGetAccountStatusCommand(ids === undefined ? {} : { accountIds: ids })),
     });
@@ -791,7 +824,7 @@ export async function collectInspector2(
     const disabled = own !== undefined && allOff(own);
     const cfg = await callOnce(ctx, receipt, {
       api: API.config,
-      bucket: BUCKET,
+      bucket,
       request: {},
       send: () => client.send(new GetConfigurationCommand({})),
       expectNotFound: disabled,
@@ -809,7 +842,7 @@ export async function collectInspector2(
   if (!halted) {
     const adm = await callOnce(ctx, receipt, {
       api: API.admin,
-      bucket: BUCKET,
+      bucket,
       request: {},
       send: () => client.send(new GetDelegatedAdminAccountCommand({})),
       // This parameterless call also reports no organisation as a validation error.
@@ -834,6 +867,7 @@ export async function collectInspector2(
   const filters: InspFilterRaw[] = [];
   const findings = new Map<string, InspFindingRaw>();
   const packages = new Map<string, PackageRaw>();
+  const reported: PackageRaw[] = [];
   const aggregations: AggregationRow[] = [];
   let coverageStats: Inspector2Result["coverage_stats"] = null;
   const unfinished: UnfinishedWindow[] = [];
@@ -850,7 +884,7 @@ export async function collectInspector2(
       receipt,
       {
         api: API.coverage,
-        bucket: BUCKET,
+        bucket,
         request: covReq,
         maxPages: listingPages,
         send: (token) =>
@@ -892,7 +926,7 @@ export async function collectInspector2(
         receipt,
         {
           api: API.stats,
-          bucket: BUCKET,
+          bucket,
           request: statsReq,
           maxPages: listingPages,
           send: (token) =>
@@ -927,7 +961,7 @@ export async function collectInspector2(
         receipt,
         {
           api: API.filters,
-          bucket: BUCKET,
+          bucket,
           request: fReq,
           maxPages: listingPages,
           send: (token) =>
@@ -967,7 +1001,7 @@ export async function collectInspector2(
         receipt,
         {
           api: API.aggregations,
-          bucket: BUCKET,
+          bucket,
           request: aReq,
           maxPages: listingPages,
           send: (token) =>
@@ -1037,7 +1071,7 @@ export async function collectInspector2(
           receipt,
           {
             api: API.findings,
-            bucket: BUCKET,
+            bucket,
             request: req,
             ...(maxPages === undefined ? {} : { maxPages }),
             send: (token) =>
@@ -1069,6 +1103,7 @@ export async function collectInspector2(
               }
               findings.set(built.finding.key, built.finding);
               for (const p of built.packages) {
+                reported.push(p);
                 const prev = packages.get(p.key);
                 if (prev === undefined || prev.captured_at < p.captured_at) packages.set(p.key, p);
               }
@@ -1129,6 +1164,9 @@ export async function collectInspector2(
   const read_complete = state === "not_enabled" || (state === "read" && coverageDone && findingsDone);
 
   const sweptOk = options.sweep === true && read_complete;
+  // Only a read of every finding knows every place a package is installed.
+  const everyFinding = findingsDone && (options.sweep === true || options.cursor === undefined);
+  const rows = withInstallPaths([...packages.values()], everyFinding ? reported : []);
   return {
     receipt: receipt.finish(),
     account: ctx.account,
@@ -1138,7 +1176,7 @@ export async function collectInspector2(
     coverage: coverage.sort(byKey),
     filters: filters.sort(byKey),
     findings: [...findings.values()].sort(byKey),
-    packages: [...packages.values()].sort(byKey),
+    packages: rows.sort(byKey),
     aggregations: aggregations.sort((a, b) => (a.account < b.account ? -1 : a.account > b.account ? 1 : 0)),
     coverage_stats: coverageStats,
     state,

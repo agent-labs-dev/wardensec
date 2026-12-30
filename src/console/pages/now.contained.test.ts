@@ -403,9 +403,13 @@ describe("what a case's band says it tracks and how long the attack has run", ()
       };
     };
     const later = pages(lay({ opened_at: opened, active_since: since }));
+    // The age opens Home's card, so there it begins with a capital.
+    const dated = new RegExp(`since ${hhmm(since)}, for`, "i");
     for (const [where, t] of Object.entries(later)) {
-      expect(t, where).toContain(`since ${hhmm(since)}, for 49 min (the case was opened ${hhmm(opened)} as suspected)`);
-      expect(t, where).not.toContain("case open for");
+      expect(t, where).toContain(
+        `${where === "now" ? "S" : "s"}ince ${hhmm(since)}, for 49 min (the case was opened ${hhmm(opened)} as suspected)`,
+      );
+      expect(t, where).not.toMatch(/case open for/i);
     }
     expect(later.needs).toContain(`Attack in progress since ${hhmm(since)}`);
     expect(later.needs).not.toMatch(/Waiting 2 h/);
@@ -414,21 +418,21 @@ describe("what a case's band says it tracks and how long the attack has run", ()
     // A start past the page's clock is not read: the case's own age stands.
     const ahead = new Date(nowMs + 60_000).toISOString();
     const clock = pages(lay({ opened_at: opened, active_since: ahead }));
-    expect(clock.now).toMatch(/Attack in progress case open for 2 h 42 min/);
+    expect(clock.now).toMatch(/Case open for 2 h 42 min Under attack: /);
     expect(clock.cases).not.toContain(`since ${hhmm(ahead)}`);
     // Opened as an attack: no earlier opening named.
     const same = pages(lay({ opened_at: since, active_since: since }));
-    expect(same.now).toContain(`since ${hhmm(since)}, for 49 min`);
+    expect(same.now).toContain(`Since ${hhmm(since)}, for 49 min`);
     expect(same.now).not.toContain("as suspected");
     // A record without the moment: the case's own age, as it says, and never a start it does not hold.
     const old = pages(lay({ opened_at: opened }));
-    expect(old.now).toMatch(/Attack in progress case open for 2 h 42 min/);
+    expect(old.now).toMatch(/Case open for 2 h 42 min Under attack: /);
     expect(old.needs).toContain("Waiting 2 h 42 min");
     expect(old.now).toContain("Waiting 2 h 42 min");
-    for (const t of Object.values(old)) expect(t).not.toContain(`since ${hhmm(since)}, for`);
+    for (const t of Object.values(old)) expect(t).not.toMatch(dated);
     // A start on a case that is not under attack is not read.
     const held = pages(lay({ opened_at: opened, active_since: since, status: "contained" }));
-    for (const t of Object.values(held)) expect(t).not.toContain(`since ${hhmm(since)}, for`);
+    for (const t of Object.values(held)) expect(t).not.toMatch(dated);
   });
 });
 
